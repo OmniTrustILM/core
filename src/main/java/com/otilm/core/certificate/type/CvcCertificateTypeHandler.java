@@ -44,9 +44,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * A CVC has no serial number, is not revoked, and has no certificate chain in the sense of a path built from issuer
- * names; a certificate names its issuer by the holder reference of the issuer. A CVC is validated, and a successor is
- * issued for a new key (rekey) from a request that the previous key authenticates. Renewal for the same key is not
- * declared, which also keeps automatic renewal, which builds on it, from trying to renew a CVC.
+ * names; a certificate names its issuer by the holder reference of the issuer. A CVC is validated, renewed for the same
+ * key and rekeyed for a new one, in both cases from a request that the client sends. Automatic renewal reuses the
+ * stored request and runs only when the platform holds the key.
  */
 @Component
 public class CvcCertificateTypeHandler implements CertificateTypeHandler {
@@ -63,7 +63,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public Set<CertificateOperation> supportedOperations() {
-        return EnumSet.of(CertificateOperation.VALIDATE, CertificateOperation.REKEY);
+        return EnumSet.of(CertificateOperation.VALIDATE, CertificateOperation.RENEW, CertificateOperation.REKEY);
     }
 
     @Override
