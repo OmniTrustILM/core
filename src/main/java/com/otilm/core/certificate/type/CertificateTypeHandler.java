@@ -203,6 +203,15 @@ public interface CertificateTypeHandler {
             List<ResponseAttribute> attributes) {
     }
 
+    /**
+     * Refuses a request that the issuers of the authority cannot honour, for a type whose requests depend on them. By
+     * default nothing is refused.
+     *
+     * @param issuerChain the issuing certificate first and the root last
+     */
+    default void checkRequestForIssuer(ParsedRequest request, List<ParsedCertificate> issuerChain) {
+    }
+
     /** The reasons the request exceeds the limits of the RA profile for this type; empty when it is within them. */
     default List<String> checkProfileLimits(ParsedRequest request, RaProfile raProfile) {
         return List.of();

@@ -1,5 +1,6 @@
 package com.otilm.core.dao.entity;
 
+import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
@@ -41,6 +42,20 @@ public class CvcCertificateEntity extends Certificate {
      */
     public static CvcCertificateEntity fromOrNull(Certificate certificate) {
         return Hibernate.unproxy(certificate) instanceof CvcCertificateEntity cvc ? cvc : null;
+    }
+
+    /**
+     * Views a certificate as CVC for an operation that exists only for that type.
+     *
+     * @throws ValidationException if the certificate is of another type
+     */
+    public static CvcCertificateEntity from(Certificate certificate) {
+        CvcCertificateEntity cvc = fromOrNull(certificate);
+        if (cvc == null) {
+            throw new ValidationException("The operation is available only for CVC certificates, certificate "
+                    + certificate.getUuid() + " is of type " + certificate.getCertificateType().getLabel() + ".");
+        }
+        return cvc;
     }
 
     @Column(name = "holder_reference")
