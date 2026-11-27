@@ -21,7 +21,9 @@ import com.otilm.core.certificate.type.cvc.CvcFormatException;
 import com.otilm.core.certificate.type.cvc.CvcPublicKey;
 import com.otilm.core.certificate.type.cvc.CvcRequest;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
+import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
 import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
@@ -235,6 +237,32 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     @Override
     public Certificate newCertificate() {
         return new CvcCertificateEntity();
+    }
+
+    @Override
+    public Certificate stampRequested(Certificate certificate, ParsedRequest request) {
+        CvcCertificateEntity entity = CvcCertificateEntity.from(certificate);
+        CvcBody body = CvcCodec.parseRequest(request.encoded()).body();
+        entity.setHolderReference(body.holderReference());
+        // the holder reference is what names a CVC, as the common name names an X.509 certificate
+        entity.setCommonName(body.holderReference());
+        entity.setPublicKeyFingerprint(thumbprintOf(request.publicKey()));
+        entity.setPublicKeyAlgorithm("ECDSA");
+        entity.setKeySize(CvcCrypto.keySize(body.publicKey()));
+        return entity;
+    }
+
+    @Override
+    public CertificateRequestEntity newCertificateRequest(ParsedRequest request) {
+        CvcRequest parsed = CvcCodec.parseRequest(request.encoded());
+        CvcCertificateRequestEntity entity = new CvcCertificateRequestEntity();
+        entity.setHolderReference(parsed.body().holderReference());
+        entity.setCommonName(parsed.body().holderReference());
+        entity.setAuthorityReference(parsed.body().authorityReference());
+        entity.setAuthenticatedBy(parsed.outerAuthorityReference());
+        entity.setPublicKeyAlgorithm("ECDSA");
+        entity.setCertificateRequestFormat(request.format());
+        return entity;
     }
 
     @Override

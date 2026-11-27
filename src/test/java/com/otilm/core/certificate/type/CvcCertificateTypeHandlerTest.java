@@ -5,6 +5,7 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
 import com.otilm.api.model.core.certificate.CertificateOperation;
+import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
@@ -12,6 +13,7 @@ import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.core.certificate.type.cvc.CvcBuilder;
 import com.otilm.core.certificate.type.cvc.CvcFixtures;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
+import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.EnumSet;
@@ -509,6 +511,62 @@ class CvcCertificateTypeHandlerTest {
             assertThatThrownBy(checking)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("domain parameters");
+        }
+    }
+
+    @Nested
+    class StoringRequests {
+
+        @Test
+        void fillsTheCertificateFromThePlainRequest_whenACertificateIsRequested() throws Exception {
+            // given
+            CvcCertificateEntity entity = new CvcCertificateEntity();
+            CertificateState stateBefore = entity.getState();
+            ParsedRequest request = parsedRequest("request-00001.cvreq");
+
+            // when
+            var stamped = (CvcCertificateEntity) handler.stampRequested(entity, request);
+
+            // then
+            assertThat(stamped).isSameAs(entity);
+            assertThat(stamped.getHolderReference()).isEqualTo("SEILMTERM00001");
+            assertThat(stamped.getCommonName()).isEqualTo("SEILMTERM00001");
+            assertThat(stamped.getAuthorityReference()).isNull();
+            assertThat(stamped.getPublicKeyAlgorithm()).isEqualTo("ECDSA");
+            assertThat(stamped.getKeySize()).isEqualTo(256);
+            assertThat(stamped.getPublicKeyFingerprint()).isNotBlank();
+            assertThat(stamped.getState()).isEqualTo(stateBefore);
+        }
+
+        @Test
+        void keepsTheInnerReferenceOnly_whenTheRequestIsPlain() throws Exception {
+            // given
+            ParsedRequest plain = parsedRequest("request-00001.cvreq");
+
+            // when
+            var stored = (CvcCertificateRequestEntity) handler.newCertificateRequest(plain);
+
+            // then
+            assertThat(stored.getHolderReference()).isEqualTo("SEILMTERM00001");
+            assertThat(stored.getCommonName()).isEqualTo("SEILMTERM00001");
+            assertThat(stored.getAuthorityReference()).isEqualTo("SEILMDV00001");
+            assertThat(stored.getAuthenticatedBy()).isNull();
+            assertThat(stored.getPublicKeyAlgorithm()).isEqualTo("ECDSA");
+            assertThat(stored.getCertificateRequestFormat()).isEqualTo(CertificateRequestFormat.CVC);
+        }
+
+        @Test
+        void keepsBothReferences_whenTheRequestIsAuthenticated() throws Exception {
+            // given
+            ParsedRequest authenticated = parsedRequest("request-authenticated-00004.cvreq");
+
+            // when
+            var stored = (CvcCertificateRequestEntity) handler.newCertificateRequest(authenticated);
+
+            // then
+            assertThat(stored.getHolderReference()).isEqualTo("SEILMTERM00004");
+            assertThat(stored.getAuthorityReference()).isEqualTo("SEILMDV00001");
+            assertThat(stored.getAuthenticatedBy()).isEqualTo("SEILMTERM00002");
         }
     }
 
