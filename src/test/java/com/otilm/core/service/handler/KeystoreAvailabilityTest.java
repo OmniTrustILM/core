@@ -8,6 +8,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.model.crypto.TokenProfileFullModel;
 import java.util.Map;
@@ -114,6 +115,18 @@ class KeystoreAvailabilityTest {
         certificate.setCertificateContent(null);
 
         assertThat(availability.of(certificate)).isFalse();
+        verifyNoInteractions(capabilityService, tokenProfileRepository);
+    }
+
+    @Test
+    void of_isUnavailableForACvcCertificateWithContentAndAMatchingKey() {
+        Certificate x509 = exportableCertificate(KeyAlgorithm.ECDSA);
+        CvcCertificateEntity cvc = new CvcCertificateEntity();
+        cvc.setCertificateContent(x509.getCertificateContent());
+        cvc.setKey(x509.getKey());
+        cvc.setPublicKeyFingerprint(x509.getPublicKeyFingerprint());
+
+        assertThat(availability.of(cvc)).isFalse();
         verifyNoInteractions(capabilityService, tokenProfileRepository);
     }
 

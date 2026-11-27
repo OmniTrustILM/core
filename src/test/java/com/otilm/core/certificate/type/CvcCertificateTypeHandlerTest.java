@@ -529,6 +529,7 @@ class CvcCertificateTypeHandlerTest {
             assertThat(stamped.getHolderReference()).isEqualTo("SEILMTERM00001");
             assertThat(stamped.getAuthorityReference()).isEqualTo("SEILMDV00001");
             assertThat(stamped.getRole()).isEqualTo("terminal");
+            assertThat(stamped.getTerminalType()).isEqualTo("0.4.0.127.0.7.3.1.2.1");
             assertThat(stamped.getAccessRights()).isEqualTo("03");
             assertThat(stamped.getCommonName()).isEqualTo("SEILMTERM00001");
             assertThat(stamped.getIssuerCommonName()).isEqualTo("SEILMDV00001");

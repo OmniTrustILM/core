@@ -250,6 +250,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         entity.setHolderReference(body.holderReference());
         entity.setAuthorityReference(body.authorityReference());
         entity.setRole(body.authorization().role());
+        entity.setTerminalType(body.authorization().terminalType());
         entity.setAccessRights(body.authorization().accessRights());
         // the holder reference is what names a CVC, as the common name names an X.509 certificate
         entity.setCommonName(body.holderReference());
