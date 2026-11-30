@@ -48,7 +48,7 @@ class CvcValueObjectsTest {
     }
 
     @Test
-    void equalsTheKeyAndItsParameters_whenTheyAreReadFromTheSameBytes() {
+    void equalsTheKey_whenItIsReadFromTheSameBytes() {
         // given
         byte[] content = read("cvca.cvc-der");
 
@@ -58,7 +58,19 @@ class CvcValueObjectsTest {
 
         // then
         assertThat(first).isEqualTo(second).hasSameHashCodeAs(second);
-        assertThat(first.parameters()).isEqualTo(second.parameters()).hasSameHashCodeAs(second.parameters());
+    }
+
+    @Test
+    void equalsTheDomainParameters_whenTheyAreReadFromTheSameBytes() {
+        // given
+        byte[] content = read("cvca.cvc-der");
+
+        // when
+        CvcDomainParameters first = CvcCodec.parseCertificate(content).body().publicKey().parameters();
+        CvcDomainParameters second = CvcCodec.parseCertificate(content.clone()).body().publicKey().parameters();
+
+        // then
+        assertThat(first).isEqualTo(second).hasSameHashCodeAs(second);
     }
 
     @Test
@@ -124,18 +136,42 @@ class CvcValueObjectsTest {
     }
 
     @Test
-    void namesTheKeyAndTheCertificate_whenTheyArePrinted() {
+    void tellsWhetherParametersAreCarried_whenTheKeyIsPrinted() {
+        // given
+        CvcPublicKey key = CvcCodec.parseCertificate(read("cvca.cvc-der")).body().publicKey();
+
+        // when
+        String printed = key.toString();
+
+        // then
+        assertThat(printed).contains("parameters=true");
+    }
+
+    @Test
+    void namesTheOrder_whenTheDomainParametersArePrinted() {
+        // given
+        CvcDomainParameters parameters = CvcCodec
+                .parseCertificate(read("cvca.cvc-der"))
+                .body()
+                .publicKey()
+                .parameters();
+
+        // when
+        String printed = parameters.toString();
+
+        // then
+        assertThat(printed).contains("order=");
+    }
+
+    @Test
+    void namesTheHolder_whenTheCertificateIsPrinted() {
         // given
         CvcCertificate certificate = CvcCodec.parseCertificate(read("cvca.cvc-der"));
 
         // when
-        String printedKey = certificate.body().publicKey().toString();
-        String printedParameters = certificate.body().publicKey().parameters().toString();
-        String printedCertificate = certificate.toString();
+        String printed = certificate.toString();
 
         // then
-        assertThat(printedKey).contains("parameters=true");
-        assertThat(printedParameters).contains("order=");
-        assertThat(printedCertificate).contains("SEILMCVCA00001");
+        assertThat(printed).contains("SEILMCVCA00001");
     }
 }

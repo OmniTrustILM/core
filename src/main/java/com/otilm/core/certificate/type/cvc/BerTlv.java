@@ -12,16 +12,21 @@ import java.util.Objects;
  * @param value the content
  * @param encoded the object as it was read, tag and length included
  */
-record BerTlv(int tag, byte[] value, byte[] encoded) {
+public record BerTlv(int tag, byte[] value, byte[] encoded) {
 
     private static final int MAX_TAG_BYTES = 3;
     private static final int MAX_LENGTH_BYTES = 3;
+    /** The most objects a template of a CVC holds: a certificate body and a public key have eight fields. */
+    private static final int MAX_OBJECTS = 8;
 
     /** Reads the objects that make up the data, which must consist of whole objects only. */
-    static List<BerTlv> readAll(byte[] data) {
+    public static List<BerTlv> readAll(byte[] data) {
         List<BerTlv> objects = new ArrayList<>();
         int position = 0;
         while (position < data.length) {
+            if (objects.size() == MAX_OBJECTS) {
+                throw new CvcFormatException("The certificate holds more objects than a certificate can");
+            }
             Tag tag = readTag(data, position);
             Length length = readLength(data, tag.end());
             int end = length.end() + length.value();
@@ -81,7 +86,7 @@ record BerTlv(int tag, byte[] value, byte[] encoded) {
     }
 
     /** Reads data that is exactly one object. */
-    static BerTlv readSingle(byte[] data) {
+    public static BerTlv readSingle(byte[] data) {
         List<BerTlv> objects = readAll(data);
         if (objects.size() != 1) {
             throw new CvcFormatException("The content is not one object");
@@ -89,7 +94,7 @@ record BerTlv(int tag, byte[] value, byte[] encoded) {
         return objects.getFirst();
     }
 
-    List<BerTlv> children() {
+    public List<BerTlv> children() {
         return readAll(value);
     }
 

@@ -37,6 +37,7 @@ public final class CvcCodec {
     private static final int TAG_OBJECT_IDENTIFIER = 0x06;
     private static final int TAG_RELATIVE_AUTHORIZATION = 0x53;
 
+    private static final byte PROFILE_VERSION_1 = 0;
     private static final int MIN_REFERENCE_LENGTH = 8;
     private static final int MAX_REFERENCE_LENGTH = 16;
     private static final int MAX_AUTHORIZATION_BYTES = 5;
@@ -133,7 +134,11 @@ public final class CvcCodec {
     private static CvcBody parseBody(BerTlv bodyObject, boolean certificate) {
         List<BerTlv> fields = bodyObject.children();
         int index = 0;
-        requireTag(fields, index++, TAG_PROFILE_IDENTIFIER, "the profile identifier");
+        requireTag(fields, index, TAG_PROFILE_IDENTIFIER, "the profile identifier");
+        byte[] profile = fields.get(index++).value();
+        if (profile.length != 1 || profile[0] != PROFILE_VERSION_1) {
+            throw new CvcFormatException("The certificate profile is not the supported version 1");
+        }
         String authorityReference = null;
         if (index < fields.size() && fields.get(index).tag() == TAG_AUTHORITY_REFERENCE) {
             authorityReference = reference(fields.get(index++).value());
@@ -273,10 +278,15 @@ public final class CvcCodec {
         }
     }
 
+    /** A printable character of ISO/IEC 8859-1, the character set of the parts of a reference (A.7.1). */
+    private static boolean isPrintableLatin1(int character) {
+        return (character >= 0x20 && character < 0x7F) || character >= 0xA0;
+    }
+
     private static String reference(byte[] value) {
         String reference = new String(value, StandardCharsets.ISO_8859_1);
         if (value.length < MIN_REFERENCE_LENGTH || value.length > MAX_REFERENCE_LENGTH
-                || !reference.chars().allMatch(c -> c >= 0x20 && c < 0x7F)) {
+                || !reference.chars().allMatch(CvcCodec::isPrintableLatin1)) {
             throw new CvcFormatException("A reference of the certificate is not well-formed");
         }
         return reference;

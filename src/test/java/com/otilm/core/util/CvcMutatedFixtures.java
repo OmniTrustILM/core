@@ -1,6 +1,8 @@
-package com.otilm.core.certificate.type.cvc;
+package com.otilm.core.util;
 
-import com.otilm.core.util.CvcFixtures;
+import com.otilm.core.certificate.type.cvc.BerTlv;
+import com.otilm.core.certificate.type.cvc.CvcCertificate;
+import com.otilm.core.certificate.type.cvc.CvcRequest;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -174,6 +176,17 @@ public final class CvcMutatedFixtures {
         byte[] bytes = value.toByteArray();
         int length = Math.min(bytes.length, 32);
         System.arraycopy(bytes, bytes.length - length, target, offset + 32 - length, length);
+    }
+
+    /** The public key object of the sample certificate with a field of the given tag and value written twice more. */
+    public static byte[] keyWithTwoMoreOf(String sample, int tag, byte[] value) {
+        ByteArrayOutputStream fields = new ByteArrayOutputStream();
+        for (BerTlv field : BerTlv.readSingle(keyOf(sample)).children()) {
+            fields.writeBytes(field.encoded());
+        }
+        fields.writeBytes(tlv(tag, value));
+        fields.writeBytes(tlv(tag, value));
+        return tlv(0x7F49, fields.toByteArray());
     }
 
     private static byte[] field(String sample, int tag) {

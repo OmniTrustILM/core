@@ -1,5 +1,6 @@
 package com.otilm.core.certificate.type.cvc;
 
+import com.otilm.core.util.CvcMutatedFixtures;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.Month;
@@ -247,8 +248,9 @@ class CvcCodecTest {
     @Test
     void refusesTheKey_whenItRepeatsThePublicPoint() {
         // given
-        byte[] key = CvcMutatedFixtures.keyWithRepeatedField("cvca.cvc-der", 0x86);
-        byte[] content = CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key);
+        byte[] point = {0x04, 0x01, 0x02};
+        byte[] key = CvcMutatedFixtures.keyWithTwoMoreOf("terminal-00001.cvc-der", 0x86, point);
+        byte[] content = CvcMutatedFixtures.certificateWithKey("terminal-00001.cvc-der", key);
 
         // when
         ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
@@ -260,14 +262,28 @@ class CvcCodecTest {
     @Test
     void refusesTheKey_whenItRepeatsTheBasePoint() {
         // given
-        byte[] key = CvcMutatedFixtures.keyWithRepeatedField("cvca.cvc-der", 0x84);
-        byte[] content = CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key);
+        byte[] basePoint = {0x04, 0x01, 0x02};
+        byte[] key = CvcMutatedFixtures.keyWithTwoMoreOf("terminal-00001.cvc-der", 0x84, basePoint);
+        byte[] content = CvcMutatedFixtures.certificateWithKey("terminal-00001.cvc-der", key);
 
         // when
         ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
 
         // then
         assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("unexpected");
+    }
+
+    @Test
+    void refusesTheKey_whenItHoldsMoreObjectsThanAKeyCan() {
+        // given
+        byte[] key = CvcMutatedFixtures.keyWithRepeatedField("cvca.cvc-der", 0x86);
+        byte[] content = CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key);
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("more objects");
     }
 
     @ParameterizedTest
@@ -282,7 +298,28 @@ class CvcCodecTest {
         assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class);
     }
 
+    @Test
+    void readsTheMnemonic_whenTheHolderReferenceHasAnAccentedLetter() {
+        // given
+        String reference = "DEB\u00dcRO00001";
+        byte[] content = CvcMutatedFixtures
+                .certificateWithFieldValue("terminal-00001.cvc-der", 0x5F20,
+                        reference.getBytes(StandardCharsets.ISO_8859_1));
+
+        // when
+        CvcCertificate parsed = CvcCodec.parseCertificate(content);
+
+        // then
+        assertThat(parsed.body().holderReference()).isEqualTo(reference);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static byte[][] nineEmptyObjects() {
+        byte[][] objects = new byte[9][];
+        Arrays.setAll(objects, i -> CvcMutatedFixtures.tlv(0x42));
+        return objects;
+    }
 
     private static Stream<Arguments> malformedCertificates() {
         String sample = "terminal-00001.cvc-der";
@@ -292,6 +329,12 @@ class CvcCodecTest {
         byte[] otherKey = CvcMutatedFixtures.tlv(0x7F49, new byte[]{0x06, 0x03, 0x2A, 0x03, 0x04});
         return Stream
                 .of(arguments(named("is not a certificate object", other)),
+                        arguments(named("has an empty profile identifier",
+                                CvcMutatedFixtures.certificateWithFieldValue(sample, 0x5F29, new byte[0]))),
+                        arguments(named("has another profile identifier than version 1",
+                                CvcMutatedFixtures.certificateWithFieldValue(sample, 0x5F29, new byte[]{1}))),
+                        arguments(named("holds more objects than a certificate can",
+                                CvcMutatedFixtures.tlv(0x7F21, nineEmptyObjects()))),
                         arguments(named("has no profile identifier",
                                 CvcMutatedFixtures.certificateWithout(sample, 0x5F29))),
                         arguments(named("has no holder reference",

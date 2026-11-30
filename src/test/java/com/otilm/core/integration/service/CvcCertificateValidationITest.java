@@ -81,7 +81,22 @@ class CvcCertificateValidationITest extends BaseSpringBootTest {
     }
 
     @Test
-    void offersACvcValidatorAndSelectsTheCertificate_whenTheTypeIsValidated() {
+    void offersACvcValidator_whenTheTypeIsValidated() {
+        // given — the beans of the platform
+
+        // when
+        boolean supportsValidation = typeHandlerRegistry
+                .find("CVC")
+                .map(handler -> handler.supports(CertificateOperation.VALIDATE))
+                .orElse(false);
+
+        // then
+        assertThat(supportsValidation).isTrue();
+        assertThat(certificateValidators).containsKey("CVC");
+    }
+
+    @Test
+    void selectsTheCertificateForScheduledValidation_whenItsTypeIsValidated() {
         // given
         Instant today = Instant.now().truncatedTo(ChronoUnit.DAYS);
         Certificate stored = storeCvc("fp-scheduled", today.minus(10, ChronoUnit.DAYS),
@@ -94,10 +109,6 @@ class CvcCertificateValidationITest extends BaseSpringBootTest {
                         platformValidationEnabled, PageRequest.of(0, 1000));
 
         // then
-        assertThat(typeHandlerRegistry.find("CVC"))
-                .get()
-                .satisfies(handler -> assertThat(handler.supports(CertificateOperation.VALIDATE)).isTrue());
-        assertThat(certificateValidators).containsKey("CVC");
         assertThat(toCheck).contains(stored.getUuid());
     }
 

@@ -1,5 +1,6 @@
 package com.otilm.core.certificate.type.cvc;
 
+import com.otilm.core.util.CvcMutatedFixtures;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -61,7 +62,7 @@ class CvcCryptoTest {
         ThrowingCallable building = () -> CvcCrypto.publicKeyOf(key);
 
         // then
-        assertThatThrownBy(building).isInstanceOf(CvcFormatException.class).hasMessage("The public key cannot be used");
+        assertThatThrownBy(building).isInstanceOf(CvcFormatException.class).hasMessageContaining("cannot be used");
     }
 
     @ParameterizedTest

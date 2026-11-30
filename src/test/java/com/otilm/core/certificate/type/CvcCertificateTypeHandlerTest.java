@@ -10,11 +10,11 @@ import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
-import com.otilm.core.certificate.type.cvc.CvcMutatedFixtures;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
+import com.otilm.core.util.CvcMutatedFixtures;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Month;
@@ -493,6 +493,21 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             boolean valid = handler.verifySignature(request, current);
+
+            // then
+            assertThat(valid).isFalse();
+        }
+
+        @Test
+        void refusesAnAuthenticatedRequest_whenItsOuterSignatureWasChanged() {
+            // given — the signature is the last object of the authenticated request
+            byte[] content = read("request-authenticated-00004.cvreq");
+            content[content.length - 1] ^= 0x01;
+            ParsedRequest tampered = handler.parseRequest(content).orElseThrow();
+            ParsedCertificate current = parsedCertificate("terminal-00002.cvc-der");
+
+            // when
+            boolean valid = handler.verifySignature(tampered, current);
 
             // then
             assertThat(valid).isFalse();
