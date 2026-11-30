@@ -122,7 +122,7 @@ class CertificateImportServiceImplTest {
         var fingerprintTheTypeGives = "fingerprint-of-42";
         var reference = sha256(encodingOfTheType);
         whenTheFileHolds(new TypedCertificateEntry(reference,
-                certificateOfAnotherType(encodingOfTheType, fingerprintTheTypeGives)));
+                createCertificateOfAnotherType(encodingOfTheType, fingerprintTheTypeGives)));
         X509CertificateEntity registered = aCertificate().withUuid(UUID.randomUUID()).build();
         when(certificates.findByFingerprint(fingerprintTheTypeGives))
                 .thenReturn(Optional.empty(), Optional.of(registered));
@@ -147,7 +147,7 @@ class CertificateImportServiceImplTest {
         var fingerprintTheTypeGives = "fingerprint-of-42";
         var reference = sha256(encodingOfTheType);
         whenTheFileHolds(new TypedCertificateEntry(reference,
-                certificateOfAnotherType(encodingOfTheType, fingerprintTheTypeGives)));
+                createCertificateOfAnotherType(encodingOfTheType, fingerprintTheTypeGives)));
         X509CertificateEntity held = aCertificate().withUuid(UUID.randomUUID()).build();
         when(certificates.findByFingerprint(fingerprintTheTypeGives)).thenReturn(Optional.of(held));
 
@@ -168,8 +168,8 @@ class CertificateImportServiceImplTest {
     void refusesACertificateOfAnotherType_whenTheCallerMayImportKeysButNotCreateCertificates() {
         // given
         var reference = sha256(new byte[]{4, 2});
-        whenTheFileHolds(
-                new TypedCertificateEntry(reference, certificateOfAnotherType(new byte[]{4, 2}, "fingerprint-of-42")));
+        whenTheFileHolds(new TypedCertificateEntry(reference,
+                createCertificateOfAnotherType(new byte[]{4, 2}, "fingerprint-of-42")));
         doThrow(new AccessDeniedException("may not create certificates"))
                 .when(authorizationEnforcer)
                 .enforce(Resource.CERTIFICATE, ResourceAction.CREATE);
@@ -498,7 +498,7 @@ class CertificateImportServiceImplTest {
         }
     }
 
-    private static ParsedCertificate certificateOfAnotherType(byte[] encoded, String fingerprint) {
+    private static ParsedCertificate createCertificateOfAnotherType(byte[] encoded, String fingerprint) {
         var validity = new Validity(Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-12-31T00:00:00Z"),
                 ValidityPrecision.DATE);
         return new ParsedCertificate(CertificateType.SSH.getCode(), encoded,

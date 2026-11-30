@@ -122,7 +122,7 @@ class JavaKeyStoreFormatTest {
     @BeforeAll
     static void fixtures() throws Exception {
         ContainerFixtures.registerProviders();
-        reader = reader(new KeyNormalizer());
+        reader = createReader(new KeyNormalizer());
         chain = ContainerFixtures.rsaChain();
         leafEntry = new KeyStore.PrivateKeyEntry(chain.leafKey().getPrivate(),
                 jca(chain.leaf(), chain.intermediate(), chain.root()));
@@ -374,7 +374,7 @@ class JavaKeyStoreFormatTest {
     void read_overwritesTheKeysItCopiedWhenItRefusesTheStore() throws Exception {
         // given
         ContainerFixtures.RecordingNormalizer normalizer = new ContainerFixtures.RecordingNormalizer();
-        ContainerReader recording = reader(normalizer);
+        ContainerReader recording = createReader(normalizer);
         byte[] store = store("JKS", PASSPHRASE, entries -> {
             entries.setEntry("first", leafEntry, new KeyStore.PasswordProtection(PASSPHRASE));
             entries.setEntry("second", leafEntry, new KeyStore.PasswordProtection(OTHER_PASSPHRASE));
@@ -394,7 +394,7 @@ class JavaKeyStoreFormatTest {
     void read_describesEachKeyOnce(byte[] store) {
         // given
         ContainerFixtures.RecordingNormalizer normalizer = new ContainerFixtures.RecordingNormalizer();
-        ContainerReader recording = reader(normalizer);
+        ContainerReader recording = createReader(normalizer);
         Passphrase passphrase = ContainerFixtures.passphrase();
 
         // when
@@ -615,7 +615,7 @@ class JavaKeyStoreFormatTest {
     }
 
     /** A reader of the keystore formats and the others, whose keys the normalizer given describes. */
-    private static ContainerReader reader(KeyNormalizer normalizer) {
+    private static ContainerReader createReader(KeyNormalizer normalizer) {
         return new ContainerReader(List.of(new JavaKeyStoreFormat(), new PemFormat(), new DerFormat()),
                 new ContainerAssembler(normalizer), ContainerFixtures.typedEntryReaderWithNoHandlers());
     }
