@@ -16,15 +16,24 @@ import com.otilm.api.model.client.cryptography.key.KeyImportRequestDto;
 import com.otilm.api.model.client.cryptography.key.KeyRequestType;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.secret.Passphrase;
 import com.otilm.api.model.core.secret.UploadedFile;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.certificate.type.CertificateProperties;
+import com.otilm.core.certificate.type.ParsedCertificate;
+import com.otilm.core.certificate.type.ParsedRequest;
+import com.otilm.core.certificate.type.Validity;
+import com.otilm.core.certificate.type.ValidityPrecision;
 import com.otilm.core.container.CertificateEntry;
 import com.otilm.core.container.Container;
 import com.otilm.core.container.ContainerEntry;
 import com.otilm.core.container.ContainerFixtures;
 import com.otilm.core.container.ContainerReader;
 import com.otilm.core.container.KeyEntry;
+import com.otilm.core.container.TypedCertificateEntry;
+import com.otilm.core.container.TypedRequestEntry;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.key.normalization.KeyDescription;
@@ -40,9 +49,12 @@ import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.CryptographicKeyImportExternalService;
 import com.otilm.core.service.handler.KeyImportGates;
 import com.otilm.core.service.handler.KeyImportSaga;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -56,8 +68,10 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.UnexpectedRollbackException;
 
 import static com.otilm.core.container.ContainerFixtures.sha256;
+import static com.otilm.core.util.StubCertificateFixtures.keyPair;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -99,6 +113,89 @@ class CertificateImportServiceImplTest {
     @AfterEach
     void clearAuditResource() {
         LoggingHelper.clearLogResourceObject();
+    }
+
+    @Test
+    void uploadsTheFileItself_whenTheCertificateIsOfAnotherType() throws Exception {
+        // given
+        byte[] encodingOfTheType = {4, 2};
+        var fingerprintTheTypeGives = "fingerprint-of-42";
+        var reference = sha256(encodingOfTheType);
+        whenTheFileHolds(new TypedCertificateEntry(reference,
+                createCertificateOfAnotherType(encodingOfTheType, fingerprintTheTypeGives)));
+        X509CertificateEntity registered = aCertificate().withUuid(UUID.randomUUID()).build();
+        when(certificates.findByFingerprint(fingerprintTheTypeGives))
+                .thenReturn(Optional.empty(), Optional.of(registered));
+        CertificateImportRequestDto request = request(entry(reference, null));
+        var fileAsUploaded = Base64.getEncoder().encodeToString(request.getFile().content());
+
+        // when
+        List<CertificateImportResultDto> results = service.importCertificates(request).getResults();
+
+        // then
+        verify(upload).upload(eq(fileAsUploaded), any(), eq(true));
+        assertThat(results).singleElement().satisfies(result -> {
+            assertThat(result.isImported()).isTrue();
+            assertThat(result.getCertificateOutcome()).isEqualTo(ImportOutcome.CREATED);
+        });
+    }
+
+    @Test
+    void leavesACertificateOfAnotherTypeAsItIs_whenTheInventoryHoldsItAlready() throws Exception {
+        // given
+        byte[] encodingOfTheType = {4, 2};
+        var fingerprintTheTypeGives = "fingerprint-of-42";
+        var reference = sha256(encodingOfTheType);
+        whenTheFileHolds(new TypedCertificateEntry(reference,
+                createCertificateOfAnotherType(encodingOfTheType, fingerprintTheTypeGives)));
+        X509CertificateEntity held = aCertificate().withUuid(UUID.randomUUID()).build();
+        when(certificates.findByFingerprint(fingerprintTheTypeGives)).thenReturn(Optional.of(held));
+
+        // when
+        List<CertificateImportResultDto> results = service
+                .importCertificates(request(entry(reference, null)))
+                .getResults();
+
+        // then
+        assertThat(results).singleElement().satisfies(result -> {
+            assertThat(result.isImported()).isTrue();
+            assertThat(result.getCertificateOutcome()).isEqualTo(ImportOutcome.EXISTING);
+        });
+        verifyNoInteractions(upload);
+    }
+
+    @Test
+    void refusesACertificateOfAnotherType_whenTheCallerMayImportKeysButNotCreateCertificates() {
+        // given
+        var reference = sha256(new byte[]{4, 2});
+        whenTheFileHolds(new TypedCertificateEntry(reference,
+                createCertificateOfAnotherType(new byte[]{4, 2}, "fingerprint-of-42")));
+        doThrow(new AccessDeniedException("may not create certificates"))
+                .when(authorizationEnforcer)
+                .enforce(Resource.CERTIFICATE, ResourceAction.CREATE);
+
+        // when
+        ThrowingCallable importCertificate = () -> service.importCertificates(request(entry(reference, null)));
+
+        // then
+        assertThatThrownBy(importCertificate).isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(upload);
+    }
+
+    @Test
+    void refusesARequestOfAnotherType_whenItIsNamedForImport() {
+        // given
+        var reference = sha256(new byte[]{4, 2});
+        whenTheFileHolds(new TypedRequestEntry(reference, new ParsedRequest(CertificateType.SSH.getCode(),
+                CertificateRequestFormat.PKCS10, new byte[]{4, 2}, "holder-one", keyPair().getPublic())));
+
+        // when
+        ThrowingCallable importRequest = () -> service.importCertificates(request(entry(reference, null)));
+
+        // then
+        assertThatThrownBy(importRequest)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("is a certificate request, which cannot be imported");
     }
 
     @Test
@@ -399,6 +496,13 @@ class CertificateImportServiceImplTest {
             logger.setAdditive(additive);
             logger.detachAppender(logs);
         }
+    }
+
+    private static ParsedCertificate createCertificateOfAnotherType(byte[] encoded, String fingerprint) {
+        var validity = new Validity(Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-12-31T00:00:00Z"),
+                ValidityPrecision.DATE);
+        return new ParsedCertificate(CertificateType.SSH.getCode(), encoded,
+                new CertificateProperties("42", null, "holder-one", validity, keyPair().getPublic(), fingerprint));
     }
 
     private CertificateImportRequestDto certificateRequest() throws Exception {
