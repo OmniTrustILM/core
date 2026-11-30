@@ -10,11 +10,15 @@ import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
-import com.otilm.core.certificate.type.cvc.CvcBuilder;
-import com.otilm.core.certificate.type.cvc.CvcFixtures;
+import com.otilm.core.certificate.type.cvc.CvcMutatedFixtures;
+import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.Month;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.EnumSet;
 import java.util.List;
@@ -24,12 +28,15 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import static com.otilm.core.certificate.type.cvc.CvcFixtures.read;
+import static com.otilm.core.util.CvcFixtures.read;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class CvcCertificateTypeHandlerTest {
+
+    private static final String TERMINAL = "terminal-00001.cvc-der";
+    private static final String NOT_CVC_HOLDER = "FRFOREIGN00001";
 
     private final CvcCertificateTypeHandler handler = new CvcCertificateTypeHandler();
 
@@ -47,6 +54,17 @@ class CvcCertificateTypeHandlerTest {
     }
 
     @Test
+    void declaresCvcAsItsTypeCode_whenAsked() {
+        // given — a handler for CVC
+
+        // when
+        String typeCode = handler.typeCode();
+
+        // then
+        assertThat(typeCode).isEqualTo("CVC");
+    }
+
+    @Test
     void readsRequestsInTheCvcFormat_whenNoFormatIsNamed() {
         // given — a handler for CVC
 
@@ -54,29 +72,39 @@ class CvcCertificateTypeHandlerTest {
         CertificateRequestFormat format = handler.defaultRequestFormat();
 
         // then
-        assertThat(handler.typeCode()).isEqualTo("CVC");
         assertThat(format).isEqualTo(CertificateRequestFormat.CVC);
     }
 
     @Test
-    void storesCertificatesAsCvcEntities_whenAskedForANewCertificate() {
+    void keepsTheContentOfCertificates_whenAskedWhetherTheTypeStoresThem() {
         // given — a handler for CVC
 
         // when
-        var certificate = handler.newCertificate();
+        boolean stores = handler.storesCertificates();
 
         // then
-        assertThat(handler.storesCertificates()).isTrue();
+        assertThat(stores).isTrue();
+    }
+
+    @Test
+    void createsCvcEntities_whenAskedForANewCertificate() {
+        // given — a handler for CVC
+
+        // when
+        Certificate certificate = handler.newCertificate();
+
+        // then
         assertThat(certificate).isInstanceOf(CvcCertificateEntity.class);
     }
 
+    // ── ParsingCertificates ──────────────────────────────────────────────────
     @Nested
     class ParsingCertificates {
 
         @Test
         void describesTheCertificate_whenTheContentIsACvc() {
             // given
-            byte[] content = read("terminal-00001.cvc-der");
+            byte[] content = read(TERMINAL);
 
             // when
             ParsedCertificate parsed = handler.parseCertificate(content).orElseThrow();
@@ -96,41 +124,60 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
-        void describesTheLastDayAsValid_whenTheExpirationDateIsToday() {
+        void describesTheCertificateAsValid_whenTheExpirationDateIsToday() {
             // given
-            ParsedCertificate parsed = handler.parseCertificate(read("terminal-00001.cvc-der")).orElseThrow();
+            ParsedCertificate parsed = parsedCertificate(TERMINAL);
             Instant laterOnTheExpirationDate = Instant.parse("2027-01-28T23:59:59Z");
-            Instant theNextDay = Instant.parse("2027-01-29T00:00:00Z");
 
             // when
-            ValidityStatus onTheLastDay = parsed.properties().statusAt(laterOnTheExpirationDate);
-            ValidityStatus afterwards = parsed.properties().statusAt(theNextDay);
+            ValidityStatus status = parsed.properties().statusAt(laterOnTheExpirationDate);
 
             // then
-            assertThat(onTheLastDay).isEqualTo(ValidityStatus.VALID);
-            assertThat(afterwards).isEqualTo(ValidityStatus.EXPIRED);
+            assertThat(status).isEqualTo(ValidityStatus.VALID);
         }
 
         @Test
-        void returnsEmpty_whenTheContentIsARequestOrNotCvc() {
+        void describesTheCertificateAsExpired_whenTheDayAfterTheExpirationDateStarts() {
             // given
-            byte[] request = read("request-00001.cvreq");
-            byte[] notCvc = new byte[]{0x30, 0x03, 0x02, 0x01, 0x01};
+            ParsedCertificate parsed = parsedCertificate(TERMINAL);
+            Instant theNextDay = Instant.parse("2027-01-29T00:00:00Z");
 
             // when
-            Optional<ParsedCertificate> fromRequest = handler.parseCertificate(request);
-            Optional<ParsedCertificate> fromOther = handler.parseCertificate(notCvc);
+            ValidityStatus status = parsed.properties().statusAt(theNextDay);
 
             // then
-            assertThat(fromRequest).isEmpty();
-            assertThat(fromOther).isEmpty();
+            assertThat(status).isEqualTo(ValidityStatus.EXPIRED);
+        }
+
+        @Test
+        void returnsEmpty_whenTheContentIsARequest() {
+            // given
+            byte[] request = read("request-00001.cvreq");
+
+            // when
+            Optional<ParsedCertificate> parsed = handler.parseCertificate(request);
+
+            // then
+            assertThat(parsed).isEmpty();
+        }
+
+        @Test
+        void returnsEmpty_whenTheContentIsNotCvc() {
+            // given
+            byte[] notCvc = {0x30, 0x03, 0x02, 0x01, 0x01};
+
+            // when
+            Optional<ParsedCertificate> parsed = handler.parseCertificate(notCvc);
+
+            // then
+            assertThat(parsed).isEmpty();
         }
 
         @Test
         void refusesTheContent_whenItStartsLikeACvcButIsTruncated() {
             // given
-            byte[] content = read("terminal-00001.cvc-der");
-            byte[] truncated = java.util.Arrays.copyOf(content, content.length - 20);
+            byte[] content = read(TERMINAL);
+            byte[] truncated = Arrays.copyOf(content, content.length - 20);
 
             // when
             ThrowingCallable parsing = () -> handler.parseCertificate(truncated);
@@ -142,7 +189,8 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void refusesTheCertificate_whenADvCarriesDomainParameters() {
             // given
-            byte[] dvWithParameters = CvcBuilder.certificateWithKey("dv.cvc-der", CvcBuilder.keyOf("cvca.cvc-der"));
+            byte[] dvWithParameters = CvcMutatedFixtures
+                    .certificateWithKey("dv.cvc-der", CvcMutatedFixtures.keyOf("cvca.cvc-der"));
 
             // when
             ThrowingCallable parsing = () -> handler.parseCertificate(dvWithParameters);
@@ -156,8 +204,7 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void refusesTheCertificate_whenASelfSignedCvcaCarriesNoDomainParameters() {
             // given
-            byte[] cvcaWithoutParameters = CvcBuilder
-                    .certificateWithKey("cvca.cvc-der", CvcBuilder.keyOf("dv.cvc-der"));
+            byte[] cvcaWithoutParameters = CvcMutatedFixtures.selfSignedCvcaWithoutParameters();
 
             // when
             ThrowingCallable parsing = () -> handler.parseCertificate(cvcaWithoutParameters);
@@ -171,8 +218,22 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void acceptsTheLinkCertificate_whenItCarriesNoDomainParameters() {
             // given
-            byte[] linkWithoutParameters = CvcBuilder
-                    .certificateWithKey("rollover-link.cvc-der", CvcBuilder.keyOf("dv.cvc-der"));
+            byte[] linkWithoutParameters = CvcMutatedFixtures
+                    .certificateWithKey("rollover-link.cvc-der", CvcMutatedFixtures.keyOf("dv.cvc-der"));
+
+            // when
+            Optional<ParsedCertificate> parsed = handler.parseCertificate(linkWithoutParameters);
+
+            // then
+            assertThat(parsed).isPresent();
+        }
+
+        @Test
+        void acceptsTheCertificate_whenItNamesItselfButItsSignatureIsOfAnotherKey() {
+            // given — a link certificate that kept the reference, which is not self-signed and so may omit the
+            // parameters
+            byte[] linkWithoutParameters = CvcMutatedFixtures
+                    .certificateWithKey("link-same-reference.cvc-der", CvcMutatedFixtures.keyOf("dv.cvc-der"));
 
             // when
             Optional<ParsedCertificate> parsed = handler.parseCertificate(linkWithoutParameters);
@@ -182,6 +243,7 @@ class CvcCertificateTypeHandlerTest {
         }
     }
 
+    // ── ParsingRequests ──────────────────────────────────────────────────────
     @Nested
     class ParsingRequests {
 
@@ -214,18 +276,27 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
-        void returnsEmpty_whenTheContentIsACertificateOrNotCvc() {
+        void returnsEmpty_whenTheContentIsACertificate() {
             // given
-            byte[] certificate = read("terminal-00001.cvc-der");
-            byte[] notCvc = new byte[]{0x30, 0x03, 0x02, 0x01, 0x01};
+            byte[] certificate = read(TERMINAL);
 
             // when
-            Optional<ParsedRequest> fromCertificate = handler.parseRequest(certificate);
-            Optional<ParsedRequest> fromOther = handler.parseRequest(notCvc);
+            Optional<ParsedRequest> parsed = handler.parseRequest(certificate);
 
             // then
-            assertThat(fromCertificate).isEmpty();
-            assertThat(fromOther).isEmpty();
+            assertThat(parsed).isEmpty();
+        }
+
+        @Test
+        void returnsEmpty_whenTheContentIsNotCvc() {
+            // given
+            byte[] notCvc = {0x30, 0x03, 0x02, 0x01, 0x01};
+
+            // when
+            Optional<ParsedRequest> parsed = handler.parseRequest(notCvc);
+
+            // then
+            assertThat(parsed).isEmpty();
         }
 
         @Test
@@ -267,7 +338,8 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void refusesTheRequest_whenItCarriesNoDomainParameters() {
             // given
-            byte[] withoutParameters = CvcBuilder.requestWithKey("request-00001.cvreq", CvcBuilder.keyOf("dv.cvc-der"));
+            byte[] withoutParameters = CvcMutatedFixtures
+                    .requestWithKey("request-00001.cvreq", CvcMutatedFixtures.keyOf("dv.cvc-der"));
 
             // when
             ThrowingCallable parsing = () -> handler.parseRequest(withoutParameters);
@@ -280,58 +352,88 @@ class CvcCertificateTypeHandlerTest {
 
         @Test
         void refusesToGenerateARequest_whenTheClientDoesNotSendOne() {
-            // given
-            ParsedCertificate current = parsedCertificate("terminal-00001.cvc-der");
+            // given — a request is built by its applicant, who holds the key
 
             // when
             ThrowingCallable generating = () -> handler
                     .generateRequest(List.of(), List.of(), CertificateRequestFormat.CVC, null);
-            ThrowingCallable generatingRekey = () -> handler.generateRekeyRequest(current, null);
 
             // then
             assertThatThrownBy(generating)
                     .isInstanceOf(CertificateTypeHandlerException.class)
                     .hasMessageContaining("client");
-            assertThatThrownBy(generatingRekey).isInstanceOf(CertificateTypeHandlerException.class);
+        }
+
+        @Test
+        void refusesToGenerateARekeyRequest_whenTheClientDoesNotSendOne() {
+            // given
+            ParsedCertificate current = parsedCertificate(TERMINAL);
+
+            // when
+            ThrowingCallable generating = () -> handler.generateRekeyRequest(current, null);
+
+            // then
+            assertThatThrownBy(generating).isInstanceOf(CertificateTypeHandlerException.class);
         }
     }
 
+    // ── VerifyingSignatures ──────────────────────────────────────────────────
     @Nested
     class VerifyingSignatures {
 
         @Test
-        void acceptsEachCertificate_whenItIsCheckedWithItsIssuer() {
+        void acceptsTheCvca_whenItIsCheckedWithItsOwnKey() {
+            // given
+            ParsedCertificate cvca = parsedCertificate("cvca.cvc-der");
+
+            // when
+            boolean valid = handler.verifySignature(cvca, null);
+
+            // then
+            assertThat(valid).isTrue();
+        }
+
+        @Test
+        void acceptsTheDv_whenItIsCheckedWithTheCvca() {
             // given
             ParsedCertificate cvca = parsedCertificate("cvca.cvc-der");
             ParsedCertificate dv = parsedCertificate("dv.cvc-der");
-            ParsedCertificate terminal = parsedCertificate("terminal-00001.cvc-der");
 
             // when
-            boolean cvcaSelfSigned = handler.verifySignature(cvca, null);
-            boolean dvByCvca = handler.verifySignature(dv, cvca);
-            boolean terminalByDv = handler.verifySignature(terminal, dv);
+            boolean valid = handler.verifySignature(dv, cvca);
 
             // then
-            assertThat(cvcaSelfSigned).isTrue();
-            assertThat(dvByCvca).isTrue();
-            assertThat(terminalByDv).isTrue();
+            assertThat(valid).isTrue();
+        }
+
+        @Test
+        void acceptsTheTerminal_whenItIsCheckedWithTheDv() {
+            // given
+            ParsedCertificate dv = parsedCertificate("dv.cvc-der");
+            ParsedCertificate terminal = parsedCertificate(TERMINAL);
+
+            // when
+            boolean valid = handler.verifySignature(terminal, dv);
+
+            // then
+            assertThat(valid).isTrue();
         }
 
         @Test
         void refusesTheCertificate_whenItIsCheckedWithAnotherIssuer() {
             // given
             ParsedCertificate cvca = parsedCertificate("cvca.cvc-der");
-            ParsedCertificate terminal = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate terminal = parsedCertificate(TERMINAL);
 
             // when
-            boolean terminalByCvca = handler.verifySignature(terminal, cvca);
+            boolean valid = handler.verifySignature(terminal, cvca);
 
             // then
-            assertThat(terminalByCvca).isFalse();
+            assertThat(valid).isFalse();
         }
 
         @Test
-        void acceptsAPlainRequest_whenItIsSelfSigned() {
+        void acceptsAPlainRequest_whenItIsSelfSignedAndReplacesNothing() {
             // given
             ParsedRequest request = parsedRequest("request-00001.cvreq");
 
@@ -340,6 +442,19 @@ class CvcCertificateTypeHandlerTest {
 
             // then
             assertThat(valid).isTrue();
+        }
+
+        @Test
+        void refusesAPlainRequest_whenItReplacesACertificate() {
+            // given
+            ParsedRequest request = parsedRequest("request-00001.cvreq");
+            ParsedCertificate current = parsedCertificate(TERMINAL);
+
+            // when
+            boolean valid = handler.verifySignature(request, current);
+
+            // then
+            assertThat(valid).isFalse();
         }
 
         @Test
@@ -359,10 +474,25 @@ class CvcCertificateTypeHandlerTest {
         void refusesAnAuthenticatedRequest_whenTheCurrentCertificateIsAnotherOne() {
             // given
             ParsedRequest request = parsedRequest("request-authenticated-00004.cvreq");
-            ParsedCertificate another = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate another = parsedCertificate(TERMINAL);
 
             // when
             boolean valid = handler.verifySignature(request, another);
+
+            // then
+            assertThat(valid).isFalse();
+        }
+
+        @Test
+        void refusesAnAuthenticatedRequest_whenTheOuterReferenceIsNotTheHolderOfTheCurrentCertificate() {
+            // given — the current certificate holds the key that made the outer signature, under another holder
+            ParsedRequest request = parsedRequest("request-authenticated-00004.cvreq");
+            byte[] sameKeyOtherHolder = CvcMutatedFixtures
+                    .certificateWithKey(TERMINAL, CvcMutatedFixtures.keyOf("terminal-00002.cvc-der"));
+            ParsedCertificate current = handler.parseCertificate(sameKeyOtherHolder).orElseThrow();
+
+            // when
+            boolean valid = handler.verifySignature(request, current);
 
             // then
             assertThat(valid).isFalse();
@@ -395,43 +525,72 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
-        void tellsTheIssuer_whenTheAuthorityReferenceAndTheSignatureMatch() {
+        void tellsTheDvAsTheIssuer_whenTheAuthorityReferenceAndTheSignatureMatch() {
             // given
             ParsedCertificate dv = parsedCertificate("dv.cvc-der");
+            ParsedCertificate terminal = parsedCertificate(TERMINAL);
+
+            // when
+            boolean issuedByDv = handler.isIssuedBy(terminal, dv);
+
+            // then
+            assertThat(issuedByDv).isTrue();
+        }
+
+        @Test
+        void doesNotTellTheCvcaAsTheIssuer_whenItIsNotTheAuthorityTheCertificateNames() {
+            // given
             ParsedCertificate cvca = parsedCertificate("cvca.cvc-der");
-            ParsedCertificate terminal = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate terminal = parsedCertificate(TERMINAL);
+
+            // when
+            boolean issuedByCvca = handler.isIssuedBy(terminal, cvca);
+
+            // then
+            assertThat(issuedByCvca).isFalse();
+        }
+
+        @Test
+        void tellsTheOldCvcaAsTheIssuerOfTheLink_whenTheLinkIsSignedWithItsKey() {
+            // given
             ParsedCertificate oldCvca = parsedCertificate("rollover-old-cvca.cvc-der");
             ParsedCertificate link = parsedCertificate("rollover-link.cvc-der");
 
             // when
-            boolean terminalByDv = handler.isIssuedBy(terminal, dv);
-            boolean terminalByCvca = handler.isIssuedBy(terminal, cvca);
-            boolean linkByOldCvca = handler.isIssuedBy(link, oldCvca);
+            boolean issuedByOldCvca = handler.isIssuedBy(link, oldCvca);
 
             // then
-            assertThat(terminalByDv).isTrue();
-            assertThat(terminalByCvca).isFalse();
-            assertThat(linkByOldCvca).isTrue();
+            assertThat(issuedByOldCvca).isTrue();
         }
 
         @Test
-        void usesTheSignatureToTellTheIssuer_whenTwoCertificatesShareAHolderReference() {
-            // given — the link certificate was signed with the old key, and another CVCA certificate has the same
-            // holder reference as the old one with a new key
+        void tellsTheCertificateThatSignedAsTheIssuer_whenAnotherOneHasTheSameHolderReference() {
+            // given — another CVCA certificate has the holder reference of the old one with a new key
             ParsedCertificate oldCvca = parsedCertificate("rollover-old-cvca.cvc-der");
-            ParsedCertificate sameReferenceNewKey = parsedCertificate("link-same-reference.cvc-der");
             ParsedCertificate link = parsedCertificate("rollover-link.cvc-der");
 
             // when
             boolean byTheKeyThatSigned = handler.isIssuedBy(link, oldCvca);
-            boolean byTheOtherKey = handler.isIssuedBy(link, sameReferenceNewKey);
 
             // then
             assertThat(byTheKeyThatSigned).isTrue();
+        }
+
+        @Test
+        void doesNotTellTheCertificateOfAnotherKeyAsTheIssuer_whenItHasTheSameHolderReference() {
+            // given
+            ParsedCertificate sameReferenceNewKey = parsedCertificate("link-same-reference.cvc-der");
+            ParsedCertificate link = parsedCertificate("rollover-link.cvc-der");
+
+            // when
+            boolean byTheOtherKey = handler.isIssuedBy(link, sameReferenceNewKey);
+
+            // then
             assertThat(byTheOtherKey).isFalse();
         }
     }
 
+    // ── CheckingRequests ─────────────────────────────────────────────────────
     @Nested
     class CheckingRequests {
 
@@ -439,7 +598,7 @@ class CvcCertificateTypeHandlerTest {
         void acceptsTheSameKey_whenARequestAsksForTheSameKeyAgain() {
             // given
             ParsedRequest request = parsedRequest("request-00001.cvreq");
-            ParsedCertificate current = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate current = parsedCertificate(TERMINAL);
 
             // when
             ThrowingCallable checking = () -> handler.requireSameKey(request, current);
@@ -452,7 +611,7 @@ class CvcCertificateTypeHandlerTest {
         void refusesAnotherKey_whenARequestShouldKeepTheKey() {
             // given
             ParsedRequest request = parsedRequest("request-p384-00005.cvreq");
-            ParsedCertificate current = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate current = parsedCertificate(TERMINAL);
 
             // when
             ThrowingCallable checking = () -> handler.requireSameKey(request, current);
@@ -464,17 +623,16 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void refusesTheRequest_whenItKeepsTheKeyForAnotherHolder() {
             // given
-            String otherHolder = "FRFOREIGN00001";
             ParsedRequest request = handler
-                    .parseRequest(CvcBuilder.requestWithHolder("request-00001.cvreq", otherHolder))
+                    .parseRequest(CvcMutatedFixtures.requestWithHolder("request-00001.cvreq", NOT_CVC_HOLDER))
                     .orElseThrow();
-            ParsedCertificate current = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate current = parsedCertificate(TERMINAL);
 
             // when
             ThrowingCallable checking = () -> handler.requireSameKey(request, current);
 
             // then
-            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining(otherHolder);
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining(NOT_CVC_HOLDER);
         }
 
         @Test
@@ -494,13 +652,28 @@ class CvcCertificateTypeHandlerTest {
         void refusesTheRequest_whenItKeepsTheKeyOfTheCurrentCertificate() {
             // given
             ParsedRequest request = parsedRequest("request-00001.cvreq");
-            ParsedCertificate current = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate current = parsedCertificate(TERMINAL);
 
             // when
             ThrowingCallable checking = () -> handler.checkRekeyRequest(request, current);
 
             // then
             assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining("same");
+        }
+
+        @Test
+        void refusesTheRequest_whenItCarriesANewKeyForAnotherHolder() {
+            // given
+            ParsedRequest request = handler
+                    .parseRequest(CvcMutatedFixtures.requestWithHolder("request-p384-00005.cvreq", NOT_CVC_HOLDER))
+                    .orElseThrow();
+            ParsedCertificate current = parsedCertificate(TERMINAL);
+
+            // when
+            ThrowingCallable checking = () -> handler.checkRekeyRequest(request, current);
+
+            // then
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining(NOT_CVC_HOLDER);
         }
 
         @Test
@@ -530,20 +703,39 @@ class CvcCertificateTypeHandlerTest {
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("domain parameters");
         }
+
+        @Test
+        void comparesTheCurveWithTheFirstCvcaOfTheChain_whenAnOlderCvcaFollowsIt() {
+            // given — after a rollover the older CVCA follows the one that issues now, and may use other parameters
+            ParsedRequest request = parsedRequest("request-00001.cvreq");
+            byte[] olderCvcaOnAnotherCurve = CvcMutatedFixtures
+                    .certificateWithKey("rollover-old-cvca.cvc-der",
+                            CvcMutatedFixtures.keyOf("terminal-p384-00005.cvc-der"));
+            List<ParsedCertificate> chain = List
+                    .of(parsedCertificate("dv.cvc-der"), parsedCertificate("cvca.cvc-der"),
+                            handler.parseCertificate(olderCvcaOnAnotherCurve).orElseThrow());
+
+            // when
+            ThrowingCallable checking = () -> handler.checkRequestForIssuer(request, chain);
+
+            // then
+            assertThatCode(checking).doesNotThrowAnyException();
+        }
     }
 
+    // ── StoringRequests ──────────────────────────────────────────────────────
     @Nested
     class StoringRequests {
 
         @Test
-        void fillsTheCertificateFromThePlainRequest_whenACertificateIsRequested() throws Exception {
+        void fillsTheCertificateFromThePlainRequest_whenACertificateIsRequested() {
             // given
             CvcCertificateEntity entity = new CvcCertificateEntity();
             CertificateState stateBefore = entity.getState();
             ParsedRequest request = parsedRequest("request-00001.cvreq");
 
             // when
-            var stamped = (CvcCertificateEntity) handler.stampRequested(entity, request);
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler.stampRequested(entity, request);
 
             // then
             assertThat(stamped).isSameAs(entity);
@@ -557,37 +749,40 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
-        void keepsTheInnerReferenceOnly_whenTheRequestIsPlain() throws Exception {
+        void keepsTheInnerReferenceOnly_whenTheRequestIsPlain() {
             // given
             ParsedRequest plain = parsedRequest("request-00001.cvreq");
 
             // when
-            var stored = (CvcCertificateRequestEntity) handler.newCertificateRequest(plain);
+            CertificateRequestEntity stored = handler.newCertificateRequest(plain);
 
             // then
-            assertThat(stored.getHolderReference()).isEqualTo("SEILMTERM00001");
-            assertThat(stored.getCommonName()).isEqualTo("SEILMTERM00001");
-            assertThat(stored.getAuthorityReference()).isEqualTo("SEILMDV00001");
-            assertThat(stored.getAuthenticatedBy()).isNull();
-            assertThat(stored.getPublicKeyAlgorithm()).isEqualTo("ECDSA");
-            assertThat(stored.getCertificateRequestFormat()).isEqualTo(CertificateRequestFormat.CVC);
+            CvcCertificateRequestEntity cvcRequest = (CvcCertificateRequestEntity) stored;
+            assertThat(cvcRequest.getHolderReference()).isEqualTo("SEILMTERM00001");
+            assertThat(cvcRequest.getCommonName()).isEqualTo("SEILMTERM00001");
+            assertThat(cvcRequest.getAuthorityReference()).isEqualTo("SEILMDV00001");
+            assertThat(cvcRequest.getAuthenticatedBy()).isNull();
+            assertThat(cvcRequest.getPublicKeyAlgorithm()).isEqualTo("ECDSA");
+            assertThat(cvcRequest.getCertificateRequestFormat()).isEqualTo(CertificateRequestFormat.CVC);
         }
 
         @Test
-        void keepsBothReferences_whenTheRequestIsAuthenticated() throws Exception {
+        void keepsBothReferences_whenTheRequestIsAuthenticated() {
             // given
             ParsedRequest authenticated = parsedRequest("request-authenticated-00004.cvreq");
 
             // when
-            var stored = (CvcCertificateRequestEntity) handler.newCertificateRequest(authenticated);
+            CertificateRequestEntity stored = handler.newCertificateRequest(authenticated);
 
             // then
-            assertThat(stored.getHolderReference()).isEqualTo("SEILMTERM00004");
-            assertThat(stored.getAuthorityReference()).isEqualTo("SEILMDV00001");
-            assertThat(stored.getAuthenticatedBy()).isEqualTo("SEILMTERM00002");
+            CvcCertificateRequestEntity cvcRequest = (CvcCertificateRequestEntity) stored;
+            assertThat(cvcRequest.getHolderReference()).isEqualTo("SEILMTERM00004");
+            assertThat(cvcRequest.getAuthorityReference()).isEqualTo("SEILMDV00001");
+            assertThat(cvcRequest.getAuthenticatedBy()).isEqualTo("SEILMTERM00002");
         }
     }
 
+    // ── StoringCertificates ──────────────────────────────────────────────────
     @Nested
     class StoringCertificates {
 
@@ -595,10 +790,10 @@ class CvcCertificateTypeHandlerTest {
         void fillsTheEntityFromTheCertificate_whenATerminalIsIssued() {
             // given
             CvcCertificateEntity entity = new CvcCertificateEntity();
-            ParsedCertificate issued = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate issued = parsedCertificate(TERMINAL);
 
             // when
-            var stamped = (CvcCertificateEntity) handler.stampIssued(entity, issued);
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler.stampIssued(entity, issued);
 
             // then
             assertThat(stamped).isSameAs(entity);
@@ -616,41 +811,72 @@ class CvcCertificateTypeHandlerTest {
             assertThat(stamped.getSubjectType()).isEqualTo(CertificateSubjectType.END_ENTITY);
             assertThat(stamped.getValidationStatus()).isEqualTo(CertificateValidationStatus.NOT_CHECKED);
             assertThat(stamped.getComplianceStatus()).isEqualTo(ComplianceStatus.NOT_CHECKED);
-            assertThat(stamped.getEffectiveDate()).isEqualTo(java.time.LocalDate.of(2026, 10, 30));
-            assertThat(stamped.getExpirationDate()).isEqualTo(java.time.LocalDate.of(2027, 1, 28));
+            assertThat(stamped.getEffectiveDate()).isEqualTo(LocalDate.of(2026, Month.OCTOBER, 30));
+            assertThat(stamped.getExpirationDate()).isEqualTo(LocalDate.of(2027, Month.JANUARY, 28));
         }
 
         @Test
-        void marksTheSubjectTypeByTheRole_whenACvcaOrADvIsIssued() {
+        void marksTheCvcaAsRoot_whenASelfSignedCvcaIsIssued() {
             // given
             ParsedCertificate cvca = parsedCertificate("cvca.cvc-der");
+
+            // when
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), cvca);
+
+            // then
+            assertThat(stamped.getSubjectType()).isEqualTo(CertificateSubjectType.ROOT_CA);
+        }
+
+        @Test
+        void marksTheDvAsIntermediate_whenADvIsIssued() {
+            // given
             ParsedCertificate dv = parsedCertificate("dv.cvc-der");
+
+            // when
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), dv);
+
+            // then
+            assertThat(stamped.getSubjectType()).isEqualTo(CertificateSubjectType.INTERMEDIATE_CA);
+        }
+
+        @Test
+        void marksTheLinkAsIntermediate_whenALinkCertificateIsIssued() {
+            // given
             ParsedCertificate link = parsedCertificate("rollover-link.cvc-der");
 
             // when
-            var cvcaEntity = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), cvca);
-            var dvEntity = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), dv);
-            var linkEntity = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), link);
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), link);
 
             // then
-            assertThat(cvcaEntity.getSubjectType()).isEqualTo(CertificateSubjectType.ROOT_CA);
-            assertThat(dvEntity.getSubjectType()).isEqualTo(CertificateSubjectType.INTERMEDIATE_CA);
-            assertThat(linkEntity.getSubjectType()).isEqualTo(CertificateSubjectType.INTERMEDIATE_CA);
+            assertThat(stamped.getSubjectType()).isEqualTo(CertificateSubjectType.INTERMEDIATE_CA);
+        }
+
+        @Test
+        void marksTheLinkAsIntermediate_whenItNamesItselfButIsSignedByAnotherKey() {
+            // given — a link certificate that kept the reference of the CVCA it follows
+            ParsedCertificate link = parsedCertificate("link-same-reference.cvc-der");
+
+            // when
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), link);
+
+            // then
+            assertThat(stamped.getSubjectType()).isEqualTo(CertificateSubjectType.INTERMEDIATE_CA);
         }
 
         @Test
         void storesTheContentInBase64_whenTheCertificateIsStored() {
             // given
-            ParsedCertificate certificate = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate certificate = parsedCertificate(TERMINAL);
 
             // when
             String content = handler.contentToStore(certificate);
 
             // then
-            assertThat(Base64.getDecoder().decode(content)).isEqualTo(read("terminal-00001.cvc-der"));
+            assertThat(Base64.getDecoder().decode(content)).isEqualTo(read(TERMINAL));
         }
     }
 
+    // ── Downloading ──────────────────────────────────────────────────────────
     @Nested
     class Downloading {
 
@@ -668,40 +894,151 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void givesTheDerEncoding_whenOneCertificateIsDownloadedRaw() {
             // given
-            ParsedCertificate certificate = parsedCertificate("terminal-00001.cvc-der");
+            ParsedCertificate certificate = parsedCertificate(TERMINAL);
 
             // when
             byte[] encoded = handler.encode(List.of(certificate), CertificateFormat.RAW, CertificateFormatEncoding.DER);
 
             // then
-            assertThat(encoded).isEqualTo(read("terminal-00001.cvc-der"));
+            assertThat(encoded).isEqualTo(read(TERMINAL));
         }
 
         @Test
-        void refusesPemAndSeveralCertificates_whenDownloading() {
+        void refusesPem_whenDownloading() {
             // given
-            ParsedCertificate terminal = parsedCertificate("terminal-00001.cvc-der");
-            ParsedCertificate dv = parsedCertificate("dv.cvc-der");
+            ParsedCertificate terminal = parsedCertificate(TERMINAL);
 
             // when
             ThrowingCallable asPem = () -> handler
                     .encode(List.of(terminal), CertificateFormat.RAW, CertificateFormatEncoding.PEM);
+
+            // then
+            assertThatThrownBy(asPem).isInstanceOf(CertificateTypeHandlerException.class);
+        }
+
+        @Test
+        void refusesSeveralCertificates_whenDownloading() {
+            // given
+            ParsedCertificate terminal = parsedCertificate(TERMINAL);
+            ParsedCertificate dv = parsedCertificate("dv.cvc-der");
+
+            // when
             ThrowingCallable several = () -> handler
                     .encode(List.of(terminal, dv), CertificateFormat.RAW, CertificateFormatEncoding.DER);
 
             // then
-            assertThatThrownBy(asPem).isInstanceOf(CertificateTypeHandlerException.class);
             assertThatThrownBy(several).isInstanceOf(CertificateTypeHandlerException.class);
         }
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
+    // ── RefusingMalformedContent ─────────────────────────────────────────────
+    @Nested
+    class RefusingMalformedContent {
 
+        @Test
+        void refusesTheRequest_whenItIsCutOff() {
+            // given
+            byte[] content = read("request-00001.cvreq");
+            byte[] truncated = Arrays.copyOf(content, content.length - 10);
+
+            // when
+            ThrowingCallable parsing = () -> handler.parseRequest(truncated);
+
+            // then
+            assertThatThrownBy(parsing)
+                    .isInstanceOf(CertificateTypeHandlerException.class)
+                    .hasMessageContaining("not valid");
+        }
+
+        @Test
+        void refusesTheRequest_whenItIsCutOffAndSentAsBase64() {
+            // given
+            byte[] content = read("request-00001.cvreq");
+            String truncated = Base64.getEncoder().encodeToString(Arrays.copyOf(content, content.length - 10));
+
+            // when
+            ThrowingCallable reading = () -> handler.readRequest(truncated, CertificateRequestFormat.CVC);
+
+            // then
+            assertThatThrownBy(reading).isInstanceOf(CertificateRequestException.class);
+        }
+
+        @Test
+        void refusesTheRequest_whenItsPublicPointIsOnNoCurve() {
+            // given
+            byte[] content = CvcMutatedFixtures
+                    .requestWithKey("request-00001.cvreq", CvcMutatedFixtures.keyWithPointOffTheCurve("cvca.cvc-der"));
+
+            // when
+            ThrowingCallable parsing = () -> handler.parseRequest(content);
+
+            // then
+            assertThatThrownBy(parsing)
+                    .isInstanceOf(CertificateTypeHandlerException.class)
+                    .hasMessageContaining("public key");
+        }
+
+        @Test
+        void doesNotVerifyTheCertificate_whenItsEncodingIsNotACertificate() {
+            // given
+            ParsedCertificate garbage = withEncoding(parsedCertificate(TERMINAL), new byte[]{1, 2, 3});
+
+            // when
+            boolean valid = handler.verifySignature(garbage, null);
+
+            // then
+            assertThat(valid).isFalse();
+        }
+
+        @Test
+        void doesNotVerifyTheRequest_whenItsEncodingIsNotARequest() {
+            // given
+            ParsedRequest garbage = new ParsedRequest("CVC", CertificateRequestFormat.CVC, new byte[]{1, 2, 3},
+                    "holder", null);
+
+            // when
+            boolean valid = handler.verifySignature(garbage, null);
+
+            // then
+            assertThat(valid).isFalse();
+        }
+
+        @Test
+        void doesNotTellTheIssuer_whenTheEncodingIsNotACertificate() {
+            // given
+            ParsedCertificate garbage = withEncoding(parsedCertificate(TERMINAL), new byte[]{1, 2, 3});
+            ParsedCertificate dv = parsedCertificate("dv.cvc-der");
+
+            // when
+            boolean issuedByDv = handler.isIssuedBy(garbage, dv);
+
+            // then
+            assertThat(issuedByDv).isFalse();
+        }
+
+        @Test
+        void checksNothing_whenTheIssuerChainIsEmpty() {
+            // given
+            ParsedRequest request = parsedRequest("request-00001.cvreq");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkRequestForIssuer(request, List.of());
+
+            // then
+            assertThatCode(checking).doesNotThrowAnyException();
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
     private ParsedCertificate parsedCertificate(String name) {
-        return handler.parseCertificate(CvcFixtures.read(name)).orElseThrow();
+        return handler.parseCertificate(read(name)).orElseThrow();
     }
 
     private ParsedRequest parsedRequest(String name) {
-        return handler.parseRequest(CvcFixtures.read(name)).orElseThrow();
+        return handler.parseRequest(read(name)).orElseThrow();
+    }
+
+    private static ParsedCertificate withEncoding(ParsedCertificate certificate, byte[] encoded) {
+        return new ParsedCertificate(certificate.typeCode(), encoded, certificate.properties());
     }
 }

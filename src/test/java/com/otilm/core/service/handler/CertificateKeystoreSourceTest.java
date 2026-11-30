@@ -8,18 +8,30 @@ import com.otilm.core.service.CertificateChainService;
 import com.otilm.core.service.CertificateInternalService;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 class CertificateKeystoreSourceTest {
 
-    private final CertificateInternalService certificateService = mock(CertificateInternalService.class);
-    private final CertificateChainService chainService = mock(CertificateChainService.class);
-    private final CertificateKeystoreSource source = new CertificateKeystoreSource(certificateService, chainService);
+    @Mock
+    private CertificateInternalService certificateService;
+    @Mock
+    private CertificateChainService chainService;
+
+    private CertificateKeystoreSource source;
+
+    @BeforeEach
+    void createTheSource() {
+        source = new CertificateKeystoreSource(certificateService, chainService);
+    }
 
     @Test
     void refusesACvcCertificate_whenItHasContent() throws Exception {

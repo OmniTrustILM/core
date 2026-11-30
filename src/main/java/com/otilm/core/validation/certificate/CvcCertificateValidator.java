@@ -53,9 +53,11 @@ public class CvcCertificateValidator implements ICertificateValidator {
                 firstStatus = status;
             }
         }
-        logger
-                .debug("Validation of CVC {} finalized with result: {}", certificateChain.getFirst().toStringShort(),
-                        firstStatus);
+        if (logger.isDebugEnabled()) {
+            logger
+                    .debug("Validation of CVC {} finalized with result: {}",
+                            certificateChain.getFirst().toStringShort(), firstStatus);
+        }
         return firstStatus;
     }
 

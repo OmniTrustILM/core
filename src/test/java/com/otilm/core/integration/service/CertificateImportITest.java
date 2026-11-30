@@ -151,11 +151,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import static com.otilm.core.certificate.type.cvc.CvcFixtures.read;
 import static com.otilm.core.container.ContainerFixtures.LF;
 import static com.otilm.core.container.ContainerFixtures.sha256;
 import static com.otilm.core.integration.service.CryptographicKeyImportV2ITest.imported;
 import static com.otilm.core.integration.service.CryptographicKeyImportV2ITest.importedSecretKey;
+import static com.otilm.core.util.CvcFixtures.read;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -553,7 +553,7 @@ class CertificateImportITest extends BaseSpringBootTest {
     }
 
     @Test
-    void importCertificates_registersTheCertificateAsCvc_whenTheFileIsACvcCertificate() throws Exception {
+    void registersTheCertificateAsCvc_whenTheFileIsACvcCertificate() throws Exception {
         // given
         byte[] cvca = read("cvca.cvc-der");
         CertificateImportRequestDto request = request(cvca, null, entry(sha256(cvca), null));

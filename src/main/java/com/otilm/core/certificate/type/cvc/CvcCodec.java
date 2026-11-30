@@ -196,7 +196,7 @@ public final class CvcCodec {
         byte[] point = null;
         for (BerTlv field : fields.subList(1, fields.size())) {
             int slot = field.tag() - 0x80;
-            if (slot < 1 || slot > 7 || (field.tag() != 0x84 && field.tag() != 0x86 && numbers[slot] != null)) {
+            if (slot < 1 || slot > 7 || isRepeated(field.tag(), slot, numbers, basePoint, point)) {
                 throw new CvcFormatException("The public key holds an unexpected object");
             }
             switch (field.tag()) {
@@ -219,6 +219,15 @@ public final class CvcCodec {
                 ? new CvcDomainParameters(numbers[1], numbers[2], numbers[3], basePoint, numbers[5], numbers[7])
                 : null;
         return new CvcPublicKey(oid, point, parameters);
+    }
+
+    /** Whether the object of the public key template was read before: each of them occurs once. */
+    private static boolean isRepeated(int tag, int slot, BigInteger[] numbers, byte[] basePoint, byte[] point) {
+        return switch (tag) {
+            case 0x84 -> basePoint != null;
+            case 0x86 -> point != null;
+            default -> numbers[slot] != null;
+        };
     }
 
     private static CvcAuthorization parseAuthorization(BerTlv authorizationObject) {

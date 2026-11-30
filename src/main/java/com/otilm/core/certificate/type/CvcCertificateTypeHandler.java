@@ -56,6 +56,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     private static final int SEQUENCE_LENGTH = 5;
     private static final String ROLE_CVCA = "cvca";
     private static final String ROLE_TERMINAL = "terminal";
+    private static final String PUBLIC_KEY_ALGORITHM = "ECDSA";
     private static final String NOT_GENERATED = "The platform does not build CVC requests: a CV request carries the key "
             + "and the signatures of its applicant, so the client sends it";
 
@@ -180,7 +181,8 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
                 return false;
             }
             if (!parsed.isAuthenticated()) {
-                return true;
+                // a request that replaces a certificate carries the outer signature made with its key
+                return current == null;
             }
             // The outer signature is made with the key of an earlier certificate, which only the caller can supply;
             // without one it cannot be verified, and an unverified authentication is not accepted.
@@ -213,11 +215,24 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
             return;
         }
         String requested = CvcCrypto.curveOf(CvcCodec.parseRequest(request.encoded()).body().publicKey());
-        CvcCertificate cvca = CvcCodec.parseCertificate(issuerChain.getLast().encoded());
+        CvcCertificate cvca = currentCvca(issuerChain);
         if (!requested.equals(CvcCrypto.curveOf(cvca.body().publicKey()))) {
             throw new ValidationException("The public key of the request does not use the domain parameters of the "
                     + "issuing CVCA: every certificate of a chain uses the parameters of its CVCA");
         }
+    }
+
+    /**
+     * The CVCA that issues now: the first CVCA certificate of the chain, since after a rollover the older ones follow
+     * it, and a link certificate may use other parameters than the CVCA before it.
+     */
+    private static CvcCertificate currentCvca(List<ParsedCertificate> issuerChain) {
+        return issuerChain
+                .stream()
+                .map(certificate -> CvcCodec.parseCertificate(certificate.encoded()))
+                .filter(certificate -> ROLE_CVCA.equals(certificate.body().authorization().role()))
+                .findFirst()
+                .orElseGet(() -> CvcCodec.parseCertificate(issuerChain.getLast().encoded()));
     }
 
     @Override
@@ -255,7 +270,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         // the holder reference is what names a CVC, as the common name names an X.509 certificate
         entity.setCommonName(body.holderReference());
         entity.setPublicKeyFingerprint(thumbprintOf(request.publicKey()));
-        entity.setPublicKeyAlgorithm("ECDSA");
+        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
         entity.setKeySize(CvcCrypto.keySize(body.publicKey()));
         return entity;
     }
@@ -268,7 +283,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         entity.setCommonName(parsed.body().holderReference());
         entity.setAuthorityReference(parsed.body().authorityReference());
         entity.setAuthenticatedBy(parsed.outerAuthorityReference());
-        entity.setPublicKeyAlgorithm("ECDSA");
+        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
         entity.setCertificateRequestFormat(request.format());
         return entity;
     }
@@ -281,7 +296,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         entity.setValidationStatus(CertificateValidationStatus.NOT_CHECKED);
         entity.applyValidity(issued.properties().validity());
         entity.setPublicKeyFingerprint(thumbprintOf(issued.properties().publicKey()));
-        entity.setPublicKeyAlgorithm("ECDSA");
+        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
         entity.setKeySize(CvcCrypto.keySize(body.publicKey()));
         entity.setHolderReference(body.holderReference());
         entity.setAuthorityReference(body.authorityReference());
@@ -291,7 +306,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         // the holder reference is what names a CVC, as the common name names an X.509 certificate
         entity.setCommonName(body.holderReference());
         entity.setIssuerCommonName(body.authorityReference());
-        entity.setSubjectType(subjectTypeOf(body));
+        entity.setSubjectType(subjectTypeOf(CvcCodec.parseCertificate(issued.encoded())));
         return entity;
     }
 
@@ -342,22 +357,27 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
             throw new CertificateTypeHandlerException(
                     "A DV or terminal certificate carries no domain parameters: it uses those of its CVCA");
         }
-        boolean selfSigned = body.holderReference().equals(body.authorityReference());
-        if (ROLE_CVCA.equals(role) && selfSigned && !hasParameters) {
+        if (ROLE_CVCA.equals(role) && isSelfSigned(certificate) && !hasParameters) {
             throw new CertificateTypeHandlerException(
                     "A self-signed CVCA certificate carries the domain parameters of its key, this one carries none");
         }
     }
 
-    private static CertificateSubjectType subjectTypeOf(CvcBody body) {
-        CvcAuthorization authorization = body.authorization();
+    private static CertificateSubjectType subjectTypeOf(CvcCertificate certificate) {
+        CvcAuthorization authorization = certificate.body().authorization();
         if (ROLE_TERMINAL.equals(authorization.role())) {
             return CertificateSubjectType.END_ENTITY;
         }
-        boolean selfSigned = body.holderReference().equals(body.authorityReference());
-        return ROLE_CVCA.equals(authorization.role()) && selfSigned
+        return ROLE_CVCA.equals(authorization.role()) && isSelfSigned(certificate)
                 ? CertificateSubjectType.ROOT_CA
                 : CertificateSubjectType.INTERMEDIATE_CA;
+    }
+
+    /** A certificate is self-signed when it names itself as its authority and its own key verifies the signature. */
+    private static boolean isSelfSigned(CvcCertificate certificate) {
+        CvcBody body = certificate.body();
+        return body.holderReference().equals(body.authorityReference())
+                && CvcCrypto.verify(certificate, body.publicKey());
     }
 
     private static boolean sameHolder(String requested, String held) {

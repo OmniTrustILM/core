@@ -135,8 +135,8 @@ class ApprovedAutoRenewalITest extends BaseSpringBootTest {
 
         @BeforeEach
         void createIlmKeyAction() {
-            action = createActionWith(
-                    new IlmKeyRenewalHandler(renewalStub, renewalInfoRepository, entityManager, transactionManager));
+            action = createActionWith(new IlmKeyRenewalHandler(renewalStub, renewalInfoRepository, entityManager,
+                    transactionManager, typeHandlerRegistry));
         }
 
         @Test

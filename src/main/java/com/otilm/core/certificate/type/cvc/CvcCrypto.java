@@ -44,7 +44,7 @@ public final class CvcCrypto {
             ECPoint point = spec.getCurve().decodePoint(key.point());
             return KeyFactory.getInstance("EC", PROVIDER).generatePublic(new ECPublicKeySpec(point, spec));
         } catch (GeneralSecurityException | IllegalArgumentException e) {
-            throw new CvcFormatException("The public key cannot be used: " + e.getMessage());
+            throw new CvcFormatException("The public key cannot be used");
         }
     }
 

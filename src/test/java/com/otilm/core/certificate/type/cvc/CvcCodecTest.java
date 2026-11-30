@@ -1,16 +1,23 @@
 package com.otilm.core.certificate.type.cvc;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.Month;
 import java.util.Arrays;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
-import static com.otilm.core.certificate.type.cvc.CvcFixtures.certificate;
-import static com.otilm.core.certificate.type.cvc.CvcFixtures.read;
-import static com.otilm.core.certificate.type.cvc.CvcFixtures.request;
+import static com.otilm.core.util.CvcFixtures.certificate;
+import static com.otilm.core.util.CvcFixtures.read;
+import static com.otilm.core.util.CvcFixtures.request;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class CvcCodecTest {
 
@@ -114,24 +121,64 @@ class CvcCodecTest {
     }
 
     @Test
-    void tellsCertificatesFromRequests_whenSniffingTheKind() {
+    void tellsACertificate_whenSniffingTheKindOfACertificate() {
         // given
         byte[] certificate = read("terminal-00001.cvc-der");
-        byte[] plainRequest = read("request-00001.cvreq");
-        byte[] authenticatedRequest = read("request-authenticated-00004.cvreq");
-        byte[] notCvc = new byte[]{0x30, 0x03, 0x02, 0x01, 0x01};
 
         // when
-        CvcCodec.Kind certificateKind = CvcCodec.kindOf(certificate);
-        CvcCodec.Kind plainKind = CvcCodec.kindOf(plainRequest);
-        CvcCodec.Kind authenticatedKind = CvcCodec.kindOf(authenticatedRequest);
-        CvcCodec.Kind otherKind = CvcCodec.kindOf(notCvc);
+        CvcCodec.Kind kind = CvcCodec.kindOf(certificate);
 
         // then
-        assertThat(certificateKind).isEqualTo(CvcCodec.Kind.CERTIFICATE);
-        assertThat(plainKind).isEqualTo(CvcCodec.Kind.REQUEST);
-        assertThat(authenticatedKind).isEqualTo(CvcCodec.Kind.REQUEST);
-        assertThat(otherKind).isEqualTo(CvcCodec.Kind.NONE);
+        assertThat(kind).isEqualTo(CvcCodec.Kind.CERTIFICATE);
+    }
+
+    @Test
+    void tellsARequest_whenSniffingTheKindOfAPlainRequest() {
+        // given
+        byte[] plainRequest = read("request-00001.cvreq");
+
+        // when
+        CvcCodec.Kind kind = CvcCodec.kindOf(plainRequest);
+
+        // then
+        assertThat(kind).isEqualTo(CvcCodec.Kind.REQUEST);
+    }
+
+    @Test
+    void tellsARequest_whenSniffingTheKindOfAnAuthenticatedRequest() {
+        // given
+        byte[] authenticatedRequest = read("request-authenticated-00004.cvreq");
+
+        // when
+        CvcCodec.Kind kind = CvcCodec.kindOf(authenticatedRequest);
+
+        // then
+        assertThat(kind).isEqualTo(CvcCodec.Kind.REQUEST);
+    }
+
+    @Test
+    void tellsNone_whenSniffingTheKindOfOtherData() {
+        // given
+        byte[] notCvc = {0x30, 0x03, 0x02, 0x01, 0x01};
+
+        // when
+        CvcCodec.Kind kind = CvcCodec.kindOf(notCvc);
+
+        // then
+        assertThat(kind).isEqualTo(CvcCodec.Kind.NONE);
+    }
+
+    @Test
+    void tellsInvalid_whenSniffingTheKindOfACertificateThatIsCutOff() {
+        // given
+        byte[] content = read("terminal-00001.cvc-der");
+        byte[] truncated = Arrays.copyOf(content, content.length - 10);
+
+        // when
+        CvcCodec.Kind kind = CvcCodec.kindOf(truncated);
+
+        // then
+        assertThat(kind).isEqualTo(CvcCodec.Kind.INVALID);
     }
 
     @Test
@@ -141,8 +188,7 @@ class CvcCodecTest {
         byte[] truncated = Arrays.copyOf(content, content.length - 10);
 
         // when
-        var parsing = (org.assertj.core.api.ThrowableAssert.ThrowingCallable) () -> CvcCodec
-                .parseCertificate(truncated);
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(truncated);
 
         // then
         assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class);
@@ -164,7 +210,7 @@ class CvcCodecTest {
     void refusesTheCertificate_whenItHasNoAuthorityReference() {
         // given
         int authorityReferenceTag = 0x42;
-        byte[] content = CvcBuilder.certificateWithout("terminal-00001.cvc-der", authorityReferenceTag);
+        byte[] content = CvcMutatedFixtures.certificateWithout("terminal-00001.cvc-der", authorityReferenceTag);
 
         // when
         ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
@@ -176,7 +222,7 @@ class CvcCodecTest {
     @Test
     void readsTheRequest_whenItCarriesExtensions() {
         // given
-        byte[] content = CvcBuilder.requestWithExtensions("request-00001.cvreq");
+        byte[] content = CvcMutatedFixtures.requestWithExtensions("request-00001.cvreq");
 
         // when
         CvcRequest parsed = CvcCodec.parseRequest(content);
@@ -189,12 +235,86 @@ class CvcCodecTest {
     @Test
     void doesNotClaimTheContent_whenItOnlyStartsWithTheTagOfAnAuthenticatedRequest() {
         // given
-        byte[] otherData = new byte[]{0x67, 0x03, 0x02, 0x01, 0x01};
+        byte[] otherData = {0x67, 0x03, 0x02, 0x01, 0x01};
 
         // when
         CvcCodec.Kind kind = CvcCodec.kindOf(otherData);
 
         // then
         assertThat(kind).isEqualTo(CvcCodec.Kind.NONE);
+    }
+
+    @Test
+    void refusesTheKey_whenItRepeatsThePublicPoint() {
+        // given
+        byte[] key = CvcMutatedFixtures.keyWithRepeatedField("cvca.cvc-der", 0x86);
+        byte[] content = CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key);
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("unexpected");
+    }
+
+    @Test
+    void refusesTheKey_whenItRepeatsTheBasePoint() {
+        // given
+        byte[] key = CvcMutatedFixtures.keyWithRepeatedField("cvca.cvc-der", 0x84);
+        byte[] content = CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key);
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("unexpected");
+    }
+
+    @ParameterizedTest
+    @MethodSource("malformedCertificates")
+    void refusesTheCertificate_whenItIsMalformed(byte[] content) {
+        // given — a certificate with one of its parts missing, misplaced or out of range
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Stream<Arguments> malformedCertificates() {
+        String sample = "terminal-00001.cvc-der";
+        byte[] other = CvcMutatedFixtures.tlv(0x30, new byte[]{0x02, 0x01, 0x01});
+        byte[] rsaKey = CvcMutatedFixtures
+                .tlv(0x7F49, new byte[]{0x06, 0x0A, 0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x02, 0x01, 0x01});
+        byte[] otherKey = CvcMutatedFixtures.tlv(0x7F49, new byte[]{0x06, 0x03, 0x2A, 0x03, 0x04});
+        return Stream
+                .of(arguments(named("is not a certificate object", other)),
+                        arguments(named("has no profile identifier",
+                                CvcMutatedFixtures.certificateWithout(sample, 0x5F29))),
+                        arguments(named("has no holder reference",
+                                CvcMutatedFixtures.certificateWithout(sample, 0x5F20))),
+                        arguments(
+                                named("has no effective date", CvcMutatedFixtures.certificateWithout(sample, 0x5F25))),
+                        arguments(named("has an RSA key", CvcMutatedFixtures.certificateWithKey(sample, rsaKey))),
+                        arguments(named("has a key of another algorithm",
+                                CvcMutatedFixtures.certificateWithKey(sample, otherKey))),
+                        arguments(named("has a date with a character that is no digit",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x5F25, new byte[]{2, 6, 1, 0, 3, 'x'}))),
+                        arguments(named("has a date of another length",
+                                CvcMutatedFixtures.certificateWithFieldValue(sample, 0x5F25, new byte[]{2, 6, 1}))),
+                        arguments(named("has a date that is no calendar date",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x5F25, new byte[]{2, 6, 1, 3, 3, 0}))),
+                        arguments(named("expires before it is effective",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x5F24, new byte[]{2, 6, 1, 0, 2, 9}))),
+                        arguments(named("has a holder reference that is too short",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x5F20,
+                                                "SE1".getBytes(StandardCharsets.ISO_8859_1)))));
     }
 }

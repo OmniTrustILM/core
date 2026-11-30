@@ -119,14 +119,19 @@ class KeystoreAvailabilityTest {
     }
 
     @Test
-    void of_isUnavailableForACvcCertificateWithContentAndAMatchingKey() {
+    void isUnavailable_whenTheCertificateIsACvcWithContentAndAMatchingKey() {
+        // given
         Certificate x509 = exportableCertificate(KeyAlgorithm.ECDSA);
         CvcCertificateEntity cvc = new CvcCertificateEntity();
         cvc.setCertificateContent(x509.getCertificateContent());
         cvc.setKey(x509.getKey());
         cvc.setPublicKeyFingerprint(x509.getPublicKeyFingerprint());
 
-        assertThat(availability.of(cvc)).isFalse();
+        // when
+        boolean available = availability.of(cvc);
+
+        // then
+        assertThat(available).isFalse();
         verifyNoInteractions(capabilityService, tokenProfileRepository);
     }
 

@@ -2,8 +2,10 @@ package com.otilm.core.service.renewal.auto;
 
 import com.otilm.api.exception.PlatformException;
 import com.otilm.api.model.core.certificate.AutoRenewalMode;
+import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
 import com.otilm.api.model.core.v2.ClientCertificateRenewRequestDto;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRenewalInfo;
 import com.otilm.core.dao.entity.RaProfile;
@@ -33,6 +35,7 @@ public class IlmKeyRenewalHandler implements AutoRenewalHandler {
     private static final Logger logger = LoggerFactory.getLogger(IlmKeyRenewalHandler.class);
 
     private final ClientOperationInternalService clientOperationService;
+    private final CertificateTypeHandlerRegistry typeHandlerRegistry;
     private final CertificateRenewalInfoRepository renewalInfoRepository;
     private final EntityManager entityManager;
     private final TransactionTemplate newTransaction;
@@ -41,8 +44,9 @@ public class IlmKeyRenewalHandler implements AutoRenewalHandler {
     /** The client operation service reaches the trigger evaluator, which reaches this handler, so it is lazy. */
     public IlmKeyRenewalHandler(@Lazy ClientOperationInternalService clientOperationService,
             CertificateRenewalInfoRepository renewalInfoRepository, EntityManager entityManager,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, CertificateTypeHandlerRegistry typeHandlerRegistry) {
         this.clientOperationService = clientOperationService;
+        this.typeHandlerRegistry = typeHandlerRegistry;
         this.renewalInfoRepository = renewalInfoRepository;
         this.entityManager = entityManager;
         this.newTransaction = new TransactionTemplate(transactionManager);
@@ -61,7 +65,7 @@ public class IlmKeyRenewalHandler implements AutoRenewalHandler {
         UUID certificateUuid = certificate.getUuid();
         RenewTarget target = readOnlyTransaction.execute(status -> renewTarget(certificateUuid));
         ClientCertificateRenewRequestDto request = ClientCertificateRenewRequestDto.builder().build();
-        request.setReplaceInLocations(true);
+        request.setReplaceInLocations(typeHandlerRegistry.supports(certificate, CertificateOperation.PUSH_TO_LOCATION));
         ClientCertificateDataResponseDto response;
         try {
             response = clientOperationService

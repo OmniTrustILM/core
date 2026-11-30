@@ -1,5 +1,8 @@
-package com.otilm.core.certificate.type.cvc;
+package com.otilm.core.util;
 
+import com.otilm.core.certificate.type.cvc.CvcCertificate;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.certificate.type.cvc.CvcRequest;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 

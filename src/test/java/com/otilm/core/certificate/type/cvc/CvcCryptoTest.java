@@ -1,10 +1,14 @@
 package com.otilm.core.certificate.type.cvc;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
-import static com.otilm.core.certificate.type.cvc.CvcFixtures.certificate;
-import static com.otilm.core.certificate.type.cvc.CvcFixtures.request;
+import static com.otilm.core.util.CvcFixtures.certificate;
+import static com.otilm.core.util.CvcFixtures.request;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class CvcCryptoTest {
 
@@ -20,37 +24,58 @@ class CvcCryptoTest {
         assertThat(curve).isEqualTo("secp256r1");
     }
 
-    @Test
-    void infersTheCurveFromThePoint_whenTheKeyCarriesNoParameters() {
+    @ParameterizedTest
+    @CsvSource({"terminal-00001.cvc-der,secp256r1", "terminal-p384-00005.cvc-der,secp384r1"})
+    void infersTheCurveFromThePoint_whenTheKeyCarriesNoParameters(String sample, String expectedCurve) {
         // given
-        CvcPublicKey p256 = certificate("terminal-00001.cvc-der").body().publicKey();
-        CvcPublicKey p384 = certificate("terminal-p384-00005.cvc-der").body().publicKey();
+        CvcPublicKey key = certificate(sample).body().publicKey();
 
         // when
-        String p256Curve = CvcCrypto.curveOf(p256);
-        String p384Curve = CvcCrypto.curveOf(p384);
+        String curve = CvcCrypto.curveOf(key);
 
         // then
-        assertThat(p256Curve).isEqualTo("secp256r1");
-        assertThat(p384Curve).isEqualTo("secp384r1");
+        assertThat(curve).isEqualTo(expectedCurve);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"terminal-00001.cvc-der,256", "terminal-p384-00005.cvc-der,384", "cvca.cvc-der,256"})
+    void givesTheSizeOfTheField_whenAskedForTheKeySize(String sample, int expectedSize) {
+        // given
+        CvcPublicKey key = certificate(sample).body().publicKey();
+
+        // when
+        int size = CvcCrypto.keySize(key);
+
+        // then
+        assertThat(size).isEqualTo(expectedSize);
     }
 
     @Test
-    void verifiesTheWholeChain_whenEachCertificateIsCheckedWithItsIssuersKey() {
+    void refusesTheKey_whenItsPointIsOnNoCurve() {
         // given
-        CvcCertificate cvca = certificate("cvca.cvc-der");
-        CvcCertificate dv = certificate("dv.cvc-der");
-        CvcCertificate terminal = certificate("terminal-00001.cvc-der");
+        byte[] content = CvcMutatedFixtures
+                .certificateWithKey("cvca.cvc-der", CvcMutatedFixtures.keyWithPointOffTheCurve("cvca.cvc-der"));
+        CvcPublicKey key = CvcCodec.parseCertificate(content).body().publicKey();
 
         // when
-        boolean cvcaSelfSigned = CvcCrypto.verify(cvca, cvca.body().publicKey());
-        boolean dvByCvca = CvcCrypto.verify(dv, cvca.body().publicKey());
-        boolean terminalByDv = CvcCrypto.verify(terminal, dv.body().publicKey());
+        ThrowingCallable building = () -> CvcCrypto.publicKeyOf(key);
 
         // then
-        assertThat(cvcaSelfSigned).isTrue();
-        assertThat(dvByCvca).isTrue();
-        assertThat(terminalByDv).isTrue();
+        assertThatThrownBy(building).isInstanceOf(CvcFormatException.class).hasMessage("The public key cannot be used");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"cvca.cvc-der,cvca.cvc-der", "dv.cvc-der,cvca.cvc-der", "terminal-00001.cvc-der,dv.cvc-der"})
+    void verifiesTheSignature_whenTheCertificateIsCheckedWithTheKeyOfItsIssuer(String sample, String issuerSample) {
+        // given
+        CvcCertificate subject = certificate(sample);
+        CvcPublicKey issuerKey = certificate(issuerSample).body().publicKey();
+
+        // when
+        boolean valid = CvcCrypto.verify(subject, issuerKey);
+
+        // then
+        assertThat(valid).isTrue();
     }
 
     @Test
@@ -66,19 +91,17 @@ class CvcCryptoTest {
         assertThat(terminalByCvca).isFalse();
     }
 
-    @Test
-    void verifiesTheInnerSignature_whenTheRequestIsSelfSigned() {
+    @ParameterizedTest
+    @CsvSource({"request-00001.cvreq", "request-p384-00005.cvreq"})
+    void verifiesTheInnerSignature_whenTheRequestIsSelfSigned(String sample) {
         // given
-        CvcRequest plain = request("request-00001.cvreq");
-        CvcRequest p384 = request("request-p384-00005.cvreq");
+        CvcRequest request = request(sample);
 
         // when
-        boolean plainValid = CvcCrypto.verifyInner(plain);
-        boolean p384Valid = CvcCrypto.verifyInner(p384);
+        boolean valid = CvcCrypto.verifyInner(request);
 
         // then
-        assertThat(plainValid).isTrue();
-        assertThat(p384Valid).isTrue();
+        assertThat(valid).isTrue();
     }
 
     @Test
@@ -102,6 +125,19 @@ class CvcCryptoTest {
 
         // when
         boolean outerValid = CvcCrypto.verifyOuter(request, anotherKey);
+
+        // then
+        assertThat(outerValid).isFalse();
+    }
+
+    @Test
+    void refusesTheOuterSignature_whenTheRequestHasNone() {
+        // given
+        CvcRequest plain = request("request-00001.cvreq");
+        CvcPublicKey key = certificate("terminal-00002.cvc-der").body().publicKey();
+
+        // when
+        boolean outerValid = CvcCrypto.verifyOuter(plain, key);
 
         // then
         assertThat(outerValid).isFalse();
