@@ -16,8 +16,8 @@ import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.PaginationResponseDto;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ContentSigningFormattingAttributesDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.api.model.core.signing.SigningProtocol;
@@ -90,7 +90,7 @@ public interface SigningProfileExternalService {
      * @param signingProfileUuid authorization only, and absent while the profile is still being created
      * @return the descriptors merged by name, in the order the reachable operations declare them
      */
-    ContentSigningFormattingAttributesDto listContentSigningFormattingConnectorAttributes(UUID connectorUuid,
+    SignatureFormattingAttributesDto listSignatureFormattingConnectorContentSigningAttributes(UUID connectorUuid,
             String family, SignatureLevel level, SecuredUUID signingProfileUuid)
             throws NotFoundException, ConnectorException, AttributeException;
 

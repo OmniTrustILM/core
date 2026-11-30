@@ -69,7 +69,7 @@ class TimestampingSignatureFormattingClientTest {
         lenient().when(CHAIN.chain()).thenReturn(List.of());
 
         client = new TimestampingConnectorSignatureFormattingClient(connectorApiFactory);
-        lenient().when(connectorApiFactory.getSignatureFormattingApiClient(any())).thenReturn(apiClient);
+        lenient().when(connectorApiFactory.getTimestampingFormattingApiClient(any())).thenReturn(apiClient);
         profile = aProfileUsing(mock(ApiClientConnectorInfo.class));
     }
 
@@ -91,7 +91,7 @@ class TimestampingSignatureFormattingClientTest {
         // given — ConnectorApiFactorySignatureFormattingITest covers which client the factory then hands back
         ApiClientConnectorInfo connector = mock(ApiClientConnectorInfo.class);
         ResolvedManagedTimestampingProfile profile = aProfileUsing(connector);
-        given(connectorApiFactory.getSignatureFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getTimestampingFormattingApiClient(connector)).willReturn(apiClient);
         given(apiClient.formatDtbs(eq(connector), any())).willReturn(aDtbsResponse(DTBS));
 
         // when
@@ -99,7 +99,7 @@ class TimestampingSignatureFormattingClientTest {
 
         // then
         assertThat(dtbs).isEqualTo(DTBS);
-        then(connectorApiFactory).should().getSignatureFormattingApiClient(connector);
+        then(connectorApiFactory).should().getTimestampingFormattingApiClient(connector);
     }
 
     // ── formatDtbs ────────────────────────────────────────────────────────────
@@ -216,7 +216,9 @@ class TimestampingSignatureFormattingClientTest {
 
             // then
             assertThat(result).isEqualTo(expectedToken);
-            then(connectorApiFactory).should().getSignatureFormattingApiClient(profile.signatureFormattingConnector());
+            then(connectorApiFactory)
+                    .should()
+                    .getTimestampingFormattingApiClient(profile.signatureFormattingConnector());
         }
 
         @Test

@@ -4,6 +4,7 @@ import com.otilm.api.clients.ApiClientConnectorInfo;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
+import com.otilm.api.exception.ConnectorProblemException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
@@ -11,7 +12,6 @@ import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
-import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.SigningProfileDto;
 import com.otilm.api.model.client.signing.profile.SigningProfileListDto;
@@ -39,10 +39,11 @@ import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
+import com.otilm.api.model.common.error.ErrorCode;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ContentSigningFormattingAttributesDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.scheduler.PaginationRequestDto;
@@ -113,6 +114,7 @@ import com.otilm.core.signing.engine.resolver.ManagedSchemeResolver;
 import com.otilm.core.signing.engine.signer.SignerFactory;
 import com.otilm.core.signing.formatting.FormattingAttributeDefinitions;
 import com.otilm.core.signing.formatting.FormattingAttributesCheck;
+import com.otilm.core.signing.formatting.SignatureFormattingInterfaces;
 import com.otilm.core.signing.rawsigning.RawSigningProfileRules;
 import com.otilm.core.util.CertificateEligibilityUtil;
 import com.otilm.core.util.FilterPredicatesBuilder;
@@ -308,15 +310,14 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     @Override
     @ExternalAuthorization(resource = Resource.SIGNING_PROFILE, action = ResourceAction.ANY)
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public ContentSigningFormattingAttributesDto listContentSigningFormattingConnectorAttributes(UUID connectorUuid,
+    public SignatureFormattingAttributesDto listSignatureFormattingConnectorContentSigningAttributes(UUID connectorUuid,
             String family, SignatureLevel level, SecuredUUID signingProfileUuid)
             throws NotFoundException, ConnectorException, AttributeException {
         contentSigningWorkflowValidator
                 .requireConnectorServes(connectorService.getConnectorEntity(SecuredUUID.fromUUID(connectorUuid)),
                         family, level);
-        ContentSigningFormattingDefinitions definitions = contentSigningFormattingAttributes
-                .aggregate(connectorService.getConnectorForApiClient(connectorUuid), level);
-        return new ContentSigningFormattingAttributesDto(definitions.profileAttributes(),
+        ContentSigningFormattingDefinitions definitions = fetchContentSigningDefinitions(connectorUuid, family, level);
+        return new SignatureFormattingAttributesDto(definitions.profileAttributes(),
                 List.copyOf(definitions.requestAttributes()));
     }
 
@@ -1040,8 +1041,8 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 }
                 Connector tsaConnector = connectorService
                         .getConnectorEntity(SecuredUUID.fromUUID(w.getSignatureFormattingConnectorUuid()));
-                validateFormattingConnectorFeature(tsaConnector, FeatureFlag.TIMESTAMPING,
-                        SigningWorkflowType.TIMESTAMPING);
+                SignatureFormattingInterfaces
+                        .requireServes(tsaConnector.getInterfaces(), tsaConnector.getName(), FeatureFlag.TIMESTAMPING);
                 version.setSignatureFormattingConnector(tsaConnector);
                 version.setQualifiedTimestamp(w.getQualifiedTimestamp());
                 version.setDefaultPolicyId(w.getDefaultPolicyId());
@@ -1323,22 +1324,6 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         return p.getPersistenceMode() != null ? p.getPersistenceMode() : SigningRecordPersistenceMode.DEFERRED_DURABLE;
     }
 
-    /** A feature flag counts only on the interfaces it declares itself applicable to. */
-    private void validateFormattingConnectorFeature(Connector connector, FeatureFlag requiredFeature,
-            SigningWorkflowType workflowType) {
-        List<ConnectorInterface> applicableInterfaces = requiredFeature.getApplicableInterfaces();
-        boolean hasFeature = connector
-                .getInterfaces()
-                .stream()
-                .filter(i -> applicableInterfaces.contains(i.getInterfaceCode()))
-                .anyMatch(i -> i.getFeatures() != null && i.getFeatures().contains(requiredFeature));
-        if (!hasFeature) {
-            throw new ValidationException(
-                    "Signature Formatting Provider '%s' does not support the '%s' feature required for %s workflow"
-                            .formatted(connector.getName(), requiredFeature.getLabel(), workflowType.getLabel()));
-        }
-    }
-
     /**
      * Builds a full DTO from a version row. Reads attributes from AttributeEngine using the version number.
      */
@@ -1535,11 +1520,29 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     /** The formatter's listing decides which names a profile may allow. */
     private List<BaseAttribute> fetchContentSigningDefinitionsCheckingAllowedNames(ContentSigningWorkflowRequestDto w)
             throws ConnectorException, NotFoundException {
-        ContentSigningFormattingDefinitions definitions = contentSigningFormattingAttributes
-                .aggregate(connectorService.getConnectorForApiClient(w.getSignatureFormattingConnectorUuid()),
-                        w.getLevel());
+        ContentSigningFormattingDefinitions definitions = fetchContentSigningDefinitions(
+                w.getSignatureFormattingConnectorUuid(), w.getFamily(), w.getLevel());
         requireDeclaredAllowedNames(definitions, w.getAllowedRequestAttributes());
         return definitions.all();
+    }
+
+    /**
+     * Fetches the connector's attribute definitions for a family and level. When the connector has dropped the family
+     * since Core last read its declaration, Core answers with a 422 that asks to reconnect it.
+     */
+    private ContentSigningFormattingDefinitions fetchContentSigningDefinitions(UUID connectorUuid, String family,
+            SignatureLevel level) throws ConnectorException, NotFoundException {
+        ApiClientConnectorInfo connector = connectorService.getConnectorForApiClient(connectorUuid);
+        try {
+            return contentSigningFormattingAttributes.aggregate(connector, family, level);
+        } catch (ConnectorProblemException e) {
+            if (e.getProblemDetail().getErrorCode() != ErrorCode.PARAMETER_UNSUPPORTED) {
+                throw e;
+            }
+            throw new ValidationException(
+                    "Signature Formatting Provider '%s' no longer serves the %s family; reconnect it to refresh its declaration"
+                            .formatted(connector.getName(), family));
+        }
     }
 
     private static void requireDeclaredAllowedNames(ContentSigningFormattingDefinitions definitions,

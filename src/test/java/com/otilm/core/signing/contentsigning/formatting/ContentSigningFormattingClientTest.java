@@ -3,7 +3,7 @@ package com.otilm.core.signing.contentsigning.formatting;
 import com.otilm.api.clients.ApiClientConnectorInfo;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.ValidationException;
-import com.otilm.api.interfaces.client.v1.signing.contentsigning.ContentSigningFormattingSyncApiClient;
+import com.otilm.api.interfaces.client.v2.signing.ContentSigningSyncApiClient;
 import com.otilm.api.model.common.error.ErrorCode;
 import com.otilm.api.model.connector.signatures.contentsigning.common.ComputeDtbsRequestDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.ComputeDtbsResponseDto;
@@ -58,7 +58,7 @@ class ContentSigningFormattingClientTest {
     @Mock
     private ConnectorApiFactory connectorApiFactory;
     @Mock
-    private ContentSigningFormattingSyncApiClient apiClient;
+    private ContentSigningSyncApiClient apiClient;
     @Mock
     private ApiClientConnectorInfo connector;
 
@@ -75,7 +75,7 @@ class ContentSigningFormattingClientTest {
         ComputeDtbsRequestDto request = new ComputeDtbsRequestDto();
         ComputeDtbsResponseDto response = new ComputeDtbsResponseDto();
         response.setDtbs(DTBS);
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.computeDtbs(eq(connector), same(request))).willReturn(response);
 
         // when
@@ -91,7 +91,7 @@ class ContentSigningFormattingClientTest {
         EmbedSignatureValueRequestDto request = new EmbedSignatureValueRequestDto();
         SignedDocumentResponseDto response = new SignedDocumentResponseDto();
         response.setSignedDocument(SIGNED_DOCUMENT);
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.embedSignatureValue(eq(connector), same(request))).willReturn(response);
 
         // when
@@ -107,7 +107,7 @@ class ContentSigningFormattingClientTest {
         SignedDocumentRequestDto request = new SignedDocumentRequestDto();
         TimestampImprintResponseDto response = new TimestampImprintResponseDto();
         response.setImprint(IMPRINT);
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.computeSignatureTimestampImprint(eq(connector), same(request))).willReturn(response);
 
         // when
@@ -123,7 +123,7 @@ class ContentSigningFormattingClientTest {
         EmbedTimestampRequestDto request = new EmbedTimestampRequestDto();
         SignedDocumentResponseDto response = new SignedDocumentResponseDto();
         response.setSignedDocument(SIGNED_DOCUMENT);
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.embedSignatureTimestamp(eq(connector), same(request))).willReturn(response);
 
         // when
@@ -139,7 +139,7 @@ class ContentSigningFormattingClientTest {
         ExtendToLevelRequestDto request = new ExtendToLevelRequestDto();
         ExtendToLevelResponseDto response = new ExtendToLevelResponseDto();
         response.setExtendedDocument(SIGNED_DOCUMENT);
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.extendToLevel(eq(connector), same(request))).willReturn(ResponseEntity.ok(response));
 
         // when
@@ -154,7 +154,7 @@ class ContentSigningFormattingClientTest {
     void extendToLevelRefusesAnAcceptedResponse() throws Exception {
         // given
         ExtendToLevelRequestDto request = new ExtendToLevelRequestDto();
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.extendToLevel(eq(connector), same(request)))
                 .willReturn(ResponseEntity.accepted().body(new ExtendToLevelResponseDto()));
 
@@ -169,7 +169,7 @@ class ContentSigningFormattingClientTest {
     void extendToLevelRefusesAnEmptyBody() throws Exception {
         // given
         ExtendToLevelRequestDto request = new ExtendToLevelRequestDto();
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.extendToLevel(eq(connector), same(request))).willReturn(ResponseEntity.ok().build());
 
         // when / then
@@ -184,7 +184,7 @@ class ContentSigningFormattingClientTest {
         SignedDocumentRequestDto request = new SignedDocumentRequestDto();
         TimestampImprintResponseDto response = new TimestampImprintResponseDto();
         response.setImprint(IMPRINT);
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.computeArchiveTimestampImprint(eq(connector), same(request))).willReturn(response);
 
         // when
@@ -200,7 +200,7 @@ class ContentSigningFormattingClientTest {
         EmbedTimestampRequestDto request = new EmbedTimestampRequestDto();
         SignedDocumentResponseDto response = new SignedDocumentResponseDto();
         response.setSignedDocument(SIGNED_DOCUMENT);
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.embedArchiveTimestamp(eq(connector), same(request))).willReturn(response);
 
         // when
@@ -213,7 +213,7 @@ class ContentSigningFormattingClientTest {
     @Test
     void aConnectorFaultBecomesAStepNamedEngineFailure() throws Exception {
         // given
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.computeDtbs(any(), any()))
                 .willThrow(new ConnectorException("formatting connector returned 503"));
 
@@ -231,7 +231,7 @@ class ContentSigningFormattingClientTest {
     @Test
     void anEmptyBodyFromTheRestTransportBecomesAStepNamedEngineFailure() throws Exception {
         // given
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.computeDtbs(any(), any()))
                 .willThrow(new IllegalStateException("Connector returned an empty body for computeDtbs"));
 
@@ -250,7 +250,7 @@ class ContentSigningFormattingClientTest {
     void reportsMalformedInput_whenTheConnectorRefusesTheDocumentAsMalformed() throws Exception {
         // given
         var malformedDocument = problemRefusal(ErrorCode.DOCUMENT_MALFORMED);
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.computeDtbs(any(), any())).willThrow(malformedDocument);
 
         // when
@@ -267,7 +267,7 @@ class ContentSigningFormattingClientTest {
     void reportsMisconfigured_whenTheConnectorAnswersALegacy422() throws Exception {
         // given
         var legacyRefusal = new ValidationException("Signature attribute is not supported");
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(apiClient.computeDtbs(any(), any())).willThrow(legacyRefusal);
 
         // when
@@ -285,7 +285,7 @@ class ContentSigningFormattingClientTest {
             ApiClientCall stubTarget, ClientCall operation) throws Exception {
         // given
         var oversizedResponse = oversizedResponse();
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(stubTarget.execute(apiClient)).willThrow(oversizedResponse);
 
         // when
@@ -305,7 +305,7 @@ class ContentSigningFormattingClientTest {
             ClientCall operation) throws Exception {
         // given — an imprint, or validation material the connector fetches, sizes the response
         var oversizedResponse = oversizedResponse();
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(stubTarget.execute(apiClient)).willThrow(oversizedResponse);
 
         // when
@@ -323,7 +323,7 @@ class ContentSigningFormattingClientTest {
     void everyOperationReportsItsOwnStepName(String expectedStep, ApiClientCall stubTarget, ClientCall operation)
             throws Exception {
         // given — the step name is what an operator reads in the diagnostics, so each must be pinned
-        given(connectorApiFactory.getContentSigningFormattingApiClient(connector)).willReturn(apiClient);
+        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(stubTarget.execute(apiClient)).willThrow(new ConnectorException("formatting connector returned 503"));
 
         // when / then
@@ -371,7 +371,7 @@ class ContentSigningFormattingClientTest {
     /** Invokes one operation on the connector API mock, so the test can stub exactly that operation. */
     @FunctionalInterface
     private interface ApiClientCall {
-        Object execute(ContentSigningFormattingSyncApiClient apiClient) throws ConnectorException;
+        Object execute(ContentSigningSyncApiClient apiClient) throws ConnectorException;
     }
 
     /** Invokes the matching operation on the client under test. */

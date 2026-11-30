@@ -23,7 +23,6 @@ import com.otilm.api.clients.cryptography.v2.TokenApiClient;
 import com.otilm.api.clients.secret.SecretApiClient;
 import com.otilm.api.clients.secret.VaultApiClient;
 import com.otilm.api.clients.signing.SignatureFormattingApiClient;
-import com.otilm.api.clients.signing.contentsigning.ContentSigningFormattingApiClient;
 import com.otilm.api.clients.v2.InfoApiClient;
 import com.otilm.api.clients.v2.MetricsApiClient;
 import com.otilm.api.model.connector.cryptography.v2.OperationResponseValidator;
@@ -267,8 +266,15 @@ public class ApplicationConfig {
     }
 
     @Bean
-    public ContentSigningFormattingApiClient contentSigningFormattingApiClient(WebClient webClient,
-            TrustManager[] defaultTrustManagers, Validator validator) {
-        return new ContentSigningFormattingApiClient(webClient, defaultTrustManagers, validator);
+    public com.otilm.api.clients.signing.v2.SignatureFormattingApiClient signatureFormattingApiClientV2(
+            WebClient webClient, TrustManager[] defaultTrustManagers, Validator validator) {
+        return new com.otilm.api.clients.signing.v2.SignatureFormattingApiClient(webClient, defaultTrustManagers,
+                validator);
+    }
+
+    @Bean
+    public com.otilm.api.clients.signing.v2.ContentSigningApiClient contentSigningApiClientV2(WebClient webClient,
+            TrustManager[] defaultTrustManagers) {
+        return new com.otilm.api.clients.signing.v2.ContentSigningApiClient(webClient, defaultTrustManagers);
     }
 }
