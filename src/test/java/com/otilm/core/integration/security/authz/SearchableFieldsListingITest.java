@@ -2,7 +2,7 @@ package com.otilm.core.integration.security.authz;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
-import com.otilm.api.exception.NotFoundException;
+import com.jayway.jsonpath.JsonPath;
 import com.otilm.api.model.client.certificate.CertificateSearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
@@ -43,9 +43,11 @@ import com.otilm.core.service.ResourceExternalService;
 import com.otilm.core.service.SecretExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.WireMockPorts;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import com.otilm.core.util.seeders.SecretSeeder;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,17 +61,14 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.hamcrest.Matchers.contains;
-import static org.hamcrest.Matchers.empty;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * The searchable-field catalogue of an owned resource is served to whoever the resource is listed for, which is more
@@ -128,6 +127,9 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     @Autowired
     private SecretSeeder secretSeeder;
+
+    @Autowired
+    private EstRouteSeeder estRouteSeeder;
 
     private WireMockServer authServiceMock;
 
@@ -394,9 +396,7 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     void listsOnlyPermittedRaProfiles_whenTheUserMayListSomeOfThem() {
         // given
         RaProfile permitted = saveRaProfile();
-        RaProfile hidden = new RaProfile();
-        hidden.setName("hidden RA profile");
-        raProfileRepository.save(hidden);
+        estRouteSeeder.seedRaProfileWithoutAuthority("hidden RA profile");
         restrictObjectAccess(Resource.RA_PROFILE, ResourceAction.LIST, List.of(permitted.getUuid()));
         injectProfile(false, """
                 [{"name": "certificates", "allowAllActions": false, "actions": ["list"], "objects": []}]
@@ -455,20 +455,23 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         saveRaProfile();
         denyResourceAccess(Resource.RA_PROFILE, ResourceAction.LIST);
 
-        // when + then
-        mockMvc
-                .perform(get("/v1/resources/certificates/filters/rules"))
-                .andExpectAll(status().isOk(), jsonPath(RULE_FIELD_PATH + ".type").value(contains("list")),
-                        jsonPath(RULE_FIELD_PATH + ".value").value(contains(empty())));
+        // when
+        MvcResult result = mockMvc.perform(get("/v1/resources/certificates/filters/rules")).andReturn();
+
+        // then
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        String body = result.getResponse().getContentAsString();
+        List<String> types = JsonPath.read(body, RULE_FIELD_PATH + ".type");
+        List<List<Object>> values = JsonPath.read(body, RULE_FIELD_PATH + ".value");
+        assertThat(types).containsExactly("list");
+        assertThat(values).singleElement().asInstanceOf(InstanceOfAssertFactories.LIST).isEmpty();
     }
 
     @Test
-    void listsOnlyPermittedRuleFieldRaProfiles_whenTheUserMayListSomeOfThem() throws NotFoundException {
+    void listsOnlyPermittedRuleFieldRaProfiles_whenTheUserMayListSomeOfThem() throws Exception {
         // given
         RaProfile permitted = saveRaProfile();
-        RaProfile hidden = new RaProfile();
-        hidden.setName("hidden RA profile");
-        raProfileRepository.save(hidden);
+        estRouteSeeder.seedRaProfileWithoutAuthority("hidden RA profile");
         restrictObjectAccess(Resource.RA_PROFILE, ResourceAction.LIST, List.of(permitted.getUuid()));
 
         // when
@@ -479,11 +482,6 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         assertThat(valuesOf(field(fields, FilterField.RA_PROFILE_NAME)))
                 .extracting(value -> ((NameAndUuidDto) value).getName())
                 .containsExactly(RA_PROFILE_NAME);
-    }
-
-    private static void assertOfferedAsText(SearchFieldDataDto field) {
-        assertThat(field.getValue()).as(field.getFieldIdentifier()).isNull();
-        assertThat(field.getType()).as(field.getFieldIdentifier()).isEqualTo(FilterFieldType.STRING);
     }
 
     @ParameterizedTest
@@ -525,6 +523,11 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static void assertOfferedAsText(SearchFieldDataDto field) {
+        assertThat(field.getValue()).as(field.getFieldIdentifier()).isNull();
+        assertThat(field.getType()).as(field.getFieldIdentifier()).isEqualTo(FilterFieldType.STRING);
+    }
 
     private UUID seedOwnedCertificate() {
         CertificateContent content = certificateContentRepository
