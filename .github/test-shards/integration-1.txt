@@ -31,6 +31,7 @@ com/otilm/core/integration/dao/DatabaseConnectionHandlingITest.java
 com/otilm/core/integration/dao/entity/CertificatePendingRevokeFieldsITest.java
 com/otilm/core/integration/dao/entity/CertificateTypeViewITest.java
 com/otilm/core/integration/dao/entity/CryptographicKeyItemKeyMetaITest.java
+com/otilm/core/integration/dao/entity/CvcCertificateEntityITest.java
 com/otilm/core/integration/dao/entity/ProtocolCertificateAssociationsCustomAttributesITest.java
 com/otilm/core/integration/dao/entity/RaProfileProtocolAttributeUpdateITest.java
 com/otilm/core/integration/dao/entity/TokenInstanceReferenceConnectorInterfaceITest.java
@@ -60,6 +61,7 @@ com/otilm/core/integration/security/authz/ExternalAuthorizationDynamicITest.java
 com/otilm/core/integration/security/authz/ExternalAuthorizationStaticITest.java
 com/otilm/core/integration/security/authz/ObjectActionEnforcementITest.java
 com/otilm/core/integration/security/authz/ObjectActionResolverITest.java
+com/otilm/core/integration/security/authz/SearchableFieldsListingITest.java
 com/otilm/core/integration/service/AcmeServiceITest.java
 com/otilm/core/integration/service/AuthenticationCacheITest.java
 com/otilm/core/integration/service/AuthorizationCacheITest.java
