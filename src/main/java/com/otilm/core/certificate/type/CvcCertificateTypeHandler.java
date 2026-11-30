@@ -209,6 +209,17 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     @Override
+    public void checkSuccessiveRequest(ParsedRequest request, ParsedCertificate current) {
+        if (!CvcCodec.parseRequest(request.encoded()).isAuthenticated()) {
+            throw new ValidationException("A request for a successor of a certificate carries the outer signature "
+                    + "made with the key of that certificate, this one carries none");
+        }
+        if (!verifySignature(request, current)) {
+            throw new ValidationException("The signatures of the request do not match the certificate it follows");
+        }
+    }
+
+    @Override
     public boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer) {
         try {
             CvcCertificate subject = CvcCodec.parseCertificate(certificate.encoded());

@@ -697,6 +697,47 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
+        void acceptsASuccessiveRequest_whenItIsAuthenticatedByTheCurrentCertificate() {
+            // given
+            ParsedRequest request = parsedRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate current = parsedCertificate("terminal-00002.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
+
+            // then
+            assertThatCode(checking).doesNotThrowAnyException();
+        }
+
+        @Test
+        void refusesASuccessiveRequest_whenItCarriesNoOuterSignature() {
+            // given
+            ParsedRequest request = parsedRequest("request-00001.cvreq");
+            ParsedCertificate current = parsedCertificate("terminal-00001.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
+
+            // then
+            assertThatThrownBy(checking)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("outer signature");
+        }
+
+        @Test
+        void refusesASuccessiveRequest_whenTheOuterSignatureDoesNotMatchTheCurrentCertificate() {
+            // given
+            ParsedRequest request = parsedRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate another = parsedCertificate("terminal-00001.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, another);
+
+            // then
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining("do not match");
+        }
+
+        @Test
         void acceptsTheRequest_whenItCarriesANewKeyForTheSameHolder() {
             // given
             ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");

@@ -2757,7 +2757,9 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         ParsedRequest certificateRequest;
         if (request.getRequest() != null) {
             certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
-            handler.requireSameKey(certificateRequest, currentCertificateOf(handler, oldCertificate));
+            ParsedCertificate current = currentCertificateOf(handler, oldCertificate);
+            handler.requireSameKey(certificateRequest, current);
+            handler.checkSuccessiveRequest(certificateRequest, current);
         } else {
             // Check if the request is for using the existing CSR
             certificateRequest = getExistingCsr(handler, oldCertificate);
@@ -3043,7 +3045,9 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         ClientCertificateRequestDto certificateRequestDto = new ClientCertificateRequestDto();
         if (request.getRequest() != null) {
             ParsedRequest certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
-            handler.checkRekeyRequest(certificateRequest, currentCertificateOf(handler, oldCertificate));
+            ParsedCertificate current = currentCertificateOf(handler, oldCertificate);
+            handler.checkRekeyRequest(certificateRequest, current);
+            handler.checkSuccessiveRequest(certificateRequest, current);
 
             certificateRequestDto.setRequest(request.getRequest());
             certificateRequestDto.setFormat(request.getFormat());

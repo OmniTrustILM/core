@@ -212,6 +212,14 @@ public interface CertificateTypeHandler {
     }
 
     /**
+     * Refuses a request that replaces the current certificate unless it is authenticated as the type requires, for a
+     * type whose requests for a successor must prove that the applicant holds the current certificate. By default
+     * nothing is refused; a refusal is a validation exception.
+     */
+    default void checkSuccessiveRequest(ParsedRequest request, ParsedCertificate current) {
+    }
+
+    /**
      * Refuses a request that the issuers of the authority cannot honour, for a type whose requests depend on them. By
      * default nothing is refused.
      *
