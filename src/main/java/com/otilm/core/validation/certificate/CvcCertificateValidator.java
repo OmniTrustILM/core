@@ -8,6 +8,8 @@ import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
+import com.otilm.core.certificate.type.cvc.CvcCertificate;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.RaProfile;
@@ -17,6 +19,7 @@ import com.otilm.core.settings.SettingsCache;
 import java.security.cert.CertificateException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,12 +54,13 @@ public class CvcCertificateValidator implements ICertificateValidator {
     public CertificateValidationStatus validateCertificate(List<Certificate> certificateChain, boolean isCompleteChain)
             throws CertificateException {
         CertificateValidationStatus firstStatus = CertificateValidationStatus.NOT_CHECKED;
+        CertificateValidationStatus issuerStatus = CertificateValidationStatus.NOT_CHECKED;
         RaProfile raProfile = certificateChain.getFirst().getRaProfile();
         for (int i = certificateChain.size() - 1; i >= 0; i--) {
             Certificate issuer = i + 1 < certificateChain.size() ? certificateChain.get(i + 1) : null;
-            CertificateValidationStatus status = validate(certificateChain.get(i), issuer, raProfile);
+            issuerStatus = validate(certificateChain.get(i), issuer, issuerStatus, raProfile);
             if (i == 0) {
-                firstStatus = status;
+                firstStatus = issuerStatus;
             }
         }
         if (logger.isDebugEnabled()) {
@@ -67,8 +71,8 @@ public class CvcCertificateValidator implements ICertificateValidator {
         return firstStatus;
     }
 
-    private CertificateValidationStatus validate(Certificate certificate, Certificate issuer, RaProfile raProfile)
-            throws CertificateException {
+    private CertificateValidationStatus validate(Certificate certificate, Certificate issuer,
+            CertificateValidationStatus issuerStatus, RaProfile raProfile) throws CertificateException {
         Instant now = Instant.now();
         CvcCertificateEntity cvc = CvcCertificateEntity.fromOrNull(certificate);
         CertificateValidationCheckDto validity = cvc != null && isLinkCertificate(cvc)
@@ -78,15 +82,25 @@ public class CvcCertificateValidator implements ICertificateValidator {
                                 expiringThreshold(raProfile));
         Map<CertificateValidationCheck, CertificateValidationCheckDto> output = new LinkedHashMap<>();
         output.put(CertificateValidationCheck.CERTIFICATE_VALIDITY, validity);
+        CvcCertificate parsed = parse(certificate);
+        CvcCertificate parsedIssuer = issuer == null ? null : parse(issuer);
+        CertificateValidationCheckDto signature = CvcChainCheck.signature(parsed, parsedIssuer);
+        CertificateValidationCheckDto chain = CvcChainCheck.chain(parsed, parsedIssuer, issuerStatus);
+        output.put(CertificateValidationCheck.SIGNATURE_VERIFICATION, signature);
         CertificateValidationCheckDto authorization = authorizationCheck(cvc, CvcCertificateEntity.fromOrNull(issuer));
+        output
+                .put(CertificateValidationCheck.CERTIFICATE_CHAIN,
+                        authorization == null ? chain : both(chain, authorization));
         CertificateValidationCheckDto check = validity;
-        if (authorization != null) {
-            output.put(CertificateValidationCheck.CERTIFICATE_CHAIN, authorization);
-            boolean validityLeavesRoom = validity.getStatus() == CertificateValidationStatus.VALID
-                    || validity.getStatus() == CertificateValidationStatus.EXPIRING;
-            if (authorization.getStatus() == CertificateValidationStatus.INVALID && validityLeavesRoom) {
-                check = authorization;
-            }
+        boolean validityLeavesRoom = validity.getStatus() == CertificateValidationStatus.VALID
+                || validity.getStatus() == CertificateValidationStatus.EXPIRING;
+        if (signature.getStatus() == CertificateValidationStatus.INVALID) {
+            check = signature;
+        } else if (chain.getStatus() == CertificateValidationStatus.INVALID) {
+            check = chain;
+        } else if (authorization != null && authorization.getStatus() == CertificateValidationStatus.INVALID
+                && validityLeavesRoom) {
+            check = authorization;
         }
         String resultJson;
         try {
@@ -101,6 +115,20 @@ public class CvcCertificateValidator implements ICertificateValidator {
         certificate.setStatusValidationTimestamp(validatedAt);
         certificate.setCertificateValidationResult(resultJson);
         return check.getStatus();
+    }
+
+    private static CvcCertificate parse(Certificate certificate) {
+        return CvcCodec.parseCertificate(Base64.getDecoder().decode(certificate.getCertificateContent().getContent()));
+    }
+
+    /** The two results reported under the one check: invalid when either is, otherwise the status of the chain. */
+    private static CertificateValidationCheckDto both(CertificateValidationCheckDto chain,
+            CertificateValidationCheckDto authorization) {
+        boolean invalid = chain.getStatus() == CertificateValidationStatus.INVALID
+                || authorization.getStatus() == CertificateValidationStatus.INVALID;
+        return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_CHAIN,
+                invalid ? CertificateValidationStatus.INVALID : chain.getStatus(),
+                chain.getMessage() + " " + authorization.getMessage());
     }
 
     /**
