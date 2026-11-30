@@ -1,6 +1,7 @@
 package com.otilm.core.signing.engine.signer;
 
 import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
+import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Nested;
@@ -69,6 +70,36 @@ class PrehashedSigningTest {
 
             // when
             boolean admitted = PrehashedSigning.admits(null);
+
+            // then
+            assertThat(admitted).isFalse();
+        }
+    }
+
+    // ── AdmitsKeyAlgorithm ────────────────────────────────────────────────────
+
+    @Nested
+    class AdmitsKeyAlgorithm {
+
+        @ParameterizedTest
+        @EnumSource(value = KeyAlgorithm.class, names = {"RSA", "ECDSA"})
+        void returnsTrue_whenAnAdmittedSignatureAlgorithmSignsWithTheKey(KeyAlgorithm keyAlgorithm) {
+            // given — the key algorithm of an admitted signature algorithm
+
+            // when
+            boolean admitted = PrehashedSigning.admitsKeyAlgorithm(keyAlgorithm);
+
+            // then
+            assertThat(admitted).isTrue();
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = KeyAlgorithm.class, mode = EXCLUDE, names = {"RSA", "ECDSA"})
+        void returnsFalse_whenNoAdmittedSignatureAlgorithmSignsWithTheKey(KeyAlgorithm keyAlgorithm) {
+            // given — a key algorithm no admitted signature algorithm signs with
+
+            // when
+            boolean admitted = PrehashedSigning.admitsKeyAlgorithm(keyAlgorithm);
 
             // then
             assertThat(admitted).isFalse();
