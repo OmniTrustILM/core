@@ -54,6 +54,7 @@ import com.otilm.core.dao.entity.CertificateEventHistory;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyEventHistory;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.KeyImport;
 import com.otilm.core.dao.entity.KeyImportState;
 import com.otilm.core.dao.entity.TokenProfile;
@@ -150,6 +151,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import static com.otilm.core.certificate.type.cvc.CvcFixtures.read;
 import static com.otilm.core.container.ContainerFixtures.LF;
 import static com.otilm.core.container.ContainerFixtures.sha256;
 import static com.otilm.core.integration.service.CryptographicKeyImportV2ITest.imported;
@@ -548,6 +550,27 @@ class CertificateImportITest extends BaseSpringBootTest {
                 attributeEngine.getObjectCustomAttributesContent(Resource.CERTIFICATE, inventoried(another).getUuid()))
                 .extracting(ResponseAttribute::getName)
                 .containsExactly("department");
+    }
+
+    @Test
+    void importCertificates_registersTheCertificateAsCvc_whenTheFileIsACvcCertificate() throws Exception {
+        // given
+        byte[] cvca = read("cvca.cvc-der");
+        CertificateImportRequestDto request = request(cvca, null, entry(sha256(cvca), null));
+
+        // when
+        List<CertificateImportResultDto> results = importCertificates(request);
+
+        // then
+        assertThat(results)
+                .extracting(CertificateImportResultDto::isImported, CertificateImportResultDto::getCertificateOutcome)
+                .containsExactly(tuple(true, ImportOutcome.CREATED));
+        UUID uuid = UUID.fromString(results.getFirst().getCertificateUuid());
+        CvcCertificateEntity stored = CvcCertificateEntity
+                .fromOrNull(certificateRepository.findById(uuid).orElseThrow());
+        assertThat(stored).isNotNull();
+        assertThat(stored.getHolderReference()).isEqualTo("SEILMCVCA00001");
+        assertThat(stored.getRole()).isEqualTo("cvca");
     }
 
     @Test
