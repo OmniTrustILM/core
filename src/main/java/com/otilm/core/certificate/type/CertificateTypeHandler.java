@@ -42,6 +42,11 @@ public interface CertificateTypeHandler {
     /** The format a request of this type is read in when the client does not name one. */
     CertificateRequestFormat defaultRequestFormat();
 
+    /** The formats a request of this type can be in; a request in another format is refused. */
+    default Set<CertificateRequestFormat> supportedRequestFormats() {
+        return Set.of(defaultRequestFormat());
+    }
+
     /**
      * The content read as a certificate of the type; empty when it is not one, which includes a certificate request of
      * the type, so that the same content can then be offered to {@link #parseRequest}.
