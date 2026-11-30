@@ -401,6 +401,18 @@ class SearchHelperITest extends BaseSpringBootTest {
     }
 
     @Test
+    void offersAStoredValueFieldOverAnIntegerColumnAsNumber_whenTheStoredValuesAreNotVisible() {
+        // when
+        SearchFieldDataDto prepared = SearchHelper
+                .prepareStoredValueSearch(FilterField.KEY_SIZE, false, () -> List.of(2048, 4096));
+
+        // then
+        assertThat(prepared.getValue()).isNull();
+        assertThat(prepared.getType()).isEqualTo(FilterFieldType.NUMBER);
+        assertThat(prepared.isMultiValue()).isFalse();
+    }
+
+    @Test
     void offersTheStoredValuesOfAField_whenTheStoredValuesAreVisible() {
         // given
         List<String> storedRaProfileNames = List.of("first RA profile", "second RA profile");

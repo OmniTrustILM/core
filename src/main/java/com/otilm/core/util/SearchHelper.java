@@ -163,7 +163,8 @@ public class SearchHelper {
     /**
      * A field whose value list is read from stored data across all objects, such as the names of every RA profile or
      * the users who own anything. When the caller may not see all of that data, the list is neither read nor returned
-     * and the field is offered as text, so its values can still be typed in under the same conditions.
+     * and the field is offered as text, or as a number when its column holds one, so its values can still be typed in
+     * under the same conditions.
      */
     public static SearchFieldDataDto prepareStoredValueSearch(final FilterField filterField,
             final boolean storedValuesVisible, final Supplier<? extends List<?>> storedValues) {
@@ -171,7 +172,10 @@ public class SearchHelper {
             return prepareSearch(filterField, storedValues.get());
         }
         SearchFieldDataDto fieldDataDto = prepareSearch(filterField);
-        fieldDataDto.setType(FilterFieldType.STRING);
+        fieldDataDto
+                .setType(filterField.getEnumClass() == null && FilterPredicatesBuilder.hasIntegralAttribute(filterField)
+                        ? FilterFieldType.NUMBER
+                        : FilterFieldType.STRING);
         fieldDataDto.setMultiValue(false);
         fieldDataDto.setValue(null);
         return fieldDataDto;

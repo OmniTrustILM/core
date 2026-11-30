@@ -2219,6 +2219,32 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
                                         UNRESTRICTED_ATTRIBUTE_CONTENT));
     }
 
+    @ParameterizedTest
+    @EnumSource(value = FilterField.class, names = {"KEY_SIZE", "ALT_KEY_SIZE"})
+    void throwsValidationException_whenAnIntegerListFieldIsFilteredByANonNumericValue(FilterField field) {
+        CertificateSearchRequestDto searchRequestDto = new CertificateSearchRequestDto();
+        searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(field, "notanumber")));
+        SecurityFilter securityFilter = new SecurityFilter();
+        ValidationException exception = Assertions
+                .assertThrows(ValidationException.class,
+                        () -> certificateService.listCertificates(securityFilter, searchRequestDto));
+        Assertions.assertTrue(exception.getMessage().contains("cannot be parsed as a Number"));
+    }
+
+    @Test
+    void matchesAnIntegerListFieldByAValueTypedAsText() {
+        certificate1.setKeySize(1);
+        certificate2.setKeySize(2);
+        certificateRepository.save(certificate1);
+        certificateRepository.save(certificate2);
+
+        CertificateSearchRequestDto searchRequestDto = new CertificateSearchRequestDto();
+        searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(FilterField.KEY_SIZE, "2")));
+        Assertions
+                .assertEquals(Set.of(certificate2.getUuid()), getUuidsFromListCertificatesResponse(
+                        certificateService.listCertificates(new SecurityFilter(), searchRequestDto)));
+    }
+
     @Test
     void testCountEqual_nullValue_throwsValidationException() {
         CertificateSearchRequestDto searchRequestDto = new CertificateSearchRequestDto();

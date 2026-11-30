@@ -4,6 +4,7 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.otilm.api.model.client.certificate.CertificateSearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
+import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
@@ -33,11 +34,13 @@ import com.otilm.core.security.authn.PlatformAuthenticationToken;
 import com.otilm.core.security.authn.PlatformUserDetails;
 import com.otilm.core.security.authn.client.AuthenticationInfo;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.security.authz.opa.dto.OpaObjectAccessResult;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.SecretExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.WireMockPorts;
+import com.otilm.core.util.seeders.SecretSeeder;
 import java.util.List;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -46,6 +49,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -54,6 +58,7 @@ import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
 
 /**
  * The searchable-field catalogue of an owned resource is served to whoever the resource is listed for, which is more
@@ -100,6 +105,9 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateContentRepository certificateContentRepository;
+
+    @Autowired
+    private SecretSeeder secretSeeder;
 
     private WireMockServer authServiceMock;
 
@@ -288,29 +296,33 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     @ParameterizedTest
     @CsvSource(textBlock = """
-            RA_PROFILE_NAME, stored RA profile, 1
-            RA_PROFILE_NAME, another profile,   0
-            KEY_SIZE,        2048,              1
-            KEY_SIZE,        4096,              0
+            RA_PROFILE_NAME,   stored RA profile, 1
+            RA_PROFILE_NAME,   another profile,   0
+            KEY_SIZE,          2048,              1
+            KEY_SIZE,          4096,              0
+            GROUP_NAME,        stored group,      1
+            GROUP_NAME,        another group,     0
+            OWNER,             owner,             1
+            OWNER,             someone else,      0
+            SECRET_GROUP_NAME, stored group,      1
+            SECRET_GROUP_NAME, another group,     0
+            SECRET_OWNER,      owner,             1
+            SECRET_OWNER,      someone else,      0
             """)
-    void matchesTypedValues_whenWithheldFieldsAreFilteredAsText(FilterField field, String typedValue,
+    void matchesTypedValues_whenAnOwnerFiltersByAWithheldField(FilterField field, String typedValue,
             int expectedCount) {
         // given
-        RaProfile raProfile = saveRaProfile();
-        CertificateContent content = certificateContentRepository
-                .save(aCertificateContent().withContent("content-" + UUID.randomUUID()).build());
-        Certificate certificate = aCertificate()
-                .withSerialNumber("42")
-                .withState(CertificateState.ISSUED)
-                .withValidationStatus(CertificateValidationStatus.VALID)
-                .withCertificateContentId(content.getId())
-                .withRaProfile(raProfile)
-                .build();
-        certificate.setKeySize(2048);
-        certificateRepository.save(certificate);
+        Resource resource = field.getRootResource();
+        denyResourceAccess(resource, ResourceAction.LIST);
+        injectProfile(false, "[]");
+        UUID ownedObjectUuid = resource == Resource.CERTIFICATE ? seedOwnedCertificate() : seedOwnedSecret();
+        SearchFieldDataDto offered = field(searchableFields(resource), field);
+        assertThat(offered.getValue()).isNull();
+        assertThat(offered.getType()).isEqualTo(withheldType(field));
+        allowListingOnlyOf(resource, ownedObjectUuid);
 
         // when
-        int matching = certificatesMatching(field, typedValue);
+        int matching = objectsMatching(resource, field, typedValue);
 
         // then
         assertThat(matching).isEqualTo(expectedCount);
@@ -318,20 +330,77 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private int certificatesMatching(FilterField field, String typedValue) {
-        CertificateSearchRequestDto request = new CertificateSearchRequestDto();
-        request
-                .setFilters(List
-                        .of(new SearchFilterRequestDto(FilterFieldSource.PROPERTY, field.name(),
-                                FilterConditionOperator.EQUALS, typedValue)));
-        return certificateService.listCertificates(SecurityFilter.create(), request).getCertificates().size();
+    private UUID seedOwnedCertificate() {
+        CertificateContent content = certificateContentRepository
+                .save(aCertificateContent().withContent("content-" + UUID.randomUUID()).build());
+        Certificate certificate = aCertificate()
+                .withSerialNumber("42")
+                .withState(CertificateState.ISSUED)
+                .withValidationStatus(CertificateValidationStatus.VALID)
+                .withCertificateContentId(content.getId())
+                .withRaProfile(saveRaProfile())
+                .build();
+        certificate.setKeySize(2048);
+        UUID certificateUuid = certificateRepository.save(certificate).getUuid();
+        associateWithStoredGroupAndOwner(Resource.CERTIFICATE, certificateUuid);
+        return certificateUuid;
+    }
+
+    private UUID seedOwnedSecret() {
+        UUID secretUuid = secretSeeder.seedBasicAuthSecret("owned secret", "username", "password").getUuid();
+        associateWithStoredGroupAndOwner(Resource.SECRET, secretUuid);
+        return secretUuid;
+    }
+
+    private void associateWithStoredGroupAndOwner(Resource resource, UUID objectUuid) {
+        Group group = new Group();
+        group.setName(GROUP_NAME);
+        saveGroupAssociation(resource, objectUuid, groupRepository.save(group));
+        saveOwner(resource, objectUuid, UUID.fromString(USER_UUID));
+    }
+
+    // The listing itself is authorized by the method policy and scoped by the object filter to what the owner holds.
+    private void allowListingOnlyOf(Resource resource, UUID objectUuid) {
+        mockSuccessfulCheckResourceAccess();
+        OpaObjectAccessResult ownedOnly = new OpaObjectAccessResult();
+        ownedOnly.setActionAllowedForGroupOfObjects(false);
+        ownedOnly.setAllowedObjects(List.of(objectUuid.toString()));
+        ownedOnly.setForbiddenObjects(List.of());
+        when(opaClient
+                .checkObjectAccess(Mockito.any(),
+                        Mockito
+                                .argThat(req -> req != null && req.getProperties() != null
+                                        && resource.getCode().equals(req.getProperties().get("name"))
+                                        && ResourceAction.LIST.getCode().equals(req.getProperties().get("action"))),
+                        Mockito.any(), Mockito.any()))
+                .thenReturn(ownedOnly);
+    }
+
+    private int objectsMatching(Resource resource, FilterField field, String typedValue) {
+        List<SearchFilterRequestDto> filters = List
+                .of(new SearchFilterRequestDto(FilterFieldSource.PROPERTY, field.name(), FilterConditionOperator.EQUALS,
+                        typedValue));
+        if (resource == Resource.CERTIFICATE) {
+            CertificateSearchRequestDto request = new CertificateSearchRequestDto();
+            request.setFilters(filters);
+            return certificateService.listCertificates(SecurityFilter.create(), request).getCertificates().size();
+        }
+        SearchRequestDto request = new SearchRequestDto();
+        request.setFilters(filters);
+        return secretService.listSecrets(request, SecurityFilter.create()).getItems().size();
+    }
+
+    private static FilterFieldType withheldType(FilterField field) {
+        return field == FilterField.KEY_SIZE || field == FilterField.ALT_KEY_SIZE
+                ? FilterFieldType.NUMBER
+                : FilterFieldType.STRING;
     }
 
     private static void assertStoredValuesWithheld(List<SearchFieldDataByGroupDto> fields, Resource resource) {
         for (FilterField withheld : withheldFields(resource)) {
             SearchFieldDataDto field = field(fields, withheld);
             assertThat(field.getValue()).as(withheld.name()).isNull();
-            assertThat(field.getType()).as(withheld.name()).isEqualTo(FilterFieldType.STRING);
+            assertThat(field.getType()).as(withheld.name()).isEqualTo(withheldType(withheld));
             assertThat(field.isMultiValue()).as(withheld.name()).isFalse();
             assertThat(field.getConditions()).as(withheld.name()).contains(FilterConditionOperator.EQUALS);
         }
@@ -426,11 +495,15 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     private void saveOwner(Resource resource, UUID ownerUuid) {
+        saveOwner(resource, UUID.randomUUID(), ownerUuid);
+    }
+
+    private void saveOwner(Resource resource, UUID objectUuid, UUID ownerUuid) {
         OwnerAssociation association = new OwnerAssociation();
         association.setResource(resource);
-        association.setObjectUuid(UUID.randomUUID());
+        association.setObjectUuid(objectUuid);
         association.setOwnerUuid(ownerUuid);
-        association.setOwnerUsername("owner");
+        association.setOwnerUsername(OWNER_USERNAME);
         ownerAssociationRepository.save(association);
     }
 
@@ -441,9 +514,13 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     private void saveGroupAssociation(Resource resource, Group group) {
+        saveGroupAssociation(resource, UUID.randomUUID(), group);
+    }
+
+    private void saveGroupAssociation(Resource resource, UUID objectUuid, Group group) {
         GroupAssociation association = new GroupAssociation();
         association.setResource(resource);
-        association.setObjectUuid(UUID.randomUUID());
+        association.setObjectUuid(objectUuid);
         association.setGroupUuid(group.getUuid());
         groupAssociationRepository.save(association);
     }
