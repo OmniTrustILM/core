@@ -9,6 +9,7 @@ import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.writer.CertificateValidationWriter;
@@ -19,6 +20,7 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,8 +29,10 @@ import org.springframework.stereotype.Service;
 /**
  * Sets the validation status of a CVC from its dates. A CVC has no chain of issuer names to validate and is not
  * revoked, so the status says whether the certificate is valid, not yet valid, expiring or expired, counting the whole
- * expiration date as valid. Without this validator the status stays "not checked", and a CVC is never reported as
- * expiring or expired, and gets no expiry notification.
+ * expiration date as valid. A terminal certificate that exceeds the access rights or the validity of its Document
+ * Verifier is invalid, and a CVCA link certificate is never expiring or expired, because chips accept it after it
+ * expired. Without this validator the status stays "not checked", and a CVC is never reported as expiring or expired,
+ * and gets no expiry notification.
  */
 @Service("CVC")
 public class CvcCertificateValidator implements ICertificateValidator {
@@ -49,7 +53,8 @@ public class CvcCertificateValidator implements ICertificateValidator {
         CertificateValidationStatus firstStatus = CertificateValidationStatus.NOT_CHECKED;
         RaProfile raProfile = certificateChain.getFirst().getRaProfile();
         for (int i = certificateChain.size() - 1; i >= 0; i--) {
-            CertificateValidationStatus status = validate(certificateChain.get(i), raProfile);
+            Certificate issuer = i + 1 < certificateChain.size() ? certificateChain.get(i + 1) : null;
+            CertificateValidationStatus status = validate(certificateChain.get(i), issuer, raProfile);
             if (i == 0) {
                 firstStatus = status;
             }
@@ -62,13 +67,27 @@ public class CvcCertificateValidator implements ICertificateValidator {
         return firstStatus;
     }
 
-    private CertificateValidationStatus validate(Certificate certificate, RaProfile raProfile)
+    private CertificateValidationStatus validate(Certificate certificate, Certificate issuer, RaProfile raProfile)
             throws CertificateException {
-        CertificateValidationCheckDto check = CvcValidityCheck
-                .check(certificate.getNotBefore().toInstant(), certificate.getNotAfter().toInstant(), Instant.now(),
-                        expiringThreshold(raProfile));
+        Instant now = Instant.now();
+        CvcCertificateEntity cvc = CvcCertificateEntity.fromOrNull(certificate);
+        CertificateValidationCheckDto validity = cvc != null && isLinkCertificate(cvc)
+                ? CvcValidityCheck.checkLinkCertificate(certificate.getNotBefore().toInstant(), now)
+                : CvcValidityCheck
+                        .check(certificate.getNotBefore().toInstant(), certificate.getNotAfter().toInstant(), now,
+                                expiringThreshold(raProfile));
         Map<CertificateValidationCheck, CertificateValidationCheckDto> output = new LinkedHashMap<>();
-        output.put(CertificateValidationCheck.CERTIFICATE_VALIDITY, check);
+        output.put(CertificateValidationCheck.CERTIFICATE_VALIDITY, validity);
+        CertificateValidationCheckDto authorization = authorizationCheck(cvc, CvcCertificateEntity.fromOrNull(issuer));
+        CertificateValidationCheckDto check = validity;
+        if (authorization != null) {
+            output.put(CertificateValidationCheck.CERTIFICATE_CHAIN, authorization);
+            boolean validityLeavesRoom = validity.getStatus() == CertificateValidationStatus.VALID
+                    || validity.getStatus() == CertificateValidationStatus.EXPIRING;
+            if (authorization.getStatus() == CertificateValidationStatus.INVALID && validityLeavesRoom) {
+                check = authorization;
+            }
+        }
         String resultJson;
         try {
             resultJson = OBJECT_MAPPER.writeValueAsString(output);
@@ -76,12 +95,35 @@ public class CvcCertificateValidator implements ICertificateValidator {
             logger.warn("The validation output of certificate {} cannot be serialized", certificate.getUuid(), e);
             throw new CertificateException("Error in serialization of validation output for " + certificate, e);
         }
-        OffsetDateTime now = OffsetDateTime.now();
-        validationWriter.applyValidationResult(certificate.getUuid(), check.getStatus(), now, resultJson);
+        OffsetDateTime validatedAt = OffsetDateTime.now();
+        validationWriter.applyValidationResult(certificate.getUuid(), check.getStatus(), validatedAt, resultJson);
         certificate.setValidationStatus(check.getStatus());
-        certificate.setStatusValidationTimestamp(now);
+        certificate.setStatusValidationTimestamp(validatedAt);
         certificate.setCertificateValidationResult(resultJson);
         return check.getStatus();
+    }
+
+    /**
+     * A CVCA certificate that is not the root of its own chain: one that names another authority than itself, or has an
+     * issuer in the inventory, which is how a link certificate of a rollover that kept the reference shows.
+     */
+    private static boolean isLinkCertificate(CvcCertificateEntity certificate) {
+        return "cvca".equals(certificate.getRole()) && (certificate.getIssuerCertificateUuid() != null
+                || !Objects.equals(certificate.getHolderReference(), certificate.getAuthorityReference()));
+    }
+
+    private static CertificateValidationCheckDto authorizationCheck(CvcCertificateEntity subject,
+            CvcCertificateEntity issuer) {
+        if (subject == null || issuer == null || !"terminal".equals(subject.getRole()) || !isDocumentVerifier(issuer)) {
+            return null;
+        }
+        return CvcAuthorizationCheck
+                .check(subject.getTerminalType(), subject.getAccessRights(), subject.getNotAfter().toInstant(),
+                        issuer.getTerminalType(), issuer.getAccessRights(), issuer.getNotAfter().toInstant());
+    }
+
+    private static boolean isDocumentVerifier(CvcCertificateEntity certificate) {
+        return "dv-domestic".equals(certificate.getRole()) || "dv-foreign".equals(certificate.getRole());
     }
 
     private static int expiringThreshold(RaProfile raProfile) {

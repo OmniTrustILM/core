@@ -46,15 +46,16 @@ class CvcCertificateTypeHandlerTest {
 
     @Test
     void declaresValidationRenewalAndRekey_whenAskedForTheSupportedOperations() {
-        // given — a handler for a type that is validated, renewed and rekeyed with a request of the client, not revoked
+        // given — a handler for a type that is validated with its chain, renewed and rekeyed with a request of the
+        // client, not revoked
 
         // when
         Set<CertificateOperation> operations = handler.supportedOperations();
 
         // then
         assertThat(operations)
-                .containsExactlyInAnyOrder(CertificateOperation.VALIDATE, CertificateOperation.RENEW,
-                        CertificateOperation.REKEY);
+                .containsExactlyInAnyOrder(CertificateOperation.VALIDATE, CertificateOperation.VALIDATE_CHAIN,
+                        CertificateOperation.RENEW, CertificateOperation.REKEY);
     }
 
     @Test
