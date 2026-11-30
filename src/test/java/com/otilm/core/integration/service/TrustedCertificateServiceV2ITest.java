@@ -3,8 +3,17 @@ package com.otilm.core.integration.service;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.NotSupportedException;
+import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
+import com.otilm.api.model.client.certificate.SearchRequestDto;
+import com.otilm.api.model.client.certificate.SearchSortRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateAddRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateListDto;
+import com.otilm.api.model.common.PaginationResponseDto;
+import com.otilm.api.model.core.search.FilterConditionOperator;
+import com.otilm.api.model.core.search.FilterFieldSource;
+import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
+import com.otilm.api.model.core.search.SortDirection;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.v2.TrustedCertificateExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -12,6 +21,9 @@ import com.otilm.core.util.WireMockPorts;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -52,20 +64,86 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     private TrustedCertificateExternalService trustedCertificateService;
 
     @Test
-    void listsTheProvisioningRecords_whileCoreDoesNotOwnTheTrustList() {
+    void listsTheProvisioningRecordsWithoutContent_whileCoreDoesNotOwnTheTrustList() {
         // given
         wireMockServer
                 .stubFor(get(urlPathEqualTo("/api/v1/trusted-certificates"))
                         .willReturn(okJson("[" + PROVISIONING_RECORD_JSON + "]")));
 
         // when
-        List<TrustedCertificateDto> listed = trustedCertificateService.listTrustedCertificates();
+        PaginationResponseDto<TrustedCertificateListDto> listed = trustedCertificateService
+                .listTrustedCertificates(new SearchRequestDto());
 
         // then
-        assertThat(listed).singleElement().satisfies(item -> {
+        assertThat(listed.getTotalItems()).isEqualTo(1);
+        assertThat(listed.getItems()).singleElement().satisfies(item -> {
+            assertThat(item).isExactlyInstanceOf(TrustedCertificateListDto.class);
             assertThat(item.getUuid()).isEqualTo(PROVISIONING_UUID);
             assertThat(item.getSubject()).isEqualTo("CN=example.com");
         });
+    }
+
+    @Test
+    void pagesTheProvisioningRecordsInSubjectOrder() {
+        // given
+        String lastBySubject = "CN=Charlie";
+        wireMockServer
+                .stubFor(get(urlPathEqualTo("/api/v1/trusted-certificates"))
+                        .willReturn(okJson(provisioningRecords(lastBySubject, "CN=Alpha", "CN=Bravo"))));
+        var secondPageOfTwo = new SearchRequestDto();
+        secondPageOfTwo.setItemsPerPage(2);
+        secondPageOfTwo.setPageNumber(2);
+
+        // when
+        PaginationResponseDto<TrustedCertificateListDto> page = trustedCertificateService
+                .listTrustedCertificates(secondPageOfTwo);
+
+        // then
+        assertThat(page.getItems()).extracting(TrustedCertificateListDto::getSubject).containsExactly(lastBySubject);
+        assertThat(page.getPageNumber()).isEqualTo(2);
+        assertThat(page.getItemsPerPage()).isEqualTo(2);
+        assertThat(page.getTotalItems()).isEqualTo(3);
+        assertThat(page.getTotalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void throwsNotSupported_whenTheSearchFilters() {
+        // given
+        var filtered = new SearchRequestDto();
+        filtered
+                .setFilters(List
+                        .of(new SearchFilterRequestDto(FilterFieldSource.PROPERTY, "SUBJECT_DN",
+                                FilterConditionOperator.CONTAINS, "Alpha")));
+
+        // when
+        ThrowingCallable list = () -> trustedCertificateService.listTrustedCertificates(filtered);
+
+        // then
+        assertThatThrownBy(list).isInstanceOf(NotSupportedException.class).hasMessageContaining("not supported yet");
+    }
+
+    @Test
+    void throwsNotSupported_whenTheSearchSorts() {
+        // given
+        var sorted = new SearchRequestDto();
+        sorted.setSort(new SearchSortRequestDto(FilterFieldSource.PROPERTY, "SUBJECT_DN", SortDirection.DESC));
+
+        // when
+        ThrowingCallable list = () -> trustedCertificateService.listTrustedCertificates(sorted);
+
+        // then
+        assertThatThrownBy(list).isInstanceOf(NotSupportedException.class).hasMessageContaining("not supported yet");
+    }
+
+    @Test
+    void offersNoSearchableFields_whileCoreDoesNotOwnTheTrustList() {
+        // given — no trust list in Core yet
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = trustedCertificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(fields).isEmpty();
     }
 
     @Test
@@ -110,5 +188,16 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(add).isInstanceOf(NotSupportedException.class).hasMessageContaining("Not implemented yet");
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static String provisioningRecords(String... subjects) {
+        return Stream
+                .of(subjects)
+                .map(subject -> PROVISIONING_RECORD_JSON
+                        .replace("CN=example.com", subject)
+                        .replace(PROVISIONING_UUID, UUID.randomUUID().toString()))
+                .collect(Collectors.joining(",", "[", "]"));
     }
 }

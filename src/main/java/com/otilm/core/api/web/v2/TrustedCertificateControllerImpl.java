@@ -2,16 +2,20 @@ package com.otilm.core.api.web.v2;
 
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.interfaces.core.web.v2.TrustedCertificateController;
+import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateAddRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateApplyRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkResultDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateListDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificatePlatformDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateRemoveRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateUpdateRequestDto;
+import com.otilm.api.model.common.PaginationResponseDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.logging.enums.Module;
 import com.otilm.api.model.core.logging.enums.Operation;
+import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.core.aop.AuditLogged;
 import com.otilm.core.logging.LogResource;
 import com.otilm.core.security.authz.SecuredUUID;
@@ -28,8 +32,15 @@ public class TrustedCertificateControllerImpl implements TrustedCertificateContr
 
     @Override
     @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.LIST)
-    public List<TrustedCertificateDto> listTrustedCertificates() {
-        return trustedCertificateService.listTrustedCertificates();
+    public PaginationResponseDto<TrustedCertificateListDto> listTrustedCertificates(SearchRequestDto request) {
+        return trustedCertificateService.listTrustedCertificates(request);
+    }
+
+    @Override
+    @AuditLogged(module = Module.CORE, resource = Resource.SEARCH_FILTER,
+            affiliatedResource = Resource.TRUSTED_CERTIFICATE, operation = Operation.LIST)
+    public List<SearchFieldDataByGroupDto> listTrustedCertificateSearchableFields() {
+        return trustedCertificateService.getSearchableFieldInformationByGroup();
     }
 
     @Override

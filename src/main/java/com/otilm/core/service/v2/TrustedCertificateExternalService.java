@@ -1,13 +1,17 @@
 package com.otilm.core.service.v2;
 
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateAddRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateApplyRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkResultDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateListDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificatePlatformDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateRemoveRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateUpdateRequestDto;
+import com.otilm.api.model.common.PaginationResponseDto;
+import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.core.security.authz.SecuredUUID;
 
 import java.util.List;
@@ -19,11 +23,19 @@ import java.util.List;
 public interface TrustedCertificateExternalService {
 
     /**
-     * Lists all trusted certificates.
+     * Lists one page of trusted certificates.
      *
-     * @return list of trusted certificate DTOs
+     * @param request the page to return
+     * @return the page and the total
      */
-    List<TrustedCertificateDto> listTrustedCertificates();
+    PaginationResponseDto<TrustedCertificateListDto> listTrustedCertificates(SearchRequestDto request);
+
+    /**
+     * Lists the fields the trusted certificate list can be filtered and sorted by.
+     *
+     * @return the searchable fields, grouped by source
+     */
+    List<SearchFieldDataByGroupDto> getSearchableFieldInformationByGroup();
 
     /**
      * Retrieves a trusted certificate by its UUID.
