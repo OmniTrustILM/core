@@ -123,6 +123,7 @@ import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.authority.AdapterOperationOutcome;
 import com.otilm.core.service.handler.authority.AdapterOperationResult;
 import com.otilm.core.service.handler.authority.AsyncOperationCapability;
+import com.otilm.core.service.handler.authority.AuthorityIssuerChain;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.AuthorityRevokeFailures;
@@ -272,6 +273,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private CertificateRegistrationAuthorizationWriter registrationAuthorizationWriter;
     private ResourceObjectAssociationService objectAssociationService;
     private CertificateRequestWriter certificateRequestWriter;
+    private AuthorityIssuerChain authorityIssuerChain;
+
+    @Autowired
+    public void setAuthorityIssuerChain(AuthorityIssuerChain authorityIssuerChain) {
+        this.authorityIssuerChain = authorityIssuerChain;
+    }
 
     @Autowired
     public void setObjectAssociationService(ResourceObjectAssociationService objectAssociationService) {
@@ -608,8 +615,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         // database transaction stays open across the connector round-trips unless the caller brought its own (SCEP
         // manual approval). Ordering constraint: the uploaded-CSR attribute validation inside prepareRequest
         // must run before the issue-attribute merge.
-        PreparedRequest prepared = prepareRequest(handlerOf(certificateType), request, raProfile);
+        CertificateTypeHandler handler = handlerOf(certificateType);
+        PreparedRequest prepared = prepareRequest(handler, request, raProfile);
         String certificateRequest = prepared.csr();
+        checkAgainstAuthorityChain(handler, certificateRequest, request.getFormat(), raProfile);
         claimSignAttributeSchemas(certificateRequest, request, certificateType);
         if (raProfile != null) {
             extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueAttributes());
@@ -673,6 +682,20 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         } else {
             additionalInformation.put("New Certificate Name", issued.getDisplayName());
         }
+    }
+
+    /**
+     * For a type whose requests depend on the chain of the authority, refuses a request the chain cannot honour before
+     * anything is sent, and registers the certificates of the chain that the inventory lacks.
+     */
+    void checkAgainstAuthorityChain(CertificateTypeHandler handler, String certificateRequest,
+            CertificateRequestFormat format, RaProfile raProfile) throws CertificateRequestException {
+        if (raProfile == null || certificateRequest == null || !handler.needsIssuerChain()) {
+            return;
+        }
+        List<ParsedCertificate> chain = authorityIssuerChain.read(raProfile, handler);
+        handler.checkRequestForIssuer(handler.readRequest(certificateRequest, format), chain);
+        authorityIssuerChain.store(chain);
     }
 
     private record PreparedRequest(String csr, List<String> requestAttributeWarnings) {

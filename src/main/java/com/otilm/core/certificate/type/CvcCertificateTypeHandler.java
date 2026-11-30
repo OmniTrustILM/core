@@ -232,6 +232,11 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     @Override
+    public boolean needsIssuerChain() {
+        return true;
+    }
+
+    @Override
     public void checkRequestForIssuer(ParsedRequest request, List<ParsedCertificate> issuerChain) {
         if (issuerChain.isEmpty()) {
             return;

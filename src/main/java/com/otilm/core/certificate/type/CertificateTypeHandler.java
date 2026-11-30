@@ -220,6 +220,14 @@ public interface CertificateTypeHandler {
     }
 
     /**
+     * Whether requests of the type are checked against the certificate chain of the authority, which then is asked of
+     * the authority before a request is sent. By default they are not, and the authority is not asked.
+     */
+    default boolean needsIssuerChain() {
+        return false;
+    }
+
+    /**
      * Refuses a request that the issuers of the authority cannot honour, for a type whose requests depend on them. By
      * default nothing is refused.
      *

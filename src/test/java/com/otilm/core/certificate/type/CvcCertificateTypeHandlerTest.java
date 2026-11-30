@@ -697,6 +697,15 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
+        void asksForTheChainOfTheAuthority_whenRequestsAreCheckedAgainstIt() {
+            // when
+            boolean needsChain = handler.needsIssuerChain();
+
+            // then
+            assertThat(needsChain).isTrue();
+        }
+
+        @Test
         void acceptsASuccessiveRequest_whenItIsAuthenticatedByTheCurrentCertificate() {
             // given
             ParsedRequest request = parsedRequest("request-authenticated-00004.cvreq");
