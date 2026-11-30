@@ -3,6 +3,7 @@ package com.otilm.core.certificate.type.cvc;
 import java.time.LocalDate;
 import java.time.Month;
 import java.util.Arrays;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
 import static com.otilm.core.certificate.type.cvc.CvcFixtures.certificate;
@@ -153,9 +154,47 @@ class CvcCodecTest {
         byte[] content = read("request-00001.cvreq");
 
         // when
-        var parsing = (org.assertj.core.api.ThrowableAssert.ThrowingCallable) () -> CvcCodec.parseCertificate(content);
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
 
         // then
         assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class);
+    }
+
+    @Test
+    void refusesTheCertificate_whenItHasNoAuthorityReference() {
+        // given
+        int authorityReferenceTag = 0x42;
+        byte[] content = CvcBuilder.certificateWithout("terminal-00001.cvc-der", authorityReferenceTag);
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("authority");
+    }
+
+    @Test
+    void readsTheRequest_whenItCarriesExtensions() {
+        // given
+        byte[] content = CvcBuilder.requestWithExtensions("request-00001.cvreq");
+
+        // when
+        CvcRequest parsed = CvcCodec.parseRequest(content);
+
+        // then
+        assertThat(parsed.body().holderReference()).isEqualTo("SEILMTERM00001");
+        assertThat(CvcCodec.kindOf(content)).isEqualTo(CvcCodec.Kind.REQUEST);
+    }
+
+    @Test
+    void doesNotClaimTheContent_whenItOnlyStartsWithTheTagOfAnAuthenticatedRequest() {
+        // given
+        byte[] otherData = new byte[]{0x67, 0x03, 0x02, 0x01, 0x01};
+
+        // when
+        CvcCodec.Kind kind = CvcCodec.kindOf(otherData);
+
+        // then
+        assertThat(kind).isEqualTo(CvcCodec.Kind.NONE);
     }
 }

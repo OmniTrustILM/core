@@ -102,7 +102,23 @@ public final class CvcCodec {
             return false;
         }
         int first = content[0] & 0xFF;
-        return first == TAG_AUTHENTICATED_REQUEST || (first == 0x7F && (content[1] & 0xFF) == 0x21);
+        if (first == 0x7F) {
+            return (content[1] & 0xFF) == 0x21;
+        }
+        return first == TAG_AUTHENTICATED_REQUEST && wrapsARequest(content);
+    }
+
+    /**
+     * Whether the content is one object that starts with a request, which tells an authenticated request from other
+     * data.
+     */
+    private static boolean wrapsARequest(byte[] content) {
+        try {
+            List<BerTlv> parts = BerTlv.readSingle(content).children();
+            return !parts.isEmpty() && parts.getFirst().tag() == TAG_CERTIFICATE;
+        } catch (CvcFormatException e) {
+            return false;
+        }
     }
 
     private static CvcRequest parseInnerRequest(BerTlv request) {
@@ -122,11 +138,17 @@ public final class CvcCodec {
         if (index < fields.size() && fields.get(index).tag() == TAG_AUTHORITY_REFERENCE) {
             authorityReference = reference(fields.get(index++).value());
         }
+        if (certificate && authorityReference == null) {
+            throw new CvcFormatException("A certificate names its authority, this one has no authority reference");
+        }
         requireTag(fields, index, TAG_PUBLIC_KEY, "the public key");
         CvcPublicKey publicKey = parsePublicKey(fields.get(index++));
         requireTag(fields, index, TAG_HOLDER_REFERENCE, "the holder reference");
         String holderReference = reference(fields.get(index++).value());
         if (!certificate) {
+            if (index < fields.size() && fields.get(index).tag() == TAG_EXTENSIONS) {
+                index++;
+            }
             if (index != fields.size()) {
                 throw new CvcFormatException("A request holds no authorization or dates");
             }

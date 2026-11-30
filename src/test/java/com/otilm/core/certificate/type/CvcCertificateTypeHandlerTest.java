@@ -462,6 +462,22 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
+        void refusesTheRequest_whenItKeepsTheKeyForAnotherHolder() {
+            // given
+            String otherHolder = "FRFOREIGN00001";
+            ParsedRequest request = handler
+                    .parseRequest(CvcBuilder.requestWithHolder("request-00001.cvreq", otherHolder))
+                    .orElseThrow();
+            ParsedCertificate current = parsedCertificate("terminal-00001.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.requireSameKey(request, current);
+
+            // then
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining(otherHolder);
+        }
+
+        @Test
         void acceptsTheRequest_whenItCarriesANewKeyForTheSameHolder() {
             // given
             ParsedRequest request = parsedRequest("request-authenticated-00004.cvreq");

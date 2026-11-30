@@ -28,6 +28,7 @@ import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Arrays;
@@ -55,6 +56,8 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     private static final int SEQUENCE_LENGTH = 5;
     private static final String ROLE_CVCA = "cvca";
     private static final String ROLE_TERMINAL = "terminal";
+    private static final String NOT_GENERATED = "The platform does not build CVC requests: a CV request carries the key "
+            + "and the signatures of its applicant, so the client sends it";
 
     @Override
     public String typeCode() {
@@ -130,13 +133,16 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         throw new CertificateTypeHandlerException(NOT_GENERATED);
     }
 
-    private static final String NOT_GENERATED = "The platform does not build CVC requests: a CV request carries the key "
-            + "and the signatures of its applicant, so the client sends it";
-
     @Override
     public void requireSameKey(ParsedRequest request, ParsedCertificate current) {
         if (!Arrays.equals(pointOf(request), pointOf(current))) {
             throw new ValidationException("Public key of certificate and request does not match");
+        }
+        String requested = CvcCodec.parseRequest(request.encoded()).body().holderReference();
+        String held = CvcCodec.parseCertificate(current.encoded()).body().holderReference();
+        if (!sameHolder(requested, held)) {
+            throw new ValidationException(
+                    "The holder of the request, " + requested + ", is not the holder of the certificate, " + held);
         }
     }
 
@@ -176,6 +182,8 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
             if (!parsed.isAuthenticated()) {
                 return true;
             }
+            // The outer signature is made with the key of an earlier certificate, which only the caller can supply;
+            // without one it cannot be verified, and an unverified authentication is not accepted.
             if (current == null) {
                 return false;
             }
@@ -368,7 +376,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         return CvcCodec.parseCertificate(certificate.encoded()).body().publicKey().point();
     }
 
-    private static java.time.Instant startOf(LocalDate date) {
+    private static Instant startOf(LocalDate date) {
         return date.atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 
