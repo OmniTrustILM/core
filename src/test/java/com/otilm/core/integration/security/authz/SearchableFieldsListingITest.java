@@ -16,6 +16,7 @@ import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.FilterFieldType;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.api.model.core.search.SearchFieldDataDto;
+import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.Group;
@@ -23,6 +24,7 @@ import com.otilm.core.dao.entity.GroupAssociation;
 import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.OwnerAssociation;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
@@ -115,6 +117,9 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     @Autowired
     private RaProfileRepository raProfileRepository;
+
+    @Autowired
+    private AuthorityInstanceReferenceRepository authorityInstanceReferenceRepository;
 
     @Autowired
     private LocationRepository locationRepository;
@@ -294,6 +299,117 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
         // then
         assertStoredValuesWithheld(fields, resource);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Resource.class, names = {"CERTIFICATE", "CRYPTOGRAPHIC_KEY"})
+    void withholdsStoredValueLists_whenTheListVotePassesButTheObjectFilterAllowsOnlySomeObjects(Resource resource) {
+        // given
+        injectProfile(false, "[]");
+        restrictObjectAccess(resource, ResourceAction.LIST);
+        seedStoredValues();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = searchableFields(resource);
+
+        // then
+        assertStoredValuesWithheld(fields, resource);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Resource.class, names = {"CERTIFICATE", "CRYPTOGRAPHIC_KEY"})
+    void withholdsStoredValueLists_whenTheObjectFilterDeniesOneObject(Resource resource) {
+        // given
+        injectProfile(false, "[]");
+        forbidObjectAccess(resource, ResourceAction.LIST, List.of(UUID.randomUUID()));
+        seedStoredValues();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = searchableFields(resource);
+
+        // then
+        assertStoredValuesWithheld(fields, resource);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CERTIFICATE, RA_PROFILE", "CRYPTOGRAPHIC_KEY, TOKEN"})
+    void withholdsStoredValueLists_whenTheListingParentIsRestricted(Resource resource, Resource parent) {
+        // given
+        injectProfile(false, "[]");
+        restrictObjectAccess(parent, ResourceAction.MEMBERS);
+        seedStoredValues();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = searchableFields(resource);
+
+        // then
+        assertStoredValuesWithheld(fields, resource);
+    }
+
+    @Test
+    void offersRuleFieldStoredValuesAsInput_whenTheUserMayListOnlySomeCertificates() throws NotFoundException {
+        // given
+        seedOwnedCertificate();
+        restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST);
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        SearchFieldDataDto keySize = field(fields, FilterField.KEY_SIZE);
+        assertThat(keySize.getValue()).isNull();
+        assertThat(keySize.getType()).isEqualTo(FilterFieldType.NUMBER);
+    }
+
+    @Test
+    void listsRuleFieldStoredValues_whenTheUserMayListEveryCertificate() throws NotFoundException {
+        // given
+        seedOwnedCertificate();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.KEY_SIZE))).containsExactly(2048);
+    }
+
+    @Test
+    void listsOnlyRaProfilesUnderPermittedAuthorities_whenTheUserMayListSomeAuthorities() throws NotFoundException {
+        // given
+        AuthorityInstanceReference permitted = saveAuthority();
+        saveRaProfile(RA_PROFILE_NAME, permitted);
+        saveRaProfile("hidden RA profile", saveAuthority());
+        restrictObjectAccess(Resource.AUTHORITY, ResourceAction.LIST, List.of(permitted.getUuid()));
+        injectProfile(false, """
+                [{"name": "certificates", "allowAllActions": false, "actions": ["list"], "objects": []}]
+                """);
+
+        // when
+        List<SearchFieldDataByGroupDto> catalogue = certificateService.getSearchableFieldInformationByGroup();
+        List<SearchFieldDataByGroupDto> ruleFields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(valuesOf(field(catalogue, FilterField.RA_PROFILE_NAME))).containsExactly(RA_PROFILE_NAME);
+        assertThat(valuesOf(field(ruleFields, FilterField.RA_PROFILE_NAME)))
+                .extracting(value -> ((NameAndUuidDto) value).getName())
+                .containsExactly(RA_PROFILE_NAME);
+    }
+
+    @Test
+    void listsOnlyRaProfileObjectsUnderPermittedAuthorities_whenTheUserMayListSomeAuthorities() throws Exception {
+        // given
+        AuthorityInstanceReference permitted = saveAuthority();
+        saveRaProfile(RA_PROFILE_NAME, permitted);
+        saveRaProfile("hidden RA profile", saveAuthority());
+        restrictObjectAccess(Resource.AUTHORITY, ResourceAction.LIST, List.of(permitted.getUuid()));
+
+        // when + then
+        mockMvc
+                .perform(get("/v1/auth/resources/raProfiles/objects"))
+                .andExpectAll(status().isOk(), jsonPath("$[*].name").value(contains(RA_PROFILE_NAME)));
     }
 
     @Test
@@ -622,6 +738,20 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         RaProfile raProfile = new RaProfile();
         raProfile.setName(RA_PROFILE_NAME);
         return raProfileRepository.save(raProfile);
+    }
+
+    private void saveRaProfile(String name, AuthorityInstanceReference authority) {
+        RaProfile raProfile = new RaProfile();
+        raProfile.setName(name);
+        raProfile.setAuthorityInstanceReferenceUuid(authority.getUuid());
+        raProfileRepository.save(raProfile);
+    }
+
+    private AuthorityInstanceReference saveAuthority() {
+        AuthorityInstanceReference authority = new AuthorityInstanceReference();
+        authority.setName("authority-" + UUID.randomUUID());
+        authority.setAuthorityInstanceUuid(UUID.randomUUID().toString());
+        return authorityInstanceReferenceRepository.save(authority);
     }
 
     private static List<FilterField> withheldFields(Resource resource) {

@@ -255,30 +255,30 @@ class AuthorizationEnforcerImplTest {
     }
 
     @Test
-    void allowsListingResourceWide_withoutConsultingTheProfile_whenCoreGrantsTheListAction() {
+    void allowsListing_withoutConsultingTheProfile_whenCoreGrantsTheListAction() {
         // given
         when(core.decide(any(), any())).thenReturn(new AuthorizationDecision(true));
 
         // when
-        ListingAccess access = enforcer.enforceListing(Resource.CERTIFICATE);
+        ThrowingCallable enforceListing = () -> enforcer.enforceListing(Resource.CERTIFICATE);
 
         // then
-        assertThat(access).isEqualTo(ListingAccess.RESOURCE_WIDE);
+        assertThatCode(enforceListing).doesNotThrowAnyException();
         verifyNoInteractions(resourceListingRule);
     }
 
     @Test
-    void allowsRestrictedListing_whenCoreDeniesTheListActionButTheProfileListsTheResource() {
+    void allowsListing_whenCoreDeniesTheListActionButTheProfileListsTheResource() {
         // given
         SecurityContextHolder.getContext().setAuthentication(platformAuthWithProfile());
         when(core.decide(any(), any())).thenReturn(new AuthorizationDecision(false));
         when(resourceListingRule.canList(any(), eq(Resource.CERTIFICATE))).thenReturn(true);
 
         // when
-        ListingAccess access = enforcer.enforceListing(Resource.CERTIFICATE);
+        ThrowingCallable enforceListing = () -> enforcer.enforceListing(Resource.CERTIFICATE);
 
         // then
-        assertThat(access).isEqualTo(ListingAccess.RESTRICTED);
+        assertThatCode(enforceListing).doesNotThrowAnyException();
     }
 
     @Test

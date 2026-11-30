@@ -39,6 +39,7 @@ import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.AnyPrincipalEndpoint;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorizationDynamic;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.ObjectActionResolver;
 import com.otilm.core.security.authz.ObjectFilterAspect;
 import com.otilm.core.security.authz.SecuredResource;
@@ -183,6 +184,7 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
     @ExternalAuthorizationDynamic(action = ResourceAction.LIST)
     public List<NameAndUuidDto> getResourceObjects(SecuredResource resource, SecurityFilter filter,
             List<SearchFilterRequestDto> filters, PaginationRequestDto pagination) throws NotSupportedException {
+        populateListingFilter(resource.getResource(), filter);
         return doListResourceObjects(resource.getResource(), filter, filters, pagination);
     }
 
@@ -236,6 +238,7 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
         if (filterFields.isEmpty() && searchFieldDataByGroupDtos.isEmpty()) {
             return List.of();
         }
+        Boolean storedValuesVisible = null;
         List<SearchFieldDataDto> fieldDataDtos = new ArrayList<>();
         for (FilterField filterField : filterFields) {
             // Listing-only predicates and JSON paths cannot be evaluated as rule conditions.
@@ -256,10 +259,13 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
                             .add(SearchHelper.prepareSearch(filterField, listRuleFieldResourceObjects(filterField)));
                     // Filter field has values of all possible values of a property
                 } else {
+                    if (storedValuesVisible == null) {
+                        storedValuesVisible = listsEveryObject(resource);
+                    }
                     fieldDataDtos
                             .add(SearchHelper
-                                    .prepareSearch(filterField,
-                                            FilterPredicatesBuilder
+                                    .prepareStoredValueSearch(filterField, storedValuesVisible,
+                                            () -> FilterPredicatesBuilder
                                                     .getAllValuesOfProperty(filterField, resource, entityManager)
                                                     .getResultList()));
                 }
@@ -275,7 +281,7 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
 
     @Override
     public SearchFieldDataDto prepareFieldResourceSearch(FilterField filterField) {
-        if (!authorizationEnforcer.isAuthorized(filterField.getFieldResource(), ResourceAction.LIST)) {
+        if (!passesListingVote(filterField.getFieldResource())) {
             return SearchHelper.prepareTextSearch(filterField);
         }
         return SearchHelper
@@ -286,18 +292,46 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
                                 .toList());
     }
 
-    // The resource's listing votes on its list action, so a caller with no access to the resource is answered here.
+    @Override
+    public boolean listsEveryObject(Resource resource) {
+        return passesListingVote(resource) && listingFilter(resource).allowsEveryObject();
+    }
+
     private List<NameAndUuidDto> listRuleFieldResourceObjects(FilterField filterField) throws NotSupportedException {
-        if (!authorizationEnforcer.isAuthorized(filterField.getFieldResource(), ResourceAction.LIST)) {
+        if (!passesListingVote(filterField.getFieldResource())) {
             return List.of();
         }
         return listScopedFieldResourceObjects(filterField.getFieldResource());
     }
 
+    // Mirrors the method vote of the resource's regular listing, which checks its parent before the resource itself.
+    private boolean passesListingVote(Resource resource) {
+        return listingParent(resource)
+                .map(parent -> authorizationEnforcer.isAuthorized(parent.resource(), parent.action()))
+                .orElse(true) && authorizationEnforcer.isAuthorized(resource, ResourceAction.LIST);
+    }
+
     private List<NameAndUuidDto> listScopedFieldResourceObjects(Resource fieldResource) throws NotSupportedException {
-        SecurityFilter fieldFilter = SecurityFilter.create();
-        objectFilterAspect.populateSecurityFilter(fieldResource, ResourceAction.LIST, null, null, fieldFilter);
-        return doListResourceObjects(fieldResource, fieldFilter, null, null);
+        return doListResourceObjects(fieldResource, listingFilter(fieldResource), null, null);
+    }
+
+    private SecurityFilter listingFilter(Resource resource) {
+        SecurityFilter filter = SecurityFilter.create();
+        populateListingFilter(resource, filter);
+        return filter;
+    }
+
+    private void populateListingFilter(Resource resource, SecurityFilter filter) {
+        Optional<ListingParent> parent = listingParent(resource);
+        objectFilterAspect
+                .populateSecurityFilter(resource, ResourceAction.LIST, parent.map(ListingParent::resource).orElse(null),
+                        parent.map(ListingParent::action).orElse(null), filter);
+        parent.ifPresent(listingParent -> filter.setParentRefProperty(listingParent.refProperty()));
+    }
+
+    private Optional<ListingParent> listingParent(Resource resource) {
+        ResourceExtensionService resourceExtensionService = resourceExtensionServices.get(resource.getCode());
+        return resourceExtensionService == null ? Optional.empty() : resourceExtensionService.listingParent();
     }
 
     @Override

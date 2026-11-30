@@ -64,6 +64,7 @@ import com.otilm.core.mapper.est.EstProfileMapper;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
@@ -869,6 +870,12 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         RaProfile raProfile = getRaProfileEntity(raProfileUuid);
         requireUnderAuthority(raProfile, authorityInstanceUuid, raProfileUuid);
         return raProfile.mapToScepDto();
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional
+                .of(new ListingParent(Resource.AUTHORITY, ResourceAction.LIST, "authorityInstanceReferenceUuid"));
     }
 
     @Override
