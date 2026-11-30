@@ -3,12 +3,24 @@ package com.otilm.core.messaging.jms.configuration;
 import com.azure.core.credential.AccessToken;
 import com.azure.core.credential.TokenCredential;
 import com.azure.core.credential.TokenRequestContext;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.retry.backoff.Sleeper;
 import reactor.core.publisher.Mono;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,15 +35,107 @@ class AadTokenProviderTest {
 
     private static final int REFRESH_BUFFER_SECONDS = 60;
     private static final int GETTING_TIMEOUT_SECONDS = 5;
+    private static final Sleeper NO_WAIT = backOffPeriod -> {
+    };
 
     @Mock
     private TokenCredential credential;
+
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-12-01T10:00:00Z"));
 
     private AadTokenProvider provider;
 
     @BeforeEach
     void setUp() {
-        provider = new AadTokenProvider(credential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS);
+        provider = new AadTokenProvider(() -> credential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
+                Clock.systemUTC(), NO_WAIT);
+    }
+
+    @Test
+    void returnsNewToken_whenTheCachedOneIsPastHalfItsLifetime() {
+        // given
+        var entra = new FakeEntra(clock);
+        entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
+        var provider = providerFor(entra);
+        provider.getToken();
+        clock.advanceMinutes(31);
+        entra.willIssue(new AccessToken("second", clock.offsetNow().plusMinutes(60)));
+
+        // when
+        String token = provider.getToken();
+
+        // then
+        assertThat(token).isEqualTo("second");
+    }
+
+    @Test
+    void reusesCachedToken_whenItIsInTheFirstHalfOfItsLifetime() {
+        // given
+        var entra = new FakeEntra(clock);
+        entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
+        var provider = providerFor(entra);
+        provider.getToken();
+        clock.advanceMinutes(29);
+
+        // when
+        String token = provider.getToken();
+
+        // then
+        assertThat(token).isEqualTo("first");
+        assertThat(entra.requests()).isEqualTo(1);
+    }
+
+    @Test
+    void keepsCachedToken_whenEarlyRefreshFails() {
+        // given
+        var entra = new FakeEntra(clock);
+        entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
+        var provider = providerFor(entra);
+        provider.getToken();
+        clock.advanceMinutes(31);
+        entra.willFail(new IllegalStateException("Entra unreachable"));
+
+        // when
+        String token = provider.getToken();
+
+        // then
+        assertThat(token).isEqualTo("first");
+    }
+
+    @Test
+    void retriesWithBackOff_whenNoTokenIsCachedAndEntraFailsTransiently() {
+        // given
+        var entra = new FakeEntra(clock);
+        entra.willFail(new IllegalStateException("Entra unreachable"));
+        entra.willFail(new IllegalStateException("Entra unreachable"));
+        entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
+        List<Long> backOffs = new ArrayList<>();
+        var provider = new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
+                clock, backOffs::add);
+
+        // when
+        String token = provider.getToken();
+
+        // then
+        assertThat(token).isEqualTo("first");
+        assertThat(backOffs).containsExactly(1000L, 2000L);
+    }
+
+    @Test
+    void throwsAfterThreeAttempts_whenEntraKeepsFailing() {
+        // given
+        var entra = new FakeEntra(clock);
+        for (int i = 0; i < 4; i++) {
+            entra.willFail(new IllegalStateException("Entra unreachable"));
+        }
+        var provider = providerFor(entra);
+
+        // when
+        ThrowingCallable getToken = provider::getToken;
+
+        // then
+        assertThatThrownBy(getToken).hasMessageContaining("Failed to acquire AAD token");
+        assertThat(entra.requests()).isEqualTo(3);
     }
 
     @Test
@@ -104,5 +208,89 @@ class AadTokenProviderTest {
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("Failed to acquire AAD token")
                 .hasRootCauseMessage("network down");
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private AadTokenProvider providerFor(FakeEntra entra) {
+        return new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS, clock,
+                NO_WAIT);
+    }
+
+    /**
+     * Answers token requests in order. Each credential it hands out keeps its own cache and returns the cached token
+     * until 5 minutes before it expires, as azure-identity's credentials do.
+     */
+    private static final class FakeEntra {
+
+        private final MutableClock clock;
+        private final Deque<Object> answers = new ArrayDeque<>();
+        private int requests;
+
+        private FakeEntra(MutableClock clock) {
+            this.clock = clock;
+        }
+
+        void willIssue(AccessToken token) {
+            answers.add(token);
+        }
+
+        void willFail(RuntimeException failure) {
+            answers.add(failure);
+        }
+
+        int requests() {
+            return requests;
+        }
+
+        TokenCredential newCredential() {
+            AtomicReference<AccessToken> cache = new AtomicReference<>();
+            return context -> Mono.defer(() -> {
+                AccessToken cached = cache.get();
+                if (cached != null && clock.offsetNow().isBefore(cached.getExpiresAt().minusMinutes(5))) {
+                    return Mono.just(cached);
+                }
+                requests++;
+                Object answer = answers.poll();
+                if (answer instanceof RuntimeException failure) {
+                    return Mono.error(failure);
+                }
+                AccessToken issued = (AccessToken) answer;
+                cache.set(issued);
+                return Mono.just(issued);
+            });
+        }
+    }
+
+    private static final class MutableClock extends Clock {
+
+        private Instant now;
+
+        private MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        void advanceMinutes(long minutes) {
+            now = now.plus(Duration.ofMinutes(minutes));
+        }
+
+        OffsetDateTime offsetNow() {
+            return OffsetDateTime.ofInstant(now, ZoneOffset.UTC);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 }

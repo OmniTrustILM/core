@@ -5,6 +5,7 @@ import com.azure.identity.ClientSecretCredentialBuilder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import jakarta.jms.ConnectionFactory;
+import java.util.function.Supplier;
 import org.apache.qpid.jms.JmsConnectionExtensions;
 import org.apache.qpid.jms.JmsConnectionFactory;
 import org.messaginghub.pooled.jms.JmsPoolConnectionFactory;
@@ -46,9 +47,8 @@ public class JmsConfig {
     }
 
     private ConnectionFactory createServiceBusConnectionFactory(MessagingProperties props) {
-        // Use the broker URL as-is for ServiceBus — it may contain a failover:(...) scheme
-        // that UriComponentsBuilder cannot parse.
-        String brokerUrl = props.getEffectiveBrokerUrl();
+        // UriComponentsBuilder cannot parse the failover:(...) scheme
+        String brokerUrl = ServiceBusBrokerUrl.resolve(props.getEffectiveBrokerUrl());
         logger.info("Connecting to ServiceBus broker: {}", brokerUrl);
 
         JmsConnectionFactory factory = new JmsConnectionFactory(brokerUrl);
@@ -107,14 +107,14 @@ public class JmsConfig {
             // AAD (Entra ID) OAuth2 authentication
             logger.info("Connecting to ServiceBus: {} using AAD authentication", props.getEffectiveBrokerUrl());
 
-            TokenCredential credential = new ClientSecretCredentialBuilder()
+            Supplier<TokenCredential> credentialFactory = () -> new ClientSecretCredentialBuilder()
                     .tenantId(props.aadAuth().tenantId())
                     .clientId(props.aadAuth().clientId())
                     .clientSecret(props.aadAuth().clientSecret())
                     .build();
 
-            AadTokenProvider tokenProvider = new AadTokenProvider(credential, props.aadAuth().tokenRefreshInterval(),
-                    props.aadAuth().tokenGettingTimeout());
+            AadTokenProvider tokenProvider = new AadTokenProvider(credentialFactory,
+                    props.aadAuth().tokenRefreshInterval(), props.aadAuth().tokenGettingTimeout());
 
             // ServiceBus requires "$jwt" username for OAuth2 token authentication
             factory.setUsername("$jwt");
