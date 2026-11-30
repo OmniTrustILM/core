@@ -6,10 +6,14 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.interfaces.client.v2.signing.SignatureFormattingSyncApiClient;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
+import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
 import com.otilm.api.model.common.attribute.common.properties.InfoAttributeProperties;
+import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
+import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.GroupAttributeV3;
 import com.otilm.api.model.common.attribute.v3.InfoAttributeV3;
+import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.signatures.formatting.v2.ReservedAttributeGroups;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
@@ -17,17 +21,23 @@ import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattin
 import com.otilm.core.client.ConnectorApiFactory;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -474,6 +484,42 @@ class ContentSigningFormattingAttributesTest {
                     .hasMessageContaining("'%s' in group '%s'".formatted(nestedNotice.getName(), reservedGroup));
         }
 
+        @ParameterizedTest
+        @MethodSource("metadataAndCustomAttributesInAGroup")
+        void rejectsTheListing_whenAMetadataOrCustomAttributeTakesAReservedGroup(
+                Function<String, BaseAttribute> inGroup) throws Exception {
+            // given
+            var reservedGroup = ReservedAttributeGroups.PREFIX + "platform";
+            var underAReservedGroup = inGroup.apply(reservedGroup);
+            stubListings(createRequestListing(), createProfileListing(underAReservedGroup));
+
+            // when
+            ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
+
+            // then
+            assertThatThrownBy(aggregate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("'%s' in group '%s'".formatted(underAReservedGroup.getName(), reservedGroup))
+                    .hasMessageContaining("reserved for the platform");
+        }
+
+        @ParameterizedTest
+        @MethodSource("metadataAndCustomAttributesInAGroup")
+        void acceptsTheListing_whenAMetadataOrCustomAttributeTakesAnOrdinaryGroup(
+                Function<String, BaseAttribute> inGroup) throws Exception {
+            // given
+            var ordinaryGroup = "signer";
+            var underAnOrdinaryGroup = inGroup.apply(ordinaryGroup);
+            stubListings(createRequestListing(), createProfileListing(underAnOrdinaryGroup));
+
+            // when
+            ContentSigningFormattingDefinitions aggregated = attributes
+                    .aggregate(connector, FAMILY, SignatureLevel.SIGNED);
+
+            // then
+            assertThat(aggregated.profileAttributes()).containsExactly(underAnOrdinaryGroup);
+        }
+
         @Test
         void rejectsTheListing_whenItDeclaresARequestAttributeTwiceDifferently() throws Exception {
             // given
@@ -493,6 +539,15 @@ class ContentSigningFormattingAttributesTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        static Stream<Arguments> metadataAndCustomAttributesInAGroup() {
+            Function<String, BaseAttribute> metadataInGroup = group -> createMetadataAttributeInGroup("signedBy",
+                    group);
+            Function<String, BaseAttribute> customInGroup = group -> createCustomAttributeInGroup("department", group);
+            return Stream
+                    .of(Arguments.of(named("metadata attribute", metadataInGroup)),
+                            Arguments.of(named("custom attribute", customInGroup)));
+        }
 
         private void stubListings(SignatureFormattingAttributesDto computeDtbs,
                 SignatureFormattingAttributesDto embedSignatureValue) throws ConnectorException {
@@ -522,6 +577,24 @@ class ContentSigningFormattingAttributesTest {
         info.setName(name);
         info.setProperties(properties);
         return info;
+    }
+
+    private static MetadataAttributeV3 createMetadataAttributeInGroup(String name, String group) {
+        var properties = new MetadataAttributeProperties();
+        properties.setGroup(group);
+        var metadata = new MetadataAttributeV3();
+        metadata.setName(name);
+        metadata.setProperties(properties);
+        return metadata;
+    }
+
+    private static CustomAttributeV3 createCustomAttributeInGroup(String name, String group) {
+        var properties = new CustomAttributeProperties();
+        properties.setGroup(group);
+        var custom = new CustomAttributeV3();
+        custom.setName(name);
+        custom.setProperties(properties);
+        return custom;
     }
 
     private static DataAttributeV3 attribute(String name) {
