@@ -107,14 +107,14 @@ public final class ContainerFixtures {
     }
 
     /** The reader's fallback with no handler of another type to ask, so that the formats' refusals stand. */
-    static TypedEntryReader noTypedEntries() {
+    static TypedEntryReader typedEntryReaderWithNoHandlers() {
         return new TypedEntryReader(new CertificateTypeHandlerRegistry(List.of()));
     }
 
     /** A reader of the formats this package holds, asked in their order. */
     static ContainerReader reader() {
         return new ContainerReader(List.of(new PemFormat(), new DerFormat()),
-                new ContainerAssembler(new KeyNormalizer()), ContainerFixtures.noTypedEntries());
+                new ContainerAssembler(new KeyNormalizer()), ContainerFixtures.typedEntryReaderWithNoHandlers());
     }
 
     /** A key normalizer that records each key it is asked to describe, in the order it is asked. */

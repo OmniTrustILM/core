@@ -21,7 +21,6 @@ import com.otilm.api.model.core.secret.Passphrase;
 import com.otilm.api.model.core.secret.UploadedFile;
 import com.otilm.core.aop.AuditOperationDataOverride;
 import com.otilm.core.attribute.engine.AttributeEngine;
-import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.container.CertificateEntry;
 import com.otilm.core.container.Container;
 import com.otilm.core.container.ContainerEntry;
@@ -163,7 +162,7 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
                 if (selections.stream().anyMatch(Selection::registersCertificates)) {
                     authorizationEnforcer.enforce(Resource.CERTIFICATE, ResourceAction.CREATE);
                 }
-                Context context = new Context(request.getPassphrase(), request.getCustomAttributes(),
+                Context context = new Context(file, request.getPassphrase(), request.getCustomAttributes(),
                         requireProfiles(selections));
                 return responseOf(context, selections);
             } finally {
@@ -326,8 +325,9 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
             return key.leaf() == null ? null : registeredChain(key, context.certificateCustomAttributes());
         }
         if (selection.entry() instanceof TypedCertificateEntry typed) {
-            ParsedCertificate certificate = typed.certificate();
-            return registered(certificate.encoded(), certificate.properties().fingerprint(),
+            // Such an entry is the whole file, so the file is uploaded as it is: the upload then reads what the
+            // handler read here, and arrives at the same fingerprint.
+            return registered(context.file(), typed.certificate().properties().fingerprint(),
                     context.certificateCustomAttributes());
         }
         CertificateEntry certificate = (CertificateEntry) selection.entry();
@@ -384,11 +384,7 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
     }
 
     /**
-     * The certificate as the inventory holds it: one already there is left as it is, custom attributes and all, and any
-     * other is registered through the synchronous upload. The upload checks that the certificate is not there before it
-     * inserts it, so another request registering it at the same time makes the upload fail on the unique fingerprint;
-     * the certificate is then the one that request registered. A failure with no such certificate stands, as do the
-     * upload's refusal of the certificate and a denial of permission, which no other request explains.
+     * The X.509 certificate as the inventory holds it, uploaded as its DER and found by the fingerprint of that DER.
      */
     private Registered registered(X509CertificateHolder certificate, List<RequestAttribute> customAttributes)
             throws CertificateException, IOException {
@@ -396,7 +392,16 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
         return registered(der, EntryReference.of(der), customAttributes);
     }
 
-    /** The certificate of the encoding, which the inventory finds by the fingerprint. */
+    /**
+     * The certificate as the inventory holds it: one already there is left as it is, custom attributes and all, and any
+     * other is registered through the synchronous upload. The upload checks that the certificate is not there before it
+     * inserts it, so another request registering it at the same time makes the upload fail on the unique fingerprint;
+     * the certificate is then the one that request registered. A failure with no such certificate stands, as do the
+     * upload's refusal of the certificate and a denial of permission, which no other request explains.
+     *
+     * @param encoded the certificate as it is uploaded
+     * @param fingerprint the fingerprint the inventory holds the certificate under
+     */
     private Registered registered(byte[] encoded, String fingerprint, List<RequestAttribute> customAttributes)
             throws CertificateException {
         Optional<Registered> existing = inventoried(fingerprint, ImportOutcome.EXISTING);
@@ -543,11 +548,14 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
     /**
      * What the entries share.
      *
+     * @param file the uploaded file, which is the certificate itself when its entry is of a type other than X.509
      * @param passphrase the passphrase that opens the file, or {@code null}
      * @param certificateCustomAttributes the custom attributes of the certificates registered, or {@code null}
      * @param profiles the destination profiles of the entries, by UUID
      */
-    private record Context(Passphrase passphrase, List<RequestAttribute> certificateCustomAttributes,
+    // S6218: nothing compares, hashes or prints the context; it only carries what the entries share.
+    @SuppressWarnings("java:S6218")
+    private record Context(byte[] file, Passphrase passphrase, List<RequestAttribute> certificateCustomAttributes,
             Map<UUID, TokenProfileFullModel> profiles) {
     }
 }

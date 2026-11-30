@@ -38,7 +38,7 @@ class JavaKeyStoreFormatFuzzTest {
     static void fixtures() {
         ContainerFixtures.registerProviders();
         reader = new ContainerReader(List.of(new JavaKeyStoreFormat(), new PemFormat(), new DerFormat()),
-                new ContainerAssembler(new KeyNormalizer()), ContainerFixtures.noTypedEntries());
+                new ContainerAssembler(new KeyNormalizer()), ContainerFixtures.typedEntryReaderWithNoHandlers());
     }
 
     @ParameterizedTest

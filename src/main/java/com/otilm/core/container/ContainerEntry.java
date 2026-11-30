@@ -7,7 +7,8 @@ public sealed interface ContainerEntry
         permits CertificateEntry, KeyEntry, SigningRequestEntry, TypedCertificateEntry, TypedRequestEntry {
 
     /**
-     * The entry's reference: the lowercase hex SHA-256 of the DER that identifies it.
+     * The entry's reference: the lowercase hex SHA-256 of the DER that identifies it or, for an entry of a type other
+     * than X.509, of the entry as its type encodes it.
      *
      * @return the reference
      */

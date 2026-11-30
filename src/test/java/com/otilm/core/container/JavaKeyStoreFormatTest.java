@@ -617,7 +617,7 @@ class JavaKeyStoreFormatTest {
     /** A reader of the keystore formats and the others, whose keys the normalizer given describes. */
     private static ContainerReader reader(KeyNormalizer normalizer) {
         return new ContainerReader(List.of(new JavaKeyStoreFormat(), new PemFormat(), new DerFormat()),
-                new ContainerAssembler(normalizer), ContainerFixtures.noTypedEntries());
+                new ContainerAssembler(normalizer), ContainerFixtures.typedEntryReaderWithNoHandlers());
     }
 
     /** The alias of a key or certificate entry. */

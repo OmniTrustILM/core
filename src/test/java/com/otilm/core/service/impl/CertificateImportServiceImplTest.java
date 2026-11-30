@@ -116,7 +116,7 @@ class CertificateImportServiceImplTest {
     }
 
     @Test
-    void registersThroughTheUploadInItsOwnEncoding_whenTheCertificateIsOfAnotherType() throws Exception {
+    void uploadsTheFileItself_whenTheCertificateIsOfAnotherType() throws Exception {
         // given
         byte[] encodingOfTheType = {4, 2};
         var fingerprintTheTypeGives = "fingerprint-of-42";
@@ -126,14 +126,14 @@ class CertificateImportServiceImplTest {
         X509CertificateEntity registered = aCertificate().withUuid(UUID.randomUUID()).build();
         when(certificates.findByFingerprint(fingerprintTheTypeGives))
                 .thenReturn(Optional.empty(), Optional.of(registered));
+        CertificateImportRequestDto request = request(entry(reference, null));
+        var fileAsUploaded = Base64.getEncoder().encodeToString(request.getFile().content());
 
         // when
-        List<CertificateImportResultDto> results = service
-                .importCertificates(request(entry(reference, null)))
-                .getResults();
+        List<CertificateImportResultDto> results = service.importCertificates(request).getResults();
 
         // then
-        verify(upload).upload(eq(Base64.getEncoder().encodeToString(encodingOfTheType)), any(), eq(true));
+        verify(upload).upload(eq(fileAsUploaded), any(), eq(true));
         assertThat(results).singleElement().satisfies(result -> {
             assertThat(result.isImported()).isTrue();
             assertThat(result.getCertificateOutcome()).isEqualTo(ImportOutcome.CREATED);

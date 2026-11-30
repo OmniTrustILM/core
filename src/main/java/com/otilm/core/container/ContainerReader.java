@@ -49,7 +49,8 @@ public class ContainerReader {
      * with an empty password
      * @return the file's digest and entries; the keys the entries keep are copies, which {@link Container#clear()}
      * overwrites
-     * @throws ValidationException with a fixed message when the file cannot be read
+     * @throws ValidationException with a fixed message when the file cannot be read, or with the refusal of the handler
+     * of another type that recognised the file
      */
     public Container read(byte[] file, Passphrase passphrase) {
         try {
