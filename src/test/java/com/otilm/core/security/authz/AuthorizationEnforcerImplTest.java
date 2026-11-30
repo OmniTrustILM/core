@@ -11,6 +11,7 @@ import com.otilm.core.security.authn.client.AuthenticationInfo;
 import com.otilm.core.security.authn.client.PlatformAuthenticationClient;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -253,11 +254,6 @@ class AuthorizationEnforcerImplTest {
         verifyNoInteractions(scope);
     }
 
-    private AuthenticationInfo resolvableUser() {
-        return new AuthenticationInfo(AuthMethod.USER_PROXY, UUID.randomUUID().toString(), "other-user", List.of(),
-                "{\"user\":{\"username\":\"other-user\"}}");
-    }
-
     @Test
     void allowsListingResourceWide_withoutConsultingTheProfile_whenCoreGrantsTheListAction() {
         // given
@@ -292,8 +288,11 @@ class AuthorizationEnforcerImplTest {
         when(core.decide(any(), any())).thenReturn(new AuthorizationDecision(false));
         when(resourceListingRule.canList(any(), eq(Resource.SECRET))).thenReturn(false);
 
-        // when + then
-        assertThatThrownBy(() -> enforcer.enforceListing(Resource.SECRET))
+        // when
+        ThrowingCallable enforceListing = () -> enforcer.enforceListing(Resource.SECRET);
+
+        // then
+        assertThatThrownBy(enforceListing)
                 .isInstanceOf(AccessDeniedException.class)
                 .hasMessageContaining(Resource.SECRET.getCode() + ":" + ResourceAction.LIST.getCode());
     }
@@ -303,17 +302,44 @@ class AuthorizationEnforcerImplTest {
         // given
         when(core.decide(any(), any())).thenReturn(new AuthorizationDecision(false));
 
-        // when + then
-        assertThatThrownBy(() -> enforcer.enforceListing(Resource.CERTIFICATE))
-                .isInstanceOf(AccessDeniedException.class);
+        // when
+        ThrowingCallable enforceListing = () -> enforcer.enforceListing(Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(enforceListing).isInstanceOf(AccessDeniedException.class);
         verifyNoInteractions(resourceListingRule);
     }
 
-    private PlatformAuthenticationToken platformAuthWithProfile() {
-        String profile = """
+    @Test
+    void deniesListing_whenCoreDeniesTheListActionAndTheProfileCarriesNoPermissions() {
+        // given
+        String profileWithoutPermissions = """
+                {"user": {"uuid": "%s", "username": "TestUser"}}
+                """.formatted(UUID.randomUUID());
+        SecurityContextHolder.getContext().setAuthentication(platformAuthWithProfile(profileWithoutPermissions));
+        when(core.decide(any(), any())).thenReturn(new AuthorizationDecision(false));
+
+        // when
+        ThrowingCallable enforceListing = () -> enforcer.enforceListing(Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(enforceListing).isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(resourceListingRule);
+    }
+
+    private AuthenticationInfo resolvableUser() {
+        return new AuthenticationInfo(AuthMethod.USER_PROXY, UUID.randomUUID().toString(), "other-user", List.of(),
+                "{\"user\":{\"username\":\"other-user\"}}");
+    }
+
+    private static PlatformAuthenticationToken platformAuthWithProfile() {
+        return platformAuthWithProfile("""
                 {"user": {"uuid": "%s", "username": "TestUser"},
                  "permissions": {"allowAllResources": false, "resources": []}}
-                """.formatted(UUID.randomUUID());
+                """.formatted(UUID.randomUUID()));
+    }
+
+    private static PlatformAuthenticationToken platformAuthWithProfile(String profile) {
         return new PlatformAuthenticationToken(new PlatformUserDetails(
                 new AuthenticationInfo(AuthMethod.USER_PROXY, null, "TestUser", List.of(), profile)));
     }

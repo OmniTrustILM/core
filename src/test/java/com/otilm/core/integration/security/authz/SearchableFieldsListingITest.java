@@ -40,16 +40,18 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.WireMockPorts;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -164,14 +166,18 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         saveGroupAssociation(resource, saveGroup());
         injectProfile(false, "[]");
 
-        // when + then
-        assertThatThrownBy(() -> searchableFields(resource)).isInstanceOf(AccessDeniedException.class);
+        // when
+        ThrowingCallable listSearchableFields = () -> searchableFields(resource);
+
+        // then
+        assertThatThrownBy(listSearchableFields).isInstanceOf(AccessDeniedException.class);
     }
 
     @ParameterizedTest
     @EnumSource(value = Resource.class, names = {"CERTIFICATE", "CRYPTOGRAPHIC_KEY", "SECRET"})
-    void returnsFields_whenTheUserIsAllowedAllResources(Resource resource) {
+    void returnsFields_whenTheResourceLevelListCheckDeniesButTheProfileAllowsAllResources(Resource resource) {
         // given
+        denyResourceAccess(resource, ResourceAction.LIST);
         injectProfile(true, "[]");
 
         // when
@@ -179,6 +185,45 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
         // then
         assertThat(fields).isNotEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Resource.class, names = {"CERTIFICATE", "CRYPTOGRAPHIC_KEY", "SECRET"})
+    void returnsFieldsWithoutStoredValueLists_whenTheProfileGrantsOnlyCreateOnTheResource(Resource resource) {
+        // given
+        denyResourceAccess(resource, ResourceAction.LIST);
+        injectProfile(false, """
+                [{"name": "%s", "allowAllActions": false, "actions": ["create"], "objects": []}]
+                """.formatted(resource.getCode()));
+        seedStoredValues();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = searchableFields(resource);
+
+        // then
+        assertStoredValuesWithheld(fields, resource);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Resource.class, names = {"CERTIFICATE", "CRYPTOGRAPHIC_KEY", "SECRET"})
+    void returnsFieldsWithoutStoredValueLists_whenTheProfileGrantsListOnlyOnAnObject(Resource resource) {
+        // given
+        denyResourceAccess(resource, ResourceAction.LIST);
+        injectProfile(false, """
+                [{
+                    "name": "%s",
+                    "allowAllActions": false,
+                    "actions": [],
+                    "objects": [{"uuid": "%s", "name": "listed", "allow": ["list"], "deny": []}]
+                }]
+                """.formatted(resource.getCode(), UUID.randomUUID()));
+        seedStoredValues();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = searchableFields(resource);
+
+        // then
+        assertStoredValuesWithheld(fields, resource);
     }
 
     @ParameterizedTest
@@ -223,11 +268,9 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     @ParameterizedTest
     @EnumSource(value = Resource.class, names = {"CERTIFICATE", "CRYPTOGRAPHIC_KEY", "SECRET"})
-    void returnsStoredValueLists_whenTheUserHoldsAResourceLevelListGrant(Resource resource) {
-        // given
-        injectProfile(false, """
-                [{"name": "%s", "allowAllActions": false, "actions": ["list"], "objects": []}]
-                """.formatted(resource.getCode()));
+    void returnsStoredValueLists_whenTheResourceLevelListCheckAllows(Resource resource) {
+        // given — the resource-level list check allows by default, and the profile carries no grant
+        injectProfile(false, "[]");
         seedStoredValues();
 
         // when
@@ -243,13 +286,19 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         }
     }
 
-    @Test
-    void matchesTypedValues_whenWithheldFieldsAreFilteredAsText() {
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            RA_PROFILE_NAME, stored RA profile, 1
+            RA_PROFILE_NAME, another profile,   0
+            KEY_SIZE,        2048,              1
+            KEY_SIZE,        4096,              0
+            """)
+    void matchesTypedValues_whenWithheldFieldsAreFilteredAsText(FilterField field, String typedValue,
+            int expectedCount) {
         // given
         RaProfile raProfile = saveRaProfile();
-        CertificateContent content = new CertificateContent();
-        content.setContent("content-" + UUID.randomUUID());
-        content = certificateContentRepository.save(content);
+        CertificateContent content = certificateContentRepository
+                .save(aCertificateContent().withContent("content-" + UUID.randomUUID()).build());
         Certificate certificate = aCertificate()
                 .withSerialNumber("42")
                 .withState(CertificateState.ISSUED)
@@ -261,14 +310,13 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         certificateRepository.save(certificate);
 
         // when
-        int byRaProfile = certificatesMatching(FilterField.RA_PROFILE_NAME, RA_PROFILE_NAME);
-        int byOtherRaProfile = certificatesMatching(FilterField.RA_PROFILE_NAME, "another profile");
-        int byKeySize = certificatesMatching(FilterField.KEY_SIZE, "2048");
-        int byOtherKeySize = certificatesMatching(FilterField.KEY_SIZE, "4096");
+        int matching = certificatesMatching(field, typedValue);
 
         // then
-        assertThat(List.of(byRaProfile, byOtherRaProfile, byKeySize, byOtherKeySize)).containsExactly(1, 0, 1, 0);
+        assertThat(matching).isEqualTo(expectedCount);
     }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private int certificatesMatching(FilterField field, String typedValue) {
         CertificateSearchRequestDto request = new CertificateSearchRequestDto();
@@ -279,7 +327,7 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         return certificateService.listCertificates(SecurityFilter.create(), request).getCertificates().size();
     }
 
-    private void assertStoredValuesWithheld(List<SearchFieldDataByGroupDto> fields, Resource resource) {
+    private static void assertStoredValuesWithheld(List<SearchFieldDataByGroupDto> fields, Resource resource) {
         for (FilterField withheld : withheldFields(resource)) {
             SearchFieldDataDto field = field(fields, withheld);
             assertThat(field.getValue()).as(withheld.name()).isNull();
