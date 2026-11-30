@@ -127,12 +127,12 @@ public class ResourceListingRule {
             }
             return resource.hasGroups() && groupMembership.any() ? Decision.ALLOWED : Decision.DENIED;
         }
-    }
 
-    private static boolean hasListGrant(ResourcePermissionsDto resourcePermissions) {
-        return hasResourceLevelAction(resourcePermissions, ResourceAction.LIST)
-                || resourcePermissions != null && objectsOf(resourcePermissions)
-                        .anyMatch(obj -> obj.getAllow().contains(ResourceAction.LIST.getCode()));
+        private static boolean hasListGrant(ResourcePermissionsDto resourcePermissions) {
+            return hasResourceLevelAction(resourcePermissions, ResourceAction.LIST)
+                    || resourcePermissions != null && objectsOf(resourcePermissions)
+                            .anyMatch(obj -> obj.getAllow().contains(ResourceAction.LIST.getCode()));
+        }
     }
 
     private static boolean hasResourceLevelAction(ResourcePermissionsDto resourcePermissions, ResourceAction action) {
