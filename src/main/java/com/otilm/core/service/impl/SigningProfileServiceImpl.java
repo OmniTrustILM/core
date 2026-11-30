@@ -293,7 +293,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 .listDigitalSigningCertificates(SecurityFilter.create(), signingWorkflowType, qualifiedTimestamp,
                         CertificatePurposeRequirements.of(requireNonRepudiation, requiredExtendedKeyUsageOids));
         return signingWorkflowType == SigningWorkflowType.RAW_SIGNING
-                ? rawSigningCertificateFilter.retainSavable(eligibleCertificates)
+                ? rawSigningCertificateFilter.retainDataDigestSigningKeys(eligibleCertificates)
                 : eligibleCertificates;
     }
 

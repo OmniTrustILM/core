@@ -812,8 +812,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
         @Test
         void leavesOutRawCertificate_whenKeyIsMlDsa() throws Exception {
-            // given — the ML-DSA key sits on the provider that signs data digests, so only its algorithm disqualifies
-            // it
+            // given — the key's provider signs data digests, so only the ML-DSA algorithm disqualifies it
             KeyPair mlDsaKeyPair = CertificateGeneratorHelper
                     .generateKeyPair(KeyAlgorithm.MLDSA, MLDSAParameterSpec.ml_dsa_65);
             persistV2KeyPair(dataDigestSigningProvider.token(), dataDigestSigningProvider.profile(), mlDsaKeyPair,
@@ -829,7 +828,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void listsCertificateOnVersion1Provider_forContentSigning() {
+        void listsCertificateOnVersion1Provider_whenWorkflowIsContentSigning() {
             // given — the key of defaultSigningCertificate sits on the version 1 provider
             String certificateOnVersion1Provider = defaultSigningCertificate.getUuid().toString();
 
@@ -841,7 +840,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void listsCertificateOnVersion1Provider_forTimestamping() {
+        void listsCertificateOnVersion1Provider_whenWorkflowIsTimestamping() {
             // given — the key of defaultTimestampingCertificate sits on the version 1 provider
             String certificateOnVersion1Provider = defaultTimestampingCertificate.getUuid().toString();
 

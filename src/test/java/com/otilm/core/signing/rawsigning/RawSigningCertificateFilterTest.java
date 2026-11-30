@@ -52,13 +52,13 @@ class RawSigningCertificateFilterTest {
     void asksForProviderSupportOncePerToken_whenKeysShareTheToken() throws Exception {
         // given
         var sharedToken = UUID.randomUUID();
-        var first = certificateWithKey(KeyAlgorithm.RSA, sharedToken);
-        var second = certificateWithKey(KeyAlgorithm.ECDSA, sharedToken);
+        ListedCertificate first = createListedCertificate(KeyAlgorithm.RSA, sharedToken);
+        ListedCertificate second = createListedCertificate(KeyAlgorithm.ECDSA, sharedToken);
         stubCertificates(first, second);
         when(dataDigestSigningCapability.of(any())).thenReturn(Support.SUPPORTED);
 
         // when
-        List<CertificateDto> retained = filter.retainSavable(List.of(first.dto(), second.dto()));
+        List<CertificateDto> retained = filter.retainDataDigestSigningKeys(List.of(first.dto(), second.dto()));
 
         // then
         assertThat(retained).containsExactly(first.dto(), second.dto());
@@ -68,11 +68,11 @@ class RawSigningCertificateFilterTest {
     @Test
     void leavesOutCertificate_whenItsKeyAlgorithmCannotSignDigests() {
         // given
-        var mlDsa = certificateWithKey(KeyAlgorithm.MLDSA, UUID.randomUUID());
+        ListedCertificate mlDsa = createListedCertificate(KeyAlgorithm.MLDSA, UUID.randomUUID());
         stubCertificates(mlDsa);
 
         // when
-        List<CertificateDto> retained = filter.retainSavable(List.of(mlDsa.dto()));
+        List<CertificateDto> retained = filter.retainDataDigestSigningKeys(List.of(mlDsa.dto()));
 
         // then
         assertThat(retained).isEmpty();
@@ -82,13 +82,13 @@ class RawSigningCertificateFilterTest {
     @Test
     void leavesOutCertificate_whenItsTokenIsGone() throws Exception {
         // given
-        var onRemovedToken = certificateWithKey(KeyAlgorithm.RSA, UUID.randomUUID());
+        ListedCertificate onRemovedToken = createListedCertificate(KeyAlgorithm.RSA, UUID.randomUUID());
         stubCertificates(onRemovedToken);
         var tokenGone = new NotFoundException(TokenInstanceReference.class, onRemovedToken.tokenUuid());
         when(dataDigestSigningCapability.of(any())).thenThrow(tokenGone);
 
         // when
-        List<CertificateDto> retained = filter.retainSavable(List.of(onRemovedToken.dto()));
+        List<CertificateDto> retained = filter.retainDataDigestSigningKeys(List.of(onRemovedToken.dto()));
 
         // then
         assertThat(retained).isEmpty();
@@ -100,7 +100,7 @@ class RawSigningCertificateFilterTest {
         List<CertificateDto> noCertificates = List.of();
 
         // when
-        List<CertificateDto> retained = filter.retainSavable(noCertificates);
+        List<CertificateDto> retained = filter.retainDataDigestSigningKeys(noCertificates);
 
         // then
         assertThat(retained).isEmpty();
@@ -114,7 +114,7 @@ class RawSigningCertificateFilterTest {
             CryptographicKeyItemOperationRow privateKeyRow) {
     }
 
-    private static ListedCertificate certificateWithKey(KeyAlgorithm algorithm, UUID tokenUuid) {
+    private static ListedCertificate createListedCertificate(KeyAlgorithm algorithm, UUID tokenUuid) {
         var certificateUuid = UUID.randomUUID();
         var keyUuid = UUID.randomUUID();
         var dto = new CertificateDto();
@@ -129,7 +129,7 @@ class RawSigningCertificateFilterTest {
     private void stubCertificates(ListedCertificate... certificates) {
         List<CertificateKeyLink> links = Arrays
                 .stream(certificates)
-                .map(RawSigningCertificateFilterTest::keyLink)
+                .map(RawSigningCertificateFilterTest::toKeyLink)
                 .toList();
         List<CryptographicKeyItemOperationRow> rows = Arrays
                 .stream(certificates)
@@ -139,7 +139,7 @@ class RawSigningCertificateFilterTest {
         when(cryptographicKeyItemRepository.findPrivateOperationRowsByKeyUuidIn(anyCollection())).thenReturn(rows);
     }
 
-    private static CertificateKeyLink keyLink(ListedCertificate certificate) {
+    private static CertificateKeyLink toKeyLink(ListedCertificate certificate) {
         UUID certificateUuid = UUID.fromString(certificate.dto().getUuid());
         return new CertificateKeyLink() {
 

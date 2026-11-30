@@ -20,9 +20,10 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
 /**
- * Narrows the certificates a raw-signing profile could use by the two key rules its save applies, so a picker offers no
- * certificate that save refuses for its key alone: the key's algorithm must be able to sign a data digest, and its
- * cryptography provider must sign one as it is. Both are applied to the private key item the signer would pick.
+ * Leaves out the certificates a raw-signing profile save would refuse for the key's algorithm or cryptography provider:
+ * the algorithm must be able to sign a data digest, and the provider must sign one as it is. Both rules are applied to
+ * the private key item the signer would pick. Save still applies its other rules, such as the key's binding to profiles
+ * of other workflows.
  */
 @Component
 public class RawSigningCertificateFilter {
@@ -43,7 +44,7 @@ public class RawSigningCertificateFilter {
      * @param certificates certificates that already passed the signing eligibility rules
      * @return those of them whose key passes both rules, in the given order
      */
-    public List<CertificateDto> retainSavable(List<CertificateDto> certificates) {
+    public List<CertificateDto> retainDataDigestSigningKeys(List<CertificateDto> certificates) {
         if (certificates.isEmpty()) {
             return certificates;
         }
