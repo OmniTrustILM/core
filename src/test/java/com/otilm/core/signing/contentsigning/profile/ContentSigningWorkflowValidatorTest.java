@@ -82,7 +82,7 @@ class ContentSigningWorkflowValidatorTest {
         void rejects_whenTheConnectorServesOnlyTimestamping() {
             // given
             Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.SIGNED);
-            var timestampingOnly = formattingInterface("v1", FeatureFlag.TIMESTAMPING);
+            var timestampingOnly = createFormattingInterface("v1", FeatureFlag.TIMESTAMPING);
             stubFormattingInterfaces(connector, timestampingOnly);
 
             // when
@@ -480,7 +480,7 @@ class ContentSigningWorkflowValidatorTest {
     private Connector connectorDeclaring(SignatureFamilyDeclarationDto declared) {
         Connector connector = aConnector().build();
         lenient().when(declarations.family(connector.getUuid(), declared.getCode())).thenReturn(Optional.of(declared));
-        stubFormattingInterfaces(connector, formattingInterface("v2", FeatureFlag.CONTENT_SIGNING));
+        stubFormattingInterfaces(connector, createFormattingInterface("v2", FeatureFlag.CONTENT_SIGNING));
         return connector;
     }
 
@@ -492,7 +492,7 @@ class ContentSigningWorkflowValidatorTest {
                 .thenReturn(List.of(interfaces));
     }
 
-    private static ConnectorInterfaceEntity formattingInterface(String version, FeatureFlag feature) {
+    private static ConnectorInterfaceEntity createFormattingInterface(String version, FeatureFlag feature) {
         ConnectorInterfaceEntity formatting = new ConnectorInterfaceEntity();
         formatting.setInterfaceCode(ConnectorInterface.SIGNATURE_FORMATTING);
         formatting.setVersion(version);

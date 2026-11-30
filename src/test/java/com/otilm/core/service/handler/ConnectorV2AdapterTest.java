@@ -174,8 +174,8 @@ class ConnectorV2AdapterTest {
             // given
             SignatureFormattingDeclarationDto declared = aFamilyDeclaration().buildDeclaration();
             ApiClientConnectorInfo connectorInfo = mock(ApiClientConnectorInfo.class);
-            ConnectorApiFactory apiFactory = apiFactoryAnswering(connectorInfo, infoResponse(contentSigningInterface()),
-                    declared);
+            ConnectorApiFactory apiFactory = apiFactoryAnswering(connectorInfo,
+                    infoResponse(createContentSigningInterface()), declared);
             adapter.setConnectorApiFactory(apiFactory);
 
             // when
@@ -190,8 +190,8 @@ class ConnectorV2AdapterTest {
         void reportsAConnectorFault_whenTheDeclarationRouteFails(ConnectorException fault) throws Exception {
             // given
             ApiClientConnectorInfo connectorInfo = mock(ApiClientConnectorInfo.class);
-            ConnectorApiFactory apiFactory = apiFactoryAnswering(connectorInfo, infoResponse(contentSigningInterface()),
-                    null);
+            ConnectorApiFactory apiFactory = apiFactoryAnswering(connectorInfo,
+                    infoResponse(createContentSigningInterface()), null);
             when(apiFactory.getSignatureFormattingApiClientV2(connectorInfo).getFormattingDeclaration(connectorInfo))
                     .thenThrow(fault);
             adapter.setConnectorApiFactory(apiFactory);
@@ -210,8 +210,8 @@ class ConnectorV2AdapterTest {
         void passesTheFailureThrough_whenTheConnectorIsUnreachable() throws Exception {
             // given
             ApiClientConnectorInfo connectorInfo = mock(ApiClientConnectorInfo.class);
-            ConnectorApiFactory apiFactory = apiFactoryAnswering(connectorInfo, infoResponse(contentSigningInterface()),
-                    null);
+            ConnectorApiFactory apiFactory = apiFactoryAnswering(connectorInfo,
+                    infoResponse(createContentSigningInterface()), null);
             var unreachable = new ConnectorCommunicationException("connection refused", connectorInfo);
             when(apiFactory.getSignatureFormattingApiClientV2(connectorInfo).getFormattingDeclaration(connectorInfo))
                     .thenThrow(unreachable);
@@ -376,7 +376,7 @@ class ConnectorV2AdapterTest {
         return new ConnectorInterfaceInfo(code, "2.0", List.of());
     }
 
-    private static ConnectorInterfaceInfo contentSigningInterface() {
+    private static ConnectorInterfaceInfo createContentSigningInterface() {
         return new ConnectorInterfaceInfo(ConnectorInterface.SIGNATURE_FORMATTING, "v2",
                 List.of(FeatureFlag.CONTENT_SIGNING));
     }
@@ -386,7 +386,7 @@ class ConnectorV2AdapterTest {
                 ConnectorInterface.METRICS);
         connectInfo
                 .setInterfaces(Stream
-                        .concat(connectInfo.getInterfaces().stream(), Stream.of(contentSigningInterface()))
+                        .concat(connectInfo.getInterfaces().stream(), Stream.of(createContentSigningInterface()))
                         .toList());
         connectInfo.setSignatureFormattingDeclaration(aFamilyDeclaration().buildDeclaration());
         return connectInfo;

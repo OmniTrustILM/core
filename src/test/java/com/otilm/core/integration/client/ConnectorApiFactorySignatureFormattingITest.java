@@ -2,6 +2,7 @@ package com.otilm.core.integration.client;
 
 import com.otilm.api.clients.ApiClientConnectorInfo;
 import com.otilm.api.interfaces.client.v1.signing.SignatureFormattingSyncApiClient;
+import com.otilm.api.interfaces.client.v2.signing.ContentSigningSyncApiClient;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.proxy.ProxyStatus;
@@ -26,7 +27,7 @@ class ConnectorApiFactorySignatureFormattingITest extends BaseSpringBootTest {
     private ProxyRepository proxyRepository;
 
     @Test
-    void returnsTheRestClientWhenTheConnectorHasNoProxy() {
+    void returnsTheRestClient_whenTheConnectorHasNoProxy() {
         // given
         ApiClientConnectorInfo connector = aConnector(null);
 
@@ -38,7 +39,7 @@ class ConnectorApiFactorySignatureFormattingITest extends BaseSpringBootTest {
     }
 
     @Test
-    void returnsTheMqClientWhenTheConnectorHasAProxy() {
+    void returnsTheMqClient_whenTheConnectorHasAProxy() {
         // given
         ApiClientConnectorInfo connector = aConnector(aProxy());
 
@@ -55,7 +56,8 @@ class ConnectorApiFactorySignatureFormattingITest extends BaseSpringBootTest {
         ApiClientConnectorInfo connector = aConnector(null);
 
         // when
-        var client = connectorApiFactory.getSignatureFormattingApiClientV2(connector);
+        com.otilm.api.interfaces.client.v2.signing.SignatureFormattingSyncApiClient client = connectorApiFactory
+                .getSignatureFormattingApiClientV2(connector);
 
         // then
         assertThat(client).isInstanceOf(com.otilm.api.clients.signing.v2.SignatureFormattingApiClient.class);
@@ -67,31 +69,32 @@ class ConnectorApiFactorySignatureFormattingITest extends BaseSpringBootTest {
         ApiClientConnectorInfo connector = aConnector(aProxy());
 
         // when
-        var client = connectorApiFactory.getSignatureFormattingApiClientV2(connector);
+        com.otilm.api.interfaces.client.v2.signing.SignatureFormattingSyncApiClient client = connectorApiFactory
+                .getSignatureFormattingApiClientV2(connector);
 
         // then
         assertThat(client).isInstanceOf(com.otilm.api.clients.mq.signing.v2.SignatureFormattingApiClient.class);
     }
 
     @Test
-    void returnsTheRestContentSigningClientWhenTheConnectorHasNoProxy() {
+    void returnsTheRestContentSigningClient_whenTheConnectorHasNoProxy() {
         // given
         ApiClientConnectorInfo connector = aConnector(null);
 
         // when
-        var client = connectorApiFactory.getContentSigningApiClientV2(connector);
+        ContentSigningSyncApiClient client = connectorApiFactory.getContentSigningApiClientV2(connector);
 
         // then
         assertThat(client).isInstanceOf(com.otilm.api.clients.signing.v2.ContentSigningApiClient.class);
     }
 
     @Test
-    void returnsTheMqContentSigningClientWhenTheConnectorHasAProxy() {
+    void returnsTheMqContentSigningClient_whenTheConnectorHasAProxy() {
         // given
         ApiClientConnectorInfo connector = aConnector(aProxy());
 
         // when
-        var client = connectorApiFactory.getContentSigningApiClientV2(connector);
+        ContentSigningSyncApiClient client = connectorApiFactory.getContentSigningApiClientV2(connector);
 
         // then
         assertThat(client).isInstanceOf(com.otilm.api.clients.mq.signing.v2.ContentSigningApiClient.class);

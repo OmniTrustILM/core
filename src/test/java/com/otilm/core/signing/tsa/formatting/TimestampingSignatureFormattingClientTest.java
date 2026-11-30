@@ -87,7 +87,7 @@ class TimestampingSignatureFormattingClientTest {
     }
 
     @Test
-    void resolvesTheApiClientFromTheFactoryPerCall() throws Exception {
+    void resolvesTheApiClientFromTheFactory_whenFormattingTheDtbs() throws Exception {
         // given — ConnectorApiFactorySignatureFormattingITest covers which client the factory then hands back
         ApiClientConnectorInfo connector = mock(ApiClientConnectorInfo.class);
         ResolvedManagedTimestampingProfile profile = aProfileUsing(connector);
@@ -201,7 +201,7 @@ class TimestampingSignatureFormattingClientTest {
         }
 
         @Test
-        void returnsTokenBytes_onSuccess() throws Exception {
+        void returnsTokenBytes_whenTheConnectorReturnsTheFormattedResponse() throws Exception {
             // given
             byte[] expectedToken = {10, 20, 30};
             FormattedResponseDto responseDto = new FormattedResponseDto();

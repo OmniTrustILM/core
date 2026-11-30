@@ -56,10 +56,13 @@ class ContentSigningFormattingAttributesTest {
     class ReachableOperations {
 
         @Test
-        void signedReachesOnlyTheComputeAndEmbedPair() {
-            // given / when
+        void reachesOnlyTheComputeAndEmbedPair_whenTheLevelIsSigned() {
+            // given
+            var requestedLevel = SignatureLevel.SIGNED;
+
+            // when
             List<SignatureFormattingOperation> reached = ContentSigningFormattingAttributes
-                    .reachableOperations(SignatureLevel.SIGNED);
+                    .reachableOperations(requestedLevel);
 
             // then
             assertThat(reached)
@@ -68,10 +71,13 @@ class ContentSigningFormattingAttributesTest {
         }
 
         @Test
-        void timestampedAddsTheSignatureTimestampTwins() {
-            // given / when
+        void addsTheSignatureTimestampTwins_whenTheLevelIsTimestamped() {
+            // given
+            var requestedLevel = SignatureLevel.TIMESTAMPED;
+
+            // when
             List<SignatureFormattingOperation> reached = ContentSigningFormattingAttributes
-                    .reachableOperations(SignatureLevel.TIMESTAMPED);
+                    .reachableOperations(requestedLevel);
 
             // then
             assertThat(reached)
@@ -103,10 +109,10 @@ class ContentSigningFormattingAttributesTest {
             // given
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
             when(apiClient.listFormattingAttributes(connector, SignatureFormattingOperation.COMPUTE_DTBS, FAMILY))
-                    .thenReturn(profileListing(attribute("reason")));
+                    .thenReturn(createProfileListing(attribute("reason")));
             when(apiClient
                     .listFormattingAttributes(connector, SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, FAMILY))
-                    .thenReturn(profileListing(attribute("padding")));
+                    .thenReturn(createProfileListing(attribute("padding")));
 
             // when
             ContentSigningFormattingDefinitions aggregated = attributes
@@ -132,7 +138,7 @@ class ContentSigningFormattingAttributesTest {
                             new SignatureFormattingAttributesDto(List.of(profileAttribute), List.of(requestAttribute)));
             when(apiClient
                     .listFormattingAttributes(connector, SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, FAMILY))
-                    .thenReturn(profileListing());
+                    .thenReturn(createProfileListing());
 
             // when
             ContentSigningFormattingDefinitions aggregated = attributes
@@ -147,7 +153,7 @@ class ContentSigningFormattingAttributesTest {
         void fetchesTheTimestampTwinsToo_whenLevelIsTimestamped() throws Exception {
             // given
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
-            when(apiClient.listFormattingAttributes(any(), any(), any())).thenReturn(profileListing());
+            when(apiClient.listFormattingAttributes(any(), any(), any())).thenReturn(createProfileListing());
 
             // when
             attributes.aggregate(connector, FAMILY, SignatureLevel.TIMESTAMPED);
@@ -166,7 +172,7 @@ class ContentSigningFormattingAttributesTest {
             // given: the very same declaration object is handed back for every operation
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
             when(apiClient.listFormattingAttributes(any(), any(), any()))
-                    .thenReturn(profileListing(attribute("reason")));
+                    .thenReturn(createProfileListing(attribute("reason")));
 
             // when
             ContentSigningFormattingDefinitions aggregated = attributes
@@ -182,10 +188,10 @@ class ContentSigningFormattingAttributesTest {
             // deserializing two separate HTTP responses -- but the fields describe the identical attribute
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
             when(apiClient.listFormattingAttributes(connector, SignatureFormattingOperation.COMPUTE_DTBS, FAMILY))
-                    .thenReturn(profileListing(attribute("reason")));
+                    .thenReturn(createProfileListing(attribute("reason")));
             when(apiClient
                     .listFormattingAttributes(connector, SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, FAMILY))
-                    .thenReturn(profileListing(attribute("reason")));
+                    .thenReturn(createProfileListing(attribute("reason")));
 
             // when
             ContentSigningFormattingDefinitions aggregated = attributes
@@ -200,12 +206,12 @@ class ContentSigningFormattingAttributesTest {
             // given: same name, different content type -- a shared name must mean one shared value
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
             when(apiClient.listFormattingAttributes(connector, SignatureFormattingOperation.COMPUTE_DTBS, FAMILY))
-                    .thenReturn(profileListing(attribute("reason")));
+                    .thenReturn(createProfileListing(attribute("reason")));
             DataAttributeV3 divergent = attribute("reason");
             divergent.setContentType(AttributeContentType.INTEGER);
             when(apiClient
                     .listFormattingAttributes(connector, SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, FAMILY))
-                    .thenReturn(profileListing(divergent));
+                    .thenReturn(createProfileListing(divergent));
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -219,12 +225,12 @@ class ContentSigningFormattingAttributesTest {
             // given: same name and content type, but one operation marks it required and the other does not
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
             when(apiClient.listFormattingAttributes(connector, SignatureFormattingOperation.COMPUTE_DTBS, FAMILY))
-                    .thenReturn(profileListing(attribute("reason")));
+                    .thenReturn(createProfileListing(attribute("reason")));
             DataAttributeV3 divergent = attribute("reason");
             divergent.getProperties().setRequired(true);
             when(apiClient
                     .listFormattingAttributes(connector, SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, FAMILY))
-                    .thenReturn(profileListing(divergent));
+                    .thenReturn(createProfileListing(divergent));
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -238,12 +244,12 @@ class ContentSigningFormattingAttributesTest {
             // given
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
             when(apiClient.listFormattingAttributes(connector, SignatureFormattingOperation.COMPUTE_DTBS, FAMILY))
-                    .thenReturn(profileListing(attribute("reason")));
+                    .thenReturn(createProfileListing(attribute("reason")));
             DataAttributeV3 divergent = attribute("reason");
             divergent.setContentType(AttributeContentType.INTEGER);
             when(apiClient
                     .listFormattingAttributes(connector, SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, FAMILY))
-                    .thenReturn(profileListing(divergent));
+                    .thenReturn(createProfileListing(divergent));
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -264,7 +270,7 @@ class ContentSigningFormattingAttributesTest {
                     .thenReturn(new SignatureFormattingAttributesDto(null, null));
             when(apiClient
                     .listFormattingAttributes(connector, SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, FAMILY))
-                    .thenReturn(profileListing(attribute("padding")));
+                    .thenReturn(createProfileListing(attribute("padding")));
 
             // when
             ContentSigningFormattingDefinitions aggregated = attributes
@@ -278,7 +284,7 @@ class ContentSigningFormattingAttributesTest {
         void returnsNoAttributes_whenEveryListingIsEmpty() throws Exception {
             // given
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
-            when(apiClient.listFormattingAttributes(any(), any(), any())).thenReturn(profileListing());
+            when(apiClient.listFormattingAttributes(any(), any(), any())).thenReturn(createProfileListing());
 
             // when
             ContentSigningFormattingDefinitions aggregated = attributes
@@ -295,8 +301,8 @@ class ContentSigningFormattingAttributesTest {
         @Test
         void rejectsTheListing_whenAnOperationOtherThanComputeDtbsListsRequestAttributes() throws Exception {
             // given
-            var listedOnEmbed = requestListing(attribute("reason"));
-            stubListings(profileListing(), listedOnEmbed);
+            var listedOnEmbed = createRequestListing(attribute("reason"));
+            stubListings(createProfileListing(), listedOnEmbed);
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -313,7 +319,7 @@ class ContentSigningFormattingAttributesTest {
             // given
             var infoAttribute = new InfoAttributeV3();
             infoAttribute.setName("notice");
-            stubListings(requestListing(infoAttribute), profileListing());
+            stubListings(createRequestListing(infoAttribute), createProfileListing());
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -329,7 +335,7 @@ class ContentSigningFormattingAttributesTest {
         void rejectsTheListing_whenANameIsBothAProfileAndARequestAttribute() throws Exception {
             // given
             var sharedName = "reason";
-            stubListings(requestListing(attribute(sharedName)), profileListing(attribute(sharedName)));
+            stubListings(createRequestListing(attribute(sharedName)), createProfileListing(attribute(sharedName)));
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -347,7 +353,7 @@ class ContentSigningFormattingAttributesTest {
             var sharedName = "reason";
             var grouped = attribute("location");
             grouped.getProperties().setGroup(sharedName);
-            stubListings(requestListing(attribute(sharedName), grouped), profileListing());
+            stubListings(createRequestListing(attribute(sharedName), grouped), createProfileListing());
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -367,7 +373,7 @@ class ContentSigningFormattingAttributesTest {
             groupedUnderAnother.getProperties().setGroup("visibleSignature");
             var groupedUnderTheSharedName = attribute("location");
             groupedUnderTheSharedName.getProperties().setGroup(sharedName);
-            stubListings(requestListing(groupedUnderAnother, groupedUnderTheSharedName), profileListing());
+            stubListings(createRequestListing(groupedUnderAnother, groupedUnderTheSharedName), createProfileListing());
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -384,7 +390,7 @@ class ContentSigningFormattingAttributesTest {
             // given
             var underABlankGroup = attribute("location");
             underABlankGroup.getProperties().setGroup(" ");
-            stubListings(requestListing(underABlankGroup), profileListing());
+            stubListings(createRequestListing(underABlankGroup), createProfileListing());
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -402,7 +408,7 @@ class ContentSigningFormattingAttributesTest {
             var reservedGroup = ReservedAttributeGroups.PREFIX + "signer";
             var underAReservedGroup = attribute("location");
             underAReservedGroup.getProperties().setGroup(reservedGroup);
-            stubListings(requestListing(underAReservedGroup), profileListing());
+            stubListings(createRequestListing(underAReservedGroup), createProfileListing());
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -420,7 +426,7 @@ class ContentSigningFormattingAttributesTest {
             var reservedGroup = ReservedAttributeGroups.PREFIX + "signer";
             var underAReservedGroup = attribute("reason");
             underAReservedGroup.getProperties().setGroup(reservedGroup);
-            stubListings(requestListing(), profileListing(underAReservedGroup));
+            stubListings(createRequestListing(), createProfileListing(underAReservedGroup));
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -436,8 +442,8 @@ class ContentSigningFormattingAttributesTest {
         void rejectsTheListing_whenAnInfoAttributeTakesAReservedGroup() throws Exception {
             // given
             var reservedGroup = ReservedAttributeGroups.PREFIX + "platform";
-            var notice = infoAttributeInGroup("notice", reservedGroup);
-            stubListings(requestListing(), profileListing(notice));
+            var notice = createInfoAttributeInGroup("notice", reservedGroup);
+            stubListings(createRequestListing(), createProfileListing(notice));
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -453,11 +459,11 @@ class ContentSigningFormattingAttributesTest {
         void rejectsTheListing_whenAGroupAttributeHoldsAnAttributeInAReservedGroup() throws Exception {
             // given
             var reservedGroup = ReservedAttributeGroups.PREFIX + "platform";
-            var nestedNotice = infoAttributeInGroup("notice", reservedGroup);
+            var nestedNotice = createInfoAttributeInGroup("notice", reservedGroup);
             var wrapper = new GroupAttributeV3();
             wrapper.setName("signerDetails");
             wrapper.setContent(List.of(nestedNotice));
-            stubListings(requestListing(), profileListing(wrapper));
+            stubListings(createRequestListing(), createProfileListing(wrapper));
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -474,7 +480,7 @@ class ContentSigningFormattingAttributesTest {
             var location = attribute("location");
             var divergentLocation = attribute("location");
             divergentLocation.setContentType(AttributeContentType.INTEGER);
-            stubListings(requestListing(location, divergentLocation), profileListing());
+            stubListings(createRequestListing(location, divergentLocation), createProfileListing());
 
             // when
             ThrowingCallable aggregate = () -> attributes.aggregate(connector, FAMILY, SignatureLevel.SIGNED);
@@ -501,15 +507,15 @@ class ContentSigningFormattingAttributesTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static SignatureFormattingAttributesDto requestListing(BaseAttribute... requestAttributes) {
+    private static SignatureFormattingAttributesDto createRequestListing(BaseAttribute... requestAttributes) {
         return new SignatureFormattingAttributesDto(List.of(), List.of(requestAttributes));
     }
 
-    private static SignatureFormattingAttributesDto profileListing(BaseAttribute... profileAttributes) {
+    private static SignatureFormattingAttributesDto createProfileListing(BaseAttribute... profileAttributes) {
         return new SignatureFormattingAttributesDto(List.of(profileAttributes), List.of());
     }
 
-    private static InfoAttributeV3 infoAttributeInGroup(String name, String group) {
+    private static InfoAttributeV3 createInfoAttributeInGroup(String name, String group) {
         var properties = new InfoAttributeProperties();
         properties.setGroup(group);
         var info = new InfoAttributeV3();

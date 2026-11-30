@@ -16,70 +16,93 @@ class SignatureFormattingInterfacesTest {
     @Test
     void servesContentSigning_whenSignatureFormattingV2AdvertisesTheFeature() {
         // given
-        ConnectorInterfaceInfo info = info(ConnectorInterface.SIGNATURE_FORMATTING, "v2", FeatureFlag.CONTENT_SIGNING);
+        ConnectorInterfaceInfo info = createInterfaceInfo(ConnectorInterface.SIGNATURE_FORMATTING, "v2",
+                FeatureFlag.CONTENT_SIGNING);
 
-        // when / then
-        assertThat(SignatureFormattingInterfaces.servesContentSigning(info)).isTrue();
+        // when
+        boolean serves = SignatureFormattingInterfaces.servesContentSigning(info);
+
+        // then
+        assertThat(serves).isTrue();
     }
 
     @Test
     void refusesContentSigning_whenSignatureFormattingIsV1() {
         // given
-        ConnectorInterfaceInfo info = info(ConnectorInterface.SIGNATURE_FORMATTING, "v1", FeatureFlag.CONTENT_SIGNING);
+        ConnectorInterfaceInfo info = createInterfaceInfo(ConnectorInterface.SIGNATURE_FORMATTING, "v1",
+                FeatureFlag.CONTENT_SIGNING);
 
-        // when / then
-        assertThat(SignatureFormattingInterfaces.servesContentSigning(info)).isFalse();
+        // when
+        boolean serves = SignatureFormattingInterfaces.servesContentSigning(info);
+
+        // then
+        assertThat(serves).isFalse();
     }
 
     @Test
     void refusesContentSigning_whenTheFeatureIsAbsent() {
         // given
-        ConnectorInterfaceInfo info = info(ConnectorInterface.SIGNATURE_FORMATTING, "v2");
+        ConnectorInterfaceInfo info = createInterfaceInfo(ConnectorInterface.SIGNATURE_FORMATTING, "v2");
 
-        // when / then
-        assertThat(SignatureFormattingInterfaces.servesContentSigning(info)).isFalse();
+        // when
+        boolean serves = SignatureFormattingInterfaces.servesContentSigning(info);
+
+        // then
+        assertThat(serves).isFalse();
     }
 
     @Test
     void refusesContentSigning_whenTheInterfaceHasNoCode() {
         // given
-        ConnectorInterfaceInfo info = info(null, "v2", FeatureFlag.CONTENT_SIGNING);
+        ConnectorInterfaceInfo info = createInterfaceInfo(null, "v2", FeatureFlag.CONTENT_SIGNING);
 
-        // when / then
-        assertThat(SignatureFormattingInterfaces.servesContentSigning(info)).isFalse();
+        // when
+        boolean serves = SignatureFormattingInterfaces.servesContentSigning(info);
+
+        // then
+        assertThat(serves).isFalse();
     }
 
     @Test
     void servesTimestamping_whenSignatureFormattingV1AdvertisesTheFeature() {
         // given
-        ConnectorInterfaceEntity entity = entity("v1", FeatureFlag.TIMESTAMPING);
+        ConnectorInterfaceEntity entity = createFormattingInterface("v1", FeatureFlag.TIMESTAMPING);
 
-        // when / then
-        assertThat(SignatureFormattingInterfaces.serves(entity, FeatureFlag.TIMESTAMPING)).isTrue();
+        // when
+        boolean serves = SignatureFormattingInterfaces.serves(entity, FeatureFlag.TIMESTAMPING);
+
+        // then
+        assertThat(serves).isTrue();
     }
 
     @Test
     void refusesTimestamping_whenSignatureFormattingIsV2() {
         // given
-        ConnectorInterfaceEntity entity = entity("v2", FeatureFlag.TIMESTAMPING);
+        ConnectorInterfaceEntity entity = createFormattingInterface("v2", FeatureFlag.TIMESTAMPING);
 
-        // when / then
-        assertThat(SignatureFormattingInterfaces.serves(entity, FeatureFlag.TIMESTAMPING)).isFalse();
+        // when
+        boolean serves = SignatureFormattingInterfaces.serves(entity, FeatureFlag.TIMESTAMPING);
+
+        // then
+        assertThat(serves).isFalse();
     }
 
     @Test
     void servesContentSigning_whenAStoredSignatureFormattingV2InterfaceAdvertisesTheFeature() {
         // given
-        ConnectorInterfaceEntity entity = entity("v2", FeatureFlag.CONTENT_SIGNING);
+        ConnectorInterfaceEntity entity = createFormattingInterface("v2", FeatureFlag.CONTENT_SIGNING);
 
-        // when / then
-        assertThat(SignatureFormattingInterfaces.serves(entity, FeatureFlag.CONTENT_SIGNING)).isTrue();
+        // when
+        boolean serves = SignatureFormattingInterfaces.serves(entity, FeatureFlag.CONTENT_SIGNING);
+
+        // then
+        assertThat(serves).isTrue();
     }
 
     @Test
     void throwsIllegalArgument_whenTheFlagNamesNoSigningWorkflow() {
         // given
-        ConnectorInterfaceEntity entity = entity("v2", FeatureFlag.STATELESS);
+        ConnectorInterfaceEntity entity = createFormattingInterface("v2", FeatureFlag.STATELESS);
 
         // when
         ThrowingCallable serves = () -> SignatureFormattingInterfaces.serves(entity, FeatureFlag.STATELESS);
@@ -90,11 +113,12 @@ class SignatureFormattingInterfacesTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static ConnectorInterfaceInfo info(ConnectorInterface code, String version, FeatureFlag... features) {
+    private static ConnectorInterfaceInfo createInterfaceInfo(ConnectorInterface code, String version,
+            FeatureFlag... features) {
         return new ConnectorInterfaceInfo(code, version, List.of(features));
     }
 
-    private static ConnectorInterfaceEntity entity(String version, FeatureFlag... features) {
+    private static ConnectorInterfaceEntity createFormattingInterface(String version, FeatureFlag... features) {
         ConnectorInterfaceEntity entity = new ConnectorInterfaceEntity();
         entity.setInterfaceCode(ConnectorInterface.SIGNATURE_FORMATTING);
         entity.setVersion(version);
