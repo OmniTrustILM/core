@@ -35,6 +35,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -320,6 +321,15 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         entity.setIssuerCommonName(body.authorityReference());
         entity.setSubjectType(subjectTypeOf(CvcCodec.parseCertificate(issued.encoded())));
         return entity;
+    }
+
+    @Override
+    public boolean sameHolderAndIssuer(Certificate certificate, Certificate other) {
+        CvcCertificateEntity cvc = CvcCertificateEntity.from(certificate);
+        CvcCertificateEntity otherCvc = CvcCertificateEntity.from(other);
+        return cvc.getHolderReference() != null && otherCvc.getHolderReference() != null
+                && sameHolder(cvc.getHolderReference(), otherCvc.getHolderReference())
+                && Objects.equals(cvc.getAuthorityReference(), otherCvc.getAuthorityReference());
     }
 
     @Override

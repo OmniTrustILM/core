@@ -968,6 +968,97 @@ class CvcCertificateTypeHandlerTest {
         }
     }
 
+    // ── RelatingCertificates ─────────────────────────────────────────────────
+    @Nested
+    class RelatingCertificates {
+
+        @Test
+        void takesThemForTheSameHolderAndIssuer_whenOnlyTheSequenceNumberDiffers() {
+            // given
+            CvcCertificateEntity first = createIssuedEntity("terminal-00001.cvc-der");
+            CvcCertificateEntity successor = createIssuedEntity("terminal-00002.cvc-der");
+
+            // when
+            boolean same = handler.sameHolderAndIssuer(successor, first);
+
+            // then
+            assertThat(same).isTrue();
+        }
+
+        @Test
+        void doesNotTakeThemForTheSameHolder_whenTheMnemonicDiffers() {
+            // given
+            CvcCertificateEntity terminal = createIssuedEntity("terminal-00001.cvc-der");
+            CvcCertificateEntity dv = createIssuedEntity("dv.cvc-der");
+            dv.setAuthorityReference(terminal.getAuthorityReference());
+
+            // when
+            boolean same = handler.sameHolderAndIssuer(terminal, dv);
+
+            // then
+            assertThat(same).isFalse();
+        }
+
+        @Test
+        void doesNotTakeThemForTheSameIssuer_whenTheAuthorityReferencesDiffer() {
+            // given
+            CvcCertificateEntity first = createIssuedEntity("terminal-00001.cvc-der");
+            CvcCertificateEntity successor = createIssuedEntity("terminal-00002.cvc-der");
+            successor.setAuthorityReference("SEILMDV00002");
+
+            // when
+            boolean same = handler.sameHolderAndIssuer(successor, first);
+
+            // then
+            assertThat(same).isFalse();
+        }
+
+        @Test
+        void doesNotTakeThemForTheSameHolder_whenACertificateHasNoHolderYet() {
+            // given
+            CvcCertificateEntity issued = createIssuedEntity("terminal-00001.cvc-der");
+            CvcCertificateEntity unfilled = new CvcCertificateEntity();
+
+            // when
+            boolean same = handler.sameHolderAndIssuer(unfilled, issued);
+
+            // then
+            assertThat(same).isFalse();
+        }
+
+        @Test
+        void takesTheKeysForTheSame_whenTheCertificatesCarryTheSamePublicKey() {
+            // given
+            CvcCertificateEntity first = createIssuedEntity("terminal-00001.cvc-der");
+            CvcCertificateEntity sameKey = createIssuedEntity("terminal-00001.cvc-der");
+
+            // when
+            boolean keptKey = handler.sameKeys(sameKey, first);
+
+            // then
+            assertThat(keptKey).isTrue();
+        }
+
+        @Test
+        void doesNotTakeTheKeysForTheSame_whenThePublicKeysDiffer() {
+            // given
+            CvcCertificateEntity first = createIssuedEntity("terminal-00001.cvc-der");
+            CvcCertificateEntity newKey = createIssuedEntity("terminal-00002.cvc-der");
+
+            // when
+            boolean changedKey = handler.sameKeys(newKey, first);
+
+            // then
+            assertThat(changedKey).isFalse();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private CvcCertificateEntity createIssuedEntity(String sample) {
+            return (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), parseCertificate(sample));
+        }
+    }
+
     // ── Downloading ──────────────────────────────────────────────────────────
     @Nested
     class Downloading {
