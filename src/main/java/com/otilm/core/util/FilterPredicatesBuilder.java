@@ -1105,6 +1105,29 @@ public class FilterPredicatesBuilder {
         return filterField.getType().getExpressionClass();
     }
 
+    /**
+     * Whether the field's column holds an integer, so a typed value must be parsed before it is compared, whatever type
+     * the field is offered as.
+     */
+    public static boolean hasIntegralAttribute(FilterField filterField) {
+        if (filterField.getFieldAttribute() == null) {
+            return false;
+        }
+        Class<?> javaType = filterField.getFieldAttribute().getJavaType();
+        return javaType == int.class || javaType == Integer.class || javaType == long.class || javaType == Long.class;
+    }
+
+    private static Object parseIntegral(String stringValue, FilterField filterField) {
+        Class<?> javaType = filterField.getFieldAttribute().getJavaType();
+        try {
+            return javaType == long.class || javaType == Long.class
+                    ? Long.parseLong(stringValue)
+                    : Integer.parseInt(stringValue);
+        } catch (NumberFormatException e) {
+            throw new ValidationException("Filter field value " + stringValue + " cannot be parsed as a Number.");
+        }
+    }
+
     private static List<Object> preparePropertyFilterValues(final SearchFilterRequestDto filterDto,
             final FilterField filterField) {
         Serializable filterValue = filterDto.getValue();
@@ -1160,6 +1183,8 @@ public class FilterPredicatesBuilder {
                         throw new ValidationException(
                                 "Filter field value " + stringValue + " cannot be parsed as a Number.");
                     }
+                } else if (!isCountOperator(filterDto.getCondition()) && hasIntegralAttribute(filterField)) {
+                    preparedFilterValue = parseIntegral(stringValue, filterField);
                 } else if (filterDto.getCondition() == FilterConditionOperator.IN_PAST
                         || filterDto.getCondition() == FilterConditionOperator.IN_NEXT) {
                     try {

@@ -16,6 +16,11 @@ import org.springframework.stereotype.Component;
  * </p>
  *
  * <p>
+ * A file the formats refuse is offered to the handlers of the certificate types other than X.509, and is then the one
+ * certificate or certificate request such a handler reads it as.
+ * </p>
+ *
+ * <p>
  * No passphrase is read as an empty one, so that a file protected with an empty password opens without a passphrase, as
  * OpenSSL and keytool open it.
  * </p>
@@ -27,10 +32,13 @@ public class ContainerReader {
 
     private final ContainerAssembler assembler;
 
+    private final TypedEntryReader typedEntryReader;
+
     /** A reader asking the formats in the order given, which is their {@code @Order} when Spring collects them. */
-    ContainerReader(List<ContainerFormat> formats, ContainerAssembler assembler) {
+    ContainerReader(List<ContainerFormat> formats, ContainerAssembler assembler, TypedEntryReader typedEntryReader) {
         this.formats = formats;
         this.assembler = assembler;
+        this.typedEntryReader = typedEntryReader;
     }
 
     /**
@@ -41,9 +49,21 @@ public class ContainerReader {
      * with an empty password
      * @return the file's digest and entries; the keys the entries keep are copies, which {@link Container#clear()}
      * overwrites
-     * @throws ValidationException with a fixed message when the file cannot be read
+     * @throws ValidationException with a fixed message when the file cannot be read, or with the refusal of the handler
+     * of another type that recognised the file
      */
     public Container read(byte[] file, Passphrase passphrase) {
+        try {
+            return readContainer(file, passphrase);
+        } catch (ValidationException refused) {
+            // A file the formats refuse may be a certificate or a request of a type other than X.509; when it is
+            // not, the formats' refusal stands.
+            ContainerEntry entry = typedEntryReader.read(file).orElseThrow(() -> refused);
+            return new Container(EntryReference.of(file), List.of(entry));
+        }
+    }
+
+    private Container readContainer(byte[] file, Passphrase passphrase) {
         DerivationBudget budget = DerivationBudget.forFile();
         Passphrase opening = opening(passphrase);
         ContainerFormat format = formats

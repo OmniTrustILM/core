@@ -47,8 +47,13 @@ public interface CertificateTypeHandler {
         return Set.of(defaultRequestFormat());
     }
 
+    /**
+     * The content read as a certificate of the type; empty when it is not one, which includes a certificate request of
+     * the type, so that the same content can then be offered to {@link #parseRequest}.
+     */
     Optional<ParsedCertificate> parseCertificate(byte[] content);
 
+    /** The content read as a certificate request of the type; empty when it is not one. */
     Optional<ParsedRequest> parseRequest(byte[] content);
 
     /**
