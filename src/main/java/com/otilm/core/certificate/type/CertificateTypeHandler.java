@@ -228,6 +228,14 @@ public interface CertificateTypeHandler {
     }
 
     /**
+     * The certificates of the inventory that may have issued the certificate, which the caller checks with
+     * {@link #isIssuedBy}. By default there are none, for a type whose issuer is found another way.
+     */
+    default List<Certificate> issuerCandidates(Certificate certificate) {
+        return List.of();
+    }
+
+    /**
      * Whether requests of the type are checked against the certificate chain of the authority, which then is asked of
      * the authority before a request is sent. By default they are not, and the authority is not asked.
      */

@@ -24,6 +24,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
@@ -38,6 +39,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -67,6 +69,13 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     /** Replaces the clock the validity of the current certificate is read with, for tests. */
     void setClock(Clock clock) {
         this.clock = clock;
+    }
+
+    private CvcCertificateRepository cvcCertificateRepository;
+
+    @Autowired
+    public void setCvcCertificateRepository(CvcCertificateRepository cvcCertificateRepository) {
+        this.cvcCertificateRepository = cvcCertificateRepository;
     }
 
     @Override
@@ -252,6 +261,14 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     @Override
     public boolean reusesStoredRequest() {
         return false;
+    }
+
+    @Override
+    public List<Certificate> issuerCandidates(Certificate certificate) {
+        String authorityReference = CvcCertificateEntity.from(certificate).getAuthorityReference();
+        return authorityReference == null
+                ? List.of()
+                : List.copyOf(cvcCertificateRepository.findByHolderReference(authorityReference));
     }
 
     @Override
