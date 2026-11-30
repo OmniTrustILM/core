@@ -184,4 +184,32 @@ class CvcCertificateEntityTest {
         assertThat(request.getCertificateRequestFormat()).isEqualTo(CertificateRequestFormat.CVC);
         assertThat(request.getComplianceStatus()).isEqualTo(ComplianceStatus.NOT_CHECKED);
     }
+
+    @Test
+    void namesTheCertificateByItsHolderReference_whenItHasNoSerialNumber() {
+        // given
+        String holderReference = "SEILMTERM00001";
+        CvcCertificateEntity certificate = new CvcCertificateEntity();
+        certificate.setHolderReference(holderReference);
+
+        // when
+        String label = certificate.identityLabel();
+
+        // then
+        assertThat(label).isEqualTo(holderReference);
+    }
+
+    @Test
+    void namesAnX509CertificateBySerialNumber_whenAskedForItsIdentityLabel() {
+        // given
+        String serialNumber = "0a1b2c";
+        Certificate certificate = new X509CertificateEntity();
+        certificate.setSerialNumber(serialNumber);
+
+        // when
+        String label = certificate.identityLabel();
+
+        // then
+        assertThat(label).isEqualTo(serialNumber);
+    }
 }

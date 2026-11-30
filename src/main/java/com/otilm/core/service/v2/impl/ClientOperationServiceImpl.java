@@ -666,6 +666,15 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                 });
     }
 
+    /** Names the certificate that a renewal or rekey issued: by its serial number, or by its name where it has none. */
+    static void recordNewCertificate(Map<String, Object> additionalInformation, CertificateDetail issued) {
+        if (issued.getSerialNumber() != null) {
+            additionalInformation.put("New Certificate Serial Number", issued.getSerialNumber());
+        } else {
+            additionalInformation.put("New Certificate Name", issued.getDisplayName());
+        }
+    }
+
     private record PreparedRequest(String csr, List<String> requestAttributeWarnings) {
     }
 
@@ -2246,7 +2255,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         eventLogger
                 .logEvent(operationForAction(originatingAction), OperationResult.SUCCESS, null,
-                        List.of(new ResourceObjectIdentity(certificate.getSerialNumber(), certificate.getUuid())),
+                        List.of(new ResourceObjectIdentity(certificate.identityLabel(), certificate.getUuid())),
                         "Connector accepted asynchronously (HTTP 202); certificate is in PENDING_ISSUE, awaiting poll completion");
 
         logger
@@ -2907,7 +2916,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     .issueRequestedCertificate(certificateUuid, renewResult.certificateData(), renewResult.meta(),
                             renewResult.certificateType());
 
-            additionalInformation.put("New Certificate Serial Number", certificateDetailDto.getSerialNumber());
+            recordNewCertificate(additionalInformation, certificateDetailDto);
             certificateEventHistoryService
                     .addEventHistory(oldCertificate.getUuid(), CertificateEvent.RENEW, CertificateEventStatus.SUCCESS,
                             "Renewed using RA Profile " + raProfile.getName(),
@@ -3185,7 +3194,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     .issueRequestedCertificate(certificateUuid, rekeyResult.certificateData(), rekeyResult.meta(),
                             rekeyResult.certificateType());
 
-            additionalInformation.put("New Certificate Serial Number", certificateDetailDto.getSerialNumber());
+            recordNewCertificate(additionalInformation, certificateDetailDto);
             certificateEventHistoryService
                     .addEventHistory(oldCertificate.getUuid(), CertificateEvent.REKEY, CertificateEventStatus.SUCCESS,
                             "Rekeyed using RA Profile " + raProfile.getName(),
@@ -3449,7 +3458,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         eventLogger
                 .logEvent(Operation.REVOKE, OperationResult.SUCCESS, null,
-                        List.of(new ResourceObjectIdentity(certificate.getSerialNumber(), certificate.getUuid())),
+                        List.of(new ResourceObjectIdentity(certificate.identityLabel(), certificate.getUuid())),
                         "Connector accepted asynchronously (HTTP 202); certificate transitioned to PENDING_REVOKE");
 
         logger.info("Certificate {} transitioned to PENDING_REVOKE", certificate.getUuid());
@@ -4553,7 +4562,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                         cause);
         eventLogger
                 .logEvent(Operation.CANCEL, OperationResult.FAILURE, null,
-                        List.of(new ResourceObjectIdentity(cert.getSerialNumber(), cert.getUuid())), eventLogMsg);
+                        List.of(new ResourceObjectIdentity(cert.identityLabel(), cert.getUuid())), eventLogMsg);
     }
 
     private void recordCancelSoftFailure(Certificate cert, CancelTarget target, String historyMsg, String eventLogMsg,
@@ -4563,7 +4572,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         logger.warn(logFormat, cert.getUuid(), logDetail, cause);
         eventLogger
                 .logEvent(Operation.CANCEL, OperationResult.SUCCESS, null,
-                        List.of(new ResourceObjectIdentity(cert.getSerialNumber(), cert.getUuid())), eventLogMsg);
+                        List.of(new ResourceObjectIdentity(cert.identityLabel(), cert.getUuid())), eventLogMsg);
     }
 
     /**
