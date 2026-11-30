@@ -42,7 +42,7 @@ class ConnectorApiFactoryProxyRoutingITest extends BaseSpringBootTest {
     @MethodSource("gettersWithMqClient")
     void returnsMqClient_whenConnectorIsProxied(Method getter) throws Exception {
         // given
-        var proxiedConnector = proxiedConnector();
+        var proxiedConnector = buildProxiedConnector();
 
         // when
         Object client = getClient(getter, proxiedConnector);
@@ -55,7 +55,7 @@ class ConnectorApiFactoryProxyRoutingITest extends BaseSpringBootTest {
     @MethodSource("gettersWithoutMqClient")
     void throwsNotSupported_whenProxiedConnectorHasNoMqClient(Method getter) {
         // given
-        var proxiedConnector = proxiedConnector();
+        var proxiedConnector = buildProxiedConnector();
 
         // when
         ThrowingCallable getClient = () -> getClient(getter, proxiedConnector);
@@ -67,18 +67,18 @@ class ConnectorApiFactoryProxyRoutingITest extends BaseSpringBootTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     static Stream<Named<Method>> gettersWithMqClient() {
-        return connectorClientGetters()
+        return listConnectorClientGetters()
                 .filter(getter -> !GETTERS_WITHOUT_MQ_CLIENT.contains(getter.getName()))
-                .map(ConnectorApiFactoryProxyRoutingITest::named);
+                .map(ConnectorApiFactoryProxyRoutingITest::nameAfterGetter);
     }
 
     static Stream<Named<Method>> gettersWithoutMqClient() {
-        return connectorClientGetters()
+        return listConnectorClientGetters()
                 .filter(getter -> GETTERS_WITHOUT_MQ_CLIENT.contains(getter.getName()))
-                .map(ConnectorApiFactoryProxyRoutingITest::named);
+                .map(ConnectorApiFactoryProxyRoutingITest::nameAfterGetter);
     }
 
-    private static Stream<Method> connectorClientGetters() {
+    private static Stream<Method> listConnectorClientGetters() {
         return Stream
                 .of(ConnectorApiFactory.class, CryptographyV2ApiClients.class)
                 .flatMap(holder -> Stream.of(holder.getDeclaredMethods()))
@@ -87,7 +87,7 @@ class ConnectorApiFactoryProxyRoutingITest extends BaseSpringBootTest {
                         && method.getParameterTypes()[0] == ApiClientConnectorInfo.class);
     }
 
-    private static Named<Method> named(Method getter) {
+    private static Named<Method> nameAfterGetter(Method getter) {
         return Named.of(getter.getDeclaringClass().getSimpleName() + "." + getter.getName(), getter);
     }
 
@@ -103,7 +103,7 @@ class ConnectorApiFactoryProxyRoutingITest extends BaseSpringBootTest {
         }
     }
 
-    private static ApiClientConnectorInfo proxiedConnector() {
+    private static ApiClientConnectorInfo buildProxiedConnector() {
         ProxyDto proxy = new ProxyDto();
         proxy.setCode("routing-proxy");
         ConnectorDetailDto connector = new ConnectorDetailDto();

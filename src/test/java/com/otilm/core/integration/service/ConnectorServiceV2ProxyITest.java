@@ -59,13 +59,13 @@ class ConnectorServiceV2ProxyITest extends BaseSpringBootTest {
         proxy = proxyRepository.save(proxy);
 
         when(proxyClient.sendRequest(any(), eq(INFO_PATH), eq("GET"), isNull(), eq(InfoResponse.class)))
-                .thenReturn(infoResponse());
+                .thenReturn(buildInfoResponse());
     }
 
     @Test
     void createsConnectorWithItsInterfaces_whenOnlyTheProxyReachesIt() throws Exception {
         // given
-        ConnectorRequestDto request = proxiedConnectorRequest();
+        ConnectorRequestDto request = buildProxiedConnectorRequest();
 
         // when
         ConnectorDetailDto created = connectorService.createConnector(request);
@@ -110,11 +110,11 @@ class ConnectorServiceV2ProxyITest extends BaseSpringBootTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private SecuredUUID createProxiedConnector() throws Exception {
-        ConnectorDetailDto created = connectorService.createConnector(proxiedConnectorRequest());
+        ConnectorDetailDto created = connectorService.createConnector(buildProxiedConnectorRequest());
         return SecuredUUID.fromString(created.getUuid());
     }
 
-    private ConnectorRequestDto proxiedConnectorRequest() {
+    private ConnectorRequestDto buildProxiedConnectorRequest() {
         ConnectorRequestDto request = aV2ConnectorRequest()
                 .withName("proxied-v2-connector")
                 .withUrl(UNREACHABLE_URL)
@@ -123,11 +123,11 @@ class ConnectorServiceV2ProxyITest extends BaseSpringBootTest {
         return request;
     }
 
-    private static InfoResponse infoResponse() {
+    private static InfoResponse buildInfoResponse() {
         List<ConnectorInterfaceInfo> interfaces = Stream
                 .of(ConnectorInterface.INFO, ConnectorInterface.HEALTH, ConnectorInterface.METRICS,
                         ConnectorInterface.DISCOVERY)
-                .map(ConnectorServiceV2ProxyITest::interfaceInfo)
+                .map(ConnectorServiceV2ProxyITest::buildInterfaceInfo)
                 .toList();
         InfoResponse response = new InfoResponse();
         response.setConnector(aConnectorInfo().build());
@@ -135,7 +135,7 @@ class ConnectorServiceV2ProxyITest extends BaseSpringBootTest {
         return response;
     }
 
-    private static ConnectorInterfaceInfo interfaceInfo(ConnectorInterface code) {
+    private static ConnectorInterfaceInfo buildInterfaceInfo(ConnectorInterface code) {
         ConnectorInterfaceInfo info = new ConnectorInterfaceInfo();
         info.setCode(code);
         info.setVersion("v2");

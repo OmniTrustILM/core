@@ -18,7 +18,7 @@ class ConnectorApiFactoryClientSelectionTest {
     @Test
     void returnsRestClient_whenConnectorIsDirect() {
         // given
-        var directConnector = connector("direct-connector", null);
+        var directConnector = buildConnector("direct-connector", null);
 
         // when
         Object client = ConnectorApiFactory.selectClient(directConnector, true, REST_CLIENT, Optional.of(MQ_CLIENT));
@@ -30,7 +30,7 @@ class ConnectorApiFactoryClientSelectionTest {
     @Test
     void returnsMqClient_whenConnectorIsProxied() {
         // given
-        var proxiedConnector = connector("proxied-connector", "proxy-1");
+        var proxiedConnector = buildConnector("proxied-connector", "proxy-1");
 
         // when
         Object client = ConnectorApiFactory.selectClient(proxiedConnector, true, REST_CLIENT, Optional.of(MQ_CLIENT));
@@ -44,7 +44,7 @@ class ConnectorApiFactoryClientSelectionTest {
         // given
         var connectorName = "proxied-connector";
         var proxyCode = "proxy-1";
-        var proxiedConnector = connector(connectorName, proxyCode);
+        var proxiedConnector = buildConnector(connectorName, proxyCode);
 
         // when
         ThrowingCallable selectClient = () -> ConnectorApiFactory
@@ -61,7 +61,7 @@ class ConnectorApiFactoryClientSelectionTest {
     @Test
     void returnsRestClient_whenProxyMessagingIsDisabled() {
         // given
-        var proxiedConnector = connector("proxied-connector", "proxy-1");
+        var proxiedConnector = buildConnector("proxied-connector", "proxy-1");
 
         // when
         Object client = ConnectorApiFactory.selectClient(proxiedConnector, false, REST_CLIENT, Optional.empty());
@@ -72,7 +72,7 @@ class ConnectorApiFactoryClientSelectionTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static ConnectorDetailDto connector(String name, String proxyCode) {
+    private static ConnectorDetailDto buildConnector(String name, String proxyCode) {
         ConnectorDetailDto connector = new ConnectorDetailDto();
         connector.setName(name);
         if (proxyCode != null) {
