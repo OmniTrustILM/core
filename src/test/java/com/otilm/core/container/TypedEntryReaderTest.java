@@ -82,7 +82,7 @@ class TypedEntryReaderTest {
         // given
         byte[] file = {1, 2, 3};
         byte[] encodingTheHandlerRead = {4, 5, 6};
-        var readerOfAnotherType = readerAsking(SSH_CODE);
+        var readerOfAnotherType = createReaderAsking(SSH_CODE);
         when(handler.parseCertificate(file))
                 .thenReturn(Optional.of(new ParsedCertificate(SSH_CODE, encodingTheHandlerRead, null)));
 
@@ -98,7 +98,7 @@ class TypedEntryReaderTest {
         // given
         byte[] file = {1, 2, 3};
         byte[] encodingTheHandlerRead = {4, 5, 6};
-        var readerOfAnotherType = readerAsking(SSH_CODE);
+        var readerOfAnotherType = createReaderAsking(SSH_CODE);
         when(handler.parseCertificate(file)).thenReturn(Optional.empty());
         when(handler.parseRequest(file))
                 .thenReturn(Optional
@@ -115,7 +115,7 @@ class TypedEntryReaderTest {
     @Test
     void leavesTheX509HandlerUnasked_whenReadingAFile() {
         // given
-        var readerWithX509Only = readerAsking(CertificateType.X509.getCode());
+        var readerWithX509Only = createReaderAsking(CertificateType.X509.getCode());
 
         // when
         Optional<ContainerEntry> entry = readerWithX509Only.read(new byte[]{0x30, 0x00});
@@ -128,7 +128,7 @@ class TypedEntryReaderTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private TypedEntryReader readerAsking(String typeCodeOfTheHandler) {
+    private TypedEntryReader createReaderAsking(String typeCodeOfTheHandler) {
         when(handler.typeCode()).thenReturn(typeCodeOfTheHandler);
         return new TypedEntryReader(new CertificateTypeHandlerRegistry(List.of(handler)));
     }
