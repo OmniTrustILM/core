@@ -42,6 +42,7 @@ import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.CommentInternalService;
+import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.VaultProfileExternalService;
 import com.otilm.core.service.VaultProfileInternalService;
 import com.otilm.core.service.v2.ConnectorExternalService;
@@ -85,6 +86,12 @@ public class VaultProfileServiceImpl implements VaultProfileExternalService, Vau
 
     private CommentInternalService commentService;
     private ComplianceProfileAssociationWriter complianceProfileAssociationWriter;
+    private ResourceInternalService resourceService;
+
+    @Autowired
+    public void setResourceService(ResourceInternalService resourceService) {
+        this.resourceService = resourceService;
+    }
 
     @Autowired
     public void setCommentService(CommentInternalService commentService) {
@@ -342,9 +349,7 @@ public class VaultProfileServiceImpl implements VaultProfileExternalService, Vau
                 .getResourceSearchableFields(Resource.VAULT_PROFILE, false);
         List<SearchFieldDataDto> fields = new ArrayList<>(List
                 .of(SearchHelper.prepareSearch(FilterField.VAULT_PROFILE_NAME),
-                        SearchHelper
-                                .prepareSearch(FilterField.VAULT_PROFILE_VAULT_INSTANCE,
-                                        vaultInstanceRepository.findAllNames())));
+                        resourceService.prepareFieldResourceSearch(FilterField.VAULT_PROFILE_VAULT_INSTANCE)));
         fields.sort(new SearchFieldDataComparator());
         searchFieldDataByGroupDtos.add(new SearchFieldDataByGroupDto(fields, FilterFieldSource.PROPERTY));
         return searchFieldDataByGroupDtos;

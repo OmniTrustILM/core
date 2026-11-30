@@ -112,6 +112,21 @@ public class ObjectFilterAspect {
     }
 
     /**
+     * Populates only the parent scope of a filter whose resource scope an authorized method has already populated.
+     */
+    public void populateParentResourceFilter(Resource parentResource, ResourceAction parentAction,
+            SecurityFilter secFilter) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (!(auth instanceof PlatformAuthenticationToken authToken)) {
+            throw new RuntimeException("Unsupported authentication type.");
+        }
+        Map<String, String> properties = new HashMap<>();
+        properties.put(NAME, parentResource.getCode());
+        properties.put(ACTION, parentAction.getCode());
+        secFilter.setParentResourceFilter(getResourceFilter(authToken, properties, false));
+    }
+
+    /**
      * Populates the security filter with the result of OPA object access invocation. Use this method directly only in
      * very specific scenarios, such as when a resource has two parents. Prefer {@code ExternalAuthorization} annotation
      * instead.

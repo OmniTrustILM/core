@@ -184,7 +184,7 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
     @ExternalAuthorizationDynamic(action = ResourceAction.LIST)
     public List<NameAndUuidDto> getResourceObjects(SecuredResource resource, SecurityFilter filter,
             List<SearchFilterRequestDto> filters, PaginationRequestDto pagination) throws NotSupportedException {
-        populateListingFilter(resource.getResource(), filter);
+        scopeToListingParent(resource.getResource(), filter);
         return doListResourceObjects(resource.getResource(), filter, filters, pagination);
     }
 
@@ -281,7 +281,7 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
 
     @Override
     public SearchFieldDataDto prepareFieldResourceSearch(FilterField filterField) {
-        if (!passesListingVote(filterField.getFieldResource())) {
+        if (!passesDirectListingVotes(filterField.getFieldResource())) {
             return SearchHelper.prepareTextSearch(filterField);
         }
         return SearchHelper
@@ -294,18 +294,17 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
 
     @Override
     public boolean listsEveryObject(Resource resource) {
-        return passesListingVote(resource) && listingFilter(resource).allowsEveryObject();
+        return passesDirectListingVotes(resource) && listingFilter(resource).allowsEveryObject();
     }
 
     private List<NameAndUuidDto> listRuleFieldResourceObjects(FilterField filterField) throws NotSupportedException {
-        if (!passesListingVote(filterField.getFieldResource())) {
+        if (!passesDirectListingVotes(filterField.getFieldResource())) {
             return List.of();
         }
         return listScopedFieldResourceObjects(filterField.getFieldResource());
     }
 
-    // Mirrors the method vote of the resource's regular listing, which checks its parent before the resource itself.
-    private boolean passesListingVote(Resource resource) {
+    private boolean passesDirectListingVotes(Resource resource) {
         return listingParent(resource)
                 .map(parent -> authorizationEnforcer.isAuthorized(parent.resource(), parent.action()))
                 .orElse(true) && authorizationEnforcer.isAuthorized(resource, ResourceAction.LIST);
@@ -317,16 +316,22 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
 
     private SecurityFilter listingFilter(Resource resource) {
         SecurityFilter filter = SecurityFilter.create();
-        populateListingFilter(resource, filter);
-        return filter;
-    }
-
-    private void populateListingFilter(Resource resource, SecurityFilter filter) {
         Optional<ListingParent> parent = listingParent(resource);
         objectFilterAspect
                 .populateSecurityFilter(resource, ResourceAction.LIST, parent.map(ListingParent::resource).orElse(null),
                         parent.map(ListingParent::action).orElse(null), filter);
         parent.ifPresent(listingParent -> filter.setParentRefProperty(listingParent.refProperty()));
+        return filter;
+    }
+
+    // The dynamic authorization has already voted on the resource and filtered its objects, so only the parent's
+    // vote and object scope are added, as the resource's regular listing applies them.
+    private void scopeToListingParent(Resource resource, SecurityFilter filter) {
+        listingParent(resource).ifPresent(parent -> {
+            authorizationEnforcer.enforce(parent.resource(), parent.action());
+            objectFilterAspect.populateParentResourceFilter(parent.resource(), parent.action(), filter);
+            filter.setParentRefProperty(parent.refProperty());
+        });
     }
 
     private Optional<ListingParent> listingParent(Resource resource) {

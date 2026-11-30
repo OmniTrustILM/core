@@ -348,6 +348,25 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
                         .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE));
     }
 
+    @ParameterizedTest
+    @CsvSource({"EQUALS, 2048, true", "EQUALS, 4096, false", "NOT_EQUALS, 2048, false", "NOT_EQUALS, 4096, true"})
+    void comparesATypedKeySize_whenTheConditionHoldsOneValue(FilterConditionOperator operator, String typedKeySize,
+            boolean expected) throws RuleException {
+        // given
+        certificate.setKeySize(2048);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(typedKeySize);
+
+        // when
+        boolean satisfied = certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThat(satisfied).isEqualTo(expected);
+    }
+
     @Test
     void testCertificateRuleEvaluatorOnEnumProperty() throws RuleException {
         condition.setFieldSource(FilterFieldSource.PROPERTY);

@@ -865,12 +865,21 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
 
         listOperatorFunctionMap = new EnumMap<>(FilterConditionOperator.class);
         listOperatorFunctionMap.putAll(commonOperatorFunctionMap);
-        listOperatorFunctionMap.put(FilterConditionOperator.EQUALS, (o, c) -> ((Collection<?>) c).contains(o));
-        listOperatorFunctionMap.put(FilterConditionOperator.NOT_EQUALS, (o, c) -> !((Collection<?>) c).contains(o));
+        listOperatorFunctionMap.put(FilterConditionOperator.EQUALS, TriggerEvaluator::isListedValue);
+        listOperatorFunctionMap.put(FilterConditionOperator.NOT_EQUALS, (o, c) -> !isListedValue(o, c));
         fieldTypeToOperatorActionMap.put(FilterFieldType.LIST, listOperatorFunctionMap);
 
         fieldTypeToOperatorActionMap.put(FilterFieldType.BOOLEAN, commonOperatorFunctionMap);
 
+    }
+
+    // A list field whose stored values the caller may not see is offered as one typed value, so a condition saved
+    // from it holds a scalar, as text or as a number.
+    private static boolean isListedValue(Object objectValue, Object conditionValue) {
+        if (conditionValue instanceof Collection<?> values) {
+            return values.contains(objectValue);
+        }
+        return conditionValue != null && conditionValue.toString().equals(objectValue.toString());
     }
 
     // Entity date attributes arrive as java.util.Date from the legacy columns and as OffsetDateTime or Instant from
