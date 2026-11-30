@@ -136,6 +136,7 @@ import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aProper
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyNotEmptyFilter;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyNotEqualsFilter;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aSearchFilter;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -2222,27 +2223,36 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
     @ParameterizedTest
     @EnumSource(value = FilterField.class, names = {"KEY_SIZE", "ALT_KEY_SIZE"})
     void throwsValidationException_whenAnIntegerListFieldIsFilteredByANonNumericValue(FilterField field) {
+        // given
         CertificateSearchRequestDto searchRequestDto = new CertificateSearchRequestDto();
         searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(field, "notanumber")));
         SecurityFilter securityFilter = new SecurityFilter();
-        ValidationException exception = Assertions
-                .assertThrows(ValidationException.class,
-                        () -> certificateService.listCertificates(securityFilter, searchRequestDto));
-        Assertions.assertTrue(exception.getMessage().contains("cannot be parsed as a Number"));
+
+        // when
+        ThrowingCallable listCertificates = () -> certificateService.listCertificates(securityFilter, searchRequestDto);
+
+        // then
+        assertThatThrownBy(listCertificates)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("cannot be parsed as a Number");
     }
 
     @Test
-    void matchesAnIntegerListFieldByAValueTypedAsText() {
+    void matchesTheCertificateWithThatKeySize_whenAnIntegerListFieldIsFilteredByAValueTypedAsText() {
+        // given
         certificate1.setKeySize(1);
         certificate2.setKeySize(2);
         certificateRepository.save(certificate1);
         certificateRepository.save(certificate2);
-
         CertificateSearchRequestDto searchRequestDto = new CertificateSearchRequestDto();
         searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(FilterField.KEY_SIZE, "2")));
-        Assertions
-                .assertEquals(Set.of(certificate2.getUuid()), getUuidsFromListCertificatesResponse(
-                        certificateService.listCertificates(new SecurityFilter(), searchRequestDto)));
+
+        // when
+        Set<UUID> matching = getUuidsFromListCertificatesResponse(
+                certificateService.listCertificates(new SecurityFilter(), searchRequestDto));
+
+        // then
+        assertThat(matching).containsExactly(certificate2.getUuid());
     }
 
     @Test

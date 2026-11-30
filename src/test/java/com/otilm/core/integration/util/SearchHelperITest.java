@@ -402,6 +402,8 @@ class SearchHelperITest extends BaseSpringBootTest {
 
     @Test
     void offersAStoredValueFieldOverAnIntegerColumnAsNumber_whenTheStoredValuesAreNotVisible() {
+        // given — key size is held in an integer column and its stored values are not visible to the caller
+
         // when
         SearchFieldDataDto prepared = SearchHelper
                 .prepareStoredValueSearch(FilterField.KEY_SIZE, false, () -> List.of(2048, 4096));
