@@ -788,18 +788,19 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
 
             // then
-            assertThat(listed).doesNotContain(certificateOnVersion1Provider);
+            assertThat(listed).isNotEmpty().doesNotContain(certificateOnVersion1Provider);
         }
 
         @Test
         void leavesOutRawCertificate_whenKeysProviderDoesNotAdvertiseDataDigestSigning() throws Exception {
             // given — the fixture's provider declares key import but not data digest signing
             providerWithoutDataDigestSigning = v2TokenFixture.start();
-            KeyPair keyPair = CertificateGeneratorHelper.generateKeyPair(KeyAlgorithm.RSA, null);
+            KeyPair keyPairWithoutDataDigestSigning = CertificateGeneratorHelper
+                    .generateKeyPair(KeyAlgorithm.RSA, null);
             persistV2KeyPair(providerWithoutDataDigestSigning.token(), providerWithoutDataDigestSigning.profile(),
-                    keyPair);
-            String certificateOnProviderWithoutDataDigestSigning = issueSigningCertificate(keyPair,
-                    "Signing Without Data Digests").getUuid().toString();
+                    keyPairWithoutDataDigestSigning);
+            String certificateOnProviderWithoutDataDigestSigning = issueSigningCertificate(
+                    keyPairWithoutDataDigestSigning, "Signing Without Data Digests").getUuid().toString();
             assertThat(listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING))
                     .contains(certificateOnProviderWithoutDataDigestSigning);
 
@@ -807,7 +808,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
 
             // then
-            assertThat(listed).doesNotContain(certificateOnProviderWithoutDataDigestSigning);
+            assertThat(listed).isNotEmpty().doesNotContain(certificateOnProviderWithoutDataDigestSigning);
         }
 
         @Test
@@ -824,7 +825,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
 
             // then
-            assertThat(listed).doesNotContain(mlDsaCertificate);
+            assertThat(listed).isNotEmpty().doesNotContain(mlDsaCertificate);
         }
 
         @Test
