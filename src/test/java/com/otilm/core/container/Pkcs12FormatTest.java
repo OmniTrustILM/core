@@ -5,6 +5,7 @@ import com.otilm.api.model.client.cryptography.key.KeyRequestType;
 import com.otilm.api.model.client.inspection.InspectedEntryKind;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.core.secret.Passphrase;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.container.ContainerFixtures.Chain;
 import com.otilm.core.key.normalization.DerivationBudget;
 import com.otilm.core.key.normalization.KeyFileRefusal;
@@ -895,7 +896,7 @@ class Pkcs12FormatTest {
 
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(DerFormat.class,
                 PemFormat.class, Pkcs12Format.class, KeyNormalizer.class, ContainerAssembler.class,
-                ContainerReader.class)) {
+                TypedEntryReader.class, CertificateTypeHandlerRegistry.class, ContainerReader.class)) {
             // when
             Container container = context.getBean(ContainerReader.class).read(file, null);
 

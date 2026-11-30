@@ -5,6 +5,7 @@ import com.otilm.api.model.client.cryptography.key.KeyRequestType;
 import com.otilm.api.model.client.inspection.InspectedEntryKind;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.core.secret.Passphrase;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.container.ContainerFixtures.Chain;
 import com.otilm.core.key.normalization.DerivationBudget;
 import com.otilm.core.key.normalization.JavaKeyStoreFixtures;
@@ -333,7 +334,7 @@ class JavaKeyStoreFormatTest {
 
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(DerFormat.class,
                 PemFormat.class, JavaKeyStoreFormat.class, KeyNormalizer.class, ContainerAssembler.class,
-                ContainerReader.class)) {
+                TypedEntryReader.class, CertificateTypeHandlerRegistry.class, ContainerReader.class)) {
             // when
             Container container = context.getBean(ContainerReader.class).read(store, passphrase);
 
@@ -616,7 +617,7 @@ class JavaKeyStoreFormatTest {
     /** A reader of the keystore formats and the others, whose keys the normalizer given describes. */
     private static ContainerReader reader(KeyNormalizer normalizer) {
         return new ContainerReader(List.of(new JavaKeyStoreFormat(), new PemFormat(), new DerFormat()),
-                new ContainerAssembler(normalizer));
+                new ContainerAssembler(normalizer), ContainerFixtures.noTypedEntries());
     }
 
     /** The alias of a key or certificate entry. */

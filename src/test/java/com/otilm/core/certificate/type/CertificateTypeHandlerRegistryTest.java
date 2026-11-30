@@ -125,6 +125,34 @@ class CertificateTypeHandlerRegistryTest {
     }
 
     @Test
+    void detectsNoCertificate_whenTheHandlerThatWouldRecogniseItIsNotAsked() {
+        // given
+        var registry = new CertificateTypeHandlerRegistry(List.of(stub));
+        byte[] stubCertificate = certificate("42", "holder-one");
+
+        // when
+        Optional<CertificateTypeHandlerRegistry.DetectedCertificate> detected = registry
+                .detectCertificate(stubCertificate, handler -> false);
+
+        // then
+        assertThat(detected).isEmpty();
+    }
+
+    @Test
+    void detectsNoRequest_whenTheHandlerThatWouldRecogniseItIsNotAsked() {
+        // given
+        var registry = new CertificateTypeHandlerRegistry(List.of(stub));
+        byte[] stubRequest = request("holder-one", true, "");
+
+        // when
+        Optional<CertificateTypeHandlerRegistry.DetectedRequest> detected = registry
+                .detectRequest(stubRequest, handler -> false);
+
+        // then
+        assertThat(detected).isEmpty();
+    }
+
+    @Test
     void detectsNothing_whenNoHandlerRecognisesTheCertificateContent() {
         // given
         var registry = new CertificateTypeHandlerRegistry(List.of(stub));

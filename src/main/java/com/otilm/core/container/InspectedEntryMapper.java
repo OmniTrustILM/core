@@ -2,6 +2,10 @@ package com.otilm.core.container;
 
 import com.otilm.api.model.client.inspection.InspectedEntryDto;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
+import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.core.certificate.type.CertificateProperties;
+import com.otilm.core.certificate.type.ParsedCertificate;
+import com.otilm.core.certificate.type.ParsedRequest;
 import com.otilm.core.key.normalization.KeyDescription;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.CryptographyUtil;
@@ -47,11 +51,16 @@ public final class InspectedEntryMapper {
                 inspected.setAlias(certificate.alias());
                 describeCertificate(inspected, certificate.certificate());
             }
+            case TypedCertificateEntry certificate -> describeTypedCertificate(inspected, certificate.certificate());
+            case TypedRequestEntry request -> describeTypedRequest(inspected, request.request());
             case KeyEntry key -> {
                 inspected.setAlias(key.alias());
                 describeKey(inspected, key);
             }
-            case SigningRequestEntry request -> describeRequest(inspected, request.request());
+            case SigningRequestEntry request -> {
+                inspected.setCertificateType(CertificateType.X509);
+                describeRequest(inspected, request.request());
+            }
         }
         return inspected;
     }
@@ -68,6 +77,7 @@ public final class InspectedEntryMapper {
     }
 
     private static void describeCertificate(InspectedEntryDto inspected, X509CertificateHolder certificate) {
+        inspected.setCertificateType(CertificateType.X509);
         X500NameStyle style = new PlatformX500NameStyle(false);
         inspected.setSubjectDn(X500Name.getInstance(style, certificate.getSubject()).toString());
         inspected.setIssuerDn(X500Name.getInstance(style, certificate.getIssuer()).toString());
@@ -105,6 +115,28 @@ public final class InspectedEntryMapper {
                         .toList());
     }
 
+    /** A certificate of a type other than X.509 by the properties every type has. */
+    private static void describeTypedCertificate(InspectedEntryDto inspected, ParsedCertificate certificate) {
+        CertificateProperties properties = certificate.properties();
+        inspected.setCertificateType(CertificateType.fromCode(certificate.typeCode()));
+        inspected.setHolder(properties.holder());
+        inspected.setIssuerReference(properties.issuerReference());
+        inspected.setSerialNumber(properties.identifier());
+        inspected.setFingerprint(properties.fingerprint());
+        inspected.setNotBefore(utc(properties.validity().notBefore()));
+        inspected.setNotAfter(utc(properties.validity().notAfter()));
+        describePublicKey(inspected, properties.publicKey());
+    }
+
+    /** A request of a type other than X.509 by who it is for and its key. */
+    private static void describeTypedRequest(InspectedEntryDto inspected, ParsedRequest request) {
+        inspected.setCertificateType(CertificateType.fromCode(request.typeCode()));
+        inspected.setHolder(request.holder());
+        if (request.publicKey() != null) {
+            describePublicKey(inspected, request.publicKey());
+        }
+    }
+
     /** A request by its subject and, where the platform names its key's algorithm, the key's algorithm and length. */
     private static void describeRequest(InspectedEntryDto inspected, PKCS10CertificationRequest request) {
         inspected.setSubjectDn(X500Name.getInstance(new PlatformX500NameStyle(false), request.getSubject()).toString());
@@ -115,6 +147,11 @@ public final class InspectedEntryMapper {
             // The request's key cannot be read, so the platform names no algorithm for it.
             return;
         }
+        describePublicKey(inspected, publicKey);
+    }
+
+    /** The key's algorithm and length, where the platform names its algorithm. */
+    private static void describePublicKey(InspectedEntryDto inspected, PublicKey publicKey) {
         KeyAlgorithm algorithm = CertificateUtil.getKeyAlgorithmEnumFromProviderName(publicKey.getAlgorithm());
         if (algorithm != KeyAlgorithm.UNKNOWN) {
             inspected.setKeyAlgorithm(algorithm);

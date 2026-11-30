@@ -21,6 +21,7 @@ import com.otilm.api.model.core.secret.Passphrase;
 import com.otilm.api.model.core.secret.UploadedFile;
 import com.otilm.core.aop.AuditOperationDataOverride;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.container.CertificateEntry;
 import com.otilm.core.container.Container;
 import com.otilm.core.container.ContainerEntry;
@@ -28,6 +29,8 @@ import com.otilm.core.container.ContainerReader;
 import com.otilm.core.container.EntryReference;
 import com.otilm.core.container.KeyEntry;
 import com.otilm.core.container.SigningRequestEntry;
+import com.otilm.core.container.TypedCertificateEntry;
+import com.otilm.core.container.TypedRequestEntry;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.logging.LoggingHelper;
@@ -196,7 +199,7 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
         String reference = requested.getEntryReference();
         ContainerEntry entry = container.entry(reference).orElseThrow(() -> notHeld(reference));
         CertificateEntryKeyDestinationDto destination = requested.getKeyDestination();
-        if (entry instanceof SigningRequestEntry) {
+        if (entry instanceof SigningRequestEntry || entry instanceof TypedRequestEntry) {
             throw refusal(SIGNING_REQUEST, reference);
         }
         if (!(entry instanceof KeyEntry key)) {
@@ -322,6 +325,11 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
         if (selection.entry() instanceof KeyEntry key) {
             return key.leaf() == null ? null : registeredChain(key, context.certificateCustomAttributes());
         }
+        if (selection.entry() instanceof TypedCertificateEntry typed) {
+            ParsedCertificate certificate = typed.certificate();
+            return registered(certificate.encoded(), certificate.properties().fingerprint(),
+                    context.certificateCustomAttributes());
+        }
         CertificateEntry certificate = (CertificateEntry) selection.entry();
         return registered(certificate.certificate(), context.certificateCustomAttributes());
     }
@@ -385,13 +393,18 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
     private Registered registered(X509CertificateHolder certificate, List<RequestAttribute> customAttributes)
             throws CertificateException, IOException {
         byte[] der = certificate.getEncoded();
-        String fingerprint = EntryReference.of(der);
+        return registered(der, EntryReference.of(der), customAttributes);
+    }
+
+    /** The certificate of the encoding, which the inventory finds by the fingerprint. */
+    private Registered registered(byte[] encoded, String fingerprint, List<RequestAttribute> customAttributes)
+            throws CertificateException {
         Optional<Registered> existing = inventoried(fingerprint, ImportOutcome.EXISTING);
         if (existing.isPresent()) {
             return existing.get();
         }
         try {
-            certificateUploadService.upload(Base64.getEncoder().encodeToString(der), customAttributes, true);
+            certificateUploadService.upload(Base64.getEncoder().encodeToString(encoded), customAttributes, true);
         } catch (AlreadyExistException registeredMeanwhile) {
             // Another request registered the certificate since it was looked up.
             return inventoried(fingerprint, ImportOutcome.EXISTING)
@@ -503,7 +516,8 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
 
         /** Whether importing the entry registers a certificate: a certificate, or a key with its leaf. */
         boolean registersCertificates() {
-            return entry instanceof CertificateEntry || (entry instanceof KeyEntry key && key.leaf() != null);
+            return entry instanceof CertificateEntry || entry instanceof TypedCertificateEntry
+                    || (entry instanceof KeyEntry key && key.leaf() != null);
         }
     }
 

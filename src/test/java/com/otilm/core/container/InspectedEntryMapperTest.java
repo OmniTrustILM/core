@@ -4,13 +4,21 @@ import com.otilm.api.model.client.cryptography.key.KeyRequestType;
 import com.otilm.api.model.client.inspection.InspectedEntryDto;
 import com.otilm.api.model.client.inspection.InspectedEntryKind;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
+import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.oid.OidCategory;
+import com.otilm.core.certificate.type.CertificateProperties;
+import com.otilm.core.certificate.type.ParsedCertificate;
+import com.otilm.core.certificate.type.ParsedRequest;
+import com.otilm.core.certificate.type.Validity;
+import com.otilm.core.certificate.type.ValidityPrecision;
 import com.otilm.core.container.ContainerFixtures.Chain;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.key.normalization.KeyDescription;
 import com.otilm.core.oid.OidHandler;
 import com.otilm.core.util.CertificateUtil;
 import java.security.KeyPair;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +40,7 @@ import org.junit.jupiter.api.Test;
 
 import static com.otilm.core.container.ContainerFixtures.LF;
 import static com.otilm.core.container.ContainerFixtures.sha256;
+import static com.otilm.core.util.StubCertificateFixtures.keyPair;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -269,6 +278,75 @@ class InspectedEntryMapperTest {
 
         // then
         assertThat(inspected.getAlias()).isEqualTo("web-server-01");
+    }
+
+    @Test
+    void describesACertificateOfAnotherTypeByThePropertiesEveryTypeHas() {
+        // given
+        var notBefore = Instant.parse("2026-01-01T00:00:00Z");
+        var notAfter = Instant.parse("2026-12-31T00:00:00Z");
+        var properties = new CertificateProperties("42", "issuer-reference", "holder-one",
+                new Validity(notBefore, notAfter, ValidityPrecision.DATE), keyPair().getPublic(), "fingerprint-of-42");
+        var entry = new TypedCertificateEntry("reference-of-42",
+                new ParsedCertificate(CertificateType.SSH.getCode(), new byte[]{4, 2}, properties));
+
+        // when
+        InspectedEntryDto inspected = InspectedEntryMapper.map(entry);
+
+        // then
+        assertThat(inspected.getEntryReference()).isEqualTo("reference-of-42");
+        assertThat(inspected.getKind()).isEqualTo(InspectedEntryKind.CERTIFICATE);
+        assertThat(inspected.getCertificateType()).isEqualTo(CertificateType.SSH);
+        assertThat(inspected.getHolder()).isEqualTo("holder-one");
+        assertThat(inspected.getIssuerReference()).isEqualTo("issuer-reference");
+        assertThat(inspected.getSerialNumber()).isEqualTo("42");
+        assertThat(inspected.getFingerprint()).isEqualTo("fingerprint-of-42");
+        assertThat(inspected.getNotBefore()).isEqualTo(notBefore.atOffset(ZoneOffset.UTC));
+        assertThat(inspected.getNotAfter()).isEqualTo(notAfter.atOffset(ZoneOffset.UTC));
+        assertThat(inspected.getKeyAlgorithm()).isEqualTo(KeyAlgorithm.ECDSA);
+        assertThat(inspected.getSubjectDn()).isNull();
+        assertThat(inspected.getIssuerDn()).isNull();
+    }
+
+    @Test
+    void describesARequestOfAnotherTypeByItsHolderAndKey() {
+        // given
+        var entry = new TypedRequestEntry("reference-of-the-request", new ParsedRequest(CertificateType.SSH.getCode(),
+                CertificateRequestFormat.PKCS10, new byte[]{4, 2}, "holder-one", keyPair().getPublic()));
+
+        // when
+        InspectedEntryDto inspected = InspectedEntryMapper.map(entry);
+
+        // then
+        assertThat(inspected.getKind()).isEqualTo(InspectedEntryKind.SIGNING_REQUEST);
+        assertThat(inspected.getCertificateType()).isEqualTo(CertificateType.SSH);
+        assertThat(inspected.getHolder()).isEqualTo("holder-one");
+        assertThat(inspected.getKeyAlgorithm()).isEqualTo(KeyAlgorithm.ECDSA);
+    }
+
+    @Test
+    void namesNoKeyAlgorithm_whenTheKeyOfARequestOfAnotherTypeCouldNotBeDecoded() {
+        // given
+        var entry = new TypedRequestEntry("reference-of-the-request", new ParsedRequest(CertificateType.SSH.getCode(),
+                CertificateRequestFormat.PKCS10, new byte[]{4, 2}, "holder-one", null));
+
+        // when
+        InspectedEntryDto inspected = InspectedEntryMapper.map(entry);
+
+        // then
+        assertThat(inspected.getKeyAlgorithm()).isNull();
+    }
+
+    @Test
+    void reportsX509AsTheTypeOfACertificateTheFormatsRead() throws Exception {
+        // given
+        ContainerEntry x509Entry = onlyEntryOf(ContainerFixtures.pem(LF, chain.leaf()));
+
+        // when
+        InspectedEntryDto inspected = InspectedEntryMapper.map(x509Entry);
+
+        // then
+        assertThat(inspected.getCertificateType()).isEqualTo(CertificateType.X509);
     }
 
     private static ContainerEntry onlyEntryOf(byte[] file) {

@@ -4,6 +4,7 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.inspection.InspectedEntryKind;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.core.secret.Passphrase;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.container.ContainerFixtures.Chain;
 import com.otilm.core.key.normalization.KeyFileRefusal;
 import com.otilm.core.key.normalization.KeyNormalizer;
@@ -332,7 +333,8 @@ class ContainerReaderPemTest {
         byte[] file = ContainerFixtures.pem(LF, chain.leaf());
 
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(DerFormat.class,
-                PemFormat.class, KeyNormalizer.class, ContainerAssembler.class, ContainerReader.class)) {
+                PemFormat.class, KeyNormalizer.class, ContainerAssembler.class, TypedEntryReader.class,
+                CertificateTypeHandlerRegistry.class, ContainerReader.class)) {
             // when
             Container container = context.getBean(ContainerReader.class).read(file, null);
 

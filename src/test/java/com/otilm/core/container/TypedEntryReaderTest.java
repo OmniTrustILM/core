@@ -1,0 +1,84 @@
+package com.otilm.core.container;
+
+import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.core.certificate.type.CertificateTypeHandler;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.stub.StubCertificateTypeHandler;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+import static com.otilm.core.container.ContainerFixtures.sha256;
+import static com.otilm.core.util.StubCertificateFixtures.certificate;
+import static com.otilm.core.util.StubCertificateFixtures.request;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class TypedEntryReaderTest {
+
+    private final TypedEntryReader reader = new TypedEntryReader(
+            new CertificateTypeHandlerRegistry(List.of(new StubCertificateTypeHandler())));
+
+    @Test
+    void readsTheFileAsACertificate_whenAHandlerOfAnotherTypeTakesItAsOne() {
+        // given
+        byte[] certificateOfAnotherType = certificate("42", "holder-one");
+
+        // when
+        Optional<ContainerEntry> entry = reader.read(certificateOfAnotherType);
+
+        // then
+        assertThat(entry).get().isInstanceOfSatisfying(TypedCertificateEntry.class, certificate -> {
+            assertThat(certificate.reference()).isEqualTo(sha256(certificateOfAnotherType));
+            assertThat(certificate.certificate().properties().identifier()).isEqualTo("42");
+        });
+    }
+
+    @Test
+    void readsTheFileAsARequest_whenAHandlerOfAnotherTypeTakesItAsOne() {
+        // given
+        byte[] requestOfAnotherType = request("holder-one", true, "");
+
+        // when
+        Optional<ContainerEntry> entry = reader.read(requestOfAnotherType);
+
+        // then
+        assertThat(entry).get().isInstanceOfSatisfying(TypedRequestEntry.class, request -> {
+            assertThat(request.reference()).isEqualTo(sha256(requestOfAnotherType));
+            assertThat(request.request().holder()).isEqualTo("holder-one");
+        });
+    }
+
+    @Test
+    void readsNothing_whenNoHandlerTakesTheFile() {
+        // given
+        byte[] unknownContent = "neither a certificate nor a request".getBytes(StandardCharsets.UTF_8);
+
+        // when
+        Optional<ContainerEntry> entry = reader.read(unknownContent);
+
+        // then
+        assertThat(entry).isEmpty();
+    }
+
+    @Test
+    void leavesTheX509HandlerUnasked_whenReadingAFile() {
+        // given
+        var x509Handler = mock(CertificateTypeHandler.class);
+        when(x509Handler.typeCode()).thenReturn(CertificateType.X509.getCode());
+        var readerWithX509Only = new TypedEntryReader(new CertificateTypeHandlerRegistry(List.of(x509Handler)));
+
+        // when
+        Optional<ContainerEntry> entry = readerWithX509Only.read(new byte[]{0x30, 0x00});
+
+        // then
+        assertThat(entry).isEmpty();
+        verify(x509Handler, never()).parseCertificate(any());
+        verify(x509Handler, never()).parseRequest(any());
+    }
+}

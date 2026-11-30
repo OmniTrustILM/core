@@ -1,6 +1,7 @@
 package com.otilm.core.container;
 
 import com.otilm.api.model.core.secret.Passphrase;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.key.normalization.DerivationBudget;
 import com.otilm.core.key.normalization.ExplicitCurveFixtures;
 import com.otilm.core.key.normalization.KeyDescription;
@@ -105,10 +106,15 @@ public final class ContainerFixtures {
         Security.addProvider(new BouncyCastlePQCProvider());
     }
 
+    /** The reader's fallback with no handler of another type to ask, so that the formats' refusals stand. */
+    static TypedEntryReader noTypedEntries() {
+        return new TypedEntryReader(new CertificateTypeHandlerRegistry(List.of()));
+    }
+
     /** A reader of the formats this package holds, asked in their order. */
     static ContainerReader reader() {
         return new ContainerReader(List.of(new PemFormat(), new DerFormat()),
-                new ContainerAssembler(new KeyNormalizer()));
+                new ContainerAssembler(new KeyNormalizer()), ContainerFixtures.noTypedEntries());
     }
 
     /** A key normalizer that records each key it is asked to describe, in the order it is asked. */
