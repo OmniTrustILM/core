@@ -1,6 +1,7 @@
 package com.otilm.core.container;
 
 import com.otilm.api.exception.ValidationException;
+import com.otilm.core.certificate.type.CertificateTypeHandlerException;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.stub.StubCertificateTypeHandler;
 import com.otilm.core.key.normalization.KeyNormalizer;
@@ -52,6 +53,20 @@ class ContainerReaderTypedEntryTest {
         assertThatThrownBy(read)
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining(ContainerRefusal.NOT_SUPPORTED_FORMAT);
+    }
+
+    @Test
+    void refusesWithTheWordsOfTheHandler_whenItRecognizesTheFileAndFindsItMalformed() {
+        // given
+        byte[] malformedCertificateOfAnotherType = "STUB-CERT|too|few|fields".getBytes(StandardCharsets.UTF_8);
+
+        // when
+        ThrowingCallable read = () -> reader.read(malformedCertificateOfAnotherType, null);
+
+        // then
+        assertThatThrownBy(read)
+                .isInstanceOf(CertificateTypeHandlerException.class)
+                .hasMessageContaining("A stub certificate has six fields");
     }
 
     @Test

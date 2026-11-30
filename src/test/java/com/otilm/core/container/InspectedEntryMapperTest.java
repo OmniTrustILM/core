@@ -281,12 +281,12 @@ class InspectedEntryMapperTest {
     }
 
     @Test
-    void describesACertificateOfAnotherTypeByThePropertiesEveryTypeHas() {
+    void describesByThePropertiesEveryTypeHas_whenTheCertificateIsOfAnotherType() {
         // given
         var notBefore = Instant.parse("2026-01-01T00:00:00Z");
-        var notAfter = Instant.parse("2026-12-31T00:00:00Z");
-        var properties = new CertificateProperties("42", "issuer-reference", "holder-one",
-                new Validity(notBefore, notAfter, ValidityPrecision.DATE), keyPair().getPublic(), "fingerprint-of-42");
+        var validity = new Validity(notBefore, Instant.parse("2026-12-31T00:00:00Z"), ValidityPrecision.DATE);
+        var properties = new CertificateProperties("42", "issuer-reference", "holder-one", validity,
+                keyPair().getPublic(), "fingerprint-of-42");
         var entry = new TypedCertificateEntry("reference-of-42",
                 new ParsedCertificate(CertificateType.SSH.getCode(), new byte[]{4, 2}, properties));
 
@@ -302,14 +302,31 @@ class InspectedEntryMapperTest {
         assertThat(inspected.getSerialNumber()).isEqualTo("42");
         assertThat(inspected.getFingerprint()).isEqualTo("fingerprint-of-42");
         assertThat(inspected.getNotBefore()).isEqualTo(notBefore.atOffset(ZoneOffset.UTC));
-        assertThat(inspected.getNotAfter()).isEqualTo(notAfter.atOffset(ZoneOffset.UTC));
         assertThat(inspected.getKeyAlgorithm()).isEqualTo(KeyAlgorithm.ECDSA);
         assertThat(inspected.getSubjectDn()).isNull();
         assertThat(inspected.getIssuerDn()).isNull();
     }
 
     @Test
-    void describesARequestOfAnotherTypeByItsHolderAndKey() {
+    void reportsTheEndTheInventoryStores_whenTheValidityOfTheCertificateIsInWholeDays() {
+        // given
+        var lastValidDay = Instant.parse("2026-12-31T00:00:00Z");
+        var endOfTheLastValidDay = Instant.parse("2027-01-01T00:00:00Z");
+        var validity = new Validity(Instant.parse("2026-01-01T00:00:00Z"), lastValidDay, ValidityPrecision.DATE);
+        var properties = new CertificateProperties("42", "issuer-reference", "holder-one", validity,
+                keyPair().getPublic(), "fingerprint-of-42");
+        var entry = new TypedCertificateEntry("reference-of-42",
+                new ParsedCertificate(CertificateType.SSH.getCode(), new byte[]{4, 2}, properties));
+
+        // when
+        InspectedEntryDto inspected = InspectedEntryMapper.map(entry);
+
+        // then
+        assertThat(inspected.getNotAfter()).isEqualTo(endOfTheLastValidDay.atOffset(ZoneOffset.UTC));
+    }
+
+    @Test
+    void describesByHolderAndKey_whenTheRequestIsOfAnotherType() {
         // given
         var entry = new TypedRequestEntry("reference-of-the-request", new ParsedRequest(CertificateType.SSH.getCode(),
                 CertificateRequestFormat.PKCS10, new byte[]{4, 2}, "holder-one", keyPair().getPublic()));
@@ -338,7 +355,7 @@ class InspectedEntryMapperTest {
     }
 
     @Test
-    void reportsX509AsTheTypeOfACertificateTheFormatsRead() throws Exception {
+    void reportsX509AsTheType_whenTheFormatsReadTheCertificate() throws Exception {
         // given
         ContainerEntry x509Entry = onlyEntryOf(ContainerFixtures.pem(LF, chain.leaf()));
 

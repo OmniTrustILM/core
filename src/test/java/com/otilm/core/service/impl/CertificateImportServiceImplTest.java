@@ -116,7 +116,7 @@ class CertificateImportServiceImplTest {
     }
 
     @Test
-    void registersACertificateOfAnotherTypeThroughTheUploadInItsOwnEncoding() throws Exception {
+    void registersThroughTheUploadInItsOwnEncoding_whenTheCertificateIsOfAnotherType() throws Exception {
         // given
         byte[] encodingOfTheType = {4, 2};
         var fingerprintTheTypeGives = "fingerprint-of-42";
@@ -161,6 +161,24 @@ class CertificateImportServiceImplTest {
             assertThat(result.isImported()).isTrue();
             assertThat(result.getCertificateOutcome()).isEqualTo(ImportOutcome.EXISTING);
         });
+        verifyNoInteractions(upload);
+    }
+
+    @Test
+    void refusesACertificateOfAnotherType_whenTheCallerMayImportKeysButNotCreateCertificates() {
+        // given
+        var reference = sha256(new byte[]{4, 2});
+        whenTheFileHolds(
+                new TypedCertificateEntry(reference, certificateOfAnotherType(new byte[]{4, 2}, "fingerprint-of-42")));
+        doThrow(new AccessDeniedException("may not create certificates"))
+                .when(authorizationEnforcer)
+                .enforce(Resource.CERTIFICATE, ResourceAction.CREATE);
+
+        // when
+        ThrowingCallable importCertificate = () -> service.importCertificates(request(entry(reference, null)));
+
+        // then
+        assertThatThrownBy(importCertificate).isInstanceOf(AccessDeniedException.class);
         verifyNoInteractions(upload);
     }
 

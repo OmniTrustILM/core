@@ -328,7 +328,7 @@ class ContainerReaderPemTest {
     }
 
     @Test
-    void read_asksThePemFormatBeforeTheDerOne() throws Exception {
+    void asksThePemFormatBeforeTheDerOne_whenReadingAPemFile() throws Exception {
         // given
         byte[] file = ContainerFixtures.pem(LF, chain.leaf());
 

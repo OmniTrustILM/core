@@ -887,7 +887,7 @@ class Pkcs12FormatTest {
     }
 
     @Test
-    void read_asksThePkcs12FormatAmongTheOthers() throws Exception {
+    void readsWithThePkcs12Format_whenTheOtherFormatsAreRegisteredToo() throws Exception {
         // given
         byte[] file = builder()
                 .keyBag(chain.leafKey().getPrivate(), "leaf", LEAF_ID)

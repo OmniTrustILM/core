@@ -1,25 +1,36 @@
 package com.otilm.core.container;
 
 import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.ParsedCertificate;
+import com.otilm.core.certificate.type.ParsedRequest;
 import com.otilm.core.certificate.type.stub.StubCertificateTypeHandler;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.container.ContainerFixtures.sha256;
 import static com.otilm.core.util.StubCertificateFixtures.certificate;
 import static com.otilm.core.util.StubCertificateFixtures.request;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 class TypedEntryReaderTest {
+
+    private static final String SSH_CODE = CertificateType.SSH.getCode();
+
+    @Mock
+    private CertificateTypeHandler handler;
 
     private final TypedEntryReader reader = new TypedEntryReader(
             new CertificateTypeHandlerRegistry(List.of(new StubCertificateTypeHandler())));
@@ -67,18 +78,58 @@ class TypedEntryReaderTest {
     }
 
     @Test
+    void namesACertificateByTheEncodingTheHandlerRead_whenItDiffersFromTheFile() {
+        // given
+        byte[] file = {1, 2, 3};
+        byte[] encodingTheHandlerRead = {4, 5, 6};
+        var readerOfAnotherType = readerAsking(SSH_CODE);
+        when(handler.parseCertificate(file))
+                .thenReturn(Optional.of(new ParsedCertificate(SSH_CODE, encodingTheHandlerRead, null)));
+
+        // when
+        Optional<ContainerEntry> entry = readerOfAnotherType.read(file);
+
+        // then
+        assertThat(entry).get().extracting(ContainerEntry::reference).isEqualTo(sha256(encodingTheHandlerRead));
+    }
+
+    @Test
+    void namesARequestByTheEncodingTheHandlerRead_whenItDiffersFromTheFile() {
+        // given
+        byte[] file = {1, 2, 3};
+        byte[] encodingTheHandlerRead = {4, 5, 6};
+        var readerOfAnotherType = readerAsking(SSH_CODE);
+        when(handler.parseCertificate(file)).thenReturn(Optional.empty());
+        when(handler.parseRequest(file))
+                .thenReturn(Optional
+                        .of(new ParsedRequest(SSH_CODE, CertificateRequestFormat.PKCS10, encodingTheHandlerRead,
+                                "holder-one", null)));
+
+        // when
+        Optional<ContainerEntry> entry = readerOfAnotherType.read(file);
+
+        // then
+        assertThat(entry).get().extracting(ContainerEntry::reference).isEqualTo(sha256(encodingTheHandlerRead));
+    }
+
+    @Test
     void leavesTheX509HandlerUnasked_whenReadingAFile() {
         // given
-        var x509Handler = mock(CertificateTypeHandler.class);
-        when(x509Handler.typeCode()).thenReturn(CertificateType.X509.getCode());
-        var readerWithX509Only = new TypedEntryReader(new CertificateTypeHandlerRegistry(List.of(x509Handler)));
+        var readerWithX509Only = readerAsking(CertificateType.X509.getCode());
 
         // when
         Optional<ContainerEntry> entry = readerWithX509Only.read(new byte[]{0x30, 0x00});
 
         // then
         assertThat(entry).isEmpty();
-        verify(x509Handler, never()).parseCertificate(any());
-        verify(x509Handler, never()).parseRequest(any());
+        verify(handler, never()).parseCertificate(any());
+        verify(handler, never()).parseRequest(any());
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private TypedEntryReader readerAsking(String typeCodeOfTheHandler) {
+        when(handler.typeCode()).thenReturn(typeCodeOfTheHandler);
+        return new TypedEntryReader(new CertificateTypeHandlerRegistry(List.of(handler)));
     }
 }

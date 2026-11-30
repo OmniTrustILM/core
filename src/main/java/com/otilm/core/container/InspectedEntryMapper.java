@@ -124,7 +124,8 @@ public final class InspectedEntryMapper {
         inspected.setSerialNumber(properties.identifier());
         inspected.setFingerprint(properties.fingerprint());
         inspected.setNotBefore(utc(properties.validity().notBefore()));
-        inspected.setNotAfter(utc(properties.validity().notAfter()));
+        // the end as the inventory stores it, which for a validity of whole days is the end of the last day
+        inspected.setNotAfter(utc(properties.validity().expiry()));
         describePublicKey(inspected, properties.publicKey());
     }
 

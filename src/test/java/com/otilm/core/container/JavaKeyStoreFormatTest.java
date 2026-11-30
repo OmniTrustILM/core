@@ -325,7 +325,7 @@ class JavaKeyStoreFormatTest {
     }
 
     @Test
-    void read_asksTheKeystoreFormatBeforeThePemOne() throws Exception {
+    void asksTheKeystoreFormatBeforeThePemOne_whenBothRecognizeTheFile() throws Exception {
         // given
         X509CertificateHolder armored = ContainerFixtures
                 .selfSigned(ContainerFixtures.ec(), "CN=a\n-----BEGIN CERTIFICATE-----");
