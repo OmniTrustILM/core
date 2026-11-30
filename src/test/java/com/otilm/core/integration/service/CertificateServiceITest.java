@@ -2072,6 +2072,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
         @Test
         void reportsTheSkippedTrustedCertificate_whenBulkDeleting() {
             // given
+            var trustedCaName = "Trusted Test CA";
+            certificate.setCommonName(trustedCaName);
+            certificateRepository.save(certificate);
             trustedCertificateWriter.insert(certificate, true, false, null);
             X509CertificateEntity untrusted = certificateRepository
                     .save(aCertificate()
@@ -2091,7 +2094,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .produceInternalNotificationMessage(Mockito.eq(Resource.CERTIFICATE),
                             Mockito.eq(certificate.getUuid()), any(),
                             Mockito.eq("Unable to delete certificate " + certificate.getUuid()),
-                            Mockito.eq("Certificate is trusted. Remove trust first."));
+                            Mockito
+                                    .eq("Could not delete certificate %s with UUID %s: Certificate is trusted. Remove trust first."
+                                            .formatted(trustedCaName, certificate.getUuid())));
         }
 
         @Test

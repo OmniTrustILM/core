@@ -1237,13 +1237,7 @@ public class CertificateServiceImpl
         }
 
         List<UUID> trustedUuids = trustedCertificateRepository.findCertificateUuidsByCertificateUuidIn(permittedUuids);
-        for (UUID trusted : trustedUuids) {
-            log.info("Unable to delete certificate {}. The certificate is trusted.", trusted);
-            notificationProducer
-                    .produceInternalNotificationMessage(Resource.CERTIFICATE, trusted,
-                            NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid),
-                            "Unable to delete certificate " + trusted, TRUSTED_CERTIFICATE_REFUSAL);
-        }
+        refuseTrustedCertificates(trustedUuids, loggedUserUuid);
         permittedUuids = permittedUuids.stream().filter(uuid -> !trustedUuids.contains(uuid)).toList();
 
         if (permittedUuids.isEmpty()) {
@@ -1300,6 +1294,26 @@ public class CertificateServiceImpl
         certificateRepository.deleteAllInBatch(certificates);
         certificateContentRepository.deleteUnusedCertificateContents();
         certificateRequestWriter.deleteUnreferenced(certificateRequestUuids);
+    }
+
+    /**
+     * Tells the requester which trusted certificates the batch skipped. Only permitted certificates reach this, so the
+     * notification may name them, as the single delete does.
+     */
+    private void refuseTrustedCertificates(List<UUID> trustedUuids, UUID loggedUserUuid) {
+        if (trustedUuids.isEmpty()) {
+            return;
+        }
+        for (Certificate trusted : certificateRepository.findAllById(trustedUuids)) {
+            log.info("Unable to delete certificate {}. The certificate is trusted.", trusted.getUuid());
+            String refusal = "Could not delete certificate %s with UUID %s: %s"
+                    .formatted(CertificateUtil.formatCommonName(trusted.getCommonName()), trusted.getUuid(),
+                            TRUSTED_CERTIFICATE_REFUSAL);
+            notificationProducer
+                    .produceInternalNotificationMessage(Resource.CERTIFICATE, trusted.getUuid(),
+                            NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid),
+                            "Unable to delete certificate " + trusted.getUuid(), refusal);
+        }
     }
 
     /**
