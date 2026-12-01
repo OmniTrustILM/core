@@ -60,7 +60,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -201,7 +200,8 @@ class NotificationListenerTest {
     }
 
     @Test
-    void connectorAcceptedSendSurvivesFailedSuppressionWrite() throws Exception {
+    void deliversWithoutReportingAFailure_whenTheSuppressionWriteFailsAfterTheConnectorAccepted() throws Exception {
+        // given
         // The connector accepted the notification; the suppression-state write then fails. The
         // failure must be logged and swallowed: reporting it as a delivery failure (trigger
         // history) would misstate a delivery that already happened, and letting it escape would
@@ -254,8 +254,10 @@ class NotificationListenerTest {
         NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE,
                 UUID.randomUUID(), List.of(profileUuid), List.of(), null, UUID.randomUUID(), null);
 
-        assertDoesNotThrow(() -> listener.processMessage(message));
+        // when
+        listener.processMessage(message);
 
+        // then
         verify(apiClient).sendNotification(any(), any(), any());
         verify(failingWriter)
                 .recordSent(eq(profileUuid), eq(Resource.CERTIFICATE), any(), eq(ResourceEvent.CERTIFICATE_EXPIRING),
@@ -789,6 +791,7 @@ class NotificationListenerTest {
 
             // then
             assertOwnerAndGroupOnly(recipients);
+            verifyNoInteractions(authorizationEnforcer);
         }
 
         @Test
@@ -803,6 +806,7 @@ class NotificationListenerTest {
 
             // then
             assertOwnerAndGroupOnly(recipients);
+            verifyNoInteractions(authorizationEnforcer);
         }
 
         @Test
