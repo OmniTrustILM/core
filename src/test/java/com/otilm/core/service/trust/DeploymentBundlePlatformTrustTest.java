@@ -7,6 +7,7 @@ import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.X509Certificate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -89,7 +90,9 @@ class DeploymentBundlePlatformTrustTest {
             assertThat(certificate.getIssuer()).isEqualTo("CN=Test Root CA");
             assertThat(certificate.getSerialNumber()).isEqualTo(root.getSerialNumber().toString(16));
             assertThat(certificate.getFingerprint()).isEqualTo(CertificateUtil.getThumbprint(root));
-            assertThat(certificate.getNotAfter()).isNotNull();
+            assertThat(certificate.getNotBefore().toInstant()).isEqualTo(root.getNotBefore().toInstant());
+            assertThat(certificate.getNotAfter().toInstant()).isEqualTo(root.getNotAfter().toInstant());
+            assertThat(certificate.getNotAfter().getOffset()).isEqualTo(ZoneOffset.UTC);
         });
     }
 

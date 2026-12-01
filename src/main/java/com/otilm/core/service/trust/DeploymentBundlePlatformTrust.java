@@ -7,7 +7,7 @@ import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import com.otilm.core.util.CertificateUtil;
 import java.security.GeneralSecurityException;
 import java.security.cert.X509Certificate;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.List;
@@ -97,7 +97,7 @@ public class DeploymentBundlePlatformTrust implements PlatformTrustManager {
         }
     }
 
-    private static LocalDateTime toUtc(Date date) {
-        return LocalDateTime.ofInstant(date.toInstant(), ZoneOffset.UTC);
+    private static OffsetDateTime toUtc(Date date) {
+        return date.toInstant().atOffset(ZoneOffset.UTC);
     }
 }
