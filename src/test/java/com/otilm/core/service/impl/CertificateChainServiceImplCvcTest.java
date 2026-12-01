@@ -61,9 +61,9 @@ class CertificateChainServiceImplCvcTest {
     @Test
     void linksTheTerminalToItsDv_whenTheDvIsInTheInventory() throws Exception {
         // given
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der");
-        CvcCertificateEntity dv = stored("dv.cvc-der");
-        issuersOf("SEILMDV00001", dv);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der");
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
+        stubTheIssuersOf("SEILMDV00001", dv);
 
         // when
         service.updateCertificateChain(terminal);
@@ -76,11 +76,11 @@ class CertificateChainServiceImplCvcTest {
     @Test
     void linksTheDvToItsCvcaAsWell_whenTheDvHasNoIssuerYet() throws Exception {
         // given
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der");
-        CvcCertificateEntity dv = stored("dv.cvc-der");
-        CvcCertificateEntity cvca = stored("cvca.cvc-der");
-        issuersOf("SEILMDV00001", dv);
-        issuersOf("SEILMCVCA00001", cvca);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der");
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der");
+        stubTheIssuersOf("SEILMDV00001", dv);
+        stubTheIssuersOf("SEILMCVCA00001", cvca);
 
         // when
         service.updateCertificateChain(terminal);
@@ -93,10 +93,10 @@ class CertificateChainServiceImplCvcTest {
     @Test
     void takesTheCertificateWhoseKeyVerifies_whenSeveralCarryTheReferenceOfTheIssuer() throws Exception {
         // given
-        CvcCertificateEntity dv = stored("dv.cvc-der");
-        CvcCertificateEntity linkOfAnotherKey = stored("link-same-reference.cvc-der");
-        CvcCertificateEntity cvca = stored("cvca.cvc-der");
-        issuersOf("SEILMCVCA00001", linkOfAnotherKey, cvca);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
+        CvcCertificateEntity linkOfAnotherKey = createStoredCvc("link-same-reference.cvc-der");
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der");
+        stubTheIssuersOf("SEILMCVCA00001", linkOfAnotherKey, cvca);
 
         // when
         service.updateCertificateChain(dv);
@@ -108,7 +108,7 @@ class CertificateChainServiceImplCvcTest {
     @Test
     void linksNothing_whenTheCertificateIsASelfSignedCvca() throws Exception {
         // given
-        CvcCertificateEntity cvca = stored("cvca.cvc-der");
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der");
 
         // when
         service.updateCertificateChain(cvca);
@@ -120,9 +120,9 @@ class CertificateChainServiceImplCvcTest {
     @Test
     void linksNothing_whenNoCandidateHasTheKeyThatSigned() throws Exception {
         // given
-        CvcCertificateEntity dv = stored("dv.cvc-der");
-        CvcCertificateEntity unrelated = stored("link-same-reference.cvc-der");
-        issuersOf("SEILMCVCA00001", unrelated);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
+        CvcCertificateEntity unrelated = createStoredCvc("link-same-reference.cvc-der");
+        stubTheIssuersOf("SEILMCVCA00001", unrelated);
 
         // when
         service.updateCertificateChain(dv);
@@ -135,7 +135,7 @@ class CertificateChainServiceImplCvcTest {
     @Test
     void reportsTheChainComplete_whenItEndsInASelfSignedCvca() {
         // given
-        CvcCertificateEntity cvca = stored("cvca.cvc-der");
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der");
 
         // when
         boolean complete = service.completeCertificateChain(cvca, new ArrayList<>(List.of(cvca)));
@@ -147,8 +147,8 @@ class CertificateChainServiceImplCvcTest {
     @Test
     void reportsTheChainIncomplete_whenTheIssuerIsNotInTheInventory() {
         // given
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der");
-        issuersOf("SEILMDV00001");
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der");
+        stubTheIssuersOf("SEILMDV00001");
 
         // when
         boolean complete = service.completeCertificateChain(terminal, new ArrayList<>(List.of(terminal)));
@@ -157,7 +157,7 @@ class CertificateChainServiceImplCvcTest {
         assertThat(complete).isFalse();
     }
 
-    private void issuersOf(String holderReference, Certificate... certificates) {
+    private void stubTheIssuersOf(String holderReference, Certificate... certificates) {
         List<CvcCertificateEntity> entities = new ArrayList<>();
         for (Certificate certificate : certificates) {
             entities.add(CvcCertificateEntity.from(certificate));
@@ -165,7 +165,7 @@ class CertificateChainServiceImplCvcTest {
         when(cvcCertificateRepository.findByHolderReference(holderReference)).thenReturn(entities);
     }
 
-    private CvcCertificateEntity stored(String sample) {
+    private CvcCertificateEntity createStoredCvc(String sample) {
         CvcCertificateEntity entity = (CvcCertificateEntity) handler
                 .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(read(sample)).orElseThrow());
         entity.setUuid(UUID.randomUUID());

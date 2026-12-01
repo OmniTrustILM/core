@@ -31,9 +31,9 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
     @Test
     void linksTheTerminalToItsDvAndTheDvToItsCvca_whenTheChainIsInTheInventory() throws Exception {
         // given
-        Certificate cvca = uploaded("cvca.cvc-der");
-        Certificate dv = uploaded("dv.cvc-der");
-        Certificate terminal = uploaded("terminal-00001.cvc-der");
+        Certificate cvca = uploadSample("cvca.cvc-der");
+        Certificate dv = uploadSample("dv.cvc-der");
+        Certificate terminal = uploadSample("terminal-00001.cvc-der");
 
         // when
         List<Certificate> chain = new ArrayList<>(List.of(terminal));
@@ -54,7 +54,7 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
     @Test
     void reportsTheChainIncomplete_whenTheIssuerIsNotInTheInventory() throws Exception {
         // given
-        Certificate terminal = uploaded("terminal-00001.cvc-der");
+        Certificate terminal = uploadSample("terminal-00001.cvc-der");
 
         // when
         boolean complete = chainService.completeCertificateChain(terminal, new ArrayList<>(List.of(terminal)));
@@ -65,7 +65,7 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
                 .isNull();
     }
 
-    private Certificate uploaded(String sample) throws Exception {
+    private Certificate uploadSample(String sample) throws Exception {
         uploadService.upload(Base64.getEncoder().encodeToString(read(sample)), List.of(), true);
         String fingerprint = handler.parseCertificate(read(sample)).orElseThrow().properties().fingerprint();
         return certificateRepository.findByFingerprint(fingerprint).orElseThrow();

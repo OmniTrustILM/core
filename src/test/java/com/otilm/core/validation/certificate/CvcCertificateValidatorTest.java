@@ -68,9 +68,9 @@ class CvcCertificateValidatorTest {
     @Test
     void isValid_whenTheChainIsCompleteAndTheTerminalStaysWithinItsDv() throws Exception {
         // given
-        CvcCertificateEntity cvca = stored("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity dv = stored("dv.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der", FAR_PAST, 300);
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv, cvca), true);
@@ -82,9 +82,9 @@ class CvcCertificateValidatorTest {
     @Test
     void isInvalid_whenTheTerminalHasARightItsDvDoesNot() throws Exception {
         // given
-        CvcCertificateEntity cvca = stored("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity dv = stored("dv.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der", FAR_PAST, 300);
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
         dv.setAccessRights("03");
         terminal.setAccessRights("07");
 
@@ -101,9 +101,9 @@ class CvcCertificateValidatorTest {
     @Test
     void isInvalid_whenTheTerminalExpiresAfterItsDv() throws Exception {
         // given
-        CvcCertificateEntity cvca = stored("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity dv = stored("dv.cvc-der", FAR_PAST, 300);
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der", FAR_PAST, 400);
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, 300);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 400);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv, cvca), true);
@@ -115,9 +115,9 @@ class CvcCertificateValidatorTest {
     @Test
     void isExpired_whenTheTerminalExpiredAndAlsoExceedsItsDv() throws Exception {
         // given
-        CvcCertificateEntity cvca = stored("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity dv = stored("dv.cvc-der", FAR_PAST, 200);
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der", FAR_PAST, -1);
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, 200);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, -1);
         dv.setAccessRights("03");
         terminal.setAccessRights("07");
 
@@ -131,8 +131,8 @@ class CvcCertificateValidatorTest {
     @Test
     void isValid_whenALinkCertificateHasExpired() throws Exception {
         // given
-        CvcCertificateEntity oldCvca = stored("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity link = stored("rollover-link.cvc-der", 400, -1);
+        CvcCertificateEntity oldCvca = createStoredCvc("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity link = createStoredCvc("rollover-link.cvc-der", 400, -1);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(link, oldCvca), true);
@@ -144,7 +144,7 @@ class CvcCertificateValidatorTest {
     @Test
     void isExpired_whenARootCvcaHasExpired() throws Exception {
         // given
-        CvcCertificateEntity root = stored("cvca.cvc-der", 400, -1);
+        CvcCertificateEntity root = createStoredCvc("cvca.cvc-der", 400, -1);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(root), true);
@@ -156,8 +156,9 @@ class CvcCertificateValidatorTest {
     @Test
     void isInvalid_whenTheSignatureDoesNotVerifyWithTheKeyOfTheNamedIssuer() throws Exception {
         // given
-        CvcCertificateEntity dv = stored("dv.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity sameReferenceOtherKey = stored("link-same-reference.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity sameReferenceOtherKey = createStoredCvc("link-same-reference.cvc-der", FAR_PAST,
+                FAR_FUTURE);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(dv, sameReferenceOtherKey), true);
@@ -169,8 +170,8 @@ class CvcCertificateValidatorTest {
     @Test
     void reportsTheNonConformance_whenTheLinkKeptTheHolderReferenceOfTheCvcaItFollows() throws Exception {
         // given — the link certificate has the holder reference of the old CVCA and another key
-        CvcCertificateEntity oldCvca = stored("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity link = stored("link-same-reference.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity oldCvca = createStoredCvc("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity link = createStoredCvc("link-same-reference.cvc-der", FAR_PAST, FAR_FUTURE);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(link, oldCvca), true);
@@ -185,8 +186,8 @@ class CvcCertificateValidatorTest {
     @Test
     void reportsNoNonConformance_whenTheLinkHasTheNewHolderReference() throws Exception {
         // given
-        CvcCertificateEntity oldCvca = stored("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity link = stored("rollover-link.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity oldCvca = createStoredCvc("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity link = createStoredCvc("rollover-link.cvc-der", FAR_PAST, FAR_FUTURE);
 
         // when
         validator.validateCertificate(List.of(link, oldCvca), true);
@@ -200,8 +201,8 @@ class CvcCertificateValidatorTest {
     @Test
     void isInvalid_whenTheAuthorityReferenceIsNotTheHolderReferenceOfTheIssuer() throws Exception {
         // given
-        CvcCertificateEntity oldCvca = stored("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der", FAR_PAST, 300);
+        CvcCertificateEntity oldCvca = createStoredCvc("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, oldCvca), true);
@@ -213,7 +214,7 @@ class CvcCertificateValidatorTest {
     @Test
     void isValid_whenTheIssuerIsNotInTheInventoryYet() throws Exception {
         // given
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der", FAR_PAST, 300);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
@@ -228,9 +229,9 @@ class CvcCertificateValidatorTest {
     @Test
     void isInvalid_whenTheDvThatIssuedTheTerminalHasExpired() throws Exception {
         // given
-        CvcCertificateEntity cvca = stored("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity dv = stored("dv.cvc-der", 400, -1);
-        CvcCertificateEntity terminal = stored("terminal-00001.cvc-der", FAR_PAST, 300);
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", 400, -1);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv, cvca), true);
@@ -242,8 +243,8 @@ class CvcCertificateValidatorTest {
     @Test
     void isValid_whenTheCvcaThatIssuedTheDvHasExpired() throws Exception {
         // given
-        CvcCertificateEntity cvca = stored("cvca.cvc-der", 400, -1);
-        CvcCertificateEntity dv = stored("dv.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", 400, -1);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(dv, cvca), true);
@@ -255,8 +256,8 @@ class CvcCertificateValidatorTest {
     @Test
     void isInvalid_whenTheKeyOfTheTerminalIsOnAnotherCurveThanTheKeyOfItsDv() throws Exception {
         // given
-        CvcCertificateEntity dv = stored("dv.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity terminal = stored("terminal-p384-00005.cvc-der", FAR_PAST, 300);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-p384-00005.cvc-der", FAR_PAST, 300);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv), true);
@@ -273,7 +274,7 @@ class CvcCertificateValidatorTest {
         // given
         int daysLeft = 20;
         raProfile.setExpiringThreshold(daysLeft + 10);
-        CvcCertificateEntity root = stored("cvca.cvc-der", FAR_PAST, daysLeft);
+        CvcCertificateEntity root = createStoredCvc("cvca.cvc-der", FAR_PAST, daysLeft);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(root), true);
@@ -287,7 +288,7 @@ class CvcCertificateValidatorTest {
         // given
         int daysLeft = 20;
         raProfile.setExpiringThreshold(daysLeft - 10);
-        CvcCertificateEntity root = stored("cvca.cvc-der", FAR_PAST, daysLeft);
+        CvcCertificateEntity root = createStoredCvc("cvca.cvc-der", FAR_PAST, daysLeft);
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(root), true);
@@ -301,8 +302,8 @@ class CvcCertificateValidatorTest {
     void isValidOnTheExpirationDateAndExpiredTheDayAfter_inAnyTimeZone(String zone) throws Exception {
         // given
         TimeZone.setDefault(TimeZone.getTimeZone(zone));
-        CvcCertificateEntity expiresToday = stored("cvca.cvc-der", FAR_PAST, 0);
-        CvcCertificateEntity expiredYesterday = stored("cvca.cvc-der", FAR_PAST, -1);
+        CvcCertificateEntity expiresToday = createStoredCvc("cvca.cvc-der", FAR_PAST, 0);
+        CvcCertificateEntity expiredYesterday = createStoredCvc("cvca.cvc-der", FAR_PAST, -1);
         raProfile.setExpiringThreshold(0);
 
         // when
@@ -318,7 +319,7 @@ class CvcCertificateValidatorTest {
      * A certificate stored from the sample, with the validity of the given days: it became effective that many days
      * before today, and its expiration date is that many days from today.
      */
-    private CvcCertificateEntity stored(String sample, int effectiveDaysAgo, int expirationDaysFromToday) {
+    private CvcCertificateEntity createStoredCvc(String sample, int effectiveDaysAgo, int expirationDaysFromToday) {
         byte[] encoded = read(sample);
         CvcCertificateEntity certificate = (CvcCertificateEntity) handler
                 .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(encoded).orElseThrow());
