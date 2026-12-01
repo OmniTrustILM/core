@@ -7,9 +7,9 @@ import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import com.otilm.core.util.CertificateUtil;
 import java.security.GeneralSecurityException;
 import java.security.cert.X509Certificate;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -84,8 +84,8 @@ public class DeploymentBundlePlatformTrust implements PlatformTrustManager {
         dto.setIssuer(certificate.getIssuerX500Principal().getName());
         dto.setSerialNumber(certificate.getSerialNumber().toString(16));
         dto.setFingerprint(fingerprintOf(certificate));
-        dto.setNotBefore(toUtc(certificate.getNotBefore()));
-        dto.setNotAfter(toUtc(certificate.getNotAfter()));
+        dto.setNotBefore(toUtc(certificate.getNotBefore().toInstant()));
+        dto.setNotAfter(toUtc(certificate.getNotAfter().toInstant()));
         return dto;
     }
 
@@ -97,7 +97,7 @@ public class DeploymentBundlePlatformTrust implements PlatformTrustManager {
         }
     }
 
-    private static OffsetDateTime toUtc(Date date) {
-        return date.toInstant().atOffset(ZoneOffset.UTC);
+    private static OffsetDateTime toUtc(Instant instant) {
+        return instant.atOffset(ZoneOffset.UTC);
     }
 }

@@ -19,15 +19,10 @@ public record PlatformRecord(String uuid, String fingerprintSha256, byte[] conte
 
     // Overridden so the content is compared by value and kept out of logs.
     @Override
-    public boolean equals(Object o) {
-        if (this == o) {
-            return true;
-        }
-        if (!(o instanceof PlatformRecord that)) {
-            return false;
-        }
-        return Objects.equals(uuid, that.uuid) && Objects.equals(fingerprintSha256, that.fingerprintSha256)
-                && Arrays.equals(content, that.content) && state == that.state && Objects.equals(message, that.message);
+    public boolean equals(Object other) {
+        return other instanceof PlatformRecord(String otherUuid, String otherFingerprintSha256, byte[] otherContent, TrustedCertificatePlatformState otherState, String otherMessage)
+                && Objects.equals(uuid, otherUuid) && Objects.equals(fingerprintSha256, otherFingerprintSha256)
+                && Arrays.equals(content, otherContent) && state == otherState && Objects.equals(message, otherMessage);
     }
 
     @Override

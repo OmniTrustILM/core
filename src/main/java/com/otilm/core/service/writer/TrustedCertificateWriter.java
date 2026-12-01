@@ -9,6 +9,7 @@ import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.handler.SubtreeRevalidation;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -36,7 +37,7 @@ public class TrustedCertificateWriter {
     @Transactional
     public TrustedCertificate insert(X509CertificateEntity certificate, boolean validation, boolean platform,
             TrustedCertificatePlatformState state) {
-        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         TrustedCertificate row = new TrustedCertificate();
         row.setCertificateUuid(certificate.getUuid());
         row.setValidation(validation);
@@ -62,7 +63,7 @@ public class TrustedCertificateWriter {
         TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(certificateUuid).orElse(null);
         if (validation) {
             if (row == null) {
-                OffsetDateTime now = OffsetDateTime.now();
+                OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
                 TrustedCertificate created = new TrustedCertificate();
                 created.setCertificateUuid(certificateUuid);
                 created.setValidation(true);
@@ -71,7 +72,7 @@ public class TrustedCertificateWriter {
                 trustedCertificateRepository.save(created);
             } else if (!row.isValidation()) {
                 row.setValidation(true);
-                row.setUpdatedAt(OffsetDateTime.now());
+                row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
                 trustedCertificateRepository.save(row);
             }
             return;
@@ -81,7 +82,7 @@ public class TrustedCertificateWriter {
         }
         if (row.isPlatform() || row.isPlatformRemovalPending()) {
             row.setValidation(false);
-            row.setUpdatedAt(OffsetDateTime.now());
+            row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
             trustedCertificateRepository.save(row);
         } else {
             trustedCertificateRepository.delete(row);
@@ -107,7 +108,7 @@ public class TrustedCertificateWriter {
         row.setValidation(validation);
         row.setPlatform(platform);
         row.setPlatformRemovalPending(removalPending);
-        row.setUpdatedAt(OffsetDateTime.now());
+        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
         trustedCertificateRepository.saveAndFlush(row);
         if (validationChanged) {
             writeTrustedCa(row.getCertificateUuid(), validation);
@@ -121,7 +122,7 @@ public class TrustedCertificateWriter {
         row.setValidation(false);
         row.setPlatform(false);
         row.setPlatformRemovalPending(true);
-        row.setUpdatedAt(OffsetDateTime.now());
+        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
         trustedCertificateRepository.saveAndFlush(row);
         if (hadValidation) {
             writeTrustedCa(row.getCertificateUuid(), false);
@@ -144,7 +145,7 @@ public class TrustedCertificateWriter {
     public void recordPlatformUuid(UUID trustUuid, String platformUuid) {
         TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
         row.setPlatformUuid(platformUuid);
-        row.setUpdatedAt(OffsetDateTime.now());
+        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
         trustedCertificateRepository.save(row);
     }
 
