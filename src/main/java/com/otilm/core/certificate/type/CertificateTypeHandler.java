@@ -220,6 +220,14 @@ public interface CertificateTypeHandler {
     }
 
     /**
+     * Whether a renewal that carries no request may reuse the stored request of the certificate. By default it may; a
+     * type whose renewal needs a request authenticated with the current certificate says no.
+     */
+    default boolean reusesStoredRequest() {
+        return true;
+    }
+
+    /**
      * Whether requests of the type are checked against the certificate chain of the authority, which then is asked of
      * the authority before a request is sent. By default they are not, and the authority is not asked.
      */

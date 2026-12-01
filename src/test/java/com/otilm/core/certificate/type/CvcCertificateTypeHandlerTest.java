@@ -697,6 +697,17 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
+        void doesNotReuseTheStoredRequest_whenACertificateIsRenewed() {
+            // given — the CVC handler, with nothing else to set up
+
+            // when
+            boolean reuses = handler.reusesStoredRequest();
+
+            // then
+            assertThat(reuses).isFalse();
+        }
+
+        @Test
         void asksForTheChainOfTheAuthority_whenRequestsAreCheckedAgainstIt() {
             // given — the CVC handler, with nothing else to set up
 

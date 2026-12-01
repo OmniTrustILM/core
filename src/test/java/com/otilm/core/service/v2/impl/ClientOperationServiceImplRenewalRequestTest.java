@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,6 +68,7 @@ class ClientOperationServiceImplRenewalRequestTest {
     void checksTheStoredRequest_whenTheRenewalCarriesNone() throws Exception {
         // given
         ParsedRequest stored = createRequest();
+        when(handler.reusesStoredRequest()).thenReturn(true);
         when(handler.readRequest(STORED, oldCertificate.getCertificateRequest().getCertificateRequestFormat()))
                 .thenReturn(stored);
 
@@ -82,6 +84,7 @@ class ClientOperationServiceImplRenewalRequestTest {
     void refusesTheRenewal_whenTheStoredRequestIsNotASuccessorRequest() throws Exception {
         // given
         ParsedRequest stored = createRequest();
+        when(handler.reusesStoredRequest()).thenReturn(true);
         when(handler.readRequest(STORED, oldCertificate.getCertificateRequest().getCertificateRequestFormat()))
                 .thenReturn(stored);
         doThrow(new ValidationException("no outer signature")).when(handler).checkSuccessiveRequest(stored, current);
@@ -91,6 +94,21 @@ class ClientOperationServiceImplRenewalRequestTest {
 
         // then
         assertThatThrownBy(choosing).isInstanceOf(ValidationException.class).hasMessageContaining("outer signature");
+    }
+
+    @Test
+    void asksForANewRequest_whenTheTypeDoesNotReuseTheStoredOne() throws Exception {
+        // given
+        when(handler.reusesStoredRequest()).thenReturn(false);
+
+        // when
+        ThrowingCallable choosing = () -> service.chooseRenewalRequest(handler, createRenewal(null), oldCertificate);
+
+        // then
+        assertThatThrownBy(choosing)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("needs a new request authenticated with the current certificate");
+        verify(handler, never()).checkSuccessiveRequest(any(), any());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

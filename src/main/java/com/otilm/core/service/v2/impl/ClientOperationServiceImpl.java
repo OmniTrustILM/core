@@ -2751,6 +2751,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
             handler.requireSameKey(certificateRequest, current);
         } else {
+            if (!handler.reusesStoredRequest()) {
+                throw new ValidationException(
+                        "A renewal of a certificate of type " + oldCertificate.getCertificateType().getLabel()
+                                + " needs a new request authenticated with the current certificate");
+            }
             certificateRequest = getExistingCsr(handler, oldCertificate);
         }
         handler.checkSuccessiveRequest(certificateRequest, current);

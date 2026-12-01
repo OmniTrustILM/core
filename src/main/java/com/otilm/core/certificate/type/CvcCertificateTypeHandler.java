@@ -232,6 +232,11 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     @Override
+    public boolean reusesStoredRequest() {
+        return false;
+    }
+
+    @Override
     public boolean needsIssuerChain() {
         return true;
     }
