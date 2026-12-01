@@ -22,10 +22,18 @@ public record BerTlv(int tag, byte[] value, byte[] encoded) {
 
     /** Reads the objects that make up the data, which must consist of whole objects only. */
     public static List<BerTlv> readAll(byte[] data) {
+        return readAll(data, MAX_OBJECTS);
+    }
+
+    /**
+     * Reads the objects that make up the data, as many as the given number at most, which is checked before an object
+     * is allocated.
+     */
+    public static List<BerTlv> readAll(byte[] data, int maxObjects) {
         List<BerTlv> objects = new ArrayList<>();
         int position = 0;
         while (position < data.length) {
-            if (objects.size() == MAX_OBJECTS) {
+            if (objects.size() == maxObjects) {
                 throw new CvcFormatException("The certificate holds more objects than a certificate can");
             }
             Tag tag = readTag(data, position);
@@ -101,6 +109,11 @@ public record BerTlv(int tag, byte[] value, byte[] encoded) {
 
     public List<BerTlv> children() {
         return readAll(value);
+    }
+
+    /** The objects in the value, for a container that holds more of them than a template with a fixed layout. */
+    public List<BerTlv> childrenUpTo(int maxObjects) {
+        return readAll(value, maxObjects);
     }
 
     @Override

@@ -753,7 +753,7 @@ public class CertificateServiceImpl
                 .find(certificate.getCertificateType().getCode());
         CertificateDetail dto = certificate
                 .mapToDto(typeHandler
-                        .map(CertificateTypeHandler::supportedOperations)
+                        .map(CertificateTypeHandler::automaticRenewalOperations)
                         .orElseGet(() -> EnumSet.noneOf(CertificateOperation.class)));
         dto.setKeystoreAvailable(keystoreAvailability.of(certificate));
         typeHandler.ifPresent(handler -> handler.presentDetail(dto));

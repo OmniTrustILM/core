@@ -358,6 +358,25 @@ class CvcCodecTest {
     }
 
     @Test
+    void readsTheRequest_whenItCarriesMoreThanEightExtensions() {
+        // given
+        byte[][] templates = new byte[9][];
+        Arrays
+                .setAll(templates,
+                        i -> CvcMutatedFixtures
+                                .tlv(0x73, CvcMutatedFixtures.tlv(0x06, new byte[]{0x2A, 0x03}),
+                                        CvcMutatedFixtures.tlv(0x81, new byte[]{1})));
+        byte[] content = CvcMutatedFixtures
+                .requestWithExtensions("request-00001.cvreq", CvcMutatedFixtures.tlv(0x65, templates));
+
+        // when
+        CvcRequest parsed = CvcCodec.parseRequest(content);
+
+        // then
+        assertThat(parsed.body().holderReference()).isEqualTo("SEILMTERM00001");
+    }
+
+    @Test
     void refusesTheRequest_whenItsExtensionTemplateHoldsAnObjectThatIsNotContextSpecific() {
         // given
         byte[] extensions = CvcMutatedFixtures
@@ -382,14 +401,14 @@ class CvcCodecTest {
         return joined;
     }
 
-    private static byte[] offTheCurvePoint() {
+    private static byte[] createOffTheCurvePoint() {
         byte[] point = new byte[65];
         Arrays.fill(point, (byte) 1);
         point[0] = 0x04;
         return point;
     }
 
-    private static byte[] certificateWithExtensions(byte[] extensions) {
+    private static byte[] createCertificateWithExtensions(byte[] extensions) {
         CvcCertificate certificate = certificate("terminal-00001.cvc-der");
         byte[] fields = BerTlv.readSingle(certificate.body().encoded()).value();
         byte[] body = concat(fields, extensions);
@@ -398,7 +417,7 @@ class CvcCodecTest {
                         CvcMutatedFixtures.tlv(0x5F37, certificate.signature()));
     }
 
-    private static byte[][] nineEmptyObjects() {
+    private static byte[][] createNineEmptyObjects() {
         byte[][] objects = new byte[9][];
         Arrays.setAll(objects, i -> CvcMutatedFixtures.tlv(0x42));
         return objects;
@@ -457,11 +476,10 @@ class CvcCodecTest {
                                                 concat(CvcMutatedFixtures
                                                         .tlv(0x06, new byte[]{4, 0, 127, 0, 7, 3, 1, 2, 2}),
                                                         CvcMutatedFixtures.tlv(0x53, new byte[]{3}))))),
-                        arguments(named("has a base point that is not on the curve",
-                                CvcMutatedFixtures
-                                        .certificateWithKey("cvca.cvc-der",
-                                                CvcMutatedFixtures
-                                                        .keyWithFieldValue("cvca.cvc-der", 0x84, offTheCurvePoint())))),
+                        arguments(named("has a base point that is not on the curve", CvcMutatedFixtures
+                                .certificateWithKey("cvca.cvc-der",
+                                        CvcMutatedFixtures
+                                                .keyWithFieldValue("cvca.cvc-der", 0x84, createOffTheCurvePoint())))),
                         arguments(named("has only one of the domain parameters",
                                 CvcMutatedFixtures
                                         .certificateWithKey("cvca.cvc-der",
@@ -471,7 +489,7 @@ class CvcCodecTest {
                                         .certificateWithKey("cvca.cvc-der",
                                                 CvcMutatedFixtures.keyWithExchanged("cvca.cvc-der", 0x81, 0x82)))),
                         arguments(named("has an extension template without an identifier",
-                                certificateWithExtensions(CvcMutatedFixtures
+                                createCertificateWithExtensions(CvcMutatedFixtures
                                         .tlv(0x65,
                                                 CvcMutatedFixtures
                                                         .tlv(0x73, CvcMutatedFixtures.tlv(0x80, new byte[]{1})))))),
@@ -480,7 +498,7 @@ class CvcCodecTest {
                         arguments(named("has another profile identifier than version 1",
                                 CvcMutatedFixtures.certificateWithFieldValue(sample, 0x5F29, new byte[]{1}))),
                         arguments(named("holds more objects than a certificate can",
-                                CvcMutatedFixtures.tlv(0x7F21, nineEmptyObjects()))),
+                                CvcMutatedFixtures.tlv(0x7F21, createNineEmptyObjects()))),
                         arguments(named("has no profile identifier",
                                 CvcMutatedFixtures.certificateWithout(sample, 0x5F29))),
                         arguments(named("has no holder reference",

@@ -47,6 +47,8 @@ public final class CvcCodec {
     private static final String SIGNATURE_TERMINAL = "0.4.0.127.0.7.3.1.2.3";
     private static final int COUNTRY_LENGTH = 2;
     private static final int SEQUENCE_LENGTH = 5;
+    /** An extensions object holds a template per extension, and a template an identifier and its values. */
+    private static final int MAX_EXTENSION_OBJECTS = 64;
     private static final int TAG_DISCRETIONARY_DATA = 0x73;
     private static final int TAG_PRIME_MODULUS = 0x81;
     private static final int TAG_FIRST_COEFFICIENT = 0x82;
@@ -282,8 +284,8 @@ public final class CvcCodec {
      * context-specific objects (C.3). Their values stay opaque.
      */
     private static void requireWellFormedExtensions(BerTlv extensions) {
-        for (BerTlv template : extensions.children()) {
-            List<BerTlv> parts = template.children();
+        for (BerTlv template : extensions.childrenUpTo(MAX_EXTENSION_OBJECTS)) {
+            List<BerTlv> parts = template.childrenUpTo(MAX_EXTENSION_OBJECTS);
             if (template.tag() != TAG_DISCRETIONARY_DATA || parts.isEmpty()
                     || parts.getFirst().tag() != TAG_OBJECT_IDENTIFIER) {
                 throw new CvcFormatException("The certificate extensions are not well-formed");

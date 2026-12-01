@@ -51,7 +51,7 @@ class CvcCertificateValidationITest extends BaseSpringBootTest {
         certificateService.validate(stored);
 
         // then
-        assertThat(statusOf(stored)).isEqualTo(CertificateValidationStatus.EXPIRING);
+        assertThat(readStatus(stored)).isEqualTo(CertificateValidationStatus.EXPIRING);
     }
 
     @Test
@@ -64,7 +64,7 @@ class CvcCertificateValidationITest extends BaseSpringBootTest {
         certificateService.validate(stored);
 
         // then
-        assertThat(statusOf(stored)).isEqualTo(CertificateValidationStatus.EXPIRED);
+        assertThat(readStatus(stored)).isEqualTo(CertificateValidationStatus.EXPIRED);
     }
 
     @Test
@@ -77,7 +77,7 @@ class CvcCertificateValidationITest extends BaseSpringBootTest {
         certificateService.validate(stored);
 
         // then
-        assertThat(statusOf(stored)).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(readStatus(stored)).isEqualTo(CertificateValidationStatus.VALID);
     }
 
     @Test
@@ -130,7 +130,7 @@ class CvcCertificateValidationITest extends BaseSpringBootTest {
         return certificateRepository.save(certificate);
     }
 
-    private CertificateValidationStatus statusOf(Certificate certificate) {
+    private CertificateValidationStatus readStatus(Certificate certificate) {
         return certificateRepository.findById(certificate.getUuid()).orElseThrow().getValidationStatus();
     }
 }

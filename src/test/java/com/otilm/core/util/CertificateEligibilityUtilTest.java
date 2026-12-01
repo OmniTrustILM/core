@@ -243,7 +243,7 @@ class CertificateEligibilityUtilTest {
         @Test
         void refusesTheCertificateAsScepCa_whenItIsACvcWithAnActiveSigningKey() {
             // given
-            CvcCertificateEntity cvc = cvcWithSigningKey();
+            CvcCertificateEntity cvc = createCvcWithSigningKey();
 
             // when
             boolean acceptable = CertificateEligibilityUtil.isCertificateScepCaCertAcceptable(cvc, false);
@@ -255,7 +255,7 @@ class CertificateEligibilityUtilTest {
         @Test
         void refusesTheCertificateAsCmpSigningCertificate_whenItIsACvcWithAnActiveSigningKey() {
             // given
-            CvcCertificateEntity cvc = cvcWithSigningKey();
+            CvcCertificateEntity cvc = createCvcWithSigningKey();
 
             // when
             boolean acceptable = CertificateEligibilityUtil.isCertificateCmpAcceptable(cvc);
@@ -266,7 +266,7 @@ class CertificateEligibilityUtilTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        private CvcCertificateEntity cvcWithSigningKey() {
+        private static CvcCertificateEntity createCvcWithSigningKey() {
             CryptographicKey key = new CryptographicKey();
             CryptographicKeyItem privateKey = new CryptographicKeyItem();
             privateKey.setType(KeyType.PRIVATE_KEY);

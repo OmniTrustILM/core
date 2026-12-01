@@ -38,7 +38,8 @@ class CvcCertificateValidatorTest {
     @Test
     void isExpiring_whenTheThresholdOfTheRaProfileIsLongerThanTheDaysLeft() throws Exception {
         // given
-        CvcCertificateEntity certificate = certificateExpiringInDays(DAYS_LEFT, raProfileWithThreshold(DAYS_LEFT + 10));
+        CvcCertificateEntity certificate = createCertificateExpiringInDays(DAYS_LEFT,
+                createRaProfileWithThreshold(DAYS_LEFT + 10));
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(certificate), false);
@@ -50,7 +51,8 @@ class CvcCertificateValidatorTest {
     @Test
     void isValid_whenTheThresholdOfTheRaProfileIsShorterThanTheDaysLeft() throws Exception {
         // given
-        CvcCertificateEntity certificate = certificateExpiringInDays(DAYS_LEFT, raProfileWithThreshold(DAYS_LEFT - 10));
+        CvcCertificateEntity certificate = createCertificateExpiringInDays(DAYS_LEFT,
+                createRaProfileWithThreshold(DAYS_LEFT - 10));
 
         // when
         CertificateValidationStatus status = validator.validateCertificate(List.of(certificate), false);
@@ -61,14 +63,14 @@ class CvcCertificateValidatorTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static RaProfile raProfileWithThreshold(int days) {
+    private static RaProfile createRaProfileWithThreshold(int days) {
         RaProfile raProfile = new RaProfile();
         raProfile.setValidationEnabled(true);
         raProfile.setExpiringThreshold(days);
         return raProfile;
     }
 
-    private CvcCertificateEntity certificateExpiringInDays(int days, RaProfile raProfile) {
+    private CvcCertificateEntity createCertificateExpiringInDays(int days, RaProfile raProfile) {
         CvcCertificateEntity certificate = new CvcCertificateEntity();
         certificate.setUuid(UUID.randomUUID());
         certificate.setRaProfile(raProfile);
