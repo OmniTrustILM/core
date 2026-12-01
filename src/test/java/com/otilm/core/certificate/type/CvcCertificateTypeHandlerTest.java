@@ -698,6 +698,8 @@ class CvcCertificateTypeHandlerTest {
 
         @Test
         void asksForTheChainOfTheAuthority_whenRequestsAreCheckedAgainstIt() {
+            // given — the CVC handler, with nothing else to set up
+
             // when
             boolean needsChain = handler.needsIssuerChain();
 

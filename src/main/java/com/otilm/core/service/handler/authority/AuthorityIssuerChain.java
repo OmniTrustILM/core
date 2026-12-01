@@ -1,6 +1,7 @@
 package com.otilm.core.service.handler.authority;
 
 import com.otilm.api.exception.AlreadyExistException;
+import com.otilm.api.exception.CertificateRequestException;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.RaProfile;
@@ -60,8 +61,12 @@ public class AuthorityIssuerChain {
         return chain;
     }
 
-    /** Registers the certificates of the chain that the inventory does not hold yet. */
-    public void store(List<ParsedCertificate> chain) {
+    /**
+     * Registers the certificates of the chain that the inventory does not hold yet.
+     *
+     * @throws CertificateRequestException when a certificate of the chain cannot be stored
+     */
+    public void store(List<ParsedCertificate> chain) throws CertificateRequestException {
         for (ParsedCertificate certificate : chain) {
             if (certificateRepository.findByFingerprint(certificate.properties().fingerprint()).isPresent()) {
                 continue;
@@ -71,7 +76,7 @@ public class AuthorityIssuerChain {
             } catch (AlreadyExistException registeredMeanwhile) {
                 // another request registered it since it was looked up
             } catch (Exception e) {
-                logger.warn("A certificate of the authority chain cannot be stored: {}", e.getClass().getName());
+                throw new CertificateRequestException("A certificate of the authority chain cannot be stored", e);
             }
         }
     }

@@ -203,8 +203,7 @@ class CvcCertificateEntityTest {
     void namesAnX509CertificateBySerialNumber_whenAskedForItsIdentityLabel() {
         // given
         String serialNumber = "0a1b2c";
-        Certificate certificate = new X509CertificateEntity();
-        certificate.setSerialNumber(serialNumber);
+        Certificate certificate = aCertificate().withSerialNumber(serialNumber).build();
 
         // when
         String label = certificate.identityLabel();

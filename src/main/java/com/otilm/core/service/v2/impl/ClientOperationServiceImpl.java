@@ -2757,6 +2757,17 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         return certificateRequest;
     }
 
+    /**
+     * A request sent for a rekey: it carries a new key, and it is checked as a successor request of the certificate.
+     */
+    void checkRekeyRequest(CertificateTypeHandler handler, ClientCertificateRekeyRequestDto request,
+            Certificate oldCertificate) throws CertificateRequestException {
+        ParsedRequest certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
+        ParsedCertificate current = currentCertificateOf(handler, oldCertificate);
+        handler.checkRekeyRequest(certificateRequest, current);
+        handler.checkSuccessiveRequest(certificateRequest, current);
+    }
+
     private ClientCertificateDataResponseDto submitAndQueueRenewal(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid, String certificateUuid, ClientCertificateRenewRequestDto request,
             CertificateProtocolInfo protocolInfo, Consumer<UUID> beforeDispatch) throws NotFoundException,
@@ -3073,10 +3084,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         CertificateTypeHandler handler = handlerOf(oldCertificate.getCertificateType());
         ClientCertificateRequestDto certificateRequestDto = new ClientCertificateRequestDto();
         if (request.getRequest() != null) {
-            ParsedRequest certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
-            ParsedCertificate current = currentCertificateOf(handler, oldCertificate);
-            handler.checkRekeyRequest(certificateRequest, current);
-            handler.checkSuccessiveRequest(certificateRequest, current);
+            checkRekeyRequest(handler, request, oldCertificate);
 
             certificateRequestDto.setRequest(request.getRequest());
             certificateRequestDto.setFormat(request.getFormat());

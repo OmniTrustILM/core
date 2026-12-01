@@ -1,5 +1,6 @@
 package com.otilm.core.service.v2.impl;
 
+import com.otilm.api.exception.CertificateRequestException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
@@ -56,7 +57,7 @@ class ClientOperationServiceImplAuthorityChainTest {
     }
 
     @Test
-    void checksTheRequestAgainstTheChainAndStoresTheChain_whenTheTypeAsksForIt() throws Exception {
+    void checksTheRequestAgainstTheChain_whenTheTypeAsksForIt() throws Exception {
         // given
         ParsedRequest parsed = new ParsedRequest("cvc", CertificateRequestFormat.CVC, new byte[0], "holder", null);
         List<ParsedCertificate> chain = List.of(new ParsedCertificate("cvc", new byte[0], null));
@@ -69,7 +70,40 @@ class ClientOperationServiceImplAuthorityChainTest {
 
         // then
         verify(handler).checkRequestForIssuer(parsed, chain);
+    }
+
+    @Test
+    void storesTheChain_whenTheTypeAsksForIt() throws Exception {
+        // given
+        ParsedRequest parsed = new ParsedRequest("cvc", CertificateRequestFormat.CVC, new byte[0], "holder", null);
+        List<ParsedCertificate> chain = List.of(new ParsedCertificate("cvc", new byte[0], null));
+        when(handler.needsIssuerChain()).thenReturn(true);
+        when(handler.readRequest(REQUEST, CertificateRequestFormat.CVC)).thenReturn(parsed);
+        when(authorityIssuerChain.read(raProfile, handler)).thenReturn(chain);
+
+        // when
+        service.checkAgainstAuthorityChain(handler, REQUEST, CertificateRequestFormat.CVC, raProfile);
+
+        // then
         verify(authorityIssuerChain).store(chain);
+    }
+
+    @Test
+    void refusesTheRequest_whenTheChainCannotBeStored() throws Exception {
+        // given
+        ParsedRequest parsed = new ParsedRequest("cvc", CertificateRequestFormat.CVC, new byte[0], "holder", null);
+        List<ParsedCertificate> chain = List.of(new ParsedCertificate("cvc", new byte[0], null));
+        when(handler.needsIssuerChain()).thenReturn(true);
+        when(handler.readRequest(REQUEST, CertificateRequestFormat.CVC)).thenReturn(parsed);
+        when(authorityIssuerChain.read(raProfile, handler)).thenReturn(chain);
+        doThrow(new CertificateRequestException("cannot be stored")).when(authorityIssuerChain).store(chain);
+
+        // when
+        ThrowingCallable checking = () -> service
+                .checkAgainstAuthorityChain(handler, REQUEST, CertificateRequestFormat.CVC, raProfile);
+
+        // then
+        assertThatThrownBy(checking).isInstanceOf(CertificateRequestException.class);
     }
 
     @Test
@@ -92,6 +126,8 @@ class ClientOperationServiceImplAuthorityChainTest {
 
     @Test
     void checksNothing_whenThereIsNoRaProfile() throws Exception {
+        // given — a request without an RA profile, so there is no authority to ask
+
         // when
         service.checkAgainstAuthorityChain(handler, REQUEST, CertificateRequestFormat.CVC, null);
 

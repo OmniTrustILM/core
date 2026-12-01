@@ -1,17 +1,18 @@
 package com.otilm.core.service.handler.authority;
 
 import com.otilm.api.exception.AlreadyExistException;
+import com.otilm.api.exception.CertificateRequestException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
-import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.service.CertificateUploadService;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,11 +20,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.CvcFixtures.read;
+import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -118,7 +120,7 @@ class AuthorityIssuerChainTest {
         ParsedCertificate known = handler.parseCertificate(read("cvca.cvc-der")).orElseThrow();
         ParsedCertificate unknown = handler.parseCertificate(read("dv.cvc-der")).orElseThrow();
         when(certificateRepository.findByFingerprint(known.properties().fingerprint()))
-                .thenReturn(Optional.of(mock(Certificate.class)));
+                .thenReturn(Optional.of(aCertificate().build()));
         when(certificateRepository.findByFingerprint(unknown.properties().fingerprint())).thenReturn(Optional.empty());
 
         // when
@@ -147,7 +149,7 @@ class AuthorityIssuerChainTest {
     }
 
     @Test
-    void goesOn_whenACertificateOfTheChainCannotBeStored() throws Exception {
+    void refusesToGoOn_whenACertificateOfTheChainCannotBeStored() throws Exception {
         // given
         ParsedCertificate first = handler.parseCertificate(read("dv.cvc-der")).orElseThrow();
         ParsedCertificate second = handler.parseCertificate(read("cvca.cvc-der")).orElseThrow();
@@ -156,11 +158,17 @@ class AuthorityIssuerChainTest {
                 .thenThrow(new IllegalStateException("refused"));
 
         // when
-        chain.store(List.of(first, second));
+        ThrowingCallable storing = () -> chain.store(List.of(first, second));
 
         // then
-        verify(uploadService).upload(eq(Base64.getEncoder().encodeToString(second.encoded())), any(), eq(true));
+        assertThatThrownBy(storing)
+                .isInstanceOf(CertificateRequestException.class)
+                .hasMessageContaining("cannot be stored");
+        verify(uploadService, never())
+                .upload(eq(Base64.getEncoder().encodeToString(second.encoded())), any(), anyBoolean());
     }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static AdapterOperationResult createChainEntry(String sample) {
         return AdapterOperationResult.syncOk(Base64.getEncoder().encodeToString(read(sample)), List.of(), null);
