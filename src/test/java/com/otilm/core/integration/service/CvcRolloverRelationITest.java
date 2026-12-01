@@ -2,16 +2,19 @@ package com.otilm.core.integration.service;
 
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.model.core.certificate.CertificateRelationType;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.Base64;
 import java.util.List;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -37,11 +40,13 @@ class CvcRolloverRelationITest extends BaseSpringBootTest {
     private CertificateRelationRepository certificateRelationRepository;
     @Autowired
     private CvcCertificateTypeHandler handler;
+    @Autowired
+    private CertificateInternalService certificateService;
 
     @ParameterizedTest
     @MethodSource("arrivalOrders")
-    void relatesTheNewCvcaAndTheLinkToThePreviousCvca_whicheverCertificateIsUploadedFirst(String first, String second,
-            String third) throws Exception {
+    void relatesTheNewCvcaAndTheLinkToThePreviousCvca_whenTheCertificatesAreUploadedInAnyOrder(String first,
+            String second, String third) throws Exception {
         // given
         Certificate previous = null;
 
@@ -82,6 +87,23 @@ class CvcRolloverRelationITest extends BaseSpringBootTest {
 
         // then
         assertThat(certificateRelationRepository.findAll()).hasSameSizeAs(before);
+    }
+
+    @Test
+    void relatesTheRolloverCertificates_whenTheLastOneIsStoredWithoutTheUpload() throws Exception {
+        // given
+        Certificate previous = upload(OLD_CVCA);
+        upload(NEW_CVCA);
+
+        // when
+        Certificate link = certificateService
+                .createCertificate(Base64.getEncoder().encodeToString(read(LINK)), CertificateType.CVC);
+
+        // then
+        assertThat(certificateRelationRepository.findAll())
+                .filteredOn(relation -> relation.getRelationType() == CertificateRelationType.LINK)
+                .extracting(r -> r.getPredecessorCertificate().getUuid(), r -> r.getSuccessorCertificate().getUuid())
+                .contains(tuple(previous.getUuid(), link.getUuid()));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

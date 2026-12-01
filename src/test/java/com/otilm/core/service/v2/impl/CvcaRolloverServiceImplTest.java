@@ -2,9 +2,11 @@ package com.otilm.core.service.v2.impl;
 
 import com.otilm.api.exception.ConnectorEntityNotFoundException;
 import com.otilm.api.exception.ConnectorException;
+import com.otilm.api.exception.ConnectorProblemException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
+import com.otilm.api.model.common.error.ProblemDetailExtended;
 import com.otilm.api.model.connector.v3.authority.CvcaRolloverPrepareResponseDto;
 import com.otilm.api.model.core.certificate.CertificateRelationType;
 import com.otilm.api.model.core.certificate.CertificateState;
@@ -14,7 +16,6 @@ import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
-import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
@@ -29,6 +30,7 @@ import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.CvcaKeyRolloverCapability;
+import com.otilm.core.util.CvcMutatedFixtures;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -43,6 +45,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import static com.otilm.core.util.CvcFixtures.read;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
@@ -321,12 +324,90 @@ class CvcaRolloverServiceImplTest {
         assertThatThrownBy(cancelling).isInstanceOf(ValidationException.class).hasMessageContaining("No rollover");
     }
 
+    @Test
+    void refusesTheRollover_whenTheLinkIsNotSignedWithTheKeyOfTheCvca() throws Exception {
+        // given
+        CvcaRolloverPrepareResponseDto prepared = createPreparedResponse(NEW_CVCA, LINK);
+        prepared
+                .setLinkCertificate(
+                        Base64.getEncoder().encodeToString(CvcMutatedFixtures.certificateWithDamagedSignature(LINK)));
+        when(capability.prepareCvcaRollover(any(), any(), anyString(), eq(NEXT_HOLDER))).thenReturn(prepared);
+
+        // when
+        ThrowingCallable preparing = () -> prepare(NEXT_HOLDER);
+
+        // then
+        assertThatThrownBy(preparing).isInstanceOf(ValidationException.class).hasMessageContaining("not signed");
+        verifyNoInteractions(uploadService, certificateRelationRepository);
+    }
+
+    @Test
+    void checksThePermissionOfTheCertificateItself_whenTheRolloverIsActivated() throws Exception {
+        // when
+        service
+                .activateCvcaRollover(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
+                        cvca.getUuid().toString());
+
+        // then
+        ArgumentCaptor<SecuredUUID> checked = ArgumentCaptor.forClass(SecuredUUID.class);
+        verify(certificateService).evaluatePermissionChain(checked.capture());
+        assertThat(checked.getValue().toString()).isEqualTo(cvca.getUuid().toString());
+    }
+
+    @Test
+    void checksThePermissionOfTheCertificateItself_whenTheRolloverIsCancelled() throws Exception {
+        // when
+        service
+                .cancelCvcaRollover(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
+                        cvca.getUuid().toString());
+
+        // then
+        ArgumentCaptor<SecuredUUID> checked = ArgumentCaptor.forClass(SecuredUUID.class);
+        verify(certificateService).evaluatePermissionChain(checked.capture());
+        assertThat(checked.getValue().toString()).isEqualTo(cvca.getUuid().toString());
+    }
+
+    @Test
+    void refusesTheActivation_whenTheConnectorAnswersNotFoundWithAProblem() throws Exception {
+        // given
+        doThrow(createProblem(404)).when(capability).activateCvcaRollover(any(), any(), anyString(), any());
+
+        // when
+        ThrowingCallable activating = () -> service
+                .activateCvcaRollover(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
+                        cvca.getUuid().toString());
+
+        // then
+        assertThatThrownBy(activating).isInstanceOf(ValidationException.class).hasMessageContaining("No rollover");
+    }
+
+    @Test
+    void passesOnTheFailure_whenTheConnectorAnswersAnotherProblemToTheCancellation() throws Exception {
+        // given
+        doThrow(createProblem(500)).when(capability).cancelCvcaRollover(any(), any(), anyString(), any());
+
+        // when
+        ThrowingCallable cancelling = () -> service
+                .cancelCvcaRollover(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
+                        cvca.getUuid().toString());
+
+        // then
+        assertThatThrownBy(cancelling).isInstanceOf(ConnectorProblemException.class);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private ClientCvcaRolloverPrepareResponseDto prepare(String nextHolderReference) throws Exception {
         return service
                 .prepareCvcaRollover(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
                         cvca.getUuid().toString(), createRequest(nextHolderReference));
+    }
+
+    private static ConnectorProblemException createProblem(int status) {
+        ProblemDetailExtended problem = new ProblemDetailExtended();
+        problem.setStatus(status);
+        problem.setDetail("problem");
+        return new ConnectorProblemException(problem);
     }
 
     private static ClientCvcaRolloverPrepareRequestDto createRequest(String nextHolderReference) {
@@ -355,9 +436,9 @@ class CvcaRolloverServiceImplTest {
         CvcCertificateEntity entity = (CvcCertificateEntity) handler
                 .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(read(sample)).orElseThrow());
         entity.setUuid(UUID.randomUUID());
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(read(sample)));
-        entity.setCertificateContent(content);
+        entity
+                .setCertificateContent(
+                        aCertificateContent().withContent(Base64.getEncoder().encodeToString(read(sample))).build());
         return entity;
     }
 }

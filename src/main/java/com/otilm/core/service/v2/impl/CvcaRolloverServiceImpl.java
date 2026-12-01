@@ -4,6 +4,7 @@ import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorEntityNotFoundException;
 import com.otilm.api.exception.ConnectorException;
+import com.otilm.api.exception.ConnectorProblemException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
@@ -19,6 +20,7 @@ import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.CvcRolloverCheck;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
@@ -44,6 +46,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -128,15 +131,15 @@ public class CvcaRolloverServiceImpl implements CvcaRolloverExternalService {
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
     public void activateCvcaRollover(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid, String certificateUuid)
             throws NotFoundException, ConnectorException {
-        certificateService.checkUpdatePermissions();
+        certificateService.evaluatePermissionChain(SecuredUUID.fromString(certificateUuid));
         Rollover rollover = load(authorityUuid, raProfileUuid, certificateUuid);
         try {
             rollover
                     .capability()
                     .activateCvcaRollover(rollover.authority(), rollover.raProfile(), contentOf(rollover.cvca()),
                             storedMetadata(rollover));
-        } catch (ConnectorEntityNotFoundException e) {
-            throw new ValidationException("No rollover is prepared for the CVCA");
+        } catch (ConnectorEntityNotFoundException | ConnectorProblemException e) {
+            throw noRolloverOrRethrow(e);
         }
     }
 
@@ -146,16 +149,24 @@ public class CvcaRolloverServiceImpl implements CvcaRolloverExternalService {
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
     public void cancelCvcaRollover(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid, String certificateUuid)
             throws NotFoundException, ConnectorException {
-        certificateService.checkUpdatePermissions();
+        certificateService.evaluatePermissionChain(SecuredUUID.fromString(certificateUuid));
         Rollover rollover = load(authorityUuid, raProfileUuid, certificateUuid);
         try {
             rollover
                     .capability()
                     .cancelCvcaRollover(rollover.authority(), rollover.raProfile(), contentOf(rollover.cvca()),
                             storedMetadata(rollover));
-        } catch (ConnectorEntityNotFoundException e) {
-            throw new ValidationException("No rollover is prepared for the CVCA");
+        } catch (ConnectorEntityNotFoundException | ConnectorProblemException e) {
+            throw noRolloverOrRethrow(e);
         }
+    }
+
+    /** A connector that answers not found has no rollover prepared; any other failure of the connector stays. */
+    private static ValidationException noRolloverOrRethrow(ConnectorException failure) throws ConnectorException {
+        if (failure instanceof ConnectorProblemException problem && problem.getHttpStatus() != HttpStatus.NOT_FOUND) {
+            throw failure;
+        }
+        return new ValidationException("No rollover is prepared for the CVCA");
     }
 
     private static ClientCvcaRolloverPrepareResponseDto failWith(StoringFailure failure)
@@ -182,6 +193,10 @@ public class CvcaRolloverServiceImpl implements CvcaRolloverExternalService {
             throw new ValidationException(
                     "The authority returned a link certificate that does not link the CVCA " + "to the new key");
         }
+        CvcRolloverCheck
+                .require(Base64.getDecoder().decode(contentOf(rollover.cvca())),
+                        Base64.getDecoder().decode(prepared.getNewCvcaCertificate()),
+                        Base64.getDecoder().decode(prepared.getLinkCertificate()));
         Certificate newCertificate = stored(prepared.getNewCvcaCertificate(), newCvca);
         Certificate linkCertificate = stored(prepared.getLinkCertificate(), link);
         relate(rollover.cvca(), newCertificate);

@@ -279,12 +279,6 @@ public interface CertificateInternalService extends ResourceExtensionService {
     void checkRevokePermissions();
 
     /**
-     * Method to check if the permission is available for the user to update certificate, as for an operation that
-     * changes what the platform knows about the certificate
-     */
-    void checkUpdatePermissions();
-
-    /**
      * Unassociate the given key from all the certificates.
      *
      * @param keyUuid UUID of the key object or alternative key object to be unassociated

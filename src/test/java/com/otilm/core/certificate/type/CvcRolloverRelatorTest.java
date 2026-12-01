@@ -2,13 +2,13 @@ package com.otilm.core.certificate.type;
 
 import com.otilm.api.model.core.certificate.CertificateRelationType;
 import com.otilm.core.dao.entity.Certificate;
-import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.CertificateRelationId;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CvcCertificateRepository;
+import com.otilm.core.util.CvcMutatedFixtures;
 import java.lang.reflect.Method;
 import java.util.Base64;
 import java.util.List;
@@ -23,6 +23,7 @@ import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.otilm.core.util.CvcFixtures.read;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
@@ -133,14 +134,14 @@ class CvcRolloverRelatorTest {
     }
 
     @Test
-    void relatesNothing_whenTheCertificateOfThatReferenceWasNotTheOneThatSignedTheLink() {
-        // given — a CVCA of the previous holder reference, but of another key than the one that signed the link
-        CvcCertificateEntity otherKeyOfThePreviousReference = createStoredCvc(SAME_REFERENCE_LINK);
-        CvcCertificateEntity link = createStoredCvc(LINK);
-        storeAll(otherKeyOfThePreviousReference, link);
+    void relatesNothing_whenThePreviousCvcaDidNotSignTheLink() {
+        // given — the references and the key of the link are intact, but its signature does not verify
+        CvcCertificateEntity previous = createStoredCvc(OLD_CVCA);
+        CvcCertificateEntity damagedLink = createStoredCvc(CvcMutatedFixtures.certificateWithDamagedSignature(LINK));
+        storeAll(previous, damagedLink);
 
         // when
-        relator.relate(link);
+        relator.relate(damagedLink);
 
         // then
         verify(certificateRelationRepository, never()).save(any());
@@ -242,12 +243,16 @@ class CvcRolloverRelatorTest {
     }
 
     private CvcCertificateEntity createStoredCvc(String sample) {
+        return createStoredCvc(read(sample));
+    }
+
+    private CvcCertificateEntity createStoredCvc(byte[] encoded) {
         CvcCertificateEntity entity = (CvcCertificateEntity) handler
-                .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(read(sample)).orElseThrow());
+                .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(encoded).orElseThrow());
         entity.setUuid(UUID.randomUUID());
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(read(sample)));
-        entity.setCertificateContent(content);
+        entity
+                .setCertificateContent(
+                        aCertificateContent().withContent(Base64.getEncoder().encodeToString(encoded)).build());
         return entity;
     }
 }
