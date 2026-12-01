@@ -1,9 +1,11 @@
 package com.otilm.core.certificate.type.cvc;
 
+import java.math.BigInteger;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.util.Arrays;
 import java.util.List;
 import org.bouncycastle.crypto.params.ECDomainParameters;
 import org.bouncycastle.jce.ECNamedCurveTable;
@@ -37,6 +39,29 @@ public final class CvcCrypto {
      */
     public static String curveOf(CvcPublicKey key) {
         return key.parameters() != null ? namedCurveOf(key.parameters()) : curveOfPoint(key.point());
+    }
+
+    /**
+     * Refuses explicit domain parameters that are not those of a supported curve, comparing the numbers as they are
+     * given, so that nothing is built from parameters the platform would refuse, and the work does not depend on the
+     * size of what a certificate claims. The base point must be the uncompressed generator of the curve, and an omitted
+     * cofactor is accepted.
+     *
+     * @throws CvcFormatException when the parameters are those of no supported curve
+     */
+    static void requireSupportedParameters(BigInteger prime, BigInteger a, BigInteger b, byte[] basePoint,
+            BigInteger order, BigInteger cofactor) {
+        for (String name : CURVES) {
+            ECNamedCurveParameterSpec spec = ECNamedCurveTable.getParameterSpec(name);
+            ECCurve curve = spec.getCurve();
+            if (curve.getField().getCharacteristic().equals(prime) && curve.getA().toBigInteger().equals(a)
+                    && curve.getB().toBigInteger().equals(b) && spec.getN().equals(order)
+                    && (cofactor == null || spec.getH().equals(cofactor))
+                    && Arrays.equals(spec.getG().getEncoded(false), basePoint)) {
+                return;
+            }
+        }
+        throw new CvcFormatException("The domain parameters are not those of a supported curve");
     }
 
     public static PublicKey publicKeyOf(CvcPublicKey key) {

@@ -1,8 +1,10 @@
 package com.otilm.core.certificate.type.cvc;
 
 import com.otilm.core.util.CvcMutatedFixtures;
+import java.util.Arrays;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -165,33 +167,73 @@ class CvcCryptoTest {
         // given — the point is on a supported curve, but the order is not the one of any
         byte[] order = certificate("cvca.cvc-der").body().publicKey().parameters().getN().toByteArray();
         order[order.length - 1] ^= 0x01;
-        byte[] key = CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x85, order);
-        CvcPublicKey foreign = CvcCodec
-                .parseCertificate(CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key))
-                .body()
-                .publicKey();
+        byte[] content = CvcMutatedFixtures
+                .certificateWithKey("cvca.cvc-der", CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x85, order));
 
         // when
-        ThrowingCallable naming = () -> CvcCrypto.curveOf(foreign);
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
 
         // then
-        assertThatThrownBy(naming).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
+    }
+
+    @Test
+    @Timeout(5)
+    void refusesTheKeyWithoutBuildingTheCurve_whenTheOrderIsHuge() {
+        // given
+        byte[] huge = new byte[4096];
+        Arrays.fill(huge, (byte) 0xFF);
+        byte[] content = CvcMutatedFixtures
+                .certificateWithKey("cvca.cvc-der", CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x85, huge));
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
+    }
+
+    @Test
+    void refusesTheKey_whenItsBasePointIsEmpty() {
+        // given
+        byte[] content = CvcMutatedFixtures
+                .certificateWithKey("cvca.cvc-der",
+                        CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x84, new byte[0]));
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
+    }
+
+    @Test
+    void refusesTheKey_whenItsBasePointIsCompressed() {
+        // given
+        byte[] generator = certificate("cvca.cvc-der").body().publicKey().parameters().getG().getEncoded(true);
+        byte[] content = CvcMutatedFixtures
+                .certificateWithKey("cvca.cvc-der",
+                        CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x84, generator));
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
     }
 
     @Test
     void refusesTheKey_whenItsExplicitParametersCarryAnotherCofactorThanTheStandardCurve() {
         // given
-        byte[] key = CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x87, new byte[]{2});
-        CvcPublicKey otherCofactor = CvcCodec
-                .parseCertificate(CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key))
-                .body()
-                .publicKey();
+        byte[] content = CvcMutatedFixtures
+                .certificateWithKey("cvca.cvc-der",
+                        CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x87, new byte[]{2}));
 
         // when
-        ThrowingCallable naming = () -> CvcCrypto.curveOf(otherCofactor);
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
 
         // then
-        assertThatThrownBy(naming).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
     }
 
     @Test

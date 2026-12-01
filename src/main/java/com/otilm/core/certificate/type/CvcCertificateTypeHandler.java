@@ -86,11 +86,11 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public Optional<ParsedCertificate> parseCertificate(byte[] content) {
-        byte[] encoded = content.clone();
-        CvcCodec.Kind kind = CvcCodec.kindOf(encoded);
+        CvcCodec.Kind kind = CvcCodec.kindOf(content);
         if (kind == CvcCodec.Kind.NONE || kind == CvcCodec.Kind.REQUEST) {
             return Optional.empty();
         }
+        byte[] encoded = content.clone();
         try {
             CvcCertificate certificate = CvcCodec.parseCertificate(encoded);
             requireDomainParametersWhereAllowed(certificate);
@@ -102,11 +102,11 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public Optional<ParsedRequest> parseRequest(byte[] content) {
-        byte[] encoded = content.clone();
-        CvcCodec.Kind kind = CvcCodec.kindOf(encoded);
+        CvcCodec.Kind kind = CvcCodec.kindOf(content);
         if (kind == CvcCodec.Kind.NONE || kind == CvcCodec.Kind.CERTIFICATE) {
             return Optional.empty();
         }
+        byte[] encoded = content.clone();
         try {
             return Optional.of(parsedRequestOf(CvcCodec.parseRequest(encoded), encoded));
         } catch (CvcFormatException e) {

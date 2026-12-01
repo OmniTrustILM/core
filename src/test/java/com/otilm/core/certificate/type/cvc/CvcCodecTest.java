@@ -410,6 +410,20 @@ class CvcCodecTest {
         assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("extensions");
     }
 
+    @Test
+    void refusesTheRequest_whenItsExtensionTemplateHoldsOnlyTheIdentifier() {
+        // given
+        byte[] extensions = CvcMutatedFixtures
+                .tlv(0x65, CvcMutatedFixtures.tlv(0x73, CvcMutatedFixtures.tlv(0x06, new byte[]{0x2A, 0x03})));
+        byte[] content = CvcMutatedFixtures.requestWithExtensions("request-00001.cvreq", extensions);
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseRequest(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("extensions");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static byte[] concat(byte[] first, byte[] second) {

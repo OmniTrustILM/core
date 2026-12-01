@@ -226,6 +226,7 @@ public final class CvcCodec {
             if (index + 1 < fields.size() && fields.get(index + 1).tag() == TAG_COFACTOR) {
                 cofactor = unsigned(fields.get(index + 1).value());
             }
+            CvcCrypto.requireSupportedParameters(prime, a, b, basePoint, order, cofactor);
             parameters = domainParameters(prime, a, b, basePoint, order, cofactor);
         }
         if (index >= fields.size() || fields.get(index).tag() != TAG_PUBLIC_POINT) {
@@ -281,12 +282,12 @@ public final class CvcCodec {
 
     /**
      * The extensions of a certificate or request are discretionary data templates, each with an object identifier and
-     * context-specific objects (C.3). Their values stay opaque.
+     * at least one context-specific object (C.3). Their values stay opaque.
      */
     private static void requireWellFormedExtensions(BerTlv extensions) {
         for (BerTlv template : extensions.childrenUpTo(MAX_EXTENSION_OBJECTS)) {
             List<BerTlv> parts = template.childrenUpTo(MAX_EXTENSION_OBJECTS);
-            if (template.tag() != TAG_DISCRETIONARY_DATA || parts.isEmpty()
+            if (template.tag() != TAG_DISCRETIONARY_DATA || parts.size() < 2
                     || parts.getFirst().tag() != TAG_OBJECT_IDENTIFIER) {
                 throw new CvcFormatException("The certificate extensions are not well-formed");
             }
