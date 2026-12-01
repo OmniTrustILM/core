@@ -2742,6 +2742,21 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                 beforeDispatch);
     }
 
+    /** The request of a renewal: the one sent, or the stored one of the certificate, checked as a successor request. */
+    ParsedRequest chooseRenewalRequest(CertificateTypeHandler handler, ClientCertificateRenewRequestDto request,
+            Certificate oldCertificate) throws CertificateRequestException {
+        ParsedCertificate current = currentCertificateOf(handler, oldCertificate);
+        ParsedRequest certificateRequest;
+        if (request.getRequest() != null) {
+            certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
+            handler.requireSameKey(certificateRequest, current);
+        } else {
+            certificateRequest = getExistingCsr(handler, oldCertificate);
+        }
+        handler.checkSuccessiveRequest(certificateRequest, current);
+        return certificateRequest;
+    }
+
     private ClientCertificateDataResponseDto submitAndQueueRenewal(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid, String certificateUuid, ClientCertificateRenewRequestDto request,
             CertificateProtocolInfo protocolInfo, Consumer<UUID> beforeDispatch) throws NotFoundException,
@@ -2777,16 +2792,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         // CSR decision making
         CertificateTypeHandler handler = handlerOf(oldCertificate.getCertificateType());
-        ParsedRequest certificateRequest;
-        if (request.getRequest() != null) {
-            certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
-            ParsedCertificate current = currentCertificateOf(handler, oldCertificate);
-            handler.requireSameKey(certificateRequest, current);
-            handler.checkSuccessiveRequest(certificateRequest, current);
-        } else {
-            // Check if the request is for using the existing CSR
-            certificateRequest = getExistingCsr(handler, oldCertificate);
-        }
+        ParsedRequest certificateRequest = chooseRenewalRequest(handler, request, oldCertificate);
 
         ClientCertificateRequestDto certificateRequestDto = new ClientCertificateRequestDto();
         certificateRequestDto.setRaProfileUuid(raProfileUuid.getValue());
