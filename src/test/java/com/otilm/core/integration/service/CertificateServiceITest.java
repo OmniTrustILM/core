@@ -2090,13 +2090,18 @@ class CertificateServiceITest extends BaseSpringBootTest {
             // then
             assertThat(certificateRepository.findByUuid(certificate.getUuid())).isPresent();
             assertThat(certificateRepository.findByUuid(untrusted.getUuid())).isEmpty();
-            verify(notificationProducer)
-                    .produceInternalNotificationMessage(Mockito.eq(Resource.CERTIFICATE),
-                            Mockito.eq(certificate.getUuid()), any(),
-                            Mockito.eq("Unable to delete certificate " + certificate.getUuid()),
-                            Mockito
-                                    .eq("Could not delete certificate %s with UUID %s: Certificate is trusted. Remove trust first."
-                                            .formatted(trustedCaName, certificate.getUuid())));
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer).onNotificationMessage(published.capture());
+            assertThat(published.getValue())
+                    .extracting(NotificationMessage::getResource, NotificationMessage::getObjectUuid,
+                            message -> ((InternalNotificationEventData) message.getData()).getText(),
+                            message -> ((InternalNotificationEventData) message.getData()).getDetail())
+                    .containsExactly(Resource.CERTIFICATE, certificate.getUuid(),
+                            "Unable to delete certificate " + certificate.getUuid(),
+                            "Could not delete certificate %s with UUID %s: Certificate is trusted. Remove trust first."
+                                    .formatted(trustedCaName, certificate.getUuid()));
+            verify(notificationProducer, never())
+                    .produceInternalNotificationMessage(any(), Mockito.eq(certificate.getUuid()), any(), any(), any());
         }
 
         @Test

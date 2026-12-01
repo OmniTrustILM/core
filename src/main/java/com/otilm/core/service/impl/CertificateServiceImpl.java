@@ -1300,7 +1300,8 @@ public class CertificateServiceImpl
 
     /**
      * Tells the requester which trusted certificates the batch skipped. Only permitted certificates reach this, so the
-     * notification may name them, as the single delete does.
+     * notification may name them, as the single delete does. It is sent once the batch commits, so a notification that
+     * cannot be sent never stops the deletion.
      */
     private void refuseTrustedCertificates(List<UUID> trustedUuids, UUID loggedUserUuid) {
         if (trustedUuids.isEmpty()) {
@@ -1311,10 +1312,11 @@ public class CertificateServiceImpl
             String refusal = "Could not delete certificate %s with UUID %s: %s"
                     .formatted(CertificateUtil.formatCommonName(trusted.getCommonName()), trusted.getUuid(),
                             TRUSTED_CERTIFICATE_REFUSAL);
-            notificationProducer
-                    .produceInternalNotificationMessage(Resource.CERTIFICATE, trusted.getUuid(),
-                            NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid),
-                            "Unable to delete certificate " + trusted.getUuid(), refusal);
+            InternalNotificationEventData notification = new InternalNotificationEventData(
+                    "Unable to delete certificate " + trusted.getUuid(), refusal);
+            applicationEventPublisher
+                    .publishEvent(new NotificationMessage(null, Resource.CERTIFICATE, trusted.getUuid(), null,
+                            NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid), notification));
         }
     }
 
