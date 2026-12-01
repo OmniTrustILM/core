@@ -49,11 +49,20 @@ final class CvcChainCheck {
     static CertificateValidationCheckDto chain(CvcCertificate subject, CvcCertificate issuer,
             CertificateValidationStatus issuerStatus) {
         if (issuer == null) {
-            return isSelfSigned(subject)
+            if (!isSelfSigned(subject)) {
+                return chainResult(CertificateValidationStatus.NOT_CHECKED,
+                        "The chain is incomplete: the issuer certificate is not in the inventory.");
+            }
+            return ROLE_CVCA.equals(subject.body().authorization().role())
                     ? chainResult(CertificateValidationStatus.VALID,
                             "The chain is complete: the certificate is a self-signed CVCA.")
-                    : chainResult(CertificateValidationStatus.NOT_CHECKED,
-                            "The chain is incomplete: the issuer certificate is not in the inventory.");
+                    : chainResult(CertificateValidationStatus.INVALID,
+                            "The certificate is self-signed but is not a CVCA, so it cannot be the root of a chain.");
+        }
+        if (!mayIssue(issuer.body().authorization().role(), subject.body().authorization().role())) {
+            return chainResult(CertificateValidationStatus.INVALID,
+                    "A certificate of the role " + issuer.body().authorization().role() + " does not issue one of "
+                            + "the role " + subject.body().authorization().role() + ".");
         }
         if (usesAnotherCurve(subject, issuer)) {
             return chainResult(CertificateValidationStatus.INVALID,
@@ -76,13 +85,27 @@ final class CvcChainCheck {
                 "The certificate is issued by the next one of the chain.");
     }
 
+    /** A CVCA issues CVCAs and Document Verifiers, a Document Verifier issues terminals, a terminal issues nothing. */
+    private static boolean mayIssue(String issuerRole, String subjectRole) {
+        return switch (issuerRole) {
+            case ROLE_CVCA -> ROLE_CVCA.equals(subjectRole) || isDocumentVerifierRole(subjectRole);
+            case "dv-domestic", "dv-foreign" -> "terminal".equals(subjectRole);
+            default -> false;
+        };
+    }
+
+    private static boolean isDocumentVerifierRole(String role) {
+        return "dv-domestic".equals(role) || "dv-foreign".equals(role);
+    }
+
     /** A rollover that kept the holder reference: the issuer and the certificate share it but not their keys. */
     private static boolean keptTheReferenceOfAnotherKey(CvcCertificate subject, CvcCertificate issuer) {
         return subject.body().holderReference().equals(issuer.body().holderReference())
                 && !Arrays.equals(subject.body().publicKey().point(), issuer.body().publicKey().point());
     }
 
-    private static boolean isSelfSigned(CvcCertificate certificate) {
+    /** A certificate that is signed with its own key, whatever its role. */
+    static boolean isSelfSigned(CvcCertificate certificate) {
         return Objects.equals(certificate.body().holderReference(), certificate.body().authorityReference())
                 && CvcCrypto.verify(certificate, certificate.body().publicKey());
     }
@@ -102,8 +125,7 @@ final class CvcChainCheck {
     /** A chip accepts an expired CVCA but not a DV that is expired or not effective yet. */
     private static boolean isDocumentVerifierThatCannotIssue(CvcCertificate issuer,
             CertificateValidationStatus issuerStatus) {
-        String role = issuer.body().authorization().role();
-        boolean isDocumentVerifier = "dv-domestic".equals(role) || "dv-foreign".equals(role);
+        boolean isDocumentVerifier = isDocumentVerifierRole(issuer.body().authorization().role());
         return isDocumentVerifier && (issuerStatus == CertificateValidationStatus.EXPIRED
                 || issuerStatus == CertificateValidationStatus.INACTIVE);
     }

@@ -711,6 +711,30 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
+        void takesACvcaForARoot_whenItIsSignedWithItsOwnKey() {
+            // given
+            ParsedCertificate cvca = parseCertificate("cvca.cvc-der");
+
+            // when
+            boolean root = handler.canBeRoot(cvca);
+
+            // then
+            assertThat(root).isTrue();
+        }
+
+        @Test
+        void doesNotTakeADvForARoot_whenOnlyACvcaEndsAChain() {
+            // given
+            ParsedCertificate dv = parseCertificate("dv.cvc-der");
+
+            // when
+            boolean root = handler.canBeRoot(dv);
+
+            // then
+            assertThat(root).isFalse();
+        }
+
+        @Test
         void asksForTheChainOfTheAuthority_whenRequestsAreCheckedAgainstIt() {
             // given — the CVC handler, with nothing else to set up
 

@@ -4,10 +4,11 @@ import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.certificate.type.Validity;
 import com.otilm.core.certificate.type.ValidityPrecision;
-import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.service.writer.CertificateValidationWriter;
+import com.otilm.core.util.CvcMutatedFixtures;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
@@ -24,12 +25,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.CvcFixtures.read;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * The validation of CVCs, with the sample certificates for the signatures and the chain, and dates set on each stored
@@ -44,6 +47,8 @@ class CvcCertificateValidatorTest {
 
     @Mock
     private CertificateValidationWriter validationWriter;
+    @Mock
+    private CvcCertificateRepository cvcCertificateRepository;
 
     private final CvcCertificateTypeHandler handler = new CvcCertificateTypeHandler();
     private final Instant today = Instant.now().truncatedTo(ChronoUnit.DAYS);
@@ -55,6 +60,7 @@ class CvcCertificateValidatorTest {
     void createTheValidator() {
         validator = new CvcCertificateValidator();
         validator.setValidationWriter(validationWriter);
+        validator.setCvcCertificateRepository(cvcCertificateRepository);
         raProfile = new RaProfile();
         raProfile.setValidationEnabled(true);
         raProfile.setExpiringThreshold(EXPIRING_THRESHOLD_DAYS);
@@ -156,15 +162,73 @@ class CvcCertificateValidatorTest {
     @Test
     void isInvalid_whenTheSignatureDoesNotVerifyWithTheKeyOfTheNamedIssuer() throws Exception {
         // given
-        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
-        CvcCertificateEntity sameReferenceOtherKey = createStoredCvc("link-same-reference.cvc-der", FAR_PAST,
-                FAR_FUTURE);
+        CvcCertificateEntity oldCvca = createStoredCvc("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity damagedLink = createStoredCvc(
+                CvcMutatedFixtures.certificateWithDamagedSignature("rollover-link.cvc-der"), FAR_PAST, FAR_FUTURE);
 
         // when
-        CertificateValidationStatus status = validator.validateCertificate(List.of(dv, sameReferenceOtherKey), true);
+        CertificateValidationStatus status = validator.validateCertificate(List.of(damagedLink, oldCvca), true);
 
         // then
         assertThat(status).isEqualTo(CertificateValidationStatus.INVALID);
+    }
+
+    @Test
+    void isInvalid_whenNoCertificateOfTheInventoryThatNamesTheIssuerVerifiesTheSignature() throws Exception {
+        // given
+        CvcCertificateEntity oldCvca = createStoredCvc("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity damagedLink = createStoredCvc(
+                CvcMutatedFixtures.certificateWithDamagedSignature("rollover-link.cvc-der"), FAR_PAST, FAR_FUTURE);
+        when(cvcCertificateRepository.findByHolderReference(damagedLink.getAuthorityReference()))
+                .thenReturn(List.of(oldCvca));
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(damagedLink), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.INVALID);
+    }
+
+    @Test
+    void keepsTheStatusOfTheDates_whenTheInventoryHoldsNoCertificateThatNamesTheIssuer() throws Exception {
+        // given
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        verify(validationWriter)
+                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.VALID), any(),
+                        contains("not in the inventory"));
+    }
+
+    @Test
+    void isInvalid_whenTheIssuerOfTheTerminalIsNotEffectiveYet() throws Exception {
+        // given
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", -10, FAR_FUTURE);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv, cvca), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.INVALID);
+    }
+
+    @Test
+    void exemptsTheLinkFromExpiry_whenItsIssuerIsInTheChainButNotStoredAsItsIssuer() throws Exception {
+        // given
+        CvcCertificateEntity oldCvca = createStoredCvc("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity expiredLink = createStoredCvc("link-same-reference.cvc-der", FAR_PAST, -5);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(expiredLink, oldCvca), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
     }
 
     @Test
@@ -299,35 +363,52 @@ class CvcCertificateValidatorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"Pacific/Kiritimati", "America/Los_Angeles", "Pacific/Pago_Pago", "UTC"})
-    void isValidOnTheExpirationDateAndExpiredTheDayAfter_inAnyTimeZone(String zone) throws Exception {
+    void isValidOnTheExpirationDate_inAnyTimeZone(String zone) throws Exception {
         // given
         TimeZone.setDefault(TimeZone.getTimeZone(zone));
         CvcCertificateEntity expiresToday = createStoredCvc("cvca.cvc-der", FAR_PAST, 0);
+        raProfile.setExpiringThreshold(0);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(expiresToday), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Pacific/Kiritimati", "America/Los_Angeles", "Pacific/Pago_Pago", "UTC"})
+    void isExpiredTheDayAfterTheExpirationDate_inAnyTimeZone(String zone) throws Exception {
+        // given
+        TimeZone.setDefault(TimeZone.getTimeZone(zone));
         CvcCertificateEntity expiredYesterday = createStoredCvc("cvca.cvc-der", FAR_PAST, -1);
         raProfile.setExpiringThreshold(0);
 
         // when
-        CertificateValidationStatus onTheDay = validator.validateCertificate(List.of(expiresToday), true);
-        CertificateValidationStatus theDayAfter = validator.validateCertificate(List.of(expiredYesterday), true);
+        CertificateValidationStatus status = validator.validateCertificate(List.of(expiredYesterday), true);
 
         // then
-        assertThat(onTheDay).isEqualTo(CertificateValidationStatus.VALID);
-        assertThat(theDayAfter).isEqualTo(CertificateValidationStatus.EXPIRED);
+        assertThat(status).isEqualTo(CertificateValidationStatus.EXPIRED);
     }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     /**
      * A certificate stored from the sample, with the validity of the given days: it became effective that many days
      * before today, and its expiration date is that many days from today.
      */
     private CvcCertificateEntity createStoredCvc(String sample, int effectiveDaysAgo, int expirationDaysFromToday) {
-        byte[] encoded = read(sample);
+        return createStoredCvc(read(sample), effectiveDaysAgo, expirationDaysFromToday);
+    }
+
+    private CvcCertificateEntity createStoredCvc(byte[] encoded, int effectiveDaysAgo, int expirationDaysFromToday) {
         CvcCertificateEntity certificate = (CvcCertificateEntity) handler
                 .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(encoded).orElseThrow());
         certificate.setUuid(UUID.randomUUID());
         certificate.setRaProfile(raProfile);
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(encoded));
-        certificate.setCertificateContent(content);
+        certificate
+                .setCertificateContent(
+                        aCertificateContent().withContent(Base64.getEncoder().encodeToString(encoded)).build());
         certificate
                 .applyValidity(new Validity(today.minus(effectiveDaysAgo, ChronoUnit.DAYS),
                         today.plus(expirationDaysFromToday, ChronoUnit.DAYS), ValidityPrecision.DATE));

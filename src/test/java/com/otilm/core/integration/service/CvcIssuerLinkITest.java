@@ -65,6 +65,8 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
                 .isNull();
     }
 
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
     private Certificate uploadSample(String sample) throws Exception {
         uploadService.upload(Base64.getEncoder().encodeToString(read(sample)), List.of(), true);
         String fingerprint = handler.parseCertificate(read(sample)).orElseThrow().properties().fingerprint();

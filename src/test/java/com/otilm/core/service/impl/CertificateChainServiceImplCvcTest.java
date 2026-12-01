@@ -1,10 +1,11 @@
 package com.otilm.core.service.impl;
 
 import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
+import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.Certificate;
-import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CvcCertificateRepository;
@@ -23,11 +24,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.CvcFixtures.read;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -97,16 +100,17 @@ class CertificateChainServiceImplCvcTest {
     @Test
     void takesTheCertificateWhoseKeyVerifies_whenSeveralCarryTheReferenceOfTheIssuer() throws Exception {
         // given
-        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
-        CvcCertificateEntity linkOfAnotherKey = createStoredCvc("link-same-reference.cvc-der");
-        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der");
-        stubTheIssuersOf("SEILMCVCA00001", linkOfAnotherKey, cvca);
+        CvcCertificateEntity link = createStoredCvc("rollover-link.cvc-der");
+        CvcCertificateEntity cvcaOfAnotherKey = createStoredCvc("link-same-reference.cvc-der");
+        CvcCertificateEntity oldCvca = createStoredCvc("rollover-old-cvca.cvc-der");
+        stubTheIssuersOf("SEILMRCVCA00001", cvcaOfAnotherKey, oldCvca);
 
         // when
-        service.updateCertificateChain(dv);
+        service.updateCertificateChain(link);
 
         // then
-        verify(chainWriter).applyIssuerReference(dv.getUuid(), cvca.getUuid());
+        verify(chainWriter).applyIssuerReference(link.getUuid(), oldCvca.getUuid());
+        verify(chainWriter, never()).applyIssuerReference(link.getUuid(), cvcaOfAnotherKey.getUuid());
     }
 
     @Test
@@ -181,6 +185,40 @@ class CertificateChainServiceImplCvcTest {
         verify(chainWriter, never()).clearIssuerReference(any());
     }
 
+    @Test
+    void reportsTheChainIncomplete_whenTwoCertificatesAreIssuedByEachOther() {
+        // given
+        CertificateTypeHandler mutual = mock(CertificateTypeHandler.class);
+        lenient().when(registry.find(CertificateType.CVC.getCode())).thenReturn(Optional.of(mutual));
+        lenient().when(mutual.isIssuedBy(any(), any())).thenReturn(false);
+        CvcCertificateEntity first = createStoredCvc("terminal-00001.cvc-der");
+        CvcCertificateEntity second = createStoredCvc("terminal-00002.cvc-der");
+        ParsedCertificate parsedFirst = new ParsedCertificate("cvc", new byte[]{1}, null);
+        ParsedCertificate parsedSecond = new ParsedCertificate("cvc", new byte[]{2}, null);
+        when(mutual.parseCertificate(read("terminal-00001.cvc-der"))).thenReturn(Optional.of(parsedFirst));
+        when(mutual.parseCertificate(read("terminal-00002.cvc-der"))).thenReturn(Optional.of(parsedSecond));
+        when(mutual.issuerCandidates(first)).thenReturn(List.of(second));
+        when(mutual.issuerCandidates(second)).thenReturn(List.of(first));
+        when(mutual.isIssuedBy(parsedFirst, parsedSecond)).thenReturn(true);
+        when(mutual.isIssuedBy(parsedSecond, parsedFirst)).thenReturn(true);
+        when(certificateRepository.findCertificateChainUuids(eq(first.getUuid()), anyInt()))
+                .thenReturn(List.of(first.getUuid().toString(), second.getUuid().toString()));
+        when(certificateRepository.findCertificateChainUuids(eq(second.getUuid()), anyInt()))
+                .thenReturn(List.of(second.getUuid().toString(), first.getUuid().toString()));
+        when(certificateRepository.findChainWithAssociationsByUuidIn(List.of(second.getUuid())))
+                .thenReturn(List.of(second));
+        when(certificateRepository.findChainWithAssociationsByUuidIn(List.of(first.getUuid())))
+                .thenReturn(List.of(first));
+
+        // when
+        boolean complete = service.completeCertificateChain(first, new ArrayList<>(List.of(first)));
+
+        // then
+        assertThat(complete).isFalse();
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
     private void stubTheIssuersOf(String holderReference, Certificate... certificates) {
         List<CvcCertificateEntity> entities = new ArrayList<>();
         for (Certificate certificate : certificates) {
@@ -193,9 +231,9 @@ class CertificateChainServiceImplCvcTest {
         CvcCertificateEntity entity = (CvcCertificateEntity) handler
                 .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(read(sample)).orElseThrow());
         entity.setUuid(UUID.randomUUID());
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(read(sample)));
-        entity.setCertificateContent(content);
+        entity
+                .setCertificateContent(
+                        aCertificateContent().withContent(Base64.getEncoder().encodeToString(read(sample))).build());
         return entity;
     }
 }

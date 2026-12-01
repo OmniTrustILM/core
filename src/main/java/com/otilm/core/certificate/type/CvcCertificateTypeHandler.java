@@ -274,6 +274,15 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     @Override
+    public boolean canBeRoot(ParsedCertificate certificate) {
+        try {
+            return "cvca".equals(CvcCodec.parseCertificate(certificate.encoded()).body().authorization().role());
+        } catch (CvcFormatException e) {
+            return false;
+        }
+    }
+
+    @Override
     public boolean needsIssuerChain() {
         return true;
     }

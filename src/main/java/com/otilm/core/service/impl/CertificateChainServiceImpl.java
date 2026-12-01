@@ -249,21 +249,27 @@ public class CertificateChainServiceImpl implements CertificateChainService {
     }
 
     private boolean completeChainThroughHandler(Certificate lastCertificate, List<Certificate> certificateChain) {
+        return completeChainThroughHandler(lastCertificate, certificateChain, new HashSet<>());
+    }
+
+    private boolean completeChainThroughHandler(Certificate lastCertificate, List<Certificate> certificateChain,
+            Set<UUID> reached) {
         Optional<CertificateTypeHandler> handler = typeHandlerRegistry
                 .find(lastCertificate.getCertificateType().getCode());
-        if (handler.isEmpty() || lastCertificate.getCertificateContent() == null) {
+        if (handler.isEmpty() || lastCertificate.getCertificateContent() == null
+                || !reached.add(lastCertificate.getUuid())) {
             return false;
         }
         Optional<ParsedCertificate> parsed = parsedOrEmpty(handler.get(), lastCertificate);
         if (parsed.isPresent() && handler.get().isIssuedBy(parsed.get(), parsed.get())) {
-            return true;
+            return handler.get().canBeRoot(parsed.get());
         }
         linkIssuerThroughHandler(lastCertificate, new HashSet<>());
         if (lastCertificate.getIssuerCertificateUuid() == null) {
             return false;
         }
         return completeChainThroughHandler(constructCertificateChainFromInventory(lastCertificate, certificateChain),
-                certificateChain);
+                certificateChain, reached);
     }
 
     private static Optional<ParsedCertificate> parsedOrEmpty(CertificateTypeHandler handler, Certificate certificate) {

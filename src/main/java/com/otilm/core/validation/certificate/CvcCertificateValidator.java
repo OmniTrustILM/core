@@ -13,12 +13,14 @@ import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.writer.CertificateValidationWriter;
 import com.otilm.core.settings.SettingsCache;
 import java.security.cert.CertificateException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,6 +46,13 @@ public class CvcCertificateValidator implements ICertificateValidator {
     private static final ObjectMapper OBJECT_MAPPER = ObjectMapperFactory.storage();
 
     private CertificateValidationWriter validationWriter;
+
+    private CvcCertificateRepository cvcCertificateRepository;
+
+    @Autowired
+    public void setCvcCertificateRepository(CvcCertificateRepository cvcCertificateRepository) {
+        this.cvcCertificateRepository = cvcCertificateRepository;
+    }
 
     @Autowired
     public void setValidationWriter(CertificateValidationWriter validationWriter) {
@@ -75,16 +84,16 @@ public class CvcCertificateValidator implements ICertificateValidator {
             CertificateValidationStatus issuerStatus, RaProfile raProfile) throws CertificateException {
         Instant now = Instant.now();
         CvcCertificateEntity cvc = CvcCertificateEntity.fromOrNull(certificate);
-        CertificateValidationCheckDto validity = cvc != null && isLinkCertificate(cvc)
+        CvcCertificate parsed = parse(certificate);
+        CvcCertificate parsedIssuer = issuer == null ? null : parse(issuer);
+        CertificateValidationCheckDto validity = cvc != null && isLinkCertificate(cvc, parsed, parsedIssuer)
                 ? CvcValidityCheck.checkLinkCertificate(certificate.getNotBefore().toInstant(), now)
                 : CvcValidityCheck
                         .check(certificate.getNotBefore().toInstant(), certificate.getNotAfter().toInstant(), now,
                                 expiringThreshold(raProfile));
         Map<CertificateValidationCheck, CertificateValidationCheckDto> output = new LinkedHashMap<>();
         output.put(CertificateValidationCheck.CERTIFICATE_VALIDITY, validity);
-        CvcCertificate parsed = parse(certificate);
-        CvcCertificate parsedIssuer = issuer == null ? null : parse(issuer);
-        CertificateValidationCheckDto signature = CvcChainCheck.signature(parsed, parsedIssuer);
+        CertificateValidationCheckDto signature = signatureCheck(cvc, parsed, parsedIssuer);
         CertificateValidationCheckDto chain = CvcChainCheck.chain(parsed, parsedIssuer, issuerStatus);
         output.put(CertificateValidationCheck.SIGNATURE_VERIFICATION, signature);
         CertificateValidationCheckDto authorization = authorizationCheck(cvc, CvcCertificateEntity.fromOrNull(issuer));
@@ -133,11 +142,36 @@ public class CvcCertificateValidator implements ICertificateValidator {
 
     /**
      * A CVCA certificate that is not the root of its own chain: one that names another authority than itself, or has an
-     * issuer in the inventory, which is how a link certificate of a rollover that kept the reference shows.
+     * issuer in the inventory or in the chain given, which is how a link certificate of a rollover that kept the
+     * reference shows.
      */
-    private static boolean isLinkCertificate(CvcCertificateEntity certificate) {
-        return "cvca".equals(certificate.getRole()) && (certificate.getIssuerCertificateUuid() != null
-                || !Objects.equals(certificate.getHolderReference(), certificate.getAuthorityReference()));
+    private static boolean isLinkCertificate(CvcCertificateEntity certificate, CvcCertificate parsed,
+            CvcCertificate parsedIssuer) {
+        if (!"cvca".equals(certificate.getRole())) {
+            return false;
+        }
+        boolean signedByAnotherKey = parsedIssuer != null
+                && !Arrays.equals(parsedIssuer.body().publicKey().point(), parsed.body().publicKey().point());
+        return certificate.getIssuerCertificateUuid() != null || signedByAnotherKey
+                || !Objects.equals(certificate.getHolderReference(), certificate.getAuthorityReference());
+    }
+
+    /**
+     * The signature against the issuer. A certificate without an issuer in the chain whose authority reference names
+     * certificates of the inventory, none of which verifies it, has a signature that does not verify, and is not just
+     * waiting for its issuer.
+     */
+    private CertificateValidationCheckDto signatureCheck(CvcCertificateEntity cvc, CvcCertificate parsed,
+            CvcCertificate parsedIssuer) {
+        CertificateValidationCheckDto signature = CvcChainCheck.signature(parsed, parsedIssuer);
+        if (parsedIssuer == null && cvc != null && signature.getStatus() == CertificateValidationStatus.NOT_CHECKED
+                && cvcCertificateRepository != null && cvc.getAuthorityReference() != null
+                && !cvcCertificateRepository.findByHolderReference(cvc.getAuthorityReference()).isEmpty()) {
+            return new CertificateValidationCheckDto(CertificateValidationCheck.SIGNATURE_VERIFICATION,
+                    CertificateValidationStatus.INVALID,
+                    "The certificate is signed by no key of the certificates that carry its authority reference.");
+        }
+        return signature;
     }
 
     private static CertificateValidationCheckDto authorizationCheck(CvcCertificateEntity subject,
