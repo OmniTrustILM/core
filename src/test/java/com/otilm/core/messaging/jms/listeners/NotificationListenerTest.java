@@ -779,6 +779,25 @@ class NotificationListenerTest {
         }
 
         @Test
+        void addsTheParentCommentAuthorToTheGroups_whenTheObjectHasNoOwner() {
+            // given
+            when(objectAssociationService.getOwner(Resource.RA_PROFILE, hostUuid)).thenReturn(null);
+            var parentAuthor = UUID.randomUUID();
+            stubParentCommentWrittenBy(parentAuthor);
+            stubHostVisibleTo(parentAuthor, true);
+            CommentEventData reply = createReplyData(UUID.randomUUID());
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_CREATED, reply, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertThat(recipients)
+                    .extracting(NotificationRecipient::getRecipientType, NotificationRecipient::getRecipientUuid)
+                    .containsExactly(tuple(RecipientType.GROUP, groupUuid), tuple(RecipientType.USER, parentAuthor));
+        }
+
+        @Test
         void omitsTheParentCommentAuthor_whenTheyWroteTheReply() {
             // given
             var parentAuthor = UUID.randomUUID();
