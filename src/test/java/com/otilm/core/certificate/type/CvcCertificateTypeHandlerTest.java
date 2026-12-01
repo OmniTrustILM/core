@@ -708,21 +708,22 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void acceptsASuccessiveRequest_whenItIsAuthenticatedByTheCurrentCertificate() {
             // given
-            ParsedRequest request = parsedRequest("request-authenticated-00004.cvreq");
-            ParsedCertificate current = parsedCertificate("terminal-00002.cvc-der");
+            ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate current = parseCertificate("terminal-00002.cvc-der");
 
             // when
             ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
+            Throwable thrown = catchThrowable(checking);
 
             // then
-            assertThatCode(checking).doesNotThrowAnyException();
+            assertThat(thrown).isNull();
         }
 
         @Test
         void refusesASuccessiveRequest_whenItCarriesNoOuterSignature() {
             // given
-            ParsedRequest request = parsedRequest("request-00001.cvreq");
-            ParsedCertificate current = parsedCertificate("terminal-00001.cvc-der");
+            ParsedRequest request = parseRequest("request-00001.cvreq");
+            ParsedCertificate current = parseCertificate("terminal-00001.cvc-der");
 
             // when
             ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
@@ -736,8 +737,8 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void refusesASuccessiveRequest_whenTheOuterSignatureDoesNotMatchTheCurrentCertificate() {
             // given
-            ParsedRequest request = parsedRequest("request-authenticated-00004.cvreq");
-            ParsedCertificate another = parsedCertificate("terminal-00001.cvc-der");
+            ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate another = parseCertificate("terminal-00001.cvc-der");
 
             // when
             ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, another);
