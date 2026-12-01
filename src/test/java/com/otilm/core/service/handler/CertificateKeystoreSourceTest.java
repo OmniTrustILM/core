@@ -1,7 +1,6 @@
 package com.otilm.core.service.handler;
 
 import com.otilm.api.exception.ValidationException;
-import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CertificateChainService;
@@ -14,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -37,7 +37,7 @@ class CertificateKeystoreSourceTest {
     void refusesACvcCertificate_whenItHasContent() throws Exception {
         // given
         CvcCertificateEntity cvc = new CvcCertificateEntity();
-        cvc.setCertificateContent(new CertificateContent());
+        cvc.setCertificateContent(aCertificateContent().build());
         SecuredUUID uuid = SecuredUUID.fromUUID(UUID.randomUUID());
         when(certificateService.getCertificateEntity(uuid)).thenReturn(cvc);
 

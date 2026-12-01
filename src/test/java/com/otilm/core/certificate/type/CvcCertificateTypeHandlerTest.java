@@ -32,8 +32,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.otilm.core.util.CvcFixtures.read;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 class CvcCertificateTypeHandlerTest {
 
@@ -630,9 +630,10 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable checking = () -> handler.requireSameKey(request, current);
+            Throwable thrown = catchThrowable(checking);
 
             // then
-            assertThatCode(checking).doesNotThrowAnyException();
+            assertThat(thrown).isNull();
         }
 
         @Test
@@ -703,9 +704,10 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable checking = () -> handler.checkRekeyRequest(request, current);
+            Throwable thrown = catchThrowable(checking);
 
             // then
-            assertThatCode(checking).doesNotThrowAnyException();
+            assertThat(thrown).isNull();
         }
 
         @Test
@@ -744,9 +746,10 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable checking = () -> handler.checkRequestForIssuer(request, chain);
+            Throwable thrown = catchThrowable(checking);
 
             // then
-            assertThatCode(checking).doesNotThrowAnyException();
+            assertThat(thrown).isNull();
         }
 
         @Test
@@ -777,9 +780,10 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable checking = () -> handler.checkRequestForIssuer(request, chain);
+            Throwable thrown = catchThrowable(checking);
 
             // then
-            assertThatCode(checking).doesNotThrowAnyException();
+            assertThat(thrown).isNull();
         }
     }
 
@@ -1111,9 +1115,10 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable checking = () -> handler.checkRequestForIssuer(request, List.of());
+            Throwable thrown = catchThrowable(checking);
 
             // then
-            assertThatCode(checking).doesNotThrowAnyException();
+            assertThat(thrown).isNull();
         }
     }
 

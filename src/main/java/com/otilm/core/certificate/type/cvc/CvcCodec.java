@@ -292,7 +292,7 @@ public final class CvcCodec {
             }
             objectIdentifier(parts.getFirst());
             for (BerTlv value : parts.subList(1, parts.size())) {
-                if (value.tag() < 0x80 || value.tag() > 0xBF) {
+                if (!isContextSpecific(value.tag())) {
                     throw new CvcFormatException("The certificate extensions are not well-formed");
                 }
             }
@@ -349,6 +349,15 @@ public final class CvcCodec {
         } catch (DateTimeException e) {
             throw new CvcFormatException("A date of the certificate is not a calendar date");
         }
+    }
+
+    /** Whether the tag is of the context-specific class, which its first byte tells, whatever the tag's length. */
+    private static boolean isContextSpecific(int tag) {
+        int leadingByte = tag;
+        while (leadingByte > 0xFF) {
+            leadingByte >>= 8;
+        }
+        return (leadingByte & 0xC0) == 0x80;
     }
 
     /** A printable character of ISO/IEC 8859-1, the character set of the parts of a reference (A.7.1). */

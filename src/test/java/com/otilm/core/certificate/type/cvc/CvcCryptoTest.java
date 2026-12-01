@@ -179,6 +179,22 @@ class CvcCryptoTest {
     }
 
     @Test
+    void refusesTheKey_whenItsExplicitParametersCarryAnotherCofactorThanTheStandardCurve() {
+        // given
+        byte[] key = CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x87, new byte[]{2});
+        CvcPublicKey otherCofactor = CvcCodec
+                .parseCertificate(CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key))
+                .body()
+                .publicKey();
+
+        // when
+        ThrowingCallable naming = () -> CvcCrypto.curveOf(otherCofactor);
+
+        // then
+        assertThatThrownBy(naming).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
+    }
+
+    @Test
     void refusesTheSignature_whenTheKeyNamesTheSha1Algorithm() {
         // given
         CvcPublicKey dvKey = certificate("dv.cvc-der").body().publicKey();

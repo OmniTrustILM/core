@@ -106,7 +106,8 @@ public final class CvcCrypto {
             ECNamedCurveParameterSpec spec = ECNamedCurveTable.getParameterSpec(name);
             ECDomainParameters supported = new ECDomainParameters(spec.getCurve(), spec.getG(), spec.getN(),
                     spec.getH());
-            if (supported.equals(parameters)) {
+            // the equality of the parameters leaves out the cofactor, which must be that of the standard curve too
+            if (supported.equals(parameters) && supported.getH().equals(parameters.getH())) {
                 return name;
             }
         }

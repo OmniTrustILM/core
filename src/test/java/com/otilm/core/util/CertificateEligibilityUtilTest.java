@@ -35,6 +35,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CryptographicKeyBuilder.aCryptographicKey;
+import static com.otilm.core.util.builders.CryptographicKeyItemBuilder.aKeyItem;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CertificateEligibilityUtilTest {
@@ -267,18 +269,17 @@ class CertificateEligibilityUtilTest {
         // ── Helpers ───────────────────────────────────────────────────────────
 
         private static CvcCertificateEntity createCvcWithSigningKey() {
-            CryptographicKey key = new CryptographicKey();
-            CryptographicKeyItem privateKey = new CryptographicKeyItem();
-            privateKey.setType(KeyType.PRIVATE_KEY);
+            CryptographicKey key = aCryptographicKey().build();
+            CryptographicKeyItem privateKey = aKeyItem()
+                    .withType(KeyType.PRIVATE_KEY)
+                    .withState(KeyState.ACTIVE)
+                    .build();
             privateKey.setKeyAlgorithm(KeyAlgorithm.ECDSA);
             privateKey.setUsage(List.of(KeyUsage.SIGN));
-            privateKey.setState(KeyState.ACTIVE);
             privateKey.setKey(key);
-            CryptographicKeyItem publicKey = new CryptographicKeyItem();
-            publicKey.setType(KeyType.PUBLIC_KEY);
+            CryptographicKeyItem publicKey = aKeyItem().withType(KeyType.PUBLIC_KEY).withState(KeyState.ACTIVE).build();
             publicKey.setKeyAlgorithm(KeyAlgorithm.ECDSA);
             publicKey.setUsage(List.of(KeyUsage.VERIFY));
-            publicKey.setState(KeyState.ACTIVE);
             publicKey.setKey(key);
             key.setItems(Set.of(privateKey, publicKey));
             CvcCertificateEntity cvc = new CvcCertificateEntity();

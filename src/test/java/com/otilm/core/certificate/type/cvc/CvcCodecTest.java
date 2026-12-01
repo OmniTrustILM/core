@@ -377,6 +377,23 @@ class CvcCodecTest {
     }
 
     @Test
+    void readsTheRequest_whenAnExtensionObjectHasAContextSpecificTagOfTwoBytes() {
+        // given
+        byte[] extensions = CvcMutatedFixtures
+                .tlv(0x65,
+                        CvcMutatedFixtures
+                                .tlv(0x73, CvcMutatedFixtures.tlv(0x06, new byte[]{0x2A, 0x03}),
+                                        CvcMutatedFixtures.tlv(0x9F20, new byte[]{1})));
+        byte[] content = CvcMutatedFixtures.requestWithExtensions("request-00001.cvreq", extensions);
+
+        // when
+        CvcRequest parsed = CvcCodec.parseRequest(content);
+
+        // then
+        assertThat(parsed.body().holderReference()).isEqualTo("SEILMTERM00001");
+    }
+
+    @Test
     void refusesTheRequest_whenItsExtensionTemplateHoldsAnObjectThatIsNotContextSpecific() {
         // given
         byte[] extensions = CvcMutatedFixtures
