@@ -25,6 +25,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.CvcFixtures.read;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -163,6 +164,37 @@ class CvcCertificateValidatorTest {
 
         // then
         assertThat(status).isEqualTo(CertificateValidationStatus.INVALID);
+    }
+
+    @Test
+    void reportsTheNonConformance_whenTheLinkKeptTheHolderReferenceOfTheCvcaItFollows() throws Exception {
+        // given — the link certificate has the holder reference of the old CVCA and another key
+        CvcCertificateEntity oldCvca = stored("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity link = stored("link-same-reference.cvc-der", FAR_PAST, FAR_FUTURE);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(link, oldCvca), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        verify(validationWriter)
+                .applyValidationResult(eq(link.getUuid()), eq(CertificateValidationStatus.VALID), any(),
+                        contains("does not conform"));
+    }
+
+    @Test
+    void reportsNoNonConformance_whenTheLinkHasTheNewHolderReference() throws Exception {
+        // given
+        CvcCertificateEntity oldCvca = stored("rollover-old-cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity link = stored("rollover-link.cvc-der", FAR_PAST, FAR_FUTURE);
+
+        // when
+        validator.validateCertificate(List.of(link, oldCvca), true);
+
+        // then
+        verify(validationWriter)
+                .applyValidationResult(eq(link.getUuid()), eq(CertificateValidationStatus.VALID), any(),
+                        not(contains("does not conform")));
     }
 
     @Test

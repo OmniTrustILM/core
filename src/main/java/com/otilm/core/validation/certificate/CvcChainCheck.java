@@ -6,6 +6,7 @@ import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.certificate.type.cvc.CvcCertificate;
 import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.certificate.type.cvc.CvcFormatException;
+import java.util.Arrays;
 import java.util.Objects;
 
 /**
@@ -64,8 +65,21 @@ final class CvcChainCheck {
             return chainResult(CertificateValidationStatus.INVALID,
                     "The issuer certificate is " + issuerStatus.getLabel().toLowerCase() + ".");
         }
+        if (keptTheReferenceOfAnotherKey(subject, issuer)) {
+            return chainResult(CertificateValidationStatus.VALID,
+                    "The certificate is issued by the next one of the chain. It does not conform to the format: it has "
+                            + "the holder reference of the CVCA that issued it, though its key is another, and the "
+                            + "holder reference identifies the key, so a key change takes a new one (TR-03110 Part 3, "
+                            + "A.7.1).");
+        }
         return chainResult(CertificateValidationStatus.VALID,
                 "The certificate is issued by the next one of the chain.");
+    }
+
+    /** A rollover that kept the holder reference: the issuer and the certificate share it but not their keys. */
+    private static boolean keptTheReferenceOfAnotherKey(CvcCertificate subject, CvcCertificate issuer) {
+        return subject.body().holderReference().equals(issuer.body().holderReference())
+                && !Arrays.equals(subject.body().publicKey().point(), issuer.body().publicKey().point());
     }
 
     private static boolean isSelfSigned(CvcCertificate certificate) {
