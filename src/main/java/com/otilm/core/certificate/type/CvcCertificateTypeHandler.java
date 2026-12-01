@@ -37,6 +37,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -53,6 +54,13 @@ import org.springframework.stereotype.Component;
 @Component
 public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
+    private CvcRolloverRelator rolloverRelator;
+
+    @Autowired
+    public void setRolloverRelator(CvcRolloverRelator rolloverRelator) {
+        this.rolloverRelator = rolloverRelator;
+    }
+
     private static final int COUNTRY_LENGTH = 2;
     private static final int SEQUENCE_LENGTH = 5;
     private static final String ROLE_CVCA = "cvca";
@@ -60,6 +68,11 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     private static final String PUBLIC_KEY_ALGORITHM = "ECDSA";
     private static final String NOT_GENERATED = "The platform does not build CVC requests: a CV request carries the key "
             + "and the signatures of its applicant, so the client sends it";
+
+    @Override
+    public void afterStored(Certificate certificate) {
+        rolloverRelator.relate(certificate);
+    }
 
     @Override
     public String typeCode() {
