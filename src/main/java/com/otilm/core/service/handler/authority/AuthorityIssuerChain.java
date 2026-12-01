@@ -1,12 +1,12 @@
 package com.otilm.core.service.handler.authority;
 
-import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.CertificateRequestException;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.repository.CertificateRepository;
-import com.otilm.core.service.CertificateUploadService;
+import com.otilm.core.service.CertificateInternalService;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -17,8 +17,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * The certificate chain of an authority as a type handler reads it, for a type whose requests are checked against it.
- * The chain is advisory: an authority that cannot give it, or gives certificates the handler does not read, leaves the
- * request unchecked and nothing stored, and the authority itself still decides on the request.
+ * Reading the chain is advisory: an authority that cannot give it, or gives an entry the handler does not read, leaves
+ * the request unchecked and nothing stored, and the authority itself still decides on the request. Storing a chain that
+ * was read is not: a certificate of it that cannot be stored refuses the request.
  */
 @Component
 public class AuthorityIssuerChain {
@@ -27,17 +28,19 @@ public class AuthorityIssuerChain {
 
     private final AuthorityProviderAdapterFactory adapterFactory;
     private final CertificateRepository certificateRepository;
-    private final CertificateUploadService uploadService;
+    private final CertificateInternalService certificateService;
 
     public AuthorityIssuerChain(AuthorityProviderAdapterFactory adapterFactory,
-            CertificateRepository certificateRepository, CertificateUploadService uploadService) {
+            CertificateRepository certificateRepository, CertificateInternalService certificateService) {
         this.adapterFactory = adapterFactory;
         this.certificateRepository = certificateRepository;
-        this.uploadService = uploadService;
+        this.certificateService = certificateService;
     }
 
     /**
-     * @return the issuing certificate first and the root last, empty when the authority gives none the handler reads
+     * @return the issuing certificate first and the root last; empty when the authority gives no chain, and also when
+     * any entry of it has no data or is not a certificate the handler reads, because a part of a chain would be checked
+     * against the wrong root
      */
     public List<ParsedCertificate> read(RaProfile raProfile, CertificateTypeHandler handler) {
         List<ParsedCertificate> chain = new ArrayList<>();
@@ -48,6 +51,10 @@ public class AuthorityIssuerChain {
             for (AdapterOperationResult entry : entries) {
                 Optional<ParsedCertificate> parsed = parse(handler, entry);
                 if (parsed.isEmpty()) {
+                    logger
+                            .warn("An entry of the certificate chain of the authority of RA profile {} is no "
+                                    + "certificate the type reads, so the request is not checked against the chain",
+                                    raProfile.getName());
                     return List.of();
                 }
                 chain.add(parsed.get());
@@ -62,21 +69,26 @@ public class AuthorityIssuerChain {
     }
 
     /**
-     * Registers the certificates of the chain that the inventory does not hold yet.
+     * Stores the certificates of the chain that the inventory does not hold yet, without the triggers and the owner
+     * assignment of an upload by a user.
      *
      * @throws CertificateRequestException when a certificate of the chain cannot be stored
      */
     public void store(List<ParsedCertificate> chain) throws CertificateRequestException {
         for (ParsedCertificate certificate : chain) {
-            if (certificateRepository.findByFingerprint(certificate.properties().fingerprint()).isPresent()) {
+            String fingerprint = certificate.properties().fingerprint();
+            if (certificateRepository.findByFingerprint(fingerprint).isPresent()) {
                 continue;
             }
             try {
-                uploadService.upload(Base64.getEncoder().encodeToString(certificate.encoded()), List.of(), true);
-            } catch (AlreadyExistException registeredMeanwhile) {
-                // another request registered it since it was looked up
+                certificateService
+                        .createCertificate(Base64.getEncoder().encodeToString(certificate.encoded()),
+                                CertificateType.fromCode(certificate.typeCode()));
             } catch (Exception e) {
-                throw new CertificateRequestException("A certificate of the authority chain cannot be stored", e);
+                // a concurrent request may have stored it since it was looked up
+                if (certificateRepository.findByFingerprint(fingerprint).isEmpty()) {
+                    throw new CertificateRequestException("A certificate of the authority chain cannot be stored", e);
+                }
             }
         }
     }

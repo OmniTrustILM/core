@@ -49,6 +49,8 @@ class ClientOperationServiceImplRekeyRequestTest {
 
     @Test
     void checksTheRequestAsASuccessorRequest_whenARekeyRequestIsSent() throws Exception {
+        // given — the current certificate and the parsed rekey request arranged in the setup
+
         // when
         service.checkRekeyRequest(handler, createRekey(), oldCertificate);
 

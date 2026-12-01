@@ -1,14 +1,14 @@
 package com.otilm.core.service.handler.authority;
 
-import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.CertificateRequestException;
 import com.otilm.api.exception.ConnectorException;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.repository.CertificateRepository;
-import com.otilm.core.service.CertificateUploadService;
+import com.otilm.core.service.CertificateInternalService;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -24,8 +24,6 @@ import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,7 +38,7 @@ class AuthorityIssuerChainTest {
     @Mock
     private CertificateRepository certificateRepository;
     @Mock
-    private CertificateUploadService uploadService;
+    private CertificateInternalService certificateService;
 
     private final CvcCertificateTypeHandler handler = new CvcCertificateTypeHandler();
     private AuthorityIssuerChain chain;
@@ -49,7 +47,7 @@ class AuthorityIssuerChainTest {
 
     @BeforeEach
     void createTheChainReader() {
-        chain = new AuthorityIssuerChain(adapterFactory, certificateRepository, uploadService);
+        chain = new AuthorityIssuerChain(adapterFactory, certificateRepository, certificateService);
         authority = new AuthorityInstanceReference();
         raProfile = new RaProfile();
         raProfile.setName("cvc-profile");
@@ -115,7 +113,7 @@ class AuthorityIssuerChainTest {
     }
 
     @Test
-    void registersOnlyTheCertificatesTheInventoryLacks_whenStoringTheChain() throws Exception {
+    void storesOnlyTheCertificatesTheInventoryLacks_whenStoringTheChain() throws Exception {
         // given
         ParsedCertificate known = handler.parseCertificate(read("cvca.cvc-der")).orElseThrow();
         ParsedCertificate unknown = handler.parseCertificate(read("dv.cvc-der")).orElseThrow();
@@ -127,25 +125,30 @@ class AuthorityIssuerChainTest {
         chain.store(List.of(unknown, known));
 
         // then
-        verify(uploadService).upload(eq(Base64.getEncoder().encodeToString(unknown.encoded())), any(), eq(true));
-        verify(uploadService, never())
-                .upload(eq(Base64.getEncoder().encodeToString(known.encoded())), any(), anyBoolean());
+        verify(certificateService)
+                .createCertificate(Base64.getEncoder().encodeToString(unknown.encoded()), CertificateType.CVC);
+        verify(certificateService, never())
+                .createCertificate(Base64.getEncoder().encodeToString(known.encoded()), CertificateType.CVC);
     }
 
     @Test
-    void goesOn_whenACertificateOfTheChainWasRegisteredMeanwhile() throws Exception {
+    void goesOn_whenACertificateOfTheChainWasStoredMeanwhile() throws Exception {
         // given
         ParsedCertificate first = handler.parseCertificate(read("dv.cvc-der")).orElseThrow();
         ParsedCertificate second = handler.parseCertificate(read("cvca.cvc-der")).orElseThrow();
-        when(certificateRepository.findByFingerprint(any())).thenReturn(Optional.empty());
-        when(uploadService.upload(eq(Base64.getEncoder().encodeToString(first.encoded())), any(), anyBoolean()))
-                .thenThrow(new AlreadyExistException("exists"));
+        when(certificateRepository.findByFingerprint(first.properties().fingerprint()))
+                .thenReturn(Optional.empty(), Optional.of(aCertificate().build()));
+        when(certificateRepository.findByFingerprint(second.properties().fingerprint())).thenReturn(Optional.empty());
+        when(certificateService
+                .createCertificate(Base64.getEncoder().encodeToString(first.encoded()), CertificateType.CVC))
+                .thenThrow(new IllegalStateException("duplicate key"));
 
         // when
         chain.store(List.of(first, second));
 
         // then
-        verify(uploadService).upload(eq(Base64.getEncoder().encodeToString(second.encoded())), any(), eq(true));
+        verify(certificateService)
+                .createCertificate(Base64.getEncoder().encodeToString(second.encoded()), CertificateType.CVC);
     }
 
     @Test
@@ -154,7 +157,8 @@ class AuthorityIssuerChainTest {
         ParsedCertificate first = handler.parseCertificate(read("dv.cvc-der")).orElseThrow();
         ParsedCertificate second = handler.parseCertificate(read("cvca.cvc-der")).orElseThrow();
         when(certificateRepository.findByFingerprint(any())).thenReturn(Optional.empty());
-        when(uploadService.upload(eq(Base64.getEncoder().encodeToString(first.encoded())), any(), anyBoolean()))
+        when(certificateService
+                .createCertificate(Base64.getEncoder().encodeToString(first.encoded()), CertificateType.CVC))
                 .thenThrow(new IllegalStateException("refused"));
 
         // when
@@ -164,8 +168,8 @@ class AuthorityIssuerChainTest {
         assertThatThrownBy(storing)
                 .isInstanceOf(CertificateRequestException.class)
                 .hasMessageContaining("cannot be stored");
-        verify(uploadService, never())
-                .upload(eq(Base64.getEncoder().encodeToString(second.encoded())), any(), anyBoolean());
+        verify(certificateService, never())
+                .createCertificate(Base64.getEncoder().encodeToString(second.encoded()), CertificateType.CVC);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
