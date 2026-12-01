@@ -2085,6 +2085,24 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void recordsFailedHistory_whenRefusingToDeleteATrustedCertificate() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(uuid);
+
+            // then
+            assertThatThrownBy(delete).isInstanceOf(ValidationException.class);
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is trusted. Remove trust first.");
+        }
+
+        @Test
         void reportsTheSkippedTrustedCertificate_whenBulkDeleting() {
             // given
             var trustedCaName = "Trusted Test CA";
