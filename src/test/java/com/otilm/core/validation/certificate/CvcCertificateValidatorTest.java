@@ -236,6 +236,34 @@ class CvcCertificateValidatorTest {
                         contains("domain parameters"));
     }
 
+    @Test
+    void isExpiring_whenTheThresholdOfTheRaProfileIsLongerThanTheDaysLeft() throws Exception {
+        // given
+        int daysLeft = 20;
+        raProfile.setExpiringThreshold(daysLeft + 10);
+        CvcCertificateEntity root = stored("cvca.cvc-der", FAR_PAST, daysLeft);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(root), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.EXPIRING);
+    }
+
+    @Test
+    void isValid_whenTheThresholdOfTheRaProfileIsShorterThanTheDaysLeft() throws Exception {
+        // given
+        int daysLeft = 20;
+        raProfile.setExpiringThreshold(daysLeft - 10);
+        CvcCertificateEntity root = stored("cvca.cvc-der", FAR_PAST, daysLeft);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(root), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"Pacific/Kiritimati", "America/Los_Angeles", "Pacific/Pago_Pago", "UTC"})
     void isValidOnTheExpirationDateAndExpiredTheDayAfter_inAnyTimeZone(String zone) throws Exception {
