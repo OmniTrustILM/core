@@ -27,6 +27,8 @@ import java.util.Set;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.otilm.core.util.CvcFixtures.read;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -95,6 +97,17 @@ class CvcCertificateTypeHandlerTest {
 
         // then
         assertThat(certificate).isInstanceOf(CvcCertificateEntity.class);
+    }
+
+    @Test
+    void leavesRenewalOutOfTheAutomaticOnes_whenAskedForTheAutomaticRenewalOperations() {
+        // given — a CVC is renewed from a request of its holder, which the platform cannot build
+
+        // when
+        Set<CertificateOperation> operations = handler.automaticRenewalOperations();
+
+        // then
+        assertThat(operations).doesNotContain(CertificateOperation.RENEW).contains(CertificateOperation.REKEY);
     }
 
     // ── ParsingCertificates ──────────────────────────────────────────────────
@@ -650,6 +663,38 @@ class CvcCertificateTypeHandlerTest {
             assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining(NOT_CVC_HOLDER);
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"FRILMTERM00001", "SEILMXERM00001"})
+        void refusesTheRequest_whenItKeepsTheKeyForAHolderOfAnotherCountryOrMnemonic(String otherHolder) {
+            // given
+            ParsedRequest request = handler
+                    .parseRequest(CvcMutatedFixtures.requestWithHolder("request-00001.cvreq", otherHolder))
+                    .orElseThrow();
+            ParsedCertificate current = parsedCertificate(TERMINAL);
+
+            // when
+            ThrowingCallable checking = () -> handler.requireSameKey(request, current);
+
+            // then
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining(otherHolder);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"FRILMTERM00005", "SEILMXERM00005"})
+        void refusesTheRequest_whenItCarriesANewKeyForAHolderOfAnotherCountryOrMnemonic(String otherHolder) {
+            // given
+            ParsedRequest request = handler
+                    .parseRequest(CvcMutatedFixtures.requestWithHolder("request-p384-00005.cvreq", otherHolder))
+                    .orElseThrow();
+            ParsedCertificate current = parsedCertificate(TERMINAL);
+
+            // when
+            ThrowingCallable checking = () -> handler.checkRekeyRequest(request, current);
+
+            // then
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining(otherHolder);
+        }
+
         @Test
         void acceptsTheRequest_whenItCarriesANewKeyForTheSameHolder() {
             // given
@@ -782,6 +827,18 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
+        void keepsTheSignatureAlgorithmOfTheKey_whenARequestIsStored() {
+            // given
+            ParsedRequest request = parsedRequest("request-00001.cvreq");
+
+            // when
+            CertificateRequestEntity stored = handler.newCertificateRequest(request);
+
+            // then
+            assertThat(stored.getSignatureAlgorithm()).isEqualTo("SHA256withECDSA");
+        }
+
+        @Test
         void keepsBothReferences_whenTheRequestIsAuthenticated() {
             // given
             ParsedRequest authenticated = parsedRequest("request-authenticated-00004.cvreq");
@@ -828,6 +885,22 @@ class CvcCertificateTypeHandlerTest {
             assertThat(stamped.getComplianceStatus()).isEqualTo(ComplianceStatus.NOT_CHECKED);
             assertThat(stamped.getEffectiveDate()).isEqualTo(LocalDate.of(2026, Month.OCTOBER, 30));
             assertThat(stamped.getExpirationDate()).isEqualTo(LocalDate.of(2027, Month.JANUARY, 28));
+        }
+
+        @Test
+        void givesTheRequestAndTheCertificateOfTheSameKeyTheSameFingerprint_whenBothAreStamped() {
+            // given
+            ParsedRequest request = parsedRequest("request-00001.cvreq");
+            ParsedCertificate issued = parsedCertificate(TERMINAL);
+
+            // when
+            CvcCertificateEntity requested = (CvcCertificateEntity) handler
+                    .stampRequested(new CvcCertificateEntity(), request);
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler
+                    .stampIssued(new CvcCertificateEntity(), issued);
+
+            // then
+            assertThat(requested.getPublicKeyFingerprint()).isEqualTo(stamped.getPublicKeyFingerprint());
         }
 
         @Test
@@ -1041,6 +1114,51 @@ class CvcCertificateTypeHandlerTest {
 
             // then
             assertThatCode(checking).doesNotThrowAnyException();
+        }
+    }
+
+    // ── KeepingTheEncoding ───────────────────────────────────────────────────
+    @Nested
+    class KeepingTheEncoding {
+
+        @Test
+        void keepsTheEncodingOfTheCertificate_whenTheInputArrayIsChangedAfterParsing() {
+            // given
+            byte[] content = read(TERMINAL);
+            ParsedCertificate parsed = handler.parseCertificate(content).orElseThrow();
+
+            // when
+            content[content.length - 1] ^= 0x01;
+
+            // then
+            assertThat(parsed.encoded()).isEqualTo(read(TERMINAL));
+        }
+
+        @Test
+        void keepsTheEncodingOfTheRequest_whenTheInputArrayIsChangedAfterParsing() {
+            // given
+            byte[] content = read("request-00001.cvreq");
+            ParsedRequest parsed = handler.parseRequest(content).orElseThrow();
+
+            // when
+            content[content.length - 1] ^= 0x01;
+
+            // then
+            assertThat(parsed.encoded()).isEqualTo(read("request-00001.cvreq"));
+        }
+
+        @Test
+        void givesFreshBytes_whenTheCertificateIsEncodedForDownload() {
+            // given
+            ParsedCertificate certificate = parsedCertificate(TERMINAL);
+            byte[] first = handler.encode(List.of(certificate), CertificateFormat.RAW, CertificateFormatEncoding.DER);
+
+            // when
+            first[0] ^= 0x01;
+            byte[] second = handler.encode(List.of(certificate), CertificateFormat.RAW, CertificateFormatEncoding.DER);
+
+            // then
+            assertThat(second).isEqualTo(read(TERMINAL));
         }
     }
 

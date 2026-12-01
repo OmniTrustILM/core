@@ -313,7 +313,90 @@ class CvcCodecTest {
         assertThat(parsed.body().holderReference()).isEqualTo(reference);
     }
 
+    @Test
+    void tellsInvalid_whenTheKeyAlgorithmIdentifierIsMalformed() {
+        // given
+        byte[] key = CvcMutatedFixtures
+                .tlv(0x7F49, CvcMutatedFixtures.tlv(0x06), CvcMutatedFixtures.tlv(0x86, new byte[]{4, 1, 2}));
+        byte[] content = CvcMutatedFixtures.certificateWithKey("terminal-00001.cvc-der", key);
+
+        // when
+        CvcCodec.Kind kind = CvcCodec.kindOf(content);
+
+        // then
+        assertThat(kind).isEqualTo(CvcCodec.Kind.INVALID);
+    }
+
+    @Test
+    void readsTheKey_whenTheCofactorIsOmitted() {
+        // given
+        byte[] key = CvcMutatedFixtures.keyWithoutField("cvca.cvc-der", 0x87);
+        byte[] content = CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key);
+
+        // when
+        CvcCertificate parsed = CvcCodec.parseCertificate(content);
+
+        // then
+        assertThat(parsed.body().publicKey().parameters()).isNotNull();
+    }
+
+    @Test
+    void readsTheRequest_whenItsExtensionTemplateHoldsAnIdentifierAndContextSpecificObjects() {
+        // given
+        byte[] extensions = CvcMutatedFixtures
+                .tlv(0x65,
+                        CvcMutatedFixtures
+                                .tlv(0x73, CvcMutatedFixtures.tlv(0x06, new byte[]{0x2A, 0x03}),
+                                        CvcMutatedFixtures.tlv(0x81, new byte[]{1})));
+        byte[] content = CvcMutatedFixtures.requestWithExtensions("request-00001.cvreq", extensions);
+
+        // when
+        CvcRequest parsed = CvcCodec.parseRequest(content);
+
+        // then
+        assertThat(parsed.body().holderReference()).isEqualTo("SEILMTERM00001");
+    }
+
+    @Test
+    void refusesTheRequest_whenItsExtensionTemplateHoldsAnObjectThatIsNotContextSpecific() {
+        // given
+        byte[] extensions = CvcMutatedFixtures
+                .tlv(0x65,
+                        CvcMutatedFixtures
+                                .tlv(0x73, CvcMutatedFixtures.tlv(0x06, new byte[]{0x2A, 0x03}),
+                                        CvcMutatedFixtures.tlv(0x04, new byte[]{1})));
+        byte[] content = CvcMutatedFixtures.requestWithExtensions("request-00001.cvreq", extensions);
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseRequest(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("extensions");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static byte[] concat(byte[] first, byte[] second) {
+        byte[] joined = Arrays.copyOf(first, first.length + second.length);
+        System.arraycopy(second, 0, joined, first.length, second.length);
+        return joined;
+    }
+
+    private static byte[] offTheCurvePoint() {
+        byte[] point = new byte[65];
+        Arrays.fill(point, (byte) 1);
+        point[0] = 0x04;
+        return point;
+    }
+
+    private static byte[] certificateWithExtensions(byte[] extensions) {
+        CvcCertificate certificate = certificate("terminal-00001.cvc-der");
+        byte[] fields = BerTlv.readSingle(certificate.body().encoded()).value();
+        byte[] body = concat(fields, extensions);
+        return CvcMutatedFixtures
+                .tlv(0x7F21, CvcMutatedFixtures.tlv(0x7F4E, body),
+                        CvcMutatedFixtures.tlv(0x5F37, certificate.signature()));
+    }
 
     private static byte[][] nineEmptyObjects() {
         byte[][] objects = new byte[9][];
@@ -329,6 +412,69 @@ class CvcCodecTest {
         byte[] otherKey = CvcMutatedFixtures.tlv(0x7F49, new byte[]{0x06, 0x03, 0x2A, 0x03, 0x04});
         return Stream
                 .of(arguments(named("is not a certificate object", other)),
+                        arguments(named("has an empty key algorithm identifier",
+                                CvcMutatedFixtures
+                                        .certificateWithKey(sample,
+                                                CvcMutatedFixtures
+                                                        .tlv(0x7F49, CvcMutatedFixtures.tlv(0x06),
+                                                                CvcMutatedFixtures.tlv(0x86, new byte[]{4, 1, 2}))))),
+                        arguments(named("has an empty terminal type identifier",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x7F4C,
+                                                concat(CvcMutatedFixtures.tlv(0x06),
+                                                        CvcMutatedFixtures.tlv(0x53, new byte[]{3}))))),
+                        arguments(named("has the SHA-1 key algorithm",
+                                CvcMutatedFixtures
+                                        .certificateWithKey(sample,
+                                                CvcMutatedFixtures.keyWithOid(sample, "0.4.0.127.0.7.2.2.2.2.1")))),
+                        arguments(named("has an unknown key algorithm under the ECDSA identifier",
+                                CvcMutatedFixtures
+                                        .certificateWithKey(sample,
+                                                CvcMutatedFixtures.keyWithOid(sample, "0.4.0.127.0.7.2.2.2.2.9")))),
+                        arguments(named("has a lowercase country in a reference",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x5F20,
+                                                "seILMTERM00001".getBytes(StandardCharsets.ISO_8859_1)))),
+                        arguments(named("has a digit in the country of a reference",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x5F20,
+                                                "S1ILMTERM00001".getBytes(StandardCharsets.ISO_8859_1)))),
+                        arguments(named("has a lowercase letter in the sequence of a reference",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x5F20,
+                                                "SEILMTERM0000a".getBytes(StandardCharsets.ISO_8859_1)))),
+                        arguments(named("has punctuation in the sequence of a reference",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x5F20,
+                                                "SEILMTERM0000-".getBytes(StandardCharsets.ISO_8859_1)))),
+                        arguments(named("has five bytes of authorization for an inspection system", CvcMutatedFixtures
+                                .certificateWithFieldValue(sample, 0x7F4C,
+                                        concat(CvcMutatedFixtures.tlv(0x06, new byte[]{4, 0, 127, 0, 7, 3, 1, 2, 1}),
+                                                CvcMutatedFixtures.tlv(0x53, new byte[]{3, 0, 0, 0, 0}))))),
+                        arguments(named("has one byte of authorization for an authentication terminal",
+                                CvcMutatedFixtures
+                                        .certificateWithFieldValue(sample, 0x7F4C,
+                                                concat(CvcMutatedFixtures
+                                                        .tlv(0x06, new byte[]{4, 0, 127, 0, 7, 3, 1, 2, 2}),
+                                                        CvcMutatedFixtures.tlv(0x53, new byte[]{3}))))),
+                        arguments(named("has a base point that is not on the curve",
+                                CvcMutatedFixtures
+                                        .certificateWithKey("cvca.cvc-der",
+                                                CvcMutatedFixtures
+                                                        .keyWithFieldValue("cvca.cvc-der", 0x84, offTheCurvePoint())))),
+                        arguments(named("has only one of the domain parameters",
+                                CvcMutatedFixtures
+                                        .certificateWithKey("cvca.cvc-der",
+                                                CvcMutatedFixtures.keyKeeping("cvca.cvc-der", 0x81, 0x86)))),
+                        arguments(named("has its domain parameters in another order",
+                                CvcMutatedFixtures
+                                        .certificateWithKey("cvca.cvc-der",
+                                                CvcMutatedFixtures.keyWithExchanged("cvca.cvc-der", 0x81, 0x82)))),
+                        arguments(named("has an extension template without an identifier",
+                                certificateWithExtensions(CvcMutatedFixtures
+                                        .tlv(0x65,
+                                                CvcMutatedFixtures
+                                                        .tlv(0x73, CvcMutatedFixtures.tlv(0x80, new byte[]{1})))))),
                         arguments(named("has an empty profile identifier",
                                 CvcMutatedFixtures.certificateWithFieldValue(sample, 0x5F29, new byte[0]))),
                         arguments(named("has another profile identifier than version 1",

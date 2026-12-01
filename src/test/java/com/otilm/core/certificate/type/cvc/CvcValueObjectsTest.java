@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import static com.otilm.core.util.CvcFixtures.read;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** What a CVC object holds is the content of its bytes, so two objects read from the same bytes are equal. */
 class CvcValueObjectsTest {
 
     @Test
@@ -55,19 +54,6 @@ class CvcValueObjectsTest {
         // when
         CvcPublicKey first = CvcCodec.parseCertificate(content).body().publicKey();
         CvcPublicKey second = CvcCodec.parseCertificate(content.clone()).body().publicKey();
-
-        // then
-        assertThat(first).isEqualTo(second).hasSameHashCodeAs(second);
-    }
-
-    @Test
-    void equalsTheDomainParameters_whenTheyAreReadFromTheSameBytes() {
-        // given
-        byte[] content = read("cvca.cvc-der");
-
-        // when
-        CvcDomainParameters first = CvcCodec.parseCertificate(content).body().publicKey().parameters();
-        CvcDomainParameters second = CvcCodec.parseCertificate(content.clone()).body().publicKey().parameters();
 
         // then
         assertThat(first).isEqualTo(second).hasSameHashCodeAs(second);
@@ -145,22 +131,6 @@ class CvcValueObjectsTest {
 
         // then
         assertThat(printed).contains("parameters=true");
-    }
-
-    @Test
-    void namesTheOrder_whenTheDomainParametersArePrinted() {
-        // given
-        CvcDomainParameters parameters = CvcCodec
-                .parseCertificate(read("cvca.cvc-der"))
-                .body()
-                .publicKey()
-                .parameters();
-
-        // when
-        String printed = parameters.toString();
-
-        // then
-        assertThat(printed).contains("order=");
     }
 
     @Test

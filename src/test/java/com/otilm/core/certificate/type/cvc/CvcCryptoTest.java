@@ -143,4 +143,64 @@ class CvcCryptoTest {
         // then
         assertThat(outerValid).isFalse();
     }
+
+    @Test
+    void namesTheCurve_whenTheCofactorOfTheParametersIsOmitted() {
+        // given
+        byte[] key = CvcMutatedFixtures.keyWithoutField("cvca.cvc-der", 0x87);
+        CvcPublicKey withoutCofactor = CvcCodec
+                .parseCertificate(CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key))
+                .body()
+                .publicKey();
+
+        // when
+        String curve = CvcCrypto.curveOf(withoutCofactor);
+
+        // then
+        assertThat(curve).isEqualTo("secp256r1");
+    }
+
+    @Test
+    void refusesTheKey_whenItsExplicitParametersAreThoseOfNoSupportedCurve() {
+        // given — the point is on a supported curve, but the order is not the one of any
+        byte[] order = certificate("cvca.cvc-der").body().publicKey().parameters().getN().toByteArray();
+        order[order.length - 1] ^= 0x01;
+        byte[] key = CvcMutatedFixtures.keyWithFieldValue("cvca.cvc-der", 0x85, order);
+        CvcPublicKey foreign = CvcCodec
+                .parseCertificate(CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", key))
+                .body()
+                .publicKey();
+
+        // when
+        ThrowingCallable naming = () -> CvcCrypto.curveOf(foreign);
+
+        // then
+        assertThatThrownBy(naming).isInstanceOf(CvcFormatException.class).hasMessageContaining("supported curve");
+    }
+
+    @Test
+    void refusesTheSignature_whenTheKeyNamesTheSha1Algorithm() {
+        // given
+        CvcPublicKey dvKey = certificate("dv.cvc-der").body().publicKey();
+        CvcPublicKey sha1Key = new CvcPublicKey("0.4.0.127.0.7.2.2.2.2.1", dvKey.point(), null);
+        CvcCertificate terminal = certificate("terminal-00001.cvc-der");
+
+        // when
+        boolean valid = CvcCrypto.verify(terminal, sha1Key);
+
+        // then
+        assertThat(valid).isFalse();
+    }
+
+    @Test
+    void namesTheSignatureAlgorithmOfTheKey_whenAskedForItsDisplayName() {
+        // given
+        CvcPublicKey key = certificate("terminal-00001.cvc-der").body().publicKey();
+
+        // when
+        String algorithm = CvcCrypto.signatureAlgorithmOf(key);
+
+        // then
+        assertThat(algorithm).isEqualTo("SHA256withECDSA");
+    }
 }

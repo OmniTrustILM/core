@@ -1,5 +1,6 @@
 package com.otilm.core.validation.certificate;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.api.model.core.certificate.CertificateValidationCheck;
 import com.otilm.api.model.core.certificate.CertificateValidationCheckDto;
@@ -71,8 +72,9 @@ public class CvcCertificateValidator implements ICertificateValidator {
         String resultJson;
         try {
             resultJson = OBJECT_MAPPER.writeValueAsString(output);
-        } catch (Exception e) {
-            throw new CertificateException("Error in serialization of validation output for " + certificate);
+        } catch (JsonProcessingException e) {
+            logger.warn("The validation output of certificate {} cannot be serialized", certificate.getUuid(), e);
+            throw new CertificateException("Error in serialization of validation output for " + certificate, e);
         }
         OffsetDateTime now = OffsetDateTime.now();
         validationWriter.applyValidationResult(certificate.getUuid(), check.getStatus(), now, resultJson);

@@ -70,6 +70,14 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         return EnumSet.of(CertificateOperation.VALIDATE, CertificateOperation.RENEW, CertificateOperation.REKEY);
     }
 
+    /** A CVC is renewed from a request of its holder, which the platform cannot build, so never by itself. */
+    @Override
+    public Set<CertificateOperation> automaticRenewalOperations() {
+        Set<CertificateOperation> operations = EnumSet.copyOf(supportedOperations());
+        operations.remove(CertificateOperation.RENEW);
+        return operations;
+    }
+
     @Override
     public CertificateRequestFormat defaultRequestFormat() {
         return CertificateRequestFormat.CVC;
@@ -77,14 +85,15 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public Optional<ParsedCertificate> parseCertificate(byte[] content) {
-        CvcCodec.Kind kind = CvcCodec.kindOf(content);
+        byte[] encoded = content.clone();
+        CvcCodec.Kind kind = CvcCodec.kindOf(encoded);
         if (kind == CvcCodec.Kind.NONE || kind == CvcCodec.Kind.REQUEST) {
             return Optional.empty();
         }
         try {
-            CvcCertificate certificate = CvcCodec.parseCertificate(content);
+            CvcCertificate certificate = CvcCodec.parseCertificate(encoded);
             requireDomainParametersWhereAllowed(certificate);
-            return Optional.of(new ParsedCertificate(typeCode(), content, propertiesOf(certificate)));
+            return Optional.of(new ParsedCertificate(typeCode(), encoded, propertiesOf(certificate)));
         } catch (CvcFormatException e) {
             throw new CertificateTypeHandlerException("The CVC is not valid: " + e.getMessage());
         }
@@ -92,12 +101,13 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public Optional<ParsedRequest> parseRequest(byte[] content) {
-        CvcCodec.Kind kind = CvcCodec.kindOf(content);
+        byte[] encoded = content.clone();
+        CvcCodec.Kind kind = CvcCodec.kindOf(encoded);
         if (kind == CvcCodec.Kind.NONE || kind == CvcCodec.Kind.CERTIFICATE) {
             return Optional.empty();
         }
         try {
-            return Optional.of(parsedRequestOf(CvcCodec.parseRequest(content), content));
+            return Optional.of(parsedRequestOf(CvcCodec.parseRequest(encoded), encoded));
         } catch (CvcFormatException e) {
             throw new CertificateTypeHandlerException("The CVC request is not valid: " + e.getMessage());
         }
@@ -249,7 +259,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         if (certificates.size() != 1) {
             throw new CertificateTypeHandlerException("A CVC download holds one certificate only");
         }
-        return certificates.getFirst().encoded();
+        return certificates.getFirst().encoded().clone();
     }
 
     @Override
@@ -284,6 +294,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         entity.setAuthorityReference(parsed.body().authorityReference());
         entity.setAuthenticatedBy(parsed.outerAuthorityReference());
         entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
+        entity.setSignatureAlgorithm(CvcCrypto.signatureAlgorithmOf(parsed.body().publicKey()));
         entity.setCertificateRequestFormat(request.format());
         return entity;
     }
@@ -373,7 +384,10 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
                 : CertificateSubjectType.INTERMEDIATE_CA;
     }
 
-    /** A certificate is self-signed when it names itself as its authority and its own key verifies the signature. */
+    /**
+     * A CVCA link certificate can have matching holder and authority references and still be signed by the previous
+     * key, so the references alone do not tell a root: its own key must verify the signature as well.
+     */
     private static boolean isSelfSigned(CvcCertificate certificate) {
         CvcBody body = certificate.body();
         return body.holderReference().equals(body.authorityReference())

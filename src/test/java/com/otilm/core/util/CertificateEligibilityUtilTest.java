@@ -1,13 +1,18 @@
 package com.otilm.core.util;
 
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
+import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
+import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.cryptography.key.KeyState;
+import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.api.model.core.oid.OidCategory;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
@@ -24,10 +29,13 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class CertificateEligibilityUtilTest {
 
@@ -226,5 +234,58 @@ class CertificateEligibilityUtilTest {
         return new CryptographicKeyItemOperationModel(UUID.randomUUID(), true, keyData.algorithm(), keyData.state(),
                 keyData.type(), keyData.usage(), null, reference, UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), null, null, UUID.randomUUID(), UUID.randomUUID());
+    }
+
+    // ── CvcCertificates ───────────────────────────────────────────────────────
+    @Nested
+    class CvcCertificates {
+
+        @Test
+        void refusesTheCertificateAsScepCa_whenItIsACvcWithAnActiveSigningKey() {
+            // given
+            CvcCertificateEntity cvc = cvcWithSigningKey();
+
+            // when
+            boolean acceptable = CertificateEligibilityUtil.isCertificateScepCaCertAcceptable(cvc, false);
+
+            // then
+            assertThat(acceptable).isFalse();
+        }
+
+        @Test
+        void refusesTheCertificateAsCmpSigningCertificate_whenItIsACvcWithAnActiveSigningKey() {
+            // given
+            CvcCertificateEntity cvc = cvcWithSigningKey();
+
+            // when
+            boolean acceptable = CertificateEligibilityUtil.isCertificateCmpAcceptable(cvc);
+
+            // then
+            assertThat(acceptable).isFalse();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private CvcCertificateEntity cvcWithSigningKey() {
+            CryptographicKey key = new CryptographicKey();
+            CryptographicKeyItem privateKey = new CryptographicKeyItem();
+            privateKey.setType(KeyType.PRIVATE_KEY);
+            privateKey.setKeyAlgorithm(KeyAlgorithm.ECDSA);
+            privateKey.setUsage(List.of(KeyUsage.SIGN));
+            privateKey.setState(KeyState.ACTIVE);
+            privateKey.setKey(key);
+            CryptographicKeyItem publicKey = new CryptographicKeyItem();
+            publicKey.setType(KeyType.PUBLIC_KEY);
+            publicKey.setKeyAlgorithm(KeyAlgorithm.ECDSA);
+            publicKey.setUsage(List.of(KeyUsage.VERIFY));
+            publicKey.setState(KeyState.ACTIVE);
+            publicKey.setKey(key);
+            key.setItems(Set.of(privateKey, publicKey));
+            CvcCertificateEntity cvc = new CvcCertificateEntity();
+            cvc.setState(CertificateState.ISSUED);
+            cvc.setValidationStatus(CertificateValidationStatus.VALID);
+            cvc.setKey(key);
+            return cvc;
+        }
     }
 }

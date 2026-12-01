@@ -204,6 +204,14 @@ public interface CertificateTypeHandler {
     }
 
     /**
+     * The operations the type supports for renewals that the platform starts by itself. By default those it supports at
+     * all; a type whose requests the platform cannot build leaves renewal out, since a renewal needs a new request.
+     */
+    default Set<CertificateOperation> automaticRenewalOperations() {
+        return supportedOperations();
+    }
+
+    /**
      * Refuses a request that the issuers of the authority cannot honour, for a type whose requests depend on them. By
      * default nothing is refused.
      *

@@ -6,7 +6,11 @@ import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import java.util.OptionalInt;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.crypto.params.ECDomainParameters;
+import org.bouncycastle.math.ec.ECCurve;
+import org.bouncycastle.math.ec.ECPoint;
 
 /** Reads card verifiable certificates and requests per BSI TR-03110 Part 3, appendix D. */
 public final class CvcCodec {
@@ -18,9 +22,6 @@ public final class CvcCodec {
         REQUEST,
         INVALID
     }
-
-    static final String EC_KEY_OID_PREFIX = "0.4.0.127.0.7.2.2.2.2.";
-    private static final String RSA_KEY_OID_PREFIX = "0.4.0.127.0.7.2.2.2.1.";
 
     private static final int TAG_CERTIFICATE = 0x7F21;
     private static final int TAG_AUTHENTICATED_REQUEST = 0x67;
@@ -41,6 +42,19 @@ public final class CvcCodec {
     private static final int MIN_REFERENCE_LENGTH = 8;
     private static final int MAX_REFERENCE_LENGTH = 16;
     private static final int MAX_AUTHORIZATION_BYTES = 5;
+    private static final String INSPECTION_SYSTEM = "0.4.0.127.0.7.3.1.2.1";
+    private static final String AUTHENTICATION_TERMINAL = "0.4.0.127.0.7.3.1.2.2";
+    private static final String SIGNATURE_TERMINAL = "0.4.0.127.0.7.3.1.2.3";
+    private static final int COUNTRY_LENGTH = 2;
+    private static final int SEQUENCE_LENGTH = 5;
+    private static final int TAG_DISCRETIONARY_DATA = 0x73;
+    private static final int TAG_PRIME_MODULUS = 0x81;
+    private static final int TAG_FIRST_COEFFICIENT = 0x82;
+    private static final int TAG_SECOND_COEFFICIENT = 0x83;
+    private static final int TAG_BASE_POINT = 0x84;
+    private static final int TAG_ORDER = 0x85;
+    private static final int TAG_PUBLIC_POINT = 0x86;
+    private static final int TAG_COFACTOR = 0x87;
     private static final int ROLE_MASK = 0xC0;
 
     private CvcCodec() {
@@ -152,7 +166,7 @@ public final class CvcCodec {
         String holderReference = reference(fields.get(index++).value());
         if (!certificate) {
             if (index < fields.size() && fields.get(index).tag() == TAG_EXTENSIONS) {
-                index++;
+                requireWellFormedExtensions(fields.get(index++));
             }
             if (index != fields.size()) {
                 throw new CvcFormatException("A request holds no authorization or dates");
@@ -166,7 +180,7 @@ public final class CvcCodec {
         requireTag(fields, index, TAG_EXPIRATION_DATE, "the expiration date");
         LocalDate expirationDate = date(fields.get(index++).value());
         if (index < fields.size() && fields.get(index).tag() == TAG_EXTENSIONS) {
-            index++;
+            requireWellFormedExtensions(fields.get(index++));
         }
         if (index != fields.size()) {
             throw new CvcFormatException("The certificate body holds an unexpected object");
@@ -189,50 +203,98 @@ public final class CvcCodec {
         if (fields.isEmpty() || fields.getFirst().tag() != TAG_OBJECT_IDENTIFIER) {
             throw new CvcFormatException("The public key lacks its object identifier");
         }
-        String oid = ASN1ObjectIdentifier.getInstance(fields.getFirst().encoded()).getId();
-        if (oid.startsWith(RSA_KEY_OID_PREFIX)) {
+        String oid = objectIdentifier(fields.getFirst());
+        if (CvcAlgorithms.isRsaKey(oid)) {
             throw new CvcFormatException("RSA public keys are not supported, only elliptic curve keys are");
         }
-        if (!oid.startsWith(EC_KEY_OID_PREFIX)) {
+        if (CvcAlgorithms.of(oid).isEmpty()) {
             throw new CvcFormatException("The public key algorithm " + oid + " is not supported");
         }
-        BigInteger[] numbers = new BigInteger[8];
-        byte[] basePoint = null;
-        byte[] point = null;
-        for (BerTlv field : fields.subList(1, fields.size())) {
-            int slot = field.tag() - 0x80;
-            if (slot < 1 || slot > 7 || isRepeated(field.tag(), slot, numbers, basePoint, point)) {
-                throw new CvcFormatException("The public key holds an unexpected object");
+        // the objects follow in the order of Table 31: the domain parameters, if any, the public point, the cofactor
+        int index = 1;
+        boolean explicitParameters = index < fields.size() && fields.get(index).tag() == TAG_PRIME_MODULUS;
+        ECDomainParameters parameters = null;
+        BigInteger cofactor = null;
+        if (explicitParameters) {
+            BigInteger prime = unsigned(parameterField(fields, index++, TAG_PRIME_MODULUS));
+            BigInteger a = unsigned(parameterField(fields, index++, TAG_FIRST_COEFFICIENT));
+            BigInteger b = unsigned(parameterField(fields, index++, TAG_SECOND_COEFFICIENT));
+            byte[] basePoint = parameterField(fields, index++, TAG_BASE_POINT);
+            BigInteger order = unsigned(parameterField(fields, index++, TAG_ORDER));
+            if (index + 1 < fields.size() && fields.get(index + 1).tag() == TAG_COFACTOR) {
+                cofactor = unsigned(fields.get(index + 1).value());
             }
-            switch (field.tag()) {
-                case 0x84 -> basePoint = field.value();
-                case 0x86 -> point = field.value();
-                default -> numbers[slot] = new BigInteger(1, field.value());
-            }
+            parameters = domainParameters(prime, a, b, basePoint, order, cofactor);
         }
-        if (point == null || point.length < 3 || point[0] != 0x04) {
+        if (index >= fields.size() || fields.get(index).tag() != TAG_PUBLIC_POINT) {
             throw new CvcFormatException("The public key lacks an uncompressed public point");
         }
-        boolean someParameters = numbers[1] != null || numbers[2] != null || numbers[3] != null || basePoint != null
-                || numbers[5] != null || numbers[7] != null;
-        boolean allParameters = numbers[1] != null && numbers[2] != null && numbers[3] != null && basePoint != null
-                && numbers[5] != null && numbers[7] != null;
-        if (someParameters && !allParameters) {
-            throw new CvcFormatException("The public key holds some of the domain parameters but not all");
+        byte[] point = fields.get(index++).value();
+        if (point.length < 3 || point[0] != 0x04) {
+            throw new CvcFormatException("The public key lacks an uncompressed public point");
         }
-        CvcDomainParameters parameters = allParameters
-                ? new CvcDomainParameters(numbers[1], numbers[2], numbers[3], basePoint, numbers[5], numbers[7])
-                : null;
+        if (cofactor != null) {
+            index++;
+        }
+        if (index != fields.size()) {
+            throw new CvcFormatException("The public key holds an unexpected object");
+        }
         return new CvcPublicKey(oid, point, parameters);
     }
 
-    /** Whether the object of the public key template was read before: each of them occurs once. */
-    private static boolean isRepeated(int tag, int slot, BigInteger[] numbers, byte[] basePoint, byte[] point) {
-        return switch (tag) {
-            case 0x84 -> basePoint != null;
-            case 0x86 -> point != null;
-            default -> numbers[slot] != null;
-        };
+    private static byte[] parameterField(List<BerTlv> fields, int index, int tag) {
+        if (index >= fields.size() || fields.get(index).tag() != tag) {
+            throw new CvcFormatException("The public key holds some of the domain parameters but not all, or not in "
+                    + "the order of the format");
+        }
+        return fields.get(index).value();
+    }
+
+    private static BigInteger unsigned(byte[] value) {
+        return new BigInteger(1, value);
+    }
+
+    /** The domain parameters of the key, which BouncyCastle checks: the base point must lie on the curve. */
+    private static ECDomainParameters domainParameters(BigInteger prime, BigInteger a, BigInteger b, byte[] basePoint,
+            BigInteger order, BigInteger cofactor) {
+        try {
+            ECCurve curve = new ECCurve.Fp(prime, a, b, order, cofactor);
+            ECPoint generator = curve.decodePoint(basePoint);
+            return cofactor == null
+                    ? new ECDomainParameters(curve, generator, order)
+                    : new ECDomainParameters(curve, generator, order, cofactor);
+        } catch (IllegalArgumentException e) {
+            throw new CvcFormatException("The domain parameters of the public key are not valid");
+        }
+    }
+
+    /** An object identifier of a certificate, which BouncyCastle refuses with an unchecked exception when malformed. */
+    private static String objectIdentifier(BerTlv field) {
+        try {
+            return ASN1ObjectIdentifier.getInstance(field.encoded()).getId();
+        } catch (IllegalArgumentException e) {
+            throw new CvcFormatException("An object identifier of the certificate is malformed");
+        }
+    }
+
+    /**
+     * The extensions of a certificate or request are discretionary data templates, each with an object identifier and
+     * context-specific objects (C.3). Their values stay opaque.
+     */
+    private static void requireWellFormedExtensions(BerTlv extensions) {
+        for (BerTlv template : extensions.children()) {
+            List<BerTlv> parts = template.children();
+            if (template.tag() != TAG_DISCRETIONARY_DATA || parts.isEmpty()
+                    || parts.getFirst().tag() != TAG_OBJECT_IDENTIFIER) {
+                throw new CvcFormatException("The certificate extensions are not well-formed");
+            }
+            objectIdentifier(parts.getFirst());
+            for (BerTlv value : parts.subList(1, parts.size())) {
+                if (value.tag() < 0x80 || value.tag() > 0xBF) {
+                    throw new CvcFormatException("The certificate extensions are not well-formed");
+                }
+            }
+        }
     }
 
     private static CvcAuthorization parseAuthorization(BerTlv authorizationObject) {
@@ -242,10 +304,11 @@ public final class CvcCodec {
             throw new CvcFormatException("The holder authorization holds a terminal type and an authorization");
         }
         byte[] rights = fields.get(1).value();
-        if (rights.length < 1 || rights.length > MAX_AUTHORIZATION_BYTES) {
+        String terminalType = objectIdentifier(fields.get(0));
+        if (rights.length < 1 || rights.length > MAX_AUTHORIZATION_BYTES
+                || rights.length != definedWidthOf(terminalType).orElse(rights.length)) {
             throw new CvcFormatException("The relative authorization has an unsupported length");
         }
-        String terminalType = ASN1ObjectIdentifier.getInstance(fields.get(0).encoded()).getId();
         String role = switch (rights[0] & ROLE_MASK) {
             case 0xC0 -> "cvca";
             case 0x80 -> "dv-domestic";
@@ -258,6 +321,14 @@ public final class CvcCodec {
             accessRights.append(String.format(Locale.ROOT, "%02x", value));
         }
         return new CvcAuthorization(terminalType, role, accessRights.toString());
+    }
+
+    /** The width of the relative authorization that TR-03110 Part 4 defines for the terminal type, if it names one. */
+    private static OptionalInt definedWidthOf(String terminalType) {
+        if (INSPECTION_SYSTEM.equals(terminalType) || SIGNATURE_TERMINAL.equals(terminalType)) {
+            return OptionalInt.of(1);
+        }
+        return AUTHENTICATION_TERMINAL.equals(terminalType) ? OptionalInt.of(5) : OptionalInt.empty();
     }
 
     private static LocalDate date(byte[] digits) {
@@ -284,11 +355,23 @@ public final class CvcCodec {
     }
 
     private static String reference(byte[] value) {
+        if (value.length < MIN_REFERENCE_LENGTH || value.length > MAX_REFERENCE_LENGTH) {
+            throw new CvcFormatException("A reference of the certificate is not well-formed");
+        }
         String reference = new String(value, StandardCharsets.ISO_8859_1);
-        if (value.length < MIN_REFERENCE_LENGTH || value.length > MAX_REFERENCE_LENGTH
-                || !reference.chars().allMatch(CvcCodec::isPrintableLatin1)) {
+        String country = reference.substring(0, COUNTRY_LENGTH);
+        String mnemonic = reference.substring(COUNTRY_LENGTH, reference.length() - SEQUENCE_LENGTH);
+        String sequence = reference.substring(reference.length() - SEQUENCE_LENGTH);
+        boolean wellFormed = country.chars().allMatch(CvcCodec::isUppercaseLetter)
+                && mnemonic.chars().allMatch(CvcCodec::isPrintableLatin1)
+                && sequence.chars().allMatch(c -> isUppercaseLetter(c) || (c >= '0' && c <= '9'));
+        if (!wellFormed) {
             throw new CvcFormatException("A reference of the certificate is not well-formed");
         }
         return reference;
+    }
+
+    private static boolean isUppercaseLetter(int character) {
+        return character >= 'A' && character <= 'Z';
     }
 }

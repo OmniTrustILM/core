@@ -40,6 +40,9 @@ public final class CvcMutatedFixtures {
         encoded.write(tag & 0xFF);
         if (content.length < 0x80) {
             encoded.write(content.length);
+        } else if (content.length < 0x100) {
+            encoded.write(0x81);
+            encoded.write(content.length);
         } else {
             encoded.write(0x82);
             encoded.write(content.length >> 8);
@@ -187,6 +190,77 @@ public final class CvcMutatedFixtures {
         fields.writeBytes(tlv(tag, value));
         fields.writeBytes(tlv(tag, value));
         return tlv(0x7F49, fields.toByteArray());
+    }
+
+    /** The public key object of the sample certificate without its field with the given tag. */
+    public static byte[] keyWithoutField(String sample, int tag) {
+        ByteArrayOutputStream fields = new ByteArrayOutputStream();
+        for (BerTlv field : BerTlv.readSingle(keyOf(sample)).children()) {
+            if (field.tag() != tag) {
+                fields.writeBytes(field.encoded());
+            }
+        }
+        return tlv(0x7F49, fields.toByteArray());
+    }
+
+    /** The public key object of the sample certificate with only the fields of the given tags, in their order. */
+    public static byte[] keyKeeping(String sample, int... tags) {
+        ByteArrayOutputStream fields = new ByteArrayOutputStream();
+        for (BerTlv field : BerTlv.readSingle(keyOf(sample)).children()) {
+            if (field.tag() == 0x06 || Arrays.stream(tags).anyMatch(tag -> tag == field.tag())) {
+                fields.writeBytes(field.encoded());
+            }
+        }
+        return tlv(0x7F49, fields.toByteArray());
+    }
+
+    /** The public key object of the sample certificate with the values of two of its fields exchanged. */
+    public static byte[] keyWithExchanged(String sample, int tag, int otherTag) {
+        List<BerTlv> children = BerTlv.readSingle(keyOf(sample)).children();
+        byte[] first = children.stream().filter(f -> f.tag() == tag).findFirst().orElseThrow().value();
+        byte[] second = children.stream().filter(f -> f.tag() == otherTag).findFirst().orElseThrow().value();
+        ByteArrayOutputStream fields = new ByteArrayOutputStream();
+        for (BerTlv field : children) {
+            if (field.tag() == tag) {
+                fields.writeBytes(tlv(tag, second));
+            } else if (field.tag() == otherTag) {
+                fields.writeBytes(tlv(otherTag, first));
+            } else {
+                fields.writeBytes(field.encoded());
+            }
+        }
+        return tlv(0x7F49, fields.toByteArray());
+    }
+
+    /** The public key object of the sample certificate with the value of the field with the given tag replaced. */
+    public static byte[] keyWithFieldValue(String sample, int tag, byte[] value) {
+        ByteArrayOutputStream fields = new ByteArrayOutputStream();
+        for (BerTlv field : BerTlv.readSingle(keyOf(sample)).children()) {
+            fields.writeBytes(field.tag() == tag ? tlv(tag, value) : field.encoded());
+        }
+        return tlv(0x7F49, fields.toByteArray());
+    }
+
+    /** The public key object of the sample certificate with another object identifier of its algorithm. */
+    public static byte[] keyWithOid(String sample, String oid) {
+        ByteArrayOutputStream fields = new ByteArrayOutputStream();
+        for (BerTlv field : BerTlv.readSingle(keyOf(sample)).children()) {
+            try {
+                fields.writeBytes(field.tag() == 0x06 ? new ASN1ObjectIdentifier(oid).getEncoded() : field.encoded());
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return tlv(0x7F49, fields.toByteArray());
+    }
+
+    /** A request that has the body fields of the sample request, followed by the given extensions object. */
+    public static byte[] requestWithExtensions(String sample, byte[] extensions) {
+        CvcRequest request = CvcFixtures.request(sample);
+        byte[] fields = BerTlv.readSingle(request.body().encoded()).value();
+        byte[] body = Arrays.copyOf(fields, fields.length + extensions.length);
+        System.arraycopy(extensions, 0, body, fields.length, extensions.length);
+        return tlv(0x7F21, tlv(0x7F4E, body), tlv(0x5F37, request.innerSignature()));
     }
 
     private static byte[] field(String sample, int tag) {

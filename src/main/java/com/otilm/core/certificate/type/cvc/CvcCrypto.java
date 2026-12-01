@@ -4,8 +4,8 @@ import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.Signature;
-import java.util.Arrays;
 import java.util.List;
+import org.bouncycastle.crypto.params.ECDomainParameters;
 import org.bouncycastle.jce.ECNamedCurveTable;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.jce.spec.ECNamedCurveParameterSpec;
@@ -21,6 +21,7 @@ public final class CvcCrypto {
 
     private static final BouncyCastleProvider PROVIDER = new BouncyCastleProvider();
 
+    /** The domain parameters TR-03110 standardizes, which BouncyCastle has no table of. */
     private static final List<String> CURVES = List
             .of("secp192r1", "secp224r1", "secp256r1", "secp384r1", "secp521r1", "brainpoolP192r1", "brainpoolP224r1",
                     "brainpoolP256r1", "brainpoolP320r1", "brainpoolP384r1", "brainpoolP512r1");
@@ -80,7 +81,7 @@ public final class CvcCrypto {
 
     private static boolean verify(CvcPublicKey signer, byte[] data, byte[] signature) {
         try {
-            Signature verifier = Signature.getInstance(algorithmOf(signer.oid()), PROVIDER);
+            Signature verifier = Signature.getInstance(algorithmOf(signer.oid()).verifier(), PROVIDER);
             verifier.initVerify(publicKeyOf(signer));
             verifier.update(data);
             return verifier.verify(signature);
@@ -89,26 +90,23 @@ public final class CvcCrypto {
         }
     }
 
-    private static String algorithmOf(String oid) {
-        return switch (oid.substring(CvcCodec.EC_KEY_OID_PREFIX.length())) {
-            case "1" -> "SHA1withPLAIN-ECDSA";
-            case "2" -> "SHA224withPLAIN-ECDSA";
-            case "3" -> "SHA256withPLAIN-ECDSA";
-            case "4" -> "SHA384withPLAIN-ECDSA";
-            case "5" -> "SHA512withPLAIN-ECDSA";
-            default -> throw new CvcFormatException("The signature algorithm " + oid + " is not supported");
-        };
+    /** The name of the signature algorithm of the key, as it is shown for a request. */
+    public static String signatureAlgorithmOf(CvcPublicKey key) {
+        return algorithmOf(key.oid()).displayName();
     }
 
-    private static String namedCurveOf(CvcDomainParameters parameters) {
+    private static CvcAlgorithms.Algorithm algorithmOf(String oid) {
+        return CvcAlgorithms
+                .of(oid)
+                .orElseThrow(() -> new CvcFormatException("The signature algorithm " + oid + " is not supported"));
+    }
+
+    private static String namedCurveOf(ECDomainParameters parameters) {
         for (String name : CURVES) {
             ECNamedCurveParameterSpec spec = ECNamedCurveTable.getParameterSpec(name);
-            ECCurve curve = spec.getCurve();
-            if (curve.getField().getCharacteristic().equals(parameters.primeModulus())
-                    && curve.getA().toBigInteger().equals(parameters.firstCoefficient())
-                    && curve.getB().toBigInteger().equals(parameters.secondCoefficient())
-                    && spec.getN().equals(parameters.order()) && spec.getH().equals(parameters.cofactor())
-                    && Arrays.equals(spec.getG().getEncoded(false), parameters.basePoint())) {
+            ECDomainParameters supported = new ECDomainParameters(spec.getCurve(), spec.getG(), spec.getN(),
+                    spec.getH());
+            if (supported.equals(parameters)) {
                 return name;
             }
         }
@@ -118,7 +116,7 @@ public final class CvcCrypto {
     private static String curveOfPoint(byte[] point) {
         for (String name : CURVES) {
             ECCurve curve = ECNamedCurveTable.getParameterSpec(name).getCurve();
-            if (point.length != 1 + 2 * ((curve.getFieldSize() + 7) / 8)) {
+            if (point.length != curve.getAffinePointEncodingLength(false)) {
                 continue;
             }
             try {

@@ -149,7 +149,7 @@ class IlmKeyRenewalITest extends BaseSpringBootTest {
         raProfile = seeder.seedRaProfile(mockServer);
         certificate = seeder.seedDueHeldKeyCertificate(raProfile);
         IlmKeyRenewalHandler handler = new IlmKeyRenewalHandler(renewalStub, renewalInfoRepository, entityManager,
-                transactionManager, typeHandlerRegistry);
+                transactionManager);
         action = new AutoRenewalAction(renewalInfoRepository, certificateRepository, eventHistoryService, entityManager,
                 transactionManager, typeHandlerRegistry, List.of(handler));
         trigger = new TriggerContext(UUID.randomUUID(), UUID.randomUUID(), null, null);

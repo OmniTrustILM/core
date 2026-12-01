@@ -15,7 +15,8 @@ import java.util.Objects;
 public record BerTlv(int tag, byte[] value, byte[] encoded) {
 
     private static final int MAX_TAG_BYTES = 3;
-    private static final int MAX_LENGTH_BYTES = 3;
+    /** A value holds at most 65,535 octets (TR-03110 Part 3, appendix D). */
+    private static final int MAX_LENGTH_BYTES = 2;
     /** The most objects a template of a CVC holds: a certificate body and a public key have eight fields. */
     private static final int MAX_OBJECTS = 8;
 
@@ -75,6 +76,10 @@ public record BerTlv(int tag, byte[] value, byte[] encoded) {
         int length = 0;
         for (int i = 0; i < lengthBytes; i++) {
             length = (length << 8) | (data[position++] & 0xFF);
+        }
+        int shortestFormStarts = lengthBytes == 1 ? 0x80 : 0x100;
+        if (length < shortestFormStarts) {
+            throw new CvcFormatException("A length of the certificate is not encoded in its shortest form");
         }
         return new Length(length, position);
     }
