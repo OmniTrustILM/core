@@ -21,6 +21,7 @@ import com.otilm.core.logging.LogResource;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.v2.TrustedCertificateExternalService;
 import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -45,8 +46,8 @@ public class TrustedCertificateControllerImpl implements TrustedCertificateContr
 
     @Override
     @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.DETAIL)
-    public TrustedCertificateDto getTrustedCertificate(@LogResource(uuid = true) String uuid) throws NotFoundException {
-        return trustedCertificateService.getTrustedCertificate(SecuredUUID.fromString(uuid));
+    public TrustedCertificateDto getTrustedCertificate(@LogResource(uuid = true) UUID uuid) throws NotFoundException {
+        return trustedCertificateService.getTrustedCertificate(SecuredUUID.fromUUID(uuid));
     }
 
     @Override
