@@ -111,6 +111,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -124,6 +125,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TriggerEvaluatorITest extends BaseSpringBootTest {
 
@@ -358,7 +360,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
             "EQUALS, 02048, true",
             "NOT_EQUALS, 02048, false"})
     void comparesATypedKeySize_whenTheConditionHoldsOneValue(FilterConditionOperator operator, String typedKeySize,
-            boolean expected) throws RuleException {
+            boolean expected) throws Exception {
         // given
         certificate.setKeySize(2048);
         condition.setFieldSource(FilterFieldSource.PROPERTY);
@@ -384,10 +386,35 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         condition.setOperator(operator);
         condition.setValue(null);
 
-        // when / then
-        Assertions
-                .assertThrows(RuleException.class, () -> certificateTriggerEvaluator
-                        .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE));
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "EQUALS, SHA256withRSA, true",
+            "EQUALS, SHA512withRSA, false",
+            "NOT_EQUALS, SHA256withRSA, false",
+            "NOT_EQUALS, SHA512withRSA, true"})
+    void comparesATypedSignatureAlgorithm_whenTheConditionHoldsOneValue(FilterConditionOperator operator,
+            String typedAlgorithm, boolean expected) throws Exception {
+        // given
+        certificate.setSignatureAlgorithm("SHA256withRSA");
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.SIGNATURE_ALGORITHM.name());
+        condition.setOperator(operator);
+        condition.setValue(typedAlgorithm);
+
+        // when
+        boolean satisfied = certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThat(satisfied).isEqualTo(expected);
     }
 
     @Test

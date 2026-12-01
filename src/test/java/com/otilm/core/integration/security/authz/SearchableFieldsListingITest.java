@@ -532,7 +532,7 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     @Test
-    void listsOnlyPermittedVaults_inTheVaultProfileCatalogue() {
+    void listsOnlyPermittedVaultsInTheVaultProfileCatalogue_whenTheUserMayListSomeVaults() {
         // given
         VaultProfile permitted = secretSeeder.seedVaultProfile("permitted");
         secretSeeder.seedVaultProfile("hidden");
