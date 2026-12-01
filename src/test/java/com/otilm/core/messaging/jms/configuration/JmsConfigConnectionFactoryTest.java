@@ -1,6 +1,5 @@
 package com.otilm.core.messaging.jms.configuration;
 
-import jakarta.jms.ConnectionFactory;
 import org.apache.qpid.jms.JmsConnectionFactory;
 import org.junit.jupiter.api.Test;
 
@@ -15,15 +14,14 @@ class JmsConfigConnectionFactoryTest {
                 "amqps://ns.servicebus.windows.net");
 
         // when
-        ConnectionFactory factory = new JmsConfig().connectionFactory(serviceBus);
+        JmsConnectionFactory factory = (JmsConnectionFactory) new JmsConfig().connectionFactory(serviceBus);
 
         // then
-        var qpidFactory = (JmsConnectionFactory) factory;
-        assertThat(qpidFactory.getRemoteURI())
+        assertThat(factory.getRemoteURI())
                 .isEqualTo(
                         "failover:(amqps://ns.servicebus.windows.net)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000");
-        assertThat(qpidFactory.getSendTimeout()).isEqualTo(15000);
-        assertThat(qpidFactory.getRequestTimeout()).isEqualTo(15000);
+        assertThat(factory.getSendTimeout()).isEqualTo(15000);
+        assertThat(factory.getRequestTimeout()).isEqualTo(15000);
     }
 
     @Test
@@ -32,11 +30,10 @@ class JmsConfigConnectionFactoryTest {
         var rabbitMq = createMessagingProperties(MessagingProperties.BrokerType.RABBITMQ, "amqp://rabbitmq:5672");
 
         // when
-        ConnectionFactory factory = new JmsConfig().connectionFactory(rabbitMq);
+        JmsConnectionFactory factory = (JmsConnectionFactory) new JmsConfig().connectionFactory(rabbitMq);
 
         // then
-        assertThat(((JmsConnectionFactory) factory).getRemoteURI())
-                .isEqualTo("amqp://rabbitmq:5672?amqp.idleTimeout=120000");
+        assertThat(factory.getRemoteURI()).isEqualTo("amqp://rabbitmq:5672?amqp.idleTimeout=120000");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

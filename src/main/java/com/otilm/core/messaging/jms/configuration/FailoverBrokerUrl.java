@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.qpid.jms.util.PropertyUtil;
 import org.apache.qpid.jms.util.URISupport;
 
 /**
@@ -34,14 +35,21 @@ final class FailoverBrokerUrl {
         String nestedUrls;
         List<String> options = new ArrayList<>();
         boolean failover = brokerUrl.regionMatches(true, 0, FAILOVER_SCHEME, 0, FAILOVER_SCHEME.length());
-        String afterScheme = failover ? brokerUrl.substring(FAILOVER_SCHEME.length()) : brokerUrl;
+        // Qpid ignores slashes after the failover scheme
+        String afterScheme = failover
+                ? PropertyUtil.stripPrefix(brokerUrl.substring(FAILOVER_SCHEME.length()), "//")
+                : brokerUrl;
         if (failover && afterScheme.startsWith("(")) {
-            int nestedEnd = closingParenthesis(brokerUrl, FAILOVER_SCHEME.length());
-            nestedUrls = brokerUrl.substring(0, nestedEnd + 1);
-            options.addAll(queryOptions(brokerUrl.substring(nestedEnd + 1)));
-        } else {
+            int nestedEnd = closingParenthesis(afterScheme, 0);
+            nestedUrls = FAILOVER_SCHEME + afterScheme.substring(0, nestedEnd + 1);
+            options.addAll(queryOptions(afterScheme.substring(nestedEnd + 1)));
+        } else if (failover) {
             // Without parentheses, Qpid reads the whole remainder as the one nested URL, options included
             nestedUrls = wrapMovingConnectionOptions(afterScheme, options);
+        } else {
+            // A plain URL names one broker, but failover reads a comma as a separator between brokers; Qpid decodes
+            // the escaped comma back in the option's value
+            nestedUrls = wrapMovingConnectionOptions(brokerUrl.replace(",", "%2C"), options);
         }
         DEFAULT_OPTIONS.forEach((name, value) -> {
             if (options.stream().noneMatch(option -> option.startsWith(name + "="))) {

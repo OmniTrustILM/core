@@ -1,10 +1,13 @@
 package com.otilm.core.messaging.jms.configuration;
 
 import java.net.URI;
+import java.util.List;
 import java.util.stream.Stream;
 import org.apache.qpid.jms.JmsConnectionFactory;
 import org.apache.qpid.jms.provider.failover.FailoverProvider;
 import org.apache.qpid.jms.provider.failover.FailoverProviderFactory;
+import org.apache.qpid.jms.util.PropertyUtil;
+import org.apache.qpid.jms.util.URISupport;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -48,6 +51,20 @@ class FailoverBrokerUrlTest {
     }
 
     @Test
+    void keepsTheCommaInTheOption_whenQpidParsesAResolvedPlainUrl() throws Exception {
+        // given
+        var resolved = FailoverBrokerUrl.resolve("amqps://ns?transport.enabledProtocols=TLSv1.2,TLSv1.3");
+
+        // when
+        List<URI> brokers = URISupport.parseComposite(URI.create(resolved)).getComponents();
+
+        // then
+        assertThat(brokers).hasSize(1);
+        assertThat(PropertyUtil.parseQuery(brokers.getFirst()))
+                .containsEntry("transport.enabledProtocols", "TLSv1.2,TLSv1.3");
+    }
+
+    @Test
     void throwsIllegalArgument_whenTheFailoverGroupIsNotClosed() {
         // given
         var unclosedGroup = "failover:(amqps://ns?jms.clientID=node";
@@ -61,7 +78,7 @@ class FailoverBrokerUrlTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    static Stream<Arguments> configuredAndResolvedUrls() {
+    private static Stream<Arguments> configuredAndResolvedUrls() {
         return Stream
                 .of(Arguments
                         .of(named("plain URL", "amqps://ns.servicebus.windows.net"),
@@ -78,6 +95,15 @@ class FailoverBrokerUrlTest {
                                 .of(named("failover URL without parentheses, whose options belong to the nested URL",
                                         "failover:amqps://ns?amqp.idleTimeout=120000&jms.sendTimeout=5000"),
                                         "failover:(amqps://ns?amqp.idleTimeout=120000)?jms.sendTimeout=5000&failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.requestTimeout=15000"),
+                        Arguments
+                                .of(named(
+                                        "comma in a plain URL is escaped, since failover reads a comma as a broker separator",
+                                        "amqps://ns?transport.enabledProtocols=TLSv1.2,TLSv1.3"),
+                                        "failover:(amqps://ns?transport.enabledProtocols=TLSv1.2%2CTLSv1.3)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                        Arguments
+                                .of(named("slashes after the failover scheme are dropped, as Qpid drops them",
+                                        "failover://(amqps://ns)"),
+                                        "failover:(amqps://ns)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("failover URL without options", "failover:(amqps://ns)"),
                                         "failover:(amqps://ns)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
