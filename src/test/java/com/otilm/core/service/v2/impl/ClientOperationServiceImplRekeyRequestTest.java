@@ -58,7 +58,7 @@ class ClientOperationServiceImplRekeyRequestTest {
     }
 
     @Test
-    void refusesTheRekey_whenTheRequestIsNotASuccessorRequest() throws Exception {
+    void refusesTheRekey_whenTheRequestIsNotASuccessorRequest() {
         // given
         doThrow(new ValidationException("no outer signature")).when(handler).checkSuccessiveRequest(sent, current);
 

@@ -97,7 +97,7 @@ class ClientOperationServiceImplRenewalRequestTest {
     }
 
     @Test
-    void asksForANewRequest_whenTheTypeDoesNotReuseTheStoredOne() throws Exception {
+    void asksForANewRequest_whenTheTypeDoesNotReuseTheStoredOne() {
         // given
         when(handler.reusesStoredRequest()).thenReturn(false);
 

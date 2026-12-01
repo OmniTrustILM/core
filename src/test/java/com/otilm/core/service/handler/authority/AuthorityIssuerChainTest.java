@@ -86,7 +86,7 @@ class AuthorityIssuerChainTest {
     @Test
     void readsNothing_whenAnEntryIsNotACertificateOfTheType() throws Exception {
         // given
-        byte[] notCvc = new byte[]{0x30, 0x03, 0x02, 0x01, 0x01};
+        byte[] notCvc = {0x30, 0x03, 0x02, 0x01, 0x01};
         when(adapterFactory.forAuthority(authority)).thenReturn(adapter);
         when(adapter.getCaCertificates(authority, raProfile))
                 .thenReturn(List
