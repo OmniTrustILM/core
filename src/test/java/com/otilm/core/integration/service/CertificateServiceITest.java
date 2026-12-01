@@ -83,6 +83,7 @@ import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateEventHistory;
+import com.otilm.core.dao.entity.CertificateLocation;
 import com.otilm.core.dao.entity.CertificateRegistrationAuthorization;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.CertificateRelationId;
@@ -92,9 +93,11 @@ import com.otilm.core.dao.entity.Connector2FunctionGroup;
 import com.otilm.core.dao.entity.Crl;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.EntityInstanceReference;
 import com.otilm.core.dao.entity.FunctionGroup;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.GroupAssociation;
+import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.OwnerAssociation;
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
@@ -110,6 +113,7 @@ import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
+import com.otilm.core.dao.repository.CertificateLocationRepository;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
@@ -122,9 +126,11 @@ import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CrlRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
+import com.otilm.core.dao.repository.EntityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
 import com.otilm.core.dao.repository.GroupRepository;
+import com.otilm.core.dao.repository.LocationRepository;
 import com.otilm.core.dao.repository.OwnerAssociationRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
@@ -278,6 +284,15 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private TrustedCertificateWriter trustedCertificateWriter;
+
+    @Autowired
+    private LocationRepository locationRepository;
+
+    @Autowired
+    private CertificateLocationRepository certificateLocationRepository;
+
+    @Autowired
+    private EntityInstanceReferenceRepository entityInstanceReferenceRepository;
 
     @Autowired
     private CertificateRegistrationAuthorizationRepository authorizationRepository;
@@ -2105,6 +2120,49 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void removesNothingFromLocations_whenTheCertificateIsTrusted() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            storeInLocation(certificate);
+            stubLocationRemoval();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(uuid);
+
+            // then
+            assertThatThrownBy(delete).isInstanceOf(ValidationException.class);
+            mockServer.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH)));
+            assertThat(certificateLocationRepository.findByCertificateUuidIn(List.of(certificate.getUuid())))
+                    .hasSize(1);
+        }
+
+        @Test
+        void removesOnlyTheUntrustedCertificateFromLocations_whenBulkDeleting() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            X509CertificateEntity untrusted = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+            storeInLocation(certificate);
+            storeInLocation(untrusted);
+            stubLocationRemoval();
+            RemoveCertificateDto request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString(), untrusted.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            mockServer.verify(1, WireMock.postRequestedFor(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH)));
+            assertThat(certificateLocationRepository.findByCertificateUuidIn(List.of(certificate.getUuid())))
+                    .hasSize(1);
+            assertThat(certificateRepository.findByUuid(untrusted.getUuid())).isEmpty();
+        }
+
+        @Test
         void keepsTheTrust_whenArchivingATrustedCertificate() throws Exception {
             // given
             TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
@@ -2186,6 +2244,35 @@ class CertificateServiceITest extends BaseSpringBootTest {
             TrustedCertificate reloaded = trustedCertificateRepository.findById(trust.getUuid()).orElseThrow();
             assertThat(reloaded.isValidation()).isFalse();
             assertThat(reloaded.isPlatform()).isTrue();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────────
+
+        private static final String LOCATION_REMOVAL_PATH = "/v1/entityProvider/entities/[^/]+/locations/remove";
+
+        private void storeInLocation(X509CertificateEntity held) {
+            EntityInstanceReference entity = new EntityInstanceReference();
+            entity.setEntityInstanceUuid(UUID.randomUUID().toString());
+            entity.setConnector(connector);
+            entity = entityInstanceReferenceRepository.save(entity);
+            Location location = new Location();
+            location.setUuid(UUID.randomUUID());
+            location.setName("location of " + held.getUuid());
+            location.setEntityInstanceReference(entity);
+            location.setEnabled(true);
+            location.setSupportMultipleEntries(true);
+            CertificateLocation certificateLocation = new CertificateLocation();
+            certificateLocation.setCertificate(held);
+            certificateLocation.setLocation(location);
+            location.getCertificates().add(certificateLocation);
+            locationRepository.save(location);
+        }
+
+        private void stubLocationRemoval() {
+            mockServer
+                    .stubFor(WireMock
+                            .post(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH))
+                            .willReturn(WireMock.okJson("{}")));
         }
     }
 
