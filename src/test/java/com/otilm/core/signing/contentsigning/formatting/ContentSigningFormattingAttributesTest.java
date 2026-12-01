@@ -540,7 +540,7 @@ class ContentSigningFormattingAttributesTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        static Stream<Arguments> metadataAndCustomAttributesInAGroup() {
+        private static Stream<Arguments> metadataAndCustomAttributesInAGroup() {
             Function<String, BaseAttribute> metadataInGroup = group -> createMetadataAttributeInGroup("signedBy",
                     group);
             Function<String, BaseAttribute> customInGroup = group -> createCustomAttributeInGroup("department", group);
