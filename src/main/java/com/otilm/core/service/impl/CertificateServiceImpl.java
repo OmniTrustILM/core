@@ -281,6 +281,7 @@ public class CertificateServiceImpl
 
     private static final String NOT_ISSUED_SUFFIX = " (Not Issued)";
     private static final String TRUSTED_CERTIFICATE_REFUSAL = "Certificate is trusted. Remove trust first.";
+    private static final String DELETE_REFUSAL_TITLE = "Unable to delete certificate ";
 
     // The serial number, or "{commonName} (Not Issued)" for a certificate that has none yet
     private static final BiFunction<Root<Certificate>, CriteriaBuilder, Expression<String>> RESOURCE_OBJECT_NAME = (
@@ -1234,7 +1235,7 @@ public class CertificateServiceImpl
             notificationProducer
                     .produceInternalNotificationMessage(Resource.CERTIFICATE, nonPermitted,
                             NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid),
-                            "Unable to delete certificate " + nonPermitted,
+                            DELETE_REFUSAL_TITLE + nonPermitted,
                             "The certificate cannot be found or cannot be authorized for deletion.");
         }
 
@@ -1313,7 +1314,7 @@ public class CertificateServiceImpl
                     .formatted(CertificateUtil.formatCommonName(trusted.getCommonName()), trusted.getUuid(),
                             TRUSTED_CERTIFICATE_REFUSAL);
             InternalNotificationEventData notification = new InternalNotificationEventData(
-                    "Unable to delete certificate " + trusted.getUuid(), refusal);
+                    DELETE_REFUSAL_TITLE + trusted.getUuid(), refusal);
             applicationEventPublisher
                     .publishEvent(new NotificationMessage(null, Resource.CERTIFICATE, trusted.getUuid(), null,
                             NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid), notification));
@@ -1340,7 +1341,7 @@ public class CertificateServiceImpl
                     .deleteRefusal(CertificateUtil.formatCommonName(certificate.getCommonName()),
                             certificate.getUuid());
             InternalNotificationEventData notification = new InternalNotificationEventData(
-                    "Unable to delete certificate " + certificate.getUuid(), refusal);
+                    DELETE_REFUSAL_TITLE + certificate.getUuid(), refusal);
             applicationEventPublisher
                     .publishEvent(new NotificationMessage(null, Resource.CERTIFICATE, certificate.getUuid(), null,
                             NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid), notification));
