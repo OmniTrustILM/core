@@ -1,0 +1,439 @@
+package com.otilm.core.certificate.type;
+
+import com.otilm.api.exception.CertificateRequestException;
+import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
+import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.core.certificate.CertificateFormat;
+import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
+import com.otilm.api.model.core.certificate.CertificateOperation;
+import com.otilm.api.model.core.certificate.CertificateSubjectType;
+import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.compliance.ComplianceStatus;
+import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.core.certificate.type.cvc.CvcAuthorization;
+import com.otilm.core.certificate.type.cvc.CvcBody;
+import com.otilm.core.certificate.type.cvc.CvcCertificate;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.certificate.type.cvc.CvcCrypto;
+import com.otilm.core.certificate.type.cvc.CvcFormatException;
+import com.otilm.core.certificate.type.cvc.CvcPublicKey;
+import com.otilm.core.certificate.type.cvc.CvcRequest;
+import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
+import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
+import com.otilm.core.util.CertificateUtil;
+import java.nio.charset.StandardCharsets;
+import java.security.NoSuchAlgorithmException;
+import java.security.PublicKey;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.springframework.stereotype.Component;
+
+/**
+ * The handler of card verifiable certificates (BSI TR-03110 Part 3), with their requests. The client sends the request:
+ * a CV request carries the key and the signatures of its applicant, so the platform neither builds nor signs one.
+ *
+ * <p>
+ * A CVC has no serial number, is not revoked, and has no certificate chain in the sense of a path built from issuer
+ * names; a certificate names its issuer by the holder reference of the issuer. A CVC is validated, renewed for the same
+ * key and rekeyed for a new one, in both cases from a request that the client sends. A CVC is never renewed
+ * automatically: the platform builds no CV request, and the stored request cannot be replayed, since the request for a
+ * successor carries the outer signature of the previous key.
+ */
+@Component
+public class CvcCertificateTypeHandler implements CertificateTypeHandler {
+
+    private static final int COUNTRY_LENGTH = 2;
+    private static final int SEQUENCE_LENGTH = 5;
+    private static final String ROLE_CVCA = "cvca";
+    private static final String ROLE_TERMINAL = "terminal";
+    private static final String PUBLIC_KEY_ALGORITHM = "ECDSA";
+    private static final String NOT_GENERATED = "The platform does not build CVC requests: a CV request carries the key "
+            + "and the signatures of its applicant, so the client sends it";
+
+    @Override
+    public String typeCode() {
+        return CertificateType.CVC.getCode();
+    }
+
+    @Override
+    public Set<CertificateOperation> supportedOperations() {
+        return EnumSet.of(CertificateOperation.VALIDATE, CertificateOperation.RENEW, CertificateOperation.REKEY);
+    }
+
+    /** A CVC is renewed from a request of its holder, which the platform cannot build, so never by itself. */
+    @Override
+    public Set<CertificateOperation> automaticRenewalOperations() {
+        Set<CertificateOperation> operations = EnumSet.copyOf(supportedOperations());
+        operations.remove(CertificateOperation.RENEW);
+        return operations;
+    }
+
+    @Override
+    public CertificateRequestFormat defaultRequestFormat() {
+        return CertificateRequestFormat.CVC;
+    }
+
+    @Override
+    public Optional<ParsedCertificate> parseCertificate(byte[] content) {
+        CvcCodec.Kind kind = CvcCodec.kindOf(content);
+        if (kind == CvcCodec.Kind.NONE || kind == CvcCodec.Kind.REQUEST) {
+            return Optional.empty();
+        }
+        byte[] encoded = content.clone();
+        try {
+            CvcCertificate certificate = CvcCodec.parseCertificate(encoded);
+            requireDomainParametersWhereAllowed(certificate);
+            return Optional.of(new ParsedCertificate(typeCode(), encoded, propertiesOf(certificate)));
+        } catch (CvcFormatException e) {
+            throw new CertificateTypeHandlerException("The CVC is not valid: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public Optional<ParsedRequest> parseRequest(byte[] content) {
+        CvcCodec.Kind kind = CvcCodec.kindOf(content);
+        if (kind == CvcCodec.Kind.NONE || kind == CvcCodec.Kind.CERTIFICATE) {
+            return Optional.empty();
+        }
+        byte[] encoded = content.clone();
+        try {
+            return Optional.of(parsedRequestOf(CvcCodec.parseRequest(encoded), encoded));
+        } catch (CvcFormatException e) {
+            throw new CertificateTypeHandlerException("The CVC request is not valid: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public ParsedRequest readRequest(String content, CertificateRequestFormat format)
+            throws CertificateRequestException {
+        if (format != CertificateRequestFormat.CVC) {
+            throw new CertificateRequestException("A CVC request is read in the format "
+                    + CertificateRequestFormat.CVC.getCode() + ", not in " + format.getCode());
+        }
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(content);
+        } catch (IllegalArgumentException e) {
+            throw new CertificateRequestException("The content is not a certificate request in Base64");
+        }
+        try {
+            return parsedRequestOf(CvcCodec.parseRequest(decoded), decoded);
+        } catch (CvcFormatException | CertificateTypeHandlerException e) {
+            throw new CertificateRequestException(e.getMessage());
+        }
+    }
+
+    @Override
+    public String generateRequest(List<DataAttributeV3> definitions, List<RequestAttribute> requestAttributes,
+            CertificateRequestFormat format, RequestSigning signing) {
+        throw new CertificateTypeHandlerException(NOT_GENERATED);
+    }
+
+    @Override
+    public String generateRekeyRequest(ParsedCertificate current, RequestSigning signing) {
+        throw new CertificateTypeHandlerException(NOT_GENERATED);
+    }
+
+    @Override
+    public void requireSameKey(ParsedRequest request, ParsedCertificate current) {
+        if (!Arrays.equals(pointOf(request), pointOf(current))) {
+            throw new ValidationException("Public key of certificate and request does not match");
+        }
+        String requested = CvcCodec.parseRequest(request.encoded()).body().holderReference();
+        String held = CvcCodec.parseCertificate(current.encoded()).body().holderReference();
+        if (!sameHolder(requested, held)) {
+            throw new ValidationException(
+                    "The holder of the request, " + requested + ", is not the holder of the certificate, " + held);
+        }
+    }
+
+    @Override
+    public void checkRekeyRequest(ParsedRequest request, ParsedCertificate current) {
+        if (Arrays.equals(pointOf(request), pointOf(current))) {
+            throw new ValidationException("Public key of certificate and request are same");
+        }
+        String requested = CvcCodec.parseRequest(request.encoded()).body().holderReference();
+        String held = CvcCodec.parseCertificate(current.encoded()).body().holderReference();
+        if (!sameHolder(requested, held)) {
+            throw new ValidationException(
+                    "The holder of the request, " + requested + ", is not the holder of the certificate, " + held);
+        }
+    }
+
+    @Override
+    public boolean verifySignature(ParsedCertificate certificate, ParsedCertificate issuer) {
+        try {
+            CvcCertificate subject = CvcCodec.parseCertificate(certificate.encoded());
+            CvcPublicKey signer = issuer == null
+                    ? subject.body().publicKey()
+                    : CvcCodec.parseCertificate(issuer.encoded()).body().publicKey();
+            return CvcCrypto.verify(subject, signer);
+        } catch (CvcFormatException e) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean verifySignature(ParsedRequest request, ParsedCertificate current) {
+        try {
+            CvcRequest parsed = CvcCodec.parseRequest(request.encoded());
+            if (!CvcCrypto.verifyInner(parsed)) {
+                return false;
+            }
+            if (!parsed.isAuthenticated()) {
+                // a request that replaces a certificate carries the outer signature made with its key
+                return current == null;
+            }
+            // The outer signature is made with the key of an earlier certificate, which only the caller can supply;
+            // without one it cannot be verified, and an unverified authentication is not accepted.
+            if (current == null) {
+                return false;
+            }
+            CvcBody previous = CvcCodec.parseCertificate(current.encoded()).body();
+            return previous.holderReference().equals(parsed.outerAuthorityReference())
+                    && CvcCrypto.verifyOuter(parsed, previous.publicKey());
+        } catch (CvcFormatException e) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer) {
+        try {
+            CvcCertificate subject = CvcCodec.parseCertificate(certificate.encoded());
+            CvcBody signer = CvcCodec.parseCertificate(issuer.encoded()).body();
+            return signer.holderReference().equals(subject.body().authorityReference())
+                    && CvcCrypto.verify(subject, signer.publicKey());
+        } catch (CvcFormatException e) {
+            return false;
+        }
+    }
+
+    @Override
+    public void checkRequestForIssuer(ParsedRequest request, List<ParsedCertificate> issuerChain) {
+        if (issuerChain.isEmpty()) {
+            return;
+        }
+        String requested = CvcCrypto.curveOf(CvcCodec.parseRequest(request.encoded()).body().publicKey());
+        CvcCertificate cvca = currentCvca(issuerChain);
+        if (!requested.equals(CvcCrypto.curveOf(cvca.body().publicKey()))) {
+            throw new ValidationException("The public key of the request does not use the domain parameters of the "
+                    + "issuing CVCA: every certificate of a chain uses the parameters of its CVCA");
+        }
+    }
+
+    /**
+     * The CVCA that issues now: the first CVCA certificate of the chain, since after a rollover the older ones follow
+     * it, and a link certificate may use other parameters than the CVCA before it.
+     */
+    private static CvcCertificate currentCvca(List<ParsedCertificate> issuerChain) {
+        return issuerChain
+                .stream()
+                .map(certificate -> CvcCodec.parseCertificate(certificate.encoded()))
+                .filter(certificate -> ROLE_CVCA.equals(certificate.body().authorization().role()))
+                .findFirst()
+                .orElseGet(() -> CvcCodec.parseCertificate(issuerChain.getLast().encoded()));
+    }
+
+    @Override
+    public Set<CertificateFormat> downloadFormats() {
+        return EnumSet.of(CertificateFormat.RAW);
+    }
+
+    @Override
+    public byte[] encode(List<ParsedCertificate> certificates, CertificateFormat format,
+            CertificateFormatEncoding encoding) {
+        if (format != CertificateFormat.RAW || encoding != CertificateFormatEncoding.DER) {
+            throw new CertificateTypeHandlerException("A CVC is downloaded as raw DER only");
+        }
+        if (certificates.size() != 1) {
+            throw new CertificateTypeHandlerException("A CVC download holds one certificate only");
+        }
+        return certificates.getFirst().encoded().clone();
+    }
+
+    @Override
+    public boolean storesCertificates() {
+        return true;
+    }
+
+    @Override
+    public Certificate newCertificate() {
+        return new CvcCertificateEntity();
+    }
+
+    @Override
+    public Certificate stampRequested(Certificate certificate, ParsedRequest request) {
+        CvcCertificateEntity entity = CvcCertificateEntity.from(certificate);
+        CvcBody body = CvcCodec.parseRequest(request.encoded()).body();
+        entity.setHolderReference(body.holderReference());
+        // the holder reference is what names a CVC, as the common name names an X.509 certificate
+        entity.setCommonName(body.holderReference());
+        entity.setPublicKeyFingerprint(thumbprintOf(request.publicKey()));
+        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
+        entity.setKeySize(CvcCrypto.keySize(body.publicKey()));
+        return entity;
+    }
+
+    @Override
+    public CertificateRequestEntity newCertificateRequest(ParsedRequest request) {
+        CvcRequest parsed = CvcCodec.parseRequest(request.encoded());
+        CvcCertificateRequestEntity entity = new CvcCertificateRequestEntity();
+        entity.setHolderReference(parsed.body().holderReference());
+        entity.setCommonName(parsed.body().holderReference());
+        entity.setAuthorityReference(parsed.body().authorityReference());
+        entity.setAuthenticatedBy(parsed.outerAuthorityReference());
+        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
+        entity.setSignatureAlgorithm(CvcCrypto.signatureAlgorithmOf(parsed.body().publicKey()));
+        entity.setCertificateRequestFormat(request.format());
+        return entity;
+    }
+
+    @Override
+    public Certificate stampIssued(Certificate certificate, ParsedCertificate issued) {
+        CvcCertificateEntity entity = CvcCertificateEntity.from(certificate);
+        CvcBody body = CvcCodec.parseCertificate(issued.encoded()).body();
+        entity.setComplianceStatus(ComplianceStatus.NOT_CHECKED);
+        entity.setValidationStatus(CertificateValidationStatus.NOT_CHECKED);
+        entity.applyValidity(issued.properties().validity());
+        entity.setPublicKeyFingerprint(thumbprintOf(issued.properties().publicKey()));
+        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
+        entity.setKeySize(CvcCrypto.keySize(body.publicKey()));
+        entity.setHolderReference(body.holderReference());
+        entity.setAuthorityReference(body.authorityReference());
+        entity.setRole(body.authorization().role());
+        entity.setTerminalType(body.authorization().terminalType());
+        entity.setAccessRights(body.authorization().accessRights());
+        // the holder reference is what names a CVC, as the common name names an X.509 certificate
+        entity.setCommonName(body.holderReference());
+        entity.setIssuerCommonName(body.authorityReference());
+        entity.setSubjectType(subjectTypeOf(CvcCodec.parseCertificate(issued.encoded())));
+        return entity;
+    }
+
+    @Override
+    public boolean sameHolderAndIssuer(Certificate certificate, Certificate other) {
+        CvcCertificateEntity cvc = CvcCertificateEntity.from(certificate);
+        CvcCertificateEntity otherCvc = CvcCertificateEntity.from(other);
+        return cvc.getHolderReference() != null && otherCvc.getHolderReference() != null
+                && cvc.getAuthorityReference() != null && otherCvc.getAuthorityReference() != null
+                && sameHolder(cvc.getHolderReference(), otherCvc.getHolderReference())
+                && sameHolder(cvc.getAuthorityReference(), otherCvc.getAuthorityReference());
+    }
+
+    @Override
+    public String contentToStore(ParsedCertificate certificate) {
+        return Base64.getEncoder().encodeToString(certificate.encoded());
+    }
+
+    private static CertificateProperties propertiesOf(CvcCertificate certificate) {
+        CvcBody body = certificate.body();
+        Validity validity = new Validity(startOf(body.effectiveDate()), startOf(body.expirationDate()),
+                ValidityPrecision.DATE);
+        try {
+            return new CertificateProperties(body.holderReference(), body.authorityReference(), body.holderReference(),
+                    validity, publicKeyOf(body.publicKey()), CertificateUtil.getThumbprint(certificate.encoded()));
+        } catch (NoSuchAlgorithmException e) {
+            throw new CertificateTypeHandlerException(
+                    "The fingerprint of the CVC cannot be computed: " + e.getMessage());
+        }
+    }
+
+    private static ParsedRequest parsedRequestOf(CvcRequest request, byte[] content) {
+        if (request.body().publicKey().parameters() == null) {
+            throw new CertificateTypeHandlerException(
+                    "A CVC request carries the domain parameters of its key, this one carries none");
+        }
+        return new ParsedRequest(CertificateType.CVC.getCode(), CertificateRequestFormat.CVC, content,
+                request.body().holderReference(), publicKeyOf(request.body().publicKey()));
+    }
+
+    private static PublicKey publicKeyOf(CvcPublicKey key) {
+        try {
+            return CvcCrypto.publicKeyOf(key);
+        } catch (CvcFormatException e) {
+            throw new CertificateTypeHandlerException("The CVC has an unusable public key: " + e.getMessage());
+        }
+    }
+
+    /**
+     * A CVCA certificate that signs itself carries the domain parameters of its key, a link certificate may, and a DV
+     * or terminal certificate never does: it uses those of its CVCA (TR-03110 Part 3, D.3.3).
+     */
+    private static void requireDomainParametersWhereAllowed(CvcCertificate certificate) {
+        CvcBody body = certificate.body();
+        boolean hasParameters = body.publicKey().parameters() != null;
+        String role = body.authorization().role();
+        if (!ROLE_CVCA.equals(role) && hasParameters) {
+            throw new CertificateTypeHandlerException(
+                    "A DV or terminal certificate carries no domain parameters: it uses those of its CVCA");
+        }
+        if (ROLE_CVCA.equals(role) && isSelfSigned(certificate) && !hasParameters) {
+            throw new CertificateTypeHandlerException(
+                    "A self-signed CVCA certificate carries the domain parameters of its key, this one carries none");
+        }
+    }
+
+    private static CertificateSubjectType subjectTypeOf(CvcCertificate certificate) {
+        CvcAuthorization authorization = certificate.body().authorization();
+        if (ROLE_TERMINAL.equals(authorization.role())) {
+            return CertificateSubjectType.END_ENTITY;
+        }
+        return ROLE_CVCA.equals(authorization.role()) && isSelfSigned(certificate)
+                ? CertificateSubjectType.ROOT_CA
+                : CertificateSubjectType.INTERMEDIATE_CA;
+    }
+
+    /**
+     * A CVCA link certificate can have matching holder and authority references and still be signed by the previous
+     * key, so the references alone do not tell a root: its own key must verify the signature as well.
+     */
+    private static boolean isSelfSigned(CvcCertificate certificate) {
+        CvcBody body = certificate.body();
+        return body.holderReference().equals(body.authorityReference())
+                && CvcCrypto.verify(certificate, body.publicKey());
+    }
+
+    private static boolean sameHolder(String requested, String held) {
+        return requested.length() == held.length()
+                && requested.substring(0, COUNTRY_LENGTH).equals(held.substring(0, COUNTRY_LENGTH))
+                && requested
+                        .substring(COUNTRY_LENGTH, requested.length() - SEQUENCE_LENGTH)
+                        .equals(held.substring(COUNTRY_LENGTH, held.length() - SEQUENCE_LENGTH));
+    }
+
+    private static byte[] pointOf(ParsedRequest request) {
+        return CvcCodec.parseRequest(request.encoded()).body().publicKey().point();
+    }
+
+    private static byte[] pointOf(ParsedCertificate certificate) {
+        return CvcCodec.parseCertificate(certificate.encoded()).body().publicKey().point();
+    }
+
+    private static Instant startOf(LocalDate date) {
+        return date.atStartOfDay(ZoneOffset.UTC).toInstant();
+    }
+
+    private static String thumbprintOf(PublicKey publicKey) {
+        try {
+            return CertificateUtil
+                    .getThumbprint(Base64
+                            .getEncoder()
+                            .encodeToString(publicKey.getEncoded())
+                            .getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException e) {
+            throw new CertificateTypeHandlerException("The fingerprint of the public key cannot be computed");
+        }
+    }
+}
