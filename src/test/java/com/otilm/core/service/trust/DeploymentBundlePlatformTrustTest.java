@@ -54,7 +54,7 @@ class DeploymentBundlePlatformTrustTest {
     @Test
     void reportsTheDeploymentAsTheSource_whenTheDeploymentProvidesABundle() throws Exception {
         // given
-        when(config.getTrustedCertificates()).thenReturn(List.of(testRootCa()));
+        when(config.getTrustedCertificates()).thenReturn(List.of(generateRootCa()));
 
         // when
         TrustedCertificatePlatformSource source = manager.source();
@@ -78,7 +78,7 @@ class DeploymentBundlePlatformTrustTest {
     @Test
     void listsTheParsedBundle_whenTheDeploymentProvidesOne() throws Exception {
         // given
-        X509Certificate root = testRootCa();
+        X509Certificate root = generateRootCa();
         when(config.getTrustedCertificates()).thenReturn(List.of(root));
 
         // when
@@ -146,14 +146,14 @@ class DeploymentBundlePlatformTrustTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    static Stream<Named<Consumer<DeploymentBundlePlatformTrust>>> changesToPlatformTrust() {
+    private static Stream<Named<Consumer<DeploymentBundlePlatformTrust>>> changesToPlatformTrust() {
         return Stream
                 .of(named("create", platformTrust -> platformTrust.create("pem")),
                         named("delete", platformTrust -> platformTrust.delete("p1")),
                         named("apply", DeploymentBundlePlatformTrust::apply));
     }
 
-    private static X509Certificate testRootCa() throws Exception {
+    private static X509Certificate generateRootCa() throws Exception {
         return CertificateGeneratorHelper.generateCACertificate(null, "CN=Test Root CA");
     }
 }

@@ -3,8 +3,6 @@ package com.otilm.core.integration.service;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.NotSupportedException;
-import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
-import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchSortRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateAddRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateDto;
@@ -34,6 +32,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static com.otilm.core.util.builders.SearchRequestDtoBuilder.aSearchRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -64,7 +63,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     private TrustedCertificateExternalService trustedCertificateService;
 
     @Test
-    void listsTheProvisioningRecordsWithoutContent_whileCoreDoesNotOwnTheTrustList() {
+    void listsTheProvisioningRecordsWithoutContent_whenCoreDoesNotOwnTheTrustList() {
         // given
         wireMockServer
                 .stubFor(get(urlPathEqualTo("/api/v1/trusted-certificates"))
@@ -72,7 +71,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
 
         // when
         PaginationResponseDto<TrustedCertificateListDto> listed = trustedCertificateService
-                .listTrustedCertificates(new SearchRequestDto());
+                .listTrustedCertificates(aSearchRequest().build());
 
         // then
         assertThat(listed.getTotalItems()).isEqualTo(1);
@@ -84,15 +83,13 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void pagesTheProvisioningRecordsInSubjectOrder() {
+    void returnsTheRequestedPageInSubjectOrder_whenTheRecordsSpanPages() {
         // given
         String lastBySubject = "CN=Charlie";
         wireMockServer
                 .stubFor(get(urlPathEqualTo("/api/v1/trusted-certificates"))
                         .willReturn(okJson(provisioningRecords(lastBySubject, "CN=Alpha", "CN=Bravo"))));
-        var secondPageOfTwo = new SearchRequestDto();
-        secondPageOfTwo.setItemsPerPage(2);
-        secondPageOfTwo.setPageNumber(2);
+        var secondPageOfTwo = aSearchRequest().withItemsPerPage(2).withPageNumber(2).build();
 
         // when
         PaginationResponseDto<TrustedCertificateListDto> page = trustedCertificateService
@@ -109,11 +106,9 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     @Test
     void throwsNotSupported_whenTheSearchFilters() {
         // given
-        var filtered = new SearchRequestDto();
-        filtered
-                .setFilters(List
-                        .of(new SearchFilterRequestDto(FilterFieldSource.PROPERTY, "SUBJECT_DN",
-                                FilterConditionOperator.CONTAINS, "Alpha")));
+        var filtered = aSearchRequest()
+                .withPropertyFilter("SUBJECT_DN", FilterConditionOperator.CONTAINS, "Alpha")
+                .build();
 
         // when
         ThrowingCallable list = () -> trustedCertificateService.listTrustedCertificates(filtered);
@@ -125,7 +120,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     @Test
     void throwsNotSupported_whenTheSearchSorts() {
         // given
-        var sorted = new SearchRequestDto();
+        var sorted = aSearchRequest().build();
         sorted.setSort(new SearchSortRequestDto(FilterFieldSource.PROPERTY, "SUBJECT_DN", SortDirection.DESC));
 
         // when
@@ -136,7 +131,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void offersNoSearchableFields_whileCoreDoesNotOwnTheTrustList() {
+    void offersNoSearchableFields_whenCoreDoesNotOwnTheTrustList() {
         // given — no trust list in Core yet
 
         // when
@@ -147,7 +142,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void returnsTheProvisioningRecord_whileCoreDoesNotOwnTheTrustList() throws Exception {
+    void returnsTheProvisioningRecord_whenCoreDoesNotOwnTheTrustList() throws Exception {
         // given
         wireMockServer
                 .stubFor(get(urlPathEqualTo("/api/v1/trusted-certificates/" + PROVISIONING_UUID))

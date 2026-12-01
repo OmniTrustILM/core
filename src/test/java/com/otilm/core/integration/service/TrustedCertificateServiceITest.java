@@ -158,7 +158,7 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void createsTheRecord_withoutDeferringTheDeployment() {
+    void createsTheRecordWithoutDeferringTheDeployment_whenCalledThroughTheV1Api() {
         // given
         wireMockServer
                 .stubFor(post(urlPathEqualTo("/api/v1/trusted-certificates"))
@@ -198,7 +198,7 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void deletesTheRecord_withoutDeferringTheDeployment() throws Exception {
+    void deletesTheRecordWithoutDeferringTheDeployment_whenCalledThroughTheV1Api() throws Exception {
         // given
         wireMockServer
                 .stubFor(delete(urlPathEqualTo("/api/v1/trusted-certificates/" + TEST_UUID))

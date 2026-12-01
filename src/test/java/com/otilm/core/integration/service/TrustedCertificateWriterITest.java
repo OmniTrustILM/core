@@ -37,6 +37,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -322,10 +323,11 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     private X509CertificateEntity persistCa(boolean trustedCa, UUID raProfileUuid) {
-        CertificateContent content = new CertificateContent();
-        content.setFingerprint(UUID.randomUUID().toString());
-        content.setContent("ca-content");
-        content = certificateContentRepository.saveAndFlush(content);
+        CertificateContent content = certificateContentRepository
+                .saveAndFlush(aCertificateContent()
+                        .withFingerprint(UUID.randomUUID().toString())
+                        .withContent("ca-content")
+                        .build());
         X509CertificateEntity ca = aCertificate()
                 .withFingerprint(UUID.randomUUID().toString())
                 .withValidationStatus(CertificateValidationStatus.VALID)

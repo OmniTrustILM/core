@@ -37,7 +37,6 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
@@ -112,7 +111,7 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
     }
 
     @Test
-    void defersTheDeployment_whenCreating() throws Exception {
+    void defersTheDeployment_whenCreating() {
         // given
         wireMockServer.stubFor(post(urlPathEqualTo(BASE_PATH)).willReturn(okJson("{\"uuid\":\"p1\"}").withStatus(201)));
 
@@ -134,7 +133,8 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
                                 .withHeader("Content-Type", "application/json")
                                 .withBody("{\"error\":\"Certificate already exists\",\"uuid\":\"p1\"}")));
         wireMockServer
-                .stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[" + listItemJson("p1", "applied") + "]")));
+                .stubFor(get(urlPathEqualTo(BASE_PATH))
+                        .willReturn(okJson("[" + buildListItemJson("p1", "applied") + "]")));
 
         // when
         PlatformRecord adopted = manager.create(pem);
@@ -207,9 +207,9 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
         List<PlatformRecord> listed = manager.list();
 
         // then
-        assertThat(listed).singleElement().satisfies(record -> {
-            assertThat(record.state()).isEqualTo(TrustedCertificatePlatformState.UNKNOWN);
-            assertThat(record.message()).isEqualTo("Platform reports no state");
+        assertThat(listed).singleElement().satisfies(item -> {
+            assertThat(item.state()).isEqualTo(TrustedCertificatePlatformState.UNKNOWN);
+            assertThat(item.message()).isEqualTo("Platform reports no state");
         });
     }
 
@@ -218,15 +218,15 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
         // given
         wireMockServer
                 .stubFor(get(urlPathEqualTo(BASE_PATH))
-                        .willReturn(okJson("[" + listItemJson("p1", "removalFailed") + "]")));
+                        .willReturn(okJson("[" + buildListItemJson("p1", "removalFailed") + "]")));
 
         // when
         List<PlatformRecord> listed = manager.list();
 
         // then
-        assertThat(listed).singleElement().satisfies(record -> {
-            assertThat(record.state()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
-            assertThat(record.message()).isNull();
+        assertThat(listed).singleElement().satisfies(item -> {
+            assertThat(item.state()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
+            assertThat(item.message()).isNull();
         });
     }
 
@@ -236,15 +236,15 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
         String newerProvisioningState = "rollingBack";
         wireMockServer
                 .stubFor(get(urlPathEqualTo(BASE_PATH))
-                        .willReturn(okJson("[" + listItemJson("p1", newerProvisioningState) + "]")));
+                        .willReturn(okJson("[" + buildListItemJson("p1", newerProvisioningState) + "]")));
 
         // when
         List<PlatformRecord> listed = manager.list();
 
         // then
-        assertThat(listed).singleElement().satisfies(record -> {
-            assertThat(record.state()).isEqualTo(TrustedCertificatePlatformState.UNKNOWN);
-            assertThat(record.message()).isEqualTo("Platform reports a state ILM does not know");
+        assertThat(listed).singleElement().satisfies(item -> {
+            assertThat(item.state()).isEqualTo(TrustedCertificatePlatformState.UNKNOWN);
+            assertThat(item.message()).isEqualTo("Platform reports a state ILM does not know");
         });
     }
 
@@ -258,7 +258,7 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
         String notACertificate = Base64.getEncoder().encodeToString("plain text".getBytes(StandardCharsets.US_ASCII));
         wireMockServer
                 .stubFor(get(urlPathEqualTo(BASE_PATH))
-                        .willReturn(okJson("[" + listItemJson("p1", "applied") + ","
+                        .willReturn(okJson("[" + buildListItemJson("p1", "applied") + ","
                                 + "{\"uuid\":\"p2\",\"certificateContent\":\"" + malformedPem
                                 + "\",\"state\":\"applied\"}," + "{\"uuid\":\"p3\",\"certificateContent\":\""
                                 + notACertificate + "\",\"state\":\"applied\"}]")));
@@ -293,10 +293,10 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
         wireMockServer.stubFor(delete(urlPathEqualTo(BASE_PATH + "/p1")).willReturn(aResponse().withStatus(404)));
 
         // when
-        ThrowingCallable deleteGone = () -> manager.delete("p1");
+        manager.delete("p1");
 
         // then
-        assertThatNoException().isThrownBy(deleteGone);
+        wireMockServer.verify(deleteRequestedFor(urlPathEqualTo(BASE_PATH + "/p1")));
     }
 
     @Test
@@ -313,7 +313,7 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private String listItemJson(String uuid, String state) {
+    private String buildListItemJson(String uuid, String state) {
         return "{\"uuid\":\"%s\",\"certificateContent\":\"%s\",\"state\":\"%s\"}".formatted(uuid, contentBase64, state);
     }
 }
