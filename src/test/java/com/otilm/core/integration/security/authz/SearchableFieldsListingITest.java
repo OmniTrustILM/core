@@ -38,6 +38,7 @@ import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authn.PlatformAuthenticationToken;
 import com.otilm.core.security.authn.PlatformUserDetails;
 import com.otilm.core.security.authn.client.AuthenticationInfo;
+import com.otilm.core.security.authz.SecuredResource;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.security.authz.opa.dto.OpaObjectAccessResult;
 import com.otilm.core.service.CertificateExternalService;
@@ -482,6 +483,32 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
         // then
         assertThat(result.getResponse().getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void listsOwnedCertificateObjects_whenTheUserMayNotListMembersOfItsRaProfile() throws Exception {
+        // given
+        UUID owned = seedOwnedCertificate();
+        CertificateContent content = certificateContentRepository
+                .save(aCertificateContent().withContent("content-" + UUID.randomUUID()).build());
+        certificateRepository
+                .save(aCertificate()
+                        .withSerialNumber("43")
+                        .withState(CertificateState.ISSUED)
+                        .withValidationStatus(CertificateValidationStatus.VALID)
+                        .withCertificateContentId(content.getId())
+                        .build());
+        denyResourceAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS);
+        denyObjectAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS);
+        injectProfile(false, "[]");
+
+        // when
+        List<NameAndUuidDto> objects = resourceService
+                .getResourceObjects(SecuredResource.fromResource(Resource.CERTIFICATE), SecurityFilter.create(),
+                        List.of(), null);
+
+        // then
+        assertThat(objects).extracting(NameAndUuidDto::getUuid).containsExactly(owned.toString());
     }
 
     @ParameterizedTest

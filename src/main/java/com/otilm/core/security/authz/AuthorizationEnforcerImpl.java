@@ -68,6 +68,15 @@ public class AuthorizationEnforcerImpl implements AuthorizationEnforcer {
                 "Access denied to %s:%s".formatted(resource.getCode(), ResourceAction.LIST.getCode()));
     }
 
+    @Override
+    public void enforceListing(Resource resource, Resource parentResource, ResourceAction parentAction) {
+        if (!decide(AuthorizationRequest.forListing(resource, ResourceAction.LIST, parentResource, parentAction))) {
+            throw new AccessDeniedException("Access denied to %s:%s under %s:%s"
+                    .formatted(resource.getCode(), ResourceAction.LIST.getCode(), parentResource.getCode(),
+                            parentAction.getCode()));
+        }
+    }
+
     private boolean isListedInProfile(Resource resource) {
         UserProfileDto profile;
         try {

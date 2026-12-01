@@ -42,6 +42,13 @@ public interface AuthorizationEnforcer {
      */
     void enforceListing(Resource resource) throws AccessDeniedException;
 
+    /**
+     * Authorizes the current principal to list {@code resource} under {@code parentResource}, decided exactly as an
+     * {@code @ExternalAuthorization} listing naming {@code parentResource} and {@code parentAction} decides it.
+     */
+    void enforceListing(Resource resource, Resource parentResource, ResourceAction parentAction)
+            throws AccessDeniedException;
+
     /** Whether the current principal may perform {@code action} on the object, decided exactly as {@code enforce}. */
     boolean isAuthorized(Resource resource, ResourceAction action, SecuredUUID objectUuid);
 

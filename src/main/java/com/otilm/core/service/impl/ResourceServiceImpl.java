@@ -328,7 +328,7 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
     // vote and object scope are added, as the resource's regular listing applies them.
     private void scopeToListingParent(Resource resource, SecurityFilter filter) {
         listingParent(resource).ifPresent(parent -> {
-            authorizationEnforcer.enforce(parent.resource(), parent.action());
+            authorizationEnforcer.enforceListing(resource, parent.resource(), parent.action());
             objectFilterAspect.populateParentResourceFilter(parent.resource(), parent.action(), filter);
             filter.setParentRefProperty(parent.refProperty());
         });
