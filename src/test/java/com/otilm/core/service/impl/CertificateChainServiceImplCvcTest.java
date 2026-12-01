@@ -221,6 +221,48 @@ class CertificateChainServiceImplCvcTest {
         assertThat(chain).containsExactly(first, second);
     }
 
+    @Test
+    void reportsTheChainIncomplete_whenACircleDoesNotIncludeTheCertificateTheChainStartsFrom() {
+        // given — the first one is issued by the second, which and the third are issued by each other
+        CertificateTypeHandler mutual = mock(CertificateTypeHandler.class);
+        lenient().when(registry.find(CertificateType.CVC.getCode())).thenReturn(Optional.of(mutual));
+        lenient().when(mutual.isIssuedBy(any(), any())).thenReturn(false);
+        CvcCertificateEntity first = createStoredCvc("terminal-00001.cvc-der");
+        CvcCertificateEntity second = createStoredCvc("terminal-00002.cvc-der");
+        CvcCertificateEntity third = createStoredCvc("terminal-p384-00005.cvc-der");
+        ParsedCertificate parsedFirst = new ParsedCertificate("cvc", new byte[]{1}, null);
+        ParsedCertificate parsedSecond = new ParsedCertificate("cvc", new byte[]{2}, null);
+        ParsedCertificate parsedThird = new ParsedCertificate("cvc", new byte[]{3}, null);
+        when(mutual.parseCertificate(read("terminal-00001.cvc-der"))).thenReturn(Optional.of(parsedFirst));
+        when(mutual.parseCertificate(read("terminal-00002.cvc-der"))).thenReturn(Optional.of(parsedSecond));
+        when(mutual.parseCertificate(read("terminal-p384-00005.cvc-der"))).thenReturn(Optional.of(parsedThird));
+        when(mutual.issuerCandidates(first)).thenReturn(List.of(second));
+        when(mutual.issuerCandidates(second)).thenReturn(List.of(third));
+        when(mutual.issuerCandidates(third)).thenReturn(List.of(second));
+        when(mutual.isIssuedBy(parsedFirst, parsedSecond)).thenReturn(true);
+        when(mutual.isIssuedBy(parsedSecond, parsedThird)).thenReturn(true);
+        when(mutual.isIssuedBy(parsedThird, parsedSecond)).thenReturn(true);
+        when(certificateRepository.findCertificateChainUuids(eq(first.getUuid()), anyInt()))
+                .thenReturn(
+                        List.of(first.getUuid().toString(), second.getUuid().toString(), third.getUuid().toString()));
+        when(certificateRepository.findChainWithAssociationsByUuidIn(List.of(second.getUuid(), third.getUuid())))
+                .thenReturn(List.of(second, third));
+        lenient()
+                .when(certificateRepository.findCertificateChainUuids(eq(third.getUuid()), anyInt()))
+                .thenReturn(List.of(third.getUuid().toString(), second.getUuid().toString()));
+        lenient()
+                .when(certificateRepository.findChainWithAssociationsByUuidIn(List.of(second.getUuid())))
+                .thenReturn(List.of(second));
+
+        // when
+        List<Certificate> chain = new ArrayList<>(List.of(first));
+        boolean complete = service.completeCertificateChain(first, chain);
+
+        // then
+        assertThat(complete).isFalse();
+        assertThat(chain).containsExactly(first, second, third);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private void stubTheIssuersOf(String holderReference, Certificate... certificates) {
