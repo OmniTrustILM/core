@@ -60,6 +60,7 @@ import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattin
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.v2.ConnectorDetailDto;
@@ -129,6 +130,7 @@ import com.otilm.core.signing.nativesigning.NativeOperation;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.PqcKeyFixtures;
 import com.otilm.core.util.SignatureFamilyFixtures;
 import com.otilm.core.util.builders.ContentSigningWorkflowRequestDtoBuilder;
 import com.otilm.core.util.builders.DataAttributeV3Builder;
@@ -417,15 +419,20 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
     private CryptographicKey persistV2KeyPair(TokenInstanceReference token, TokenProfile profile, KeyPair keyPair)
             throws NoSuchAlgorithmException {
+        return persistV2KeyPair(token, profile, keyPair, KeyAlgorithm.RSA);
+    }
+
+    private CryptographicKey persistV2KeyPair(TokenInstanceReference token, TokenProfile profile, KeyPair keyPair,
+            KeyAlgorithm algorithm) throws NoSuchAlgorithmException {
         CryptographicKey v2Key = new CryptographicKey();
         v2Key.setName("v2-key");
         v2Key.setTokenProfile(profile);
         v2Key.setTokenInstanceReference(token);
         v2Key = cryptographicKeyRepository.save(v2Key);
         String publicKeyData = Base64.getEncoder().encodeToString(keyPair.getPublic().getEncoded());
-        persistV2KeyItem(v2Key, KeyType.PRIVATE_KEY, null, null);
-        persistV2KeyItem(v2Key, KeyType.PUBLIC_KEY, publicKeyData,
-                CertificateUtil.getThumbprint(publicKeyData.getBytes(StandardCharsets.UTF_8)));
+        persistV2KeyItem(v2Key, algorithm, KeyType.PRIVATE_KEY, null, null, null);
+        persistV2KeyItem(v2Key, algorithm, KeyType.PUBLIC_KEY, publicKeyData,
+                CertificateUtil.getThumbprint(publicKeyData.getBytes(StandardCharsets.UTF_8)), null);
         return v2Key;
     }
 
@@ -434,6 +441,11 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
     }
 
     private void persistV2KeyItem(CryptographicKey key, KeyType type, String keyData, String fingerprint, UUID uuid) {
+        persistV2KeyItem(key, KeyAlgorithm.RSA, type, keyData, fingerprint, uuid);
+    }
+
+    private void persistV2KeyItem(CryptographicKey key, KeyAlgorithm algorithm, KeyType type, String keyData,
+            String fingerprint, UUID uuid) {
         MetadataAttributeV3 handle = new MetadataAttributeV3();
         handle.setUuid(UUID.randomUUID().toString());
         handle.setName("provider-handle");
@@ -446,7 +458,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         value.setKey(key);
         value.setKeyUuid(key.getUuid());
         value.setType(type);
-        value.setKeyAlgorithm(KeyAlgorithm.RSA);
+        value.setKeyAlgorithm(algorithm);
         value.setFormat(type == KeyType.PUBLIC_KEY ? KeyFormat.SPKI : KeyFormat.PRKI);
         value.setLength(2048);
         value.setState(KeyState.ACTIVE);
@@ -737,6 +749,139 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // then
             assertEquals(1, response.getTotalItems());
             assertEquals("default-timestamping-profile", response.getItems().getFirst().getName());
+        }
+    }
+
+    // ── ListSigningCertificatesTests ──────────────────────────────────────────
+
+    @Nested
+    class ListSigningCertificatesTests {
+
+        private V2Token providerWithoutDataDigestSigning;
+
+        @AfterEach
+        void stopProviderWithoutDataDigestSigning() {
+            if (providerWithoutDataDigestSigning != null) {
+                providerWithoutDataDigestSigning.connectorMock().stop();
+            }
+        }
+
+        @Test
+        void listsRawCertificate_whenKeysProviderSignsDataDigests() {
+            // given — the key of defaultRawSigningCertificate sits on a v2 provider that signs data digests
+            String certificateOnDataDigestSigningProvider = defaultRawSigningCertificate.getUuid().toString();
+
+            // when
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
+
+            // then
+            assertThat(listed).contains(certificateOnDataDigestSigningProvider);
+        }
+
+        @Test
+        void leavesOutRawCertificate_whenKeysProviderIsVersion1() {
+            // given — the key of defaultSigningCertificate sits on the version 1 provider
+            String certificateOnVersion1Provider = defaultSigningCertificate.getUuid().toString();
+            assertThat(listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING))
+                    .contains(certificateOnVersion1Provider);
+
+            // when
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
+
+            // then
+            assertThat(listed).isNotEmpty().doesNotContain(certificateOnVersion1Provider);
+        }
+
+        @Test
+        void listsRawCertificate_whenVersion1TokenHasOpaqueIdentifier() {
+            // given — a version 1 connector names its tokens as it likes, and Core stores the name as given
+            var opaqueTokenIdentifier = "slot-7";
+            setVersion1TokenIdentifier(opaqueTokenIdentifier);
+            String certificateOnDataDigestSigningProvider = defaultRawSigningCertificate.getUuid().toString();
+
+            // when
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
+
+            // then
+            assertThat(listed).contains(certificateOnDataDigestSigningProvider);
+        }
+
+        @Test
+        void leavesOutRawCertificate_whenKeysProviderDoesNotAdvertiseDataDigestSigning() throws Exception {
+            // given — the fixture's provider declares key import but not data digest signing
+            providerWithoutDataDigestSigning = v2TokenFixture.start();
+            KeyPair keyPairWithoutDataDigestSigning = CertificateGeneratorHelper
+                    .generateKeyPair(KeyAlgorithm.RSA, null);
+            persistV2KeyPair(providerWithoutDataDigestSigning.token(), providerWithoutDataDigestSigning.profile(),
+                    keyPairWithoutDataDigestSigning);
+            String certificateOnProviderWithoutDataDigestSigning = issueSigningCertificate(
+                    keyPairWithoutDataDigestSigning, "Signing Without Data Digests").getUuid().toString();
+            assertThat(listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING))
+                    .contains(certificateOnProviderWithoutDataDigestSigning);
+
+            // when
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
+
+            // then
+            assertThat(listed).isNotEmpty().doesNotContain(certificateOnProviderWithoutDataDigestSigning);
+        }
+
+        @Test
+        void leavesOutRawCertificate_whenKeyIsMlDsa() throws Exception {
+            // given — the key's provider signs data digests, so only the ML-DSA algorithm disqualifies it
+            KeyPair mlDsaKeyPair = PqcKeyFixtures.keyPair();
+            persistV2KeyPair(dataDigestSigningProvider.token(), dataDigestSigningProvider.profile(), mlDsaKeyPair,
+                    KeyAlgorithm.MLDSA);
+            String mlDsaCertificate = issueSigningCertificate(mlDsaKeyPair, "ML-DSA Signing").getUuid().toString();
+            assertThat(listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING)).contains(mlDsaCertificate);
+
+            // when
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
+
+            // then
+            assertThat(listed).isNotEmpty().doesNotContain(mlDsaCertificate);
+        }
+
+        @Test
+        void listsCertificateOnVersion1Provider_whenWorkflowIsContentSigning() {
+            // given — the key of defaultSigningCertificate sits on the version 1 provider
+            String certificateOnVersion1Provider = defaultSigningCertificate.getUuid().toString();
+
+            // when
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING);
+
+            // then
+            assertThat(listed).contains(certificateOnVersion1Provider);
+        }
+
+        @Test
+        void listsCertificateOnVersion1Provider_whenWorkflowIsTimestamping() {
+            // given — the key of defaultTimestampingCertificate sits on the version 1 provider
+            String certificateOnVersion1Provider = defaultTimestampingCertificate.getUuid().toString();
+
+            // when
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.TIMESTAMPING);
+
+            // then
+            assertThat(listed).contains(certificateOnVersion1Provider);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private List<String> listSigningCertificateUuids(SigningWorkflowType workflowType) {
+            return signingProfileService
+                    .listSigningCertificates(workflowType, false, false, Set.of())
+                    .stream()
+                    .map(CertificateDto::getUuid)
+                    .toList();
+        }
+
+        private void setVersion1TokenIdentifier(String remoteIdentifier) {
+            TokenInstanceReference version1Token = tokenInstanceReferenceRepository
+                    .findByUuid(UUID.fromString(tokenInstance.getUuid()))
+                    .orElseThrow();
+            version1Token.setTokenInstanceUuid(remoteIdentifier);
+            tokenInstanceReferenceRepository.save(version1Token);
         }
     }
 
@@ -3305,12 +3450,6 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                             .build());
         }
 
-        private Certificate issueSigningCertificate(KeyPair keyPair, String commonName) throws Exception {
-            return testCertificateAuthority
-                    .createTrustedCa("CN=" + commonName + " Root")
-                    .issueSigningCertificate(keyPair, "CN=" + commonName);
-        }
-
         private UUID loadKeyUuid(Certificate certificate) {
             return certificateRepository
                     .findByUuid(SecuredUUID.fromUUID(certificate.getUuid()))
@@ -5581,6 +5720,13 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
     private void createSigningRecordFor(SigningProfileDto profile) {
         signingRecordWriter.insertBatch(List.of(aSigningRecord().withSigningProfile(profile).build()));
+    }
+
+    /** Uploading the certificate associates it with the key of the key pair, found by its public key. */
+    private Certificate issueSigningCertificate(KeyPair keyPair, String commonName) throws Exception {
+        return testCertificateAuthority
+                .createTrustedCa("CN=" + commonName + " Root")
+                .issueSigningCertificate(keyPair, "CN=" + commonName);
     }
 
     /**

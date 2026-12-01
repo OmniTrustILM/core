@@ -4,6 +4,7 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.common.attribute.v3.content.data.ResourceCertificateContentData;
 import com.otilm.api.model.common.attribute.v3.content.data.ResourceObjectContentData;
 import com.otilm.api.model.core.certificate.CertificateDetail;
+import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateRelationType;
 import com.otilm.api.model.core.certificate.CertificateRequestDetail;
 import com.otilm.api.model.core.certificate.CertificateState;
@@ -19,6 +20,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRequestRepository;
@@ -28,13 +30,16 @@ import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
+import com.otilm.core.service.handler.KeystoreAvailability;
 import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
 import java.security.PublicKey;
 import java.util.Base64;
 import java.util.Date;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -427,6 +432,48 @@ class CertificateServiceImplTypeHandlerTest {
             assertThat(contentData)
                     .isInstanceOfSatisfying(ResourceCertificateContentData.class,
                             certificateData -> assertThat(certificateData.getCertificateType()).isEqualTo(OTHER_TYPE));
+        }
+    }
+
+    // ── Detail ────────────────────────────────────────────────────────────────
+    @Nested
+    class Detail {
+
+        @Mock
+        private AttributeEngine attributeEngine;
+        @Mock
+        private KeystoreAvailability keystoreAvailability;
+        @Mock
+        private CertificateRegistrationAuthorizationRepository registrationAuthorizationRepository;
+
+        @BeforeEach
+        void wireTheCollaboratorsOfTheDetail() {
+            service.setAttributeEngine(attributeEngine);
+            service.setKeystoreAvailability(keystoreAvailability);
+            service.setRegistrationAuthorizationRepository(registrationAuthorizationRepository);
+        }
+
+        @Test
+        void resolvesTheAutomaticRenewalFromTheOperationsTheTypeDeclaresForIt_whenTheDetailIsRead() throws Exception {
+            // given — a type that supports renewal, but not the automatic one
+            UUID uuid = UUID.randomUUID();
+            Set<CertificateOperation> automaticOperations = EnumSet.of(CertificateOperation.VALIDATE);
+            Certificate certificate = mock(Certificate.class);
+            CertificateDetail detail = mock(CertificateDetail.class);
+            when(certificate.getCertificateType()).thenReturn(OTHER_TYPE);
+            when(certificate.getUuid()).thenReturn(uuid);
+            when(certificate.getRaProfileUuid()).thenReturn(UUID.randomUUID());
+            when(certificateRepository.findWithAssociationsByUuid(uuid)).thenReturn(Optional.of(certificate));
+            when(otherTypeHandler.automaticRenewalOperations()).thenReturn(automaticOperations);
+            when(certificate.mapToDto(automaticOperations)).thenReturn(detail);
+            when(detail.getCertificateType()).thenReturn(OTHER_TYPE);
+            when(registrationAuthorizationRepository.findDetailByCertificateUuid(uuid)).thenReturn(Optional.empty());
+
+            // when
+            CertificateDetail read = service.getCertificate(SecuredUUID.fromUUID(uuid));
+
+            // then
+            assertThat(read).isSameAs(detail);
         }
     }
 
