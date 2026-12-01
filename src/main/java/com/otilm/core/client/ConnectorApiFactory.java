@@ -61,7 +61,9 @@ import org.springframework.util.ClassUtils;
  *
  * <p>
  * This factory centralizes the logic for choosing between REST and MQ-based communication with connectors. A connector
- * with a proxy set gets the MQ client, and one without gets the REST client.
+ * without a proxy gets the REST client, and a proxied one gets the MQ client. When Core has no MQ client for a proxied
+ * connector's call, the call is refused while proxy messaging is enabled and goes to the connector directly while it is
+ * disabled.
  * </p>
  *
  * <p>
@@ -328,7 +330,7 @@ public class ConnectorApiFactory {
     }
 
     public com.otilm.api.clients.secret.SecretApiClient getSecretApiClient(ApiClientConnectorInfo connector) {
-        // No MQ secret client exists, so a proxied secret provider is refused instead of called directly
+        // Interfaces has no MQ secret client
         return getClient(connector, restSecretApiClient, Optional.empty());
     }
 

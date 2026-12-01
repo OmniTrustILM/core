@@ -16,7 +16,6 @@ import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.v2.ConnectorExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.List;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +37,9 @@ class ConnectorServiceV2ProxyITest extends BaseSpringBootTest {
     private static final String UNREACHABLE_URL = "http://proxied-connector.invalid:8080";
     private static final String INFO_PATH = "/v2/info";
     private static final String HEALTH_PATH = "/v2/health";
+    private static final List<ConnectorInterface> PROXY_REPORTED_INTERFACES = List
+            .of(ConnectorInterface.INFO, ConnectorInterface.HEALTH, ConnectorInterface.METRICS,
+                    ConnectorInterface.DISCOVERY);
 
     @Autowired
     private ConnectorExternalService connectorService;
@@ -73,8 +75,7 @@ class ConnectorServiceV2ProxyITest extends BaseSpringBootTest {
         // then
         assertThat(created.getInterfaces())
                 .extracting(ConnectorInterfaceDto::getCode)
-                .containsExactlyInAnyOrder(ConnectorInterface.INFO, ConnectorInterface.HEALTH,
-                        ConnectorInterface.METRICS, ConnectorInterface.DISCOVERY);
+                .containsExactlyInAnyOrderElementsOf(PROXY_REPORTED_INTERFACES);
         verify(proxyClient).sendRequest(any(), eq(INFO_PATH), eq("GET"), isNull(), eq(InfoResponse.class));
     }
 
@@ -124,9 +125,8 @@ class ConnectorServiceV2ProxyITest extends BaseSpringBootTest {
     }
 
     private static InfoResponse buildInfoResponse() {
-        List<ConnectorInterfaceInfo> interfaces = Stream
-                .of(ConnectorInterface.INFO, ConnectorInterface.HEALTH, ConnectorInterface.METRICS,
-                        ConnectorInterface.DISCOVERY)
+        List<ConnectorInterfaceInfo> interfaces = PROXY_REPORTED_INTERFACES
+                .stream()
                 .map(ConnectorServiceV2ProxyITest::buildInterfaceInfo)
                 .toList();
         InfoResponse response = new InfoResponse();

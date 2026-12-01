@@ -1,7 +1,6 @@
 package com.otilm.core.integration.client;
 
 import com.otilm.api.clients.ApiClientConnectorInfo;
-import com.otilm.api.clients.mq.ProxyClient;
 import com.otilm.api.exception.NotSupportedException;
 import com.otilm.api.model.core.connector.v2.ConnectorDetailDto;
 import com.otilm.api.model.core.proxy.ProxyDto;
@@ -19,7 +18,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -34,9 +32,6 @@ class ConnectorApiFactoryProxyRoutingITest extends BaseSpringBootTest {
 
     @Autowired
     private ApplicationContext applicationContext;
-
-    @MockitoBean
-    private ProxyClient proxyClient;
 
     @ParameterizedTest
     @MethodSource("gettersWithMqClient")

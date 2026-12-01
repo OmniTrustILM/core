@@ -19,9 +19,11 @@ class ConnectorApiFactoryClientSelectionTest {
     void returnsRestClient_whenConnectorIsDirect() {
         // given
         var directConnector = buildConnector("direct-connector", null);
+        var proxyMessagingEnabled = true;
 
         // when
-        Object client = ConnectorApiFactory.selectClient(directConnector, true, REST_CLIENT, Optional.of(MQ_CLIENT));
+        Object client = ConnectorApiFactory
+                .selectClient(directConnector, proxyMessagingEnabled, REST_CLIENT, Optional.of(MQ_CLIENT));
 
         // then
         assertThat(client).isSameAs(REST_CLIENT);
@@ -31,9 +33,11 @@ class ConnectorApiFactoryClientSelectionTest {
     void returnsMqClient_whenConnectorIsProxied() {
         // given
         var proxiedConnector = buildConnector("proxied-connector", "proxy-1");
+        var proxyMessagingEnabled = true;
 
         // when
-        Object client = ConnectorApiFactory.selectClient(proxiedConnector, true, REST_CLIENT, Optional.of(MQ_CLIENT));
+        Object client = ConnectorApiFactory
+                .selectClient(proxiedConnector, proxyMessagingEnabled, REST_CLIENT, Optional.of(MQ_CLIENT));
 
         // then
         assertThat(client).isSameAs(MQ_CLIENT);
@@ -45,10 +49,11 @@ class ConnectorApiFactoryClientSelectionTest {
         var connectorName = "proxied-connector";
         var proxyCode = "proxy-1";
         var proxiedConnector = buildConnector(connectorName, proxyCode);
+        var proxyMessagingEnabled = true;
 
         // when
         ThrowingCallable selectClient = () -> ConnectorApiFactory
-                .selectClient(proxiedConnector, true, REST_CLIENT, Optional.empty());
+                .selectClient(proxiedConnector, proxyMessagingEnabled, REST_CLIENT, Optional.empty());
 
         // then
         assertThatThrownBy(selectClient)
@@ -62,9 +67,11 @@ class ConnectorApiFactoryClientSelectionTest {
     void returnsRestClient_whenProxyMessagingIsDisabled() {
         // given
         var proxiedConnector = buildConnector("proxied-connector", "proxy-1");
+        var proxyMessagingEnabled = false;
 
         // when
-        Object client = ConnectorApiFactory.selectClient(proxiedConnector, false, REST_CLIENT, Optional.empty());
+        Object client = ConnectorApiFactory
+                .selectClient(proxiedConnector, proxyMessagingEnabled, REST_CLIENT, Optional.empty());
 
         // then
         assertThat(client).isSameAs(REST_CLIENT);
