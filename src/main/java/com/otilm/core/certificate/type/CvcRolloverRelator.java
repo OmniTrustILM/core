@@ -19,15 +19,14 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Relates the certificates of a CVCA key rollover as they arrive, in any order and from any source (TR-03110 Part 3,
- * 2.3 and 2.4). A link certificate carries the holder reference and the public key of the new CVCA and the authority
- * reference of the previous CVCA, and the previous CVCA's key signed it. The previous CVCA is related to the link
- * certificate and to the new CVCA certificate by a link relation. A certificate counts as a link only when the key of
- * the previous CVCA verifies it and differs from its own, so a certificate that merely looks like one is not related,
- * and certificates that share a holder reference are told apart by their keys and signatures.
+ * Relates the certificates of a CVCA key rollover as they are uploaded, in any order (TR-03110 Part 3, 2.3 and 2.4). A
+ * link certificate carries the holder reference and the public key of the new CVCA and the authority reference of the
+ * previous CVCA, and the previous CVCA's key signed it. The previous CVCA is related to the link certificate and to the
+ * new CVCA certificate by a link relation. A certificate counts as a link only when the key of the previous CVCA
+ * verifies it and differs from its own, so a certificate that merely looks like one is not related, and certificates
+ * that share a holder reference are told apart by their keys and signatures.
  */
 @Component
 public class CvcRolloverRelator {
@@ -47,7 +46,6 @@ public class CvcRolloverRelator {
     /**
      * Relates the certificate to the ones of its rollover that are in the inventory, as the link, previous or new CVCA.
      */
-    @Transactional
     public void relate(Certificate certificate) {
         CvcCertificateEntity arrived = CvcCertificateEntity.fromOrNull(certificate);
         if (arrived == null || !ROLE_CVCA.equals(arrived.getRole()) || arrived.getHolderReference() == null) {

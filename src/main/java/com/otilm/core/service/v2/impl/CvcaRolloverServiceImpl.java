@@ -53,7 +53,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The key rollover of a CVCA. The authority is asked outside any transaction, and the inventory changes only after it
- * answered, in one transaction, so a failed authority call leaves the inventory as it was.
+ * answered, so a failed authority call leaves the inventory as it was. The certificates are stored by the upload, each
+ * in a transaction of its own, and their relations and the metadata are saved together afterwards.
  */
 @Service
 public class CvcaRolloverServiceImpl implements CvcaRolloverExternalService {
@@ -222,7 +223,7 @@ public class CvcaRolloverServiceImpl implements CvcaRolloverExternalService {
     private Rollover load(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid, String certificateUuid)
             throws NotFoundException {
         Certificate certificate = certificateRepository
-                .findWithAssociationsByUuid(UUID.fromString(certificateUuid))
+                .findWithAuthorityAssociationsByUuid(UUID.fromString(certificateUuid))
                 .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
         RaProfile raProfile = certificate.getRaProfile();
         if (raProfile == null || !raProfile.getUuid().toString().equals(raProfileUuid.toString())

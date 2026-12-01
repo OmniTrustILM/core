@@ -1,6 +1,7 @@
 package com.otilm.core.certificate.type;
 
 import com.otilm.api.model.core.certificate.CertificateRelationType;
+import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.CertificateRelationId;
@@ -8,6 +9,7 @@ import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CvcCertificateRepository;
+import java.lang.reflect.Method;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -17,6 +19,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.transaction.annotation.Transactional;
 
 import static com.otilm.core.util.CvcFixtures.read;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -196,6 +200,18 @@ class CvcRolloverRelatorTest {
 
         // then
         verifyNoInteractions(cvcCertificateRepository, certificateRelationRepository);
+    }
+
+    @Test
+    void joinsTheTransactionOfTheCaller_whenItRelatesACertificate() throws NoSuchMethodException {
+        // given
+        Method relate = CvcRolloverRelator.class.getMethod("relate", Certificate.class);
+
+        // when
+        Transactional transactional = AnnotatedElementUtils.findMergedAnnotation(relate, Transactional.class);
+
+        // then
+        assertThat(transactional).isNull();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

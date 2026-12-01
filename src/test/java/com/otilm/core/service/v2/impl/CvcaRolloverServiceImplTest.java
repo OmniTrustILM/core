@@ -111,7 +111,7 @@ class CvcaRolloverServiceImplTest {
         cvca = createStoredCvc(OLD_CVCA);
         cvca.setRaProfile(raProfile);
         cvca.setState(CertificateState.ISSUED);
-        when(certificateRepository.findWithAssociationsByUuid(cvca.getUuid())).thenReturn(Optional.of(cvca));
+        when(certificateRepository.findWithAuthorityAssociationsByUuid(cvca.getUuid())).thenReturn(Optional.of(cvca));
         // the checks that refuse a request run before the authority is asked, so these are not used by every test
         lenient().when(adapterFactory.forAuthority(authority)).thenReturn(adapter);
         lenient().when(capabilityService.supports(authority, FeatureFlag.CVCA_KEY_ROLLOVER)).thenReturn(true);
