@@ -874,12 +874,20 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
     }
 
     // A list field whose stored values the caller may not see is offered as one typed value, so a condition saved
-    // from it holds a scalar, as text or as a number.
+    // from it holds a scalar, as text or as a number. An integral one is parsed as the listing parses it.
     private static boolean isListedValue(Object objectValue, Object conditionValue) {
         if (conditionValue instanceof Collection<?> values) {
             return values.contains(objectValue);
         }
-        return conditionValue != null && conditionValue.toString().equals(objectValue.toString());
+        if (conditionValue == null) {
+            throw new IllegalArgumentException("A list condition needs a value to compare with.");
+        }
+        String typedValue = conditionValue.toString();
+        return switch (objectValue) {
+            case Integer integer -> integer == Integer.parseInt(typedValue);
+            case Long longValue -> longValue == Long.parseLong(typedValue);
+            default -> typedValue.equals(objectValue.toString());
+        };
     }
 
     // Entity date attributes arrive as java.util.Date from the legacy columns and as OffsetDateTime or Instant from

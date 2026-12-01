@@ -118,6 +118,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -349,7 +350,13 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"EQUALS, 2048, true", "EQUALS, 4096, false", "NOT_EQUALS, 2048, false", "NOT_EQUALS, 4096, true"})
+    @CsvSource({
+            "EQUALS, 2048, true",
+            "EQUALS, 4096, false",
+            "NOT_EQUALS, 2048, false",
+            "NOT_EQUALS, 4096, true",
+            "EQUALS, 02048, true",
+            "NOT_EQUALS, 02048, false"})
     void comparesATypedKeySize_whenTheConditionHoldsOneValue(FilterConditionOperator operator, String typedKeySize,
             boolean expected) throws RuleException {
         // given
@@ -365,6 +372,22 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         // then
         assertThat(satisfied).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAKeySizeCondition_whenItHoldsNoValue(FilterConditionOperator operator) {
+        // given
+        certificate.setKeySize(2048);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when / then
+        Assertions
+                .assertThrows(RuleException.class, () -> certificateTriggerEvaluator
+                        .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE));
     }
 
     @Test
