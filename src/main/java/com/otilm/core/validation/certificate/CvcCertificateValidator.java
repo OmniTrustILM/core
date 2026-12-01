@@ -166,7 +166,10 @@ public class CvcCertificateValidator implements ICertificateValidator {
         CertificateValidationCheckDto signature = CvcChainCheck.signature(parsed, parsedIssuer);
         if (parsedIssuer == null && cvc != null && signature.getStatus() == CertificateValidationStatus.NOT_CHECKED
                 && cvcCertificateRepository != null && cvc.getAuthorityReference() != null
-                && !cvcCertificateRepository.findByHolderReference(cvc.getAuthorityReference()).isEmpty()) {
+                && cvcCertificateRepository
+                        .findByHolderReference(cvc.getAuthorityReference())
+                        .stream()
+                        .anyMatch(candidate -> !candidate.getUuid().equals(cvc.getUuid()))) {
             return new CertificateValidationCheckDto(CertificateValidationCheck.SIGNATURE_VERIFICATION,
                     CertificateValidationStatus.INVALID,
                     "The certificate is signed by no key of the certificates that carry its authority reference.");

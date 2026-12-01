@@ -190,6 +190,19 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
+    void keepsTheStatusOfTheDates_whenTheOnlyCertificateWithTheAuthorityReferenceIsTheLinkItself() throws Exception {
+        // given — the link kept the holder reference of the CVCA it follows, which is not in the inventory yet
+        CvcCertificateEntity link = createStoredCvc("link-same-reference.cvc-der", FAR_PAST, FAR_FUTURE);
+        when(cvcCertificateRepository.findByHolderReference(link.getAuthorityReference())).thenReturn(List.of(link));
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(link), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
     void keepsTheStatusOfTheDates_whenTheInventoryHoldsNoCertificateThatNamesTheIssuer() throws Exception {
         // given
         CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);

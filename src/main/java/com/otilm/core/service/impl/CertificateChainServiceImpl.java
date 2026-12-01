@@ -265,7 +265,8 @@ public class CertificateChainServiceImpl implements CertificateChainService {
             return handler.get().canBeRoot(parsed.get());
         }
         linkIssuerThroughHandler(lastCertificate, new HashSet<>());
-        if (lastCertificate.getIssuerCertificateUuid() == null) {
+        UUID issuerUuid = lastCertificate.getIssuerCertificateUuid();
+        if (issuerUuid == null || reached.contains(issuerUuid)) {
             return false;
         }
         return completeChainThroughHandler(constructCertificateChainFromInventory(lastCertificate, certificateChain),

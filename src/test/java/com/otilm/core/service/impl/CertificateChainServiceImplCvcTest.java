@@ -203,18 +203,22 @@ class CertificateChainServiceImplCvcTest {
         when(mutual.isIssuedBy(parsedSecond, parsedFirst)).thenReturn(true);
         when(certificateRepository.findCertificateChainUuids(eq(first.getUuid()), anyInt()))
                 .thenReturn(List.of(first.getUuid().toString(), second.getUuid().toString()));
-        when(certificateRepository.findCertificateChainUuids(eq(second.getUuid()), anyInt()))
-                .thenReturn(List.of(second.getUuid().toString(), first.getUuid().toString()));
         when(certificateRepository.findChainWithAssociationsByUuidIn(List.of(second.getUuid())))
                 .thenReturn(List.of(second));
-        when(certificateRepository.findChainWithAssociationsByUuidIn(List.of(first.getUuid())))
+        lenient()
+                .when(certificateRepository.findCertificateChainUuids(eq(second.getUuid()), anyInt()))
+                .thenReturn(List.of(second.getUuid().toString(), first.getUuid().toString()));
+        lenient()
+                .when(certificateRepository.findChainWithAssociationsByUuidIn(List.of(first.getUuid())))
                 .thenReturn(List.of(first));
 
         // when
-        boolean complete = service.completeCertificateChain(first, new ArrayList<>(List.of(first)));
+        List<Certificate> chain = new ArrayList<>(List.of(first));
+        boolean complete = service.completeCertificateChain(first, chain);
 
         // then
         assertThat(complete).isFalse();
+        assertThat(chain).containsExactly(first, second);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
