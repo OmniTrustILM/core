@@ -11,7 +11,7 @@ class JmsConfigConnectionFactoryTest {
     @Test
     void connectsThroughBoundedFailover_whenBrokerIsServiceBus() {
         // given
-        var serviceBus = messagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
+        var serviceBus = createMessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
                 "amqps://ns.servicebus.windows.net");
 
         // when
@@ -29,7 +29,7 @@ class JmsConfigConnectionFactoryTest {
     @Test
     void connectsWithoutFailover_whenBrokerIsRabbitMq() {
         // given
-        var rabbitMq = messagingProperties(MessagingProperties.BrokerType.RABBITMQ, "amqp://rabbitmq:5672");
+        var rabbitMq = createMessagingProperties(MessagingProperties.BrokerType.RABBITMQ, "amqp://rabbitmq:5672");
 
         // when
         ConnectionFactory factory = new JmsConfig().connectionFactory(rabbitMq);
@@ -41,7 +41,7 @@ class JmsConfigConnectionFactoryTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static MessagingProperties messagingProperties(MessagingProperties.BrokerType brokerType,
+    private static MessagingProperties createMessagingProperties(MessagingProperties.BrokerType brokerType,
             String brokerUrl) {
         return new MessagingProperties(brokerType, brokerUrl, null, null, "ilm", null, "user", "secret", null, null,
                 null, null, null, null, null, null);

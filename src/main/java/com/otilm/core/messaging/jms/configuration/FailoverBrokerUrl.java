@@ -1,10 +1,12 @@
 package com.otilm.core.messaging.jms.configuration;
 
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.qpid.jms.util.URISupport;
 
 /**
  * Wraps a broker URL in Qpid failover with bounded reconnects and send and request time-outs.
@@ -34,7 +36,7 @@ final class FailoverBrokerUrl {
         boolean failover = brokerUrl.regionMatches(true, 0, FAILOVER_SCHEME, 0, FAILOVER_SCHEME.length());
         String afterScheme = failover ? brokerUrl.substring(FAILOVER_SCHEME.length()) : brokerUrl;
         if (failover && afterScheme.startsWith("(")) {
-            int nestedEnd = brokerUrl.lastIndexOf(')');
+            int nestedEnd = closingParenthesis(brokerUrl, FAILOVER_SCHEME.length());
             nestedUrls = brokerUrl.substring(0, nestedEnd + 1);
             options.addAll(queryOptions(brokerUrl.substring(nestedEnd + 1)));
         } else {
@@ -47,6 +49,19 @@ final class FailoverBrokerUrl {
             }
         });
         return nestedUrls + "?" + String.join("&", options);
+    }
+
+    /**
+     * Matches the parenthesis the way Qpid parses a failover URL, so a parenthesis inside an option value is not taken
+     * for the end of the nested URLs.
+     */
+    private static int closingParenthesis(String brokerUrl, int openingParenthesis) {
+        try {
+            return URISupport.indexOfParenthesisMatch(brokerUrl, openingParenthesis);
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("The failover broker URL has no closing parenthesis for its nested URLs",
+                    e);
+        }
     }
 
     /**

@@ -48,7 +48,7 @@ class AadTokenProviderTest {
     private AadTokenProvider provider;
 
     @BeforeEach
-    void setUp() {
+    void createProvider() {
         provider = new AadTokenProvider(() -> credential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
                 EARLY_REFRESH_TIMEOUT, Clock.systemUTC(), NO_WAIT);
     }
@@ -58,7 +58,7 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var tokenProvider = providerFor(entra);
+        var tokenProvider = createProviderFor(entra);
         tokenProvider.getToken();
         clock.advanceMinutes(31);
         entra.willIssue(new AccessToken("second", clock.offsetNow().plusMinutes(60)));
@@ -75,7 +75,7 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var tokenProvider = providerFor(entra);
+        var tokenProvider = createProviderFor(entra);
         tokenProvider.getToken();
         clock.advanceMinutes(29);
 
@@ -92,7 +92,7 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var tokenProvider = providerFor(entra);
+        var tokenProvider = createProviderFor(entra);
         tokenProvider.getToken();
         clock.advanceMinutes(31);
         entra.willFail(new IllegalStateException("Entra unreachable"));
@@ -110,7 +110,7 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var tokenProvider = providerFor(entra);
+        var tokenProvider = createProviderFor(entra);
         tokenProvider.getToken();
         clock.advanceMinutes(31);
         entra.willHang();
@@ -127,7 +127,7 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var tokenProvider = providerFor(entra);
+        var tokenProvider = createProviderFor(entra);
         tokenProvider.getToken();
         clock.advanceMinutes(31);
         entra.willFail(new IllegalStateException("Entra unreachable"));
@@ -146,7 +146,7 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var tokenProvider = providerFor(entra);
+        var tokenProvider = createProviderFor(entra);
         tokenProvider.getToken();
         clock.advanceMinutes(31);
         entra.willFail(new IllegalStateException("Entra unreachable"));
@@ -188,7 +188,7 @@ class AadTokenProviderTest {
         for (int i = 0; i < moreFailuresThanAttempts; i++) {
             entra.willFail(new IllegalStateException("Entra unreachable"));
         }
-        var tokenProvider = providerFor(entra);
+        var tokenProvider = createProviderFor(entra);
 
         // when
         ThrowingCallable getToken = tokenProvider::getToken;
@@ -241,18 +241,20 @@ class AadTokenProviderTest {
     }
 
     @Test
-    void getToken_whenExpiryIsInsideRefreshBuffer_triggersRefresh() {
-        // the first token expires inside the refresh buffer, so the second call does not reuse it
+    void returnsNewToken_whenTheCachedOneExpiresInsideTheRefreshBuffer() {
+        // given
         AccessToken nearExpiry = new AccessToken("old-token",
                 OffsetDateTime.now().plusSeconds(REFRESH_BUFFER_SECONDS - 1));
         AccessToken fresh = new AccessToken("new-token", OffsetDateTime.now().plusHours(1));
         when(credential.getToken(any(TokenRequestContext.class)))
                 .thenReturn(Mono.just(nearExpiry))
                 .thenReturn(Mono.just(fresh));
-
         String first = provider.getToken();
+
+        // when
         String second = provider.getToken();
 
+        // then
         assertThat(first).isEqualTo("old-token");
         assertThat(second).isEqualTo("new-token");
         verify(credential, times(2)).getToken(any(TokenRequestContext.class));
@@ -290,7 +292,7 @@ class AadTokenProviderTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private AadTokenProvider providerFor(FakeEntra entra) {
+    private AadTokenProvider createProviderFor(FakeEntra entra) {
         return new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
                 EARLY_REFRESH_TIMEOUT, clock, NO_WAIT);
     }

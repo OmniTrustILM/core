@@ -84,7 +84,7 @@ class ServiceBusFailoverTest {
         var sentAfterClose = "sent after the broker closed the connections";
         jmsTemplate.convertAndSend(QUEUE, sentBeforeClose);
         assertThat(received.poll(DELIVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS)).isEqualTo(sentBeforeClose);
-        List<String> connectionsBeforeClose = brokerConnections();
+        List<String> connectionsBeforeClose = listBrokerConnections();
 
         // when
         closeAllBrokerConnections();
@@ -93,21 +93,21 @@ class ServiceBusFailoverTest {
         // then
         assertThat(received.poll(DELIVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS)).isEqualTo(sentAfterClose);
         assertThat(listenerContainer.recoveries()).isZero();
-        assertThat(brokerConnections()).isNotEmpty().doesNotContainAnyElementsOf(connectionsBeforeClose);
+        assertThat(listBrokerConnections()).isNotEmpty().doesNotContainAnyElementsOf(connectionsBeforeClose);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static List<String> brokerConnections() throws Exception {
-        ExecResult result = rabbitmqctl("list_connections", "name", "--quiet", "--no-table-headers");
+    private static List<String> listBrokerConnections() throws Exception {
+        ExecResult result = runRabbitmqctl("list_connections", "name", "--quiet", "--no-table-headers");
         return result.getStdout().lines().filter(line -> !line.isBlank()).toList();
     }
 
     private static void closeAllBrokerConnections() throws Exception {
-        rabbitmqctl("close_all_connections", "closed by the test");
+        runRabbitmqctl("close_all_connections", "closed by the test");
     }
 
-    private static ExecResult rabbitmqctl(String... arguments) throws Exception {
+    private static ExecResult runRabbitmqctl(String... arguments) throws Exception {
         var command = new String[arguments.length + 1];
         command[0] = "rabbitmqctl";
         System.arraycopy(arguments, 0, command, 1, arguments.length);

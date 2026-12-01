@@ -5,19 +5,23 @@ import java.util.stream.Stream;
 import org.apache.qpid.jms.JmsConnectionFactory;
 import org.apache.qpid.jms.provider.failover.FailoverProvider;
 import org.apache.qpid.jms.provider.failover.FailoverProviderFactory;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
 
 class FailoverBrokerUrlTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("configuredAndResolvedUrls")
-    void wrapsInBoundedFailover_keepingConfiguredOptions(String brokerUrl, String expectedUrl) {
+    void addsMissingFailoverBounds_whenResolvingTheConfiguredUrl(String brokerUrl, String expectedUrl) {
+        // given — a configured broker URL and the URL it resolves to
+
         // when
         String resolved = FailoverBrokerUrl.resolve(brokerUrl);
 
@@ -41,6 +45,18 @@ class FailoverBrokerUrlTest {
         assertThat(provider.getMaxReconnectAttempts()).isEqualTo(20);
         assertThat(provider.getStartupMaxReconnectAttempts()).isEqualTo(1);
         assertThat(provider.getMaxReconnectDelay()).isEqualTo(10000);
+    }
+
+    @Test
+    void throwsIllegalArgument_whenTheFailoverGroupIsNotClosed() {
+        // given
+        var unclosedGroup = "failover:(amqps://ns?jms.clientID=node";
+
+        // when
+        ThrowingCallable resolve = () -> FailoverBrokerUrl.resolve(unclosedGroup);
+
+        // then
+        assertThatThrownBy(resolve).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("parenthesis");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -69,6 +85,10 @@ class FailoverBrokerUrlTest {
                                 .of(named("failover URL keeps explicit values, including unlimited reconnects",
                                         "failover:(amqps://ns:5671?amqp.idleTimeout=120000)?failover.reconnectDelay=1000&failover.maxReconnectAttempts=-1"),
                                         "failover:(amqps://ns:5671?amqp.idleTimeout=120000)?failover.reconnectDelay=1000&failover.maxReconnectAttempts=-1&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                        Arguments
+                                .of(named("parenthesis in an option value stays in that value",
+                                        "failover:(amqps://ns)?jms.clientID=node(blue)"),
+                                        "failover:(amqps://ns)?jms.clientID=node(blue)&failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("fully configured failover URL is unchanged",
                                         "failover:(amqps://a,amqps://b)?failover.maxReconnectAttempts=3&failover.startupMaxReconnectAttempts=2&failover.maxReconnectDelay=500&jms.sendTimeout=1000&jms.requestTimeout=2000"),
