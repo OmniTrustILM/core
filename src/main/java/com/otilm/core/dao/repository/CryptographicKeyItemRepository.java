@@ -248,6 +248,21 @@ public interface CryptographicKeyItemRepository extends ComplianceSubjectReposit
             """)
     List<CryptographicKeyItemOperationRow> findPrivateOperationRowsByKeyUuid(@Param("keyUuid") UUID keyUuid);
 
+    @Query("""
+            SELECT new com.otilm.core.model.crypto.CryptographicKeyItemOperationRow(
+                item.uuid, item.enabled, item.keyAlgorithm, item.state, item.type, item.usage, item.keyData,
+                item.keyReferenceUuid, item.keyMeta, key.uuid, token.connectorUuid, token.tokenInstanceUuid,
+                iface.interfaceCode, iface.version, token.uuid, key.tokenProfileUuid)
+            FROM CryptographicKeyItem item
+            JOIN item.key key
+            JOIN key.tokenInstanceReference token
+            LEFT JOIN token.connectorInterface iface
+            WHERE key.uuid IN :keyUuids
+              AND item.type = com.otilm.api.model.common.enums.cryptography.KeyType.PRIVATE_KEY
+            """)
+    List<CryptographicKeyItemOperationRow> findPrivateOperationRowsByKeyUuidIn(
+            @Param("keyUuids") Collection<UUID> keyUuids);
+
     /** Returns the private item the signer uses, the first in {@link SigningCertificate#KEY_ITEM_ORDER}. */
     default Optional<CryptographicKeyItemOperationRow> findPrivateOperationRowByKeyUuid(UUID keyUuid) {
         return findPrivateOperationRowsByKeyUuid(keyUuid)
