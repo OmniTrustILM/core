@@ -59,7 +59,7 @@ class AuthorityIssuerChainTest {
         // given
         when(adapterFactory.forAuthority(authority)).thenReturn(adapter);
         when(adapter.getCaCertificates(authority, raProfile))
-                .thenReturn(List.of(entryOf("dv.cvc-der"), entryOf("cvca.cvc-der")));
+                .thenReturn(List.of(createChainEntry("dv.cvc-der"), createChainEntry("cvca.cvc-der")));
 
         // when
         List<ParsedCertificate> read = chain.read(raProfile, handler);
@@ -88,7 +88,7 @@ class AuthorityIssuerChainTest {
         when(adapterFactory.forAuthority(authority)).thenReturn(adapter);
         when(adapter.getCaCertificates(authority, raProfile))
                 .thenReturn(List
-                        .of(entryOf("dv.cvc-der"), AdapterOperationResult
+                        .of(createChainEntry("dv.cvc-der"), AdapterOperationResult
                                 .syncOk(Base64.getEncoder().encodeToString(notCvc), List.of(), null)));
 
         // when
@@ -162,7 +162,7 @@ class AuthorityIssuerChainTest {
         verify(uploadService).upload(eq(Base64.getEncoder().encodeToString(second.encoded())), any(), eq(true));
     }
 
-    private static AdapterOperationResult entryOf(String sample) {
+    private static AdapterOperationResult createChainEntry(String sample) {
         return AdapterOperationResult.syncOk(Base64.getEncoder().encodeToString(read(sample)), List.of(), null);
     }
 }
