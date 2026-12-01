@@ -120,7 +120,7 @@ class CvcaRolloverServiceImplTest {
     @Test
     void storesBothCertificatesAndRelatesThemToTheCvcaByLink_whenThePrepareSucceeds() throws Exception {
         // given
-        CvcaRolloverPrepareResponseDto prepared = preparedResponse(NEW_CVCA, LINK);
+        CvcaRolloverPrepareResponseDto prepared = createPreparedResponse(NEW_CVCA, LINK);
         when(capability
                 .prepareCvcaRollover(authority, cvca.getRaProfile(), cvca.getCertificateContent().getContent(),
                         NEXT_HOLDER))
@@ -148,7 +148,7 @@ class CvcaRolloverServiceImplTest {
     void keepsTheMetadataOfThePrepareOnTheCvca_whenTheAuthorityReturnsSome() throws Exception {
         // given
         List<MetadataAttribute> meta = List.of(mock(MetadataAttribute.class));
-        CvcaRolloverPrepareResponseDto prepared = preparedResponse(NEW_CVCA, LINK);
+        CvcaRolloverPrepareResponseDto prepared = createPreparedResponse(NEW_CVCA, LINK);
         prepared.setMeta(meta);
         when(capability.prepareCvcaRollover(any(), any(), anyString(), eq(NEXT_HOLDER))).thenReturn(prepared);
         stubTheUploadOf(NEW_CVCA, prepared.getNewCvcaCertificate());
@@ -191,7 +191,7 @@ class CvcaRolloverServiceImplTest {
     @Test
     void refusesTheNewCvca_whenItHasAnotherHolderReferenceThanRequested() throws Exception {
         // given
-        CvcaRolloverPrepareResponseDto prepared = preparedResponse(OLD_CVCA, LINK);
+        CvcaRolloverPrepareResponseDto prepared = createPreparedResponse(OLD_CVCA, LINK);
         when(capability.prepareCvcaRollover(any(), any(), anyString(), eq(NEXT_HOLDER))).thenReturn(prepared);
 
         // when
@@ -205,7 +205,7 @@ class CvcaRolloverServiceImplTest {
     @Test
     void refusesTheLink_whenItDoesNotLinkTheCvcaToTheNewKey() throws Exception {
         // given
-        CvcaRolloverPrepareResponseDto prepared = preparedResponse(NEW_CVCA, NEW_CVCA);
+        CvcaRolloverPrepareResponseDto prepared = createPreparedResponse(NEW_CVCA, NEW_CVCA);
         when(capability.prepareCvcaRollover(any(), any(), anyString(), eq(NEXT_HOLDER))).thenReturn(prepared);
 
         // when
@@ -250,7 +250,7 @@ class CvcaRolloverServiceImplTest {
         // when
         ThrowingCallable preparing = () -> service
                 .prepareCvcaRollover(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(anotherRaProfile),
-                        cvca.getUuid().toString(), request(NEXT_HOLDER));
+                        cvca.getUuid().toString(), createRequest(NEXT_HOLDER));
 
         // then
         assertThatThrownBy(preparing).isInstanceOf(ValidationException.class).hasMessageContaining("RA profile");
@@ -326,16 +326,16 @@ class CvcaRolloverServiceImplTest {
     private ClientCvcaRolloverPrepareResponseDto prepare(String nextHolderReference) throws Exception {
         return service
                 .prepareCvcaRollover(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
-                        cvca.getUuid().toString(), request(nextHolderReference));
+                        cvca.getUuid().toString(), createRequest(nextHolderReference));
     }
 
-    private static ClientCvcaRolloverPrepareRequestDto request(String nextHolderReference) {
+    private static ClientCvcaRolloverPrepareRequestDto createRequest(String nextHolderReference) {
         ClientCvcaRolloverPrepareRequestDto request = new ClientCvcaRolloverPrepareRequestDto();
         request.setNextHolderReference(nextHolderReference);
         return request;
     }
 
-    private static CvcaRolloverPrepareResponseDto preparedResponse(String newCvca, String link) {
+    private static CvcaRolloverPrepareResponseDto createPreparedResponse(String newCvca, String link) {
         CvcaRolloverPrepareResponseDto prepared = new CvcaRolloverPrepareResponseDto();
         prepared.setNewCvcaCertificate(Base64.getEncoder().encodeToString(read(newCvca)));
         prepared.setLinkCertificate(Base64.getEncoder().encodeToString(read(link)));

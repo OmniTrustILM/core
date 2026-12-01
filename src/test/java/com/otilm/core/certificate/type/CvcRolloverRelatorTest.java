@@ -61,7 +61,7 @@ class CvcRolloverRelatorTest {
         relator.relate(link);
 
         // then
-        assertThat(savedRelations(2))
+        assertThat(captureSavedRelations(2))
                 .extracting(r -> r.getPredecessorCertificate().getUuid(), r -> r.getSuccessorCertificate().getUuid(),
                         CertificateRelation::getRelationType)
                 .containsExactlyInAnyOrder(tuple(previous.getUuid(), link.getUuid(), CertificateRelationType.LINK),
@@ -80,7 +80,7 @@ class CvcRolloverRelatorTest {
         relator.relate(previous);
 
         // then
-        assertThat(savedRelations(2)).hasSize(2);
+        assertThat(captureSavedRelations(2)).hasSize(2);
     }
 
     @Test
@@ -95,7 +95,7 @@ class CvcRolloverRelatorTest {
         relator.relate(newCvca);
 
         // then
-        assertThat(savedRelations(2)).hasSize(2);
+        assertThat(captureSavedRelations(2)).hasSize(2);
     }
 
     @Test
@@ -109,7 +109,7 @@ class CvcRolloverRelatorTest {
         relator.relate(link);
 
         // then
-        assertThat(savedRelations(1))
+        assertThat(captureSavedRelations(1))
                 .extracting(r -> r.getSuccessorCertificate().getUuid())
                 .containsExactly(link.getUuid());
     }
@@ -153,7 +153,7 @@ class CvcRolloverRelatorTest {
         relator.relate(sameReferenceLink);
 
         // then
-        assertThat(savedRelations(1))
+        assertThat(captureSavedRelations(1))
                 .extracting(r -> r.getPredecessorCertificate().getUuid(), r -> r.getSuccessorCertificate().getUuid())
                 .containsExactly(tuple(previous.getUuid(), sameReferenceLink.getUuid()));
     }
@@ -200,7 +200,7 @@ class CvcRolloverRelatorTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private List<CertificateRelation> savedRelations(int expected) {
+    private List<CertificateRelation> captureSavedRelations(int expected) {
         ArgumentCaptor<CertificateRelation> relations = ArgumentCaptor.forClass(CertificateRelation.class);
         verify(certificateRelationRepository, times(expected)).save(relations.capture());
         return relations.getAllValues();
@@ -210,18 +210,18 @@ class CvcRolloverRelatorTest {
         for (CvcCertificateEntity certificate : certificates) {
             lenient()
                     .when(cvcCertificateRepository.findByHolderReference(certificate.getHolderReference()))
-                    .thenReturn(entitiesWithHolder(certificate.getHolderReference(), certificates));
+                    .thenReturn(findEntitiesWithHolder(certificate.getHolderReference(), certificates));
             lenient()
                     .when(cvcCertificateRepository.findByAuthorityReference(certificate.getAuthorityReference()))
-                    .thenReturn(entitiesWithAuthority(certificate.getAuthorityReference(), certificates));
+                    .thenReturn(findEntitiesWithAuthority(certificate.getAuthorityReference(), certificates));
         }
     }
 
-    private static List<CvcCertificateEntity> entitiesWithHolder(String reference, CvcCertificateEntity[] all) {
+    private static List<CvcCertificateEntity> findEntitiesWithHolder(String reference, CvcCertificateEntity[] all) {
         return List.of(all).stream().filter(c -> reference.equals(c.getHolderReference())).toList();
     }
 
-    private static List<CvcCertificateEntity> entitiesWithAuthority(String reference, CvcCertificateEntity[] all) {
+    private static List<CvcCertificateEntity> findEntitiesWithAuthority(String reference, CvcCertificateEntity[] all) {
         return List.of(all).stream().filter(c -> reference.equals(c.getAuthorityReference())).toList();
     }
 

@@ -52,8 +52,8 @@ class CvcRolloverRelationITest extends BaseSpringBootTest {
         }
 
         // then
-        Certificate newCvca = stored(NEW_CVCA);
-        Certificate link = stored(LINK);
+        Certificate newCvca = findStored(NEW_CVCA);
+        Certificate link = findStored(LINK);
         assertThat(certificateRelationRepository.findAll())
                 .filteredOn(relation -> relation.getRelationType() == CertificateRelationType.LINK)
                 .extracting(r -> r.getPredecessorCertificate().getUuid(), r -> r.getSuccessorCertificate().getUuid())
@@ -94,10 +94,10 @@ class CvcRolloverRelationITest extends BaseSpringBootTest {
 
     private Certificate upload(String sample) throws Exception {
         uploadService.upload(Base64.getEncoder().encodeToString(read(sample)), List.of(), true);
-        return stored(sample);
+        return findStored(sample);
     }
 
-    private Certificate stored(String sample) {
+    private Certificate findStored(String sample) {
         String fingerprint = handler.parseCertificate(read(sample)).orElseThrow().properties().fingerprint();
         return certificateRepository.findByFingerprint(fingerprint).orElseThrow();
     }
