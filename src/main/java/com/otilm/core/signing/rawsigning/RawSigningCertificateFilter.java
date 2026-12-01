@@ -64,8 +64,8 @@ public class RawSigningCertificateFilter {
     }
 
     /**
-     * Whether a provider signs data digests depends only on the token, so each token is asked once, through the signing
-     * item of any of its keys.
+     * Whether a provider signs data digests depends only on the token, so the features its registered connector
+     * advertises are looked up once per token, through the signing item of any of its keys.
      */
     private Set<UUID> savableKeyUuids(Set<UUID> keyUuids) {
         Map<UUID, List<CryptographicKeyItemOperationModel>> signingItemsByToken = signingItems(keyUuids)
@@ -85,6 +85,7 @@ public class RawSigningCertificateFilter {
         Map<UUID, List<CryptographicKeyItemOperationModel>> privateItemsByKey = cryptographicKeyItemRepository
                 .findPrivateOperationRowsByKeyUuidIn(keyUuids)
                 .stream()
+                .filter(RawSigningCertificateFilter::hasConnectorInterface)
                 .map(CryptographicKeyItemOperationRow::toModel)
                 .collect(Collectors.groupingBy(CryptographicKeyItemOperationModel::keyUuid));
         return privateItemsByKey
@@ -92,6 +93,14 @@ public class RawSigningCertificateFilter {
                 .stream()
                 .map(privateItems -> SigningKeyItems.first(KeyType.PRIVATE_KEY, privateItems).orElseThrow())
                 .toList();
+    }
+
+    /**
+     * A version 1 provider cannot sign data digests, so its rows are dropped before conversion: such a connector names
+     * its tokens as it likes, and conversion would fail on a name that is not a UUID.
+     */
+    private static boolean hasConnectorInterface(CryptographicKeyItemOperationRow row) {
+        return row.connectorInterfaceCode() != null;
     }
 
     /** A token removed since the certificates were listed can take no profile. */

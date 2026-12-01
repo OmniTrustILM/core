@@ -66,6 +66,21 @@ class RawSigningCertificateFilterTest {
     }
 
     @Test
+    void retainsBothCertificates_whenRenewalSharesTheKey() throws Exception {
+        // given — a renewal keeps the key, so the earlier and the renewed certificate sign with the same item
+        ListedCertificate original = createListedCertificate(KeyAlgorithm.RSA, UUID.randomUUID());
+        ListedCertificate renewal = createRenewalOf(original);
+        stubCertificates(original, renewal);
+        when(dataDigestSigningCapability.of(any())).thenReturn(Support.SUPPORTED);
+
+        // when
+        List<CertificateDto> retained = filter.retainDataDigestSigningKeys(List.of(original.dto(), renewal.dto()));
+
+        // then
+        assertThat(retained).containsExactly(original.dto(), renewal.dto());
+    }
+
+    @Test
     void leavesOutCertificate_whenItsKeyAlgorithmCannotSignDigests() {
         // given
         ListedCertificate mlDsa = createListedCertificate(KeyAlgorithm.MLDSA, UUID.randomUUID());
@@ -126,6 +141,12 @@ class RawSigningCertificateFilterTest {
         return new ListedCertificate(dto, keyUuid, tokenUuid, privateKeyRow);
     }
 
+    private static ListedCertificate createRenewalOf(ListedCertificate original) {
+        var dto = new CertificateDto();
+        dto.setUuid(UUID.randomUUID().toString());
+        return new ListedCertificate(dto, original.keyUuid(), original.tokenUuid(), original.privateKeyRow());
+    }
+
     private void stubCertificates(ListedCertificate... certificates) {
         List<CertificateKeyLink> links = Arrays
                 .stream(certificates)
@@ -134,6 +155,7 @@ class RawSigningCertificateFilterTest {
         List<CryptographicKeyItemOperationRow> rows = Arrays
                 .stream(certificates)
                 .map(ListedCertificate::privateKeyRow)
+                .distinct()
                 .toList();
         when(certificateRepository.findKeyLinksByUuidIn(anyCollection())).thenReturn(links);
         when(cryptographicKeyItemRepository.findPrivateOperationRowsByKeyUuidIn(anyCollection())).thenReturn(rows);

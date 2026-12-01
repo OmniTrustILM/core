@@ -130,6 +130,7 @@ import com.otilm.core.signing.nativesigning.NativeOperation;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.PqcKeyFixtures;
 import com.otilm.core.util.SignatureFamilyFixtures;
 import com.otilm.core.util.builders.ContentSigningWorkflowRequestDtoBuilder;
 import com.otilm.core.util.builders.DataAttributeV3Builder;
@@ -792,6 +793,20 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
+        void listsRawCertificate_whenVersion1TokenHasOpaqueIdentifier() {
+            // given — a version 1 connector names its tokens as it likes, and Core stores the name as given
+            var opaqueTokenIdentifier = "slot-7";
+            setVersion1TokenIdentifier(opaqueTokenIdentifier);
+            String certificateOnDataDigestSigningProvider = defaultRawSigningCertificate.getUuid().toString();
+
+            // when
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
+
+            // then
+            assertThat(listed).contains(certificateOnDataDigestSigningProvider);
+        }
+
+        @Test
         void leavesOutRawCertificate_whenKeysProviderDoesNotAdvertiseDataDigestSigning() throws Exception {
             // given — the fixture's provider declares key import but not data digest signing
             providerWithoutDataDigestSigning = v2TokenFixture.start();
@@ -814,8 +829,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         @Test
         void leavesOutRawCertificate_whenKeyIsMlDsa() throws Exception {
             // given — the key's provider signs data digests, so only the ML-DSA algorithm disqualifies it
-            KeyPair mlDsaKeyPair = CertificateGeneratorHelper
-                    .generateKeyPair(KeyAlgorithm.MLDSA, MLDSAParameterSpec.ml_dsa_65);
+            KeyPair mlDsaKeyPair = PqcKeyFixtures.keyPair();
             persistV2KeyPair(dataDigestSigningProvider.token(), dataDigestSigningProvider.profile(), mlDsaKeyPair,
                     KeyAlgorithm.MLDSA);
             String mlDsaCertificate = issueSigningCertificate(mlDsaKeyPair, "ML-DSA Signing").getUuid().toString();
@@ -860,6 +874,14 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .stream()
                     .map(CertificateDto::getUuid)
                     .toList();
+        }
+
+        private void setVersion1TokenIdentifier(String remoteIdentifier) {
+            TokenInstanceReference version1Token = tokenInstanceReferenceRepository
+                    .findByUuid(UUID.fromString(tokenInstance.getUuid()))
+                    .orElseThrow();
+            version1Token.setTokenInstanceUuid(remoteIdentifier);
+            tokenInstanceReferenceRepository.save(version1Token);
         }
     }
 
