@@ -13,22 +13,22 @@ import org.junit.jupiter.params.provider.MethodSource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 
-class ServiceBusBrokerUrlTest {
+class FailoverBrokerUrlTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("configuredAndResolvedUrls")
     void wrapsInBoundedFailover_keepingConfiguredOptions(String brokerUrl, String expectedUrl) {
         // when
-        String resolved = ServiceBusBrokerUrl.resolve(brokerUrl);
+        String resolved = FailoverBrokerUrl.resolve(brokerUrl);
 
         // then
         assertThat(resolved).isEqualTo(expectedUrl);
     }
 
     @Test
-    void producesUrlQpidAccepts_withTheBoundsApplied() throws Exception {
+    void appliesTheBounds_whenQpidParsesTheResolvedUrl() throws Exception {
         // given
-        var resolved = ServiceBusBrokerUrl.resolve("amqps://ns.servicebus.windows.net:5671?amqp.idleTimeout=120000");
+        var resolved = FailoverBrokerUrl.resolve("amqps://ns.servicebus.windows.net:5671?amqp.idleTimeout=120000");
 
         // when
         JmsConnectionFactory factory = new JmsConnectionFactory(resolved);
@@ -39,6 +39,7 @@ class ServiceBusBrokerUrlTest {
         assertThat(factory.getSendTimeout()).isEqualTo(15000);
         assertThat(factory.getRequestTimeout()).isEqualTo(15000);
         assertThat(provider.getMaxReconnectAttempts()).isEqualTo(20);
+        assertThat(provider.getStartupMaxReconnectAttempts()).isEqualTo(1);
         assertThat(provider.getMaxReconnectDelay()).isEqualTo(10000);
     }
 
@@ -48,29 +49,29 @@ class ServiceBusBrokerUrlTest {
         return Stream
                 .of(Arguments
                         .of(named("plain URL", "amqps://ns.servicebus.windows.net"),
-                                "failover:(amqps://ns.servicebus.windows.net)?failover.maxReconnectAttempts=20&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                                "failover:(amqps://ns.servicebus.windows.net)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("transport options stay on the nested URL",
                                         "amqps://ns.servicebus.windows.net:5671?amqp.idleTimeout=120000"),
-                                        "failover:(amqps://ns.servicebus.windows.net:5671?amqp.idleTimeout=120000)?failover.maxReconnectAttempts=20&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                                        "failover:(amqps://ns.servicebus.windows.net:5671?amqp.idleTimeout=120000)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("jms and failover options move to the failover URL",
                                         "amqps://ns?amqp.idleTimeout=120000&jms.prefetchPolicy.all=0&failover.maxReconnectAttempts=5"),
-                                        "failover:(amqps://ns?amqp.idleTimeout=120000)?jms.prefetchPolicy.all=0&failover.maxReconnectAttempts=5&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                                        "failover:(amqps://ns?amqp.idleTimeout=120000)?jms.prefetchPolicy.all=0&failover.maxReconnectAttempts=5&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("failover URL without parentheses, whose options belong to the nested URL",
                                         "failover:amqps://ns?amqp.idleTimeout=120000&jms.sendTimeout=5000"),
-                                        "failover:(amqps://ns?amqp.idleTimeout=120000)?jms.sendTimeout=5000&failover.maxReconnectAttempts=20&failover.maxReconnectDelay=10000&jms.requestTimeout=15000"),
+                                        "failover:(amqps://ns?amqp.idleTimeout=120000)?jms.sendTimeout=5000&failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("failover URL without options", "failover:(amqps://ns)"),
-                                        "failover:(amqps://ns)?failover.maxReconnectAttempts=20&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                                        "failover:(amqps://ns)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("failover URL keeps explicit values, including unlimited reconnects",
                                         "failover:(amqps://ns:5671?amqp.idleTimeout=120000)?failover.reconnectDelay=1000&failover.maxReconnectAttempts=-1"),
-                                        "failover:(amqps://ns:5671?amqp.idleTimeout=120000)?failover.reconnectDelay=1000&failover.maxReconnectAttempts=-1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                                        "failover:(amqps://ns:5671?amqp.idleTimeout=120000)?failover.reconnectDelay=1000&failover.maxReconnectAttempts=-1&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("fully configured failover URL is unchanged",
-                                        "failover:(amqps://a,amqps://b)?failover.maxReconnectAttempts=3&failover.maxReconnectDelay=500&jms.sendTimeout=1000&jms.requestTimeout=2000"),
-                                        "failover:(amqps://a,amqps://b)?failover.maxReconnectAttempts=3&failover.maxReconnectDelay=500&jms.sendTimeout=1000&jms.requestTimeout=2000"));
+                                        "failover:(amqps://a,amqps://b)?failover.maxReconnectAttempts=3&failover.startupMaxReconnectAttempts=2&failover.maxReconnectDelay=500&jms.sendTimeout=1000&jms.requestTimeout=2000"),
+                                        "failover:(amqps://a,amqps://b)?failover.maxReconnectAttempts=3&failover.startupMaxReconnectAttempts=2&failover.maxReconnectDelay=500&jms.sendTimeout=1000&jms.requestTimeout=2000"));
     }
 }

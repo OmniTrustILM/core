@@ -7,24 +7,25 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Builds the Qpid connection URL for Azure Service Bus.
+ * Wraps a broker URL in Qpid failover with bounded reconnects and send and request time-outs.
  * <p>
- * Service Bus closes a connection when the access token it was opened with expires, and Qpid JMS cannot renew the token
- * on an open connection. Connecting through Qpid failover reconnects with a new token without failing listeners or
- * producers. Qpid's failover defaults are unlimited reconnects and sends that wait forever, so this adds bounds for
- * every option the configured URL does not set; a value the URL sets, including {@code -1}, stays.
+ * Failover lets a connection that the broker closes on its own reconnect without failing listeners or producers. Azure
+ * Service Bus does that when the access token a connection was opened with expires, because Qpid JMS cannot renew the
+ * token on an open connection. Qpid's failover defaults are unlimited reconnects and sends that wait forever, so this
+ * adds bounds for every option the configured URL does not set; a value the URL sets, including {@code -1}, stays.
  */
-final class ServiceBusBrokerUrl {
+final class FailoverBrokerUrl {
 
     private static final String FAILOVER_SCHEME = "failover:";
 
     /**
      * About two minutes of reconnecting with Qpid's back-off. After that the connection fails, and the listener
-     * containers and the producer pool recover it on their own schedule.
+     * containers and the producer pool recover it on their own schedule. A connection that has never connected fails
+     * after one attempt, so neither start-up nor a send that opens a new pooled connection waits out the reconnects.
      */
     private static final Map<String, String> DEFAULT_OPTIONS = defaultOptions();
 
-    private ServiceBusBrokerUrl() {
+    private FailoverBrokerUrl() {
     }
 
     static String resolve(String brokerUrl) {
@@ -78,6 +79,7 @@ final class ServiceBusBrokerUrl {
     private static Map<String, String> defaultOptions() {
         Map<String, String> options = new LinkedHashMap<>();
         options.put("failover.maxReconnectAttempts", "20");
+        options.put("failover.startupMaxReconnectAttempts", "1");
         options.put("failover.maxReconnectDelay", "10000");
         options.put("jms.sendTimeout", "15000");
         options.put("jms.requestTimeout", "15000");

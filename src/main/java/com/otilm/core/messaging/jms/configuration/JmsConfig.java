@@ -47,8 +47,10 @@ public class JmsConfig {
     }
 
     private ConnectionFactory createServiceBusConnectionFactory(MessagingProperties props) {
-        // UriComponentsBuilder cannot parse the failover:(...) scheme
-        String brokerUrl = ServiceBusBrokerUrl.resolve(props.getEffectiveBrokerUrl());
+        // Of the supported brokers only Service Bus closes connections on its own, at token expiry; elsewhere a send on
+        // a broken connection fails at once instead of waiting for a reconnect. UriComponentsBuilder cannot parse the
+        // failover:(...) scheme.
+        String brokerUrl = FailoverBrokerUrl.resolve(props.getEffectiveBrokerUrl());
         logger.info("Connecting to ServiceBus broker: {}", brokerUrl);
 
         JmsConnectionFactory factory = new JmsConnectionFactory(brokerUrl);
@@ -107,6 +109,7 @@ public class JmsConfig {
             // AAD (Entra ID) OAuth2 authentication
             logger.info("Connecting to ServiceBus: {} using AAD authentication", props.getEffectiveBrokerUrl());
 
+            // A credential returns its own cached token until 5 minutes before expiry, so every fetch needs a new one
             Supplier<TokenCredential> credentialFactory = () -> new ClientSecretCredentialBuilder()
                     .tenantId(props.aadAuth().tenantId())
                     .clientId(props.aadAuth().clientId())

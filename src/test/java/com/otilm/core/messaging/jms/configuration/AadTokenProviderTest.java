@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -35,6 +36,7 @@ class AadTokenProviderTest {
 
     private static final int REFRESH_BUFFER_SECONDS = 60;
     private static final int GETTING_TIMEOUT_SECONDS = 5;
+    private static final Duration EARLY_REFRESH_TIMEOUT = Duration.ofMillis(200);
     private static final Sleeper NO_WAIT = backOffPeriod -> {
     };
 
@@ -48,7 +50,7 @@ class AadTokenProviderTest {
     @BeforeEach
     void setUp() {
         provider = new AadTokenProvider(() -> credential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
-                Clock.systemUTC(), NO_WAIT);
+                EARLY_REFRESH_TIMEOUT, Clock.systemUTC(), NO_WAIT);
     }
 
     @Test
@@ -56,13 +58,13 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var provider = providerFor(entra);
-        provider.getToken();
+        var tokenProvider = providerFor(entra);
+        tokenProvider.getToken();
         clock.advanceMinutes(31);
         entra.willIssue(new AccessToken("second", clock.offsetNow().plusMinutes(60)));
 
         // when
-        String token = provider.getToken();
+        String token = tokenProvider.getToken();
 
         // then
         assertThat(token).isEqualTo("second");
@@ -73,12 +75,12 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var provider = providerFor(entra);
-        provider.getToken();
+        var tokenProvider = providerFor(entra);
+        tokenProvider.getToken();
         clock.advanceMinutes(29);
 
         // when
-        String token = provider.getToken();
+        String token = tokenProvider.getToken();
 
         // then
         assertThat(token).isEqualTo("first");
@@ -90,16 +92,73 @@ class AadTokenProviderTest {
         // given
         var entra = new FakeEntra(clock);
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
-        var provider = providerFor(entra);
-        provider.getToken();
+        var tokenProvider = providerFor(entra);
+        tokenProvider.getToken();
         clock.advanceMinutes(31);
         entra.willFail(new IllegalStateException("Entra unreachable"));
 
         // when
-        String token = provider.getToken();
+        String token = tokenProvider.getToken();
 
         // then
         assertThat(token).isEqualTo("first");
+    }
+
+    @Test
+    @Timeout(2)
+    void keepsCachedToken_whenEarlyRefreshHangs() {
+        // given
+        var entra = new FakeEntra(clock);
+        entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
+        var tokenProvider = providerFor(entra);
+        tokenProvider.getToken();
+        clock.advanceMinutes(31);
+        entra.willHang();
+
+        // when
+        String token = tokenProvider.getToken();
+
+        // then
+        assertThat(token).isEqualTo("first");
+    }
+
+    @Test
+    void skipsEarlyRefresh_whenTheLastOneFailedLessThanAMinuteAgo() {
+        // given
+        var entra = new FakeEntra(clock);
+        entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
+        var tokenProvider = providerFor(entra);
+        tokenProvider.getToken();
+        clock.advanceMinutes(31);
+        entra.willFail(new IllegalStateException("Entra unreachable"));
+        tokenProvider.getToken();
+
+        // when
+        String token = tokenProvider.getToken();
+
+        // then
+        assertThat(token).isEqualTo("first");
+        assertThat(entra.requests()).isEqualTo(2);
+    }
+
+    @Test
+    void retriesEarlyRefresh_whenAMinuteHasPassedSinceItFailed() {
+        // given
+        var entra = new FakeEntra(clock);
+        entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
+        var tokenProvider = providerFor(entra);
+        tokenProvider.getToken();
+        clock.advanceMinutes(31);
+        entra.willFail(new IllegalStateException("Entra unreachable"));
+        tokenProvider.getToken();
+        clock.advanceMinutes(1);
+        entra.willIssue(new AccessToken("second", clock.offsetNow().plusMinutes(60)));
+
+        // when
+        String token = tokenProvider.getToken();
+
+        // then
+        assertThat(token).isEqualTo("second");
     }
 
     @Test
@@ -110,11 +169,11 @@ class AadTokenProviderTest {
         entra.willFail(new IllegalStateException("Entra unreachable"));
         entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
         List<Long> backOffs = new ArrayList<>();
-        var provider = new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
-                clock, backOffs::add);
+        var tokenProvider = new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
+                EARLY_REFRESH_TIMEOUT, clock, backOffs::add);
 
         // when
-        String token = provider.getToken();
+        String token = tokenProvider.getToken();
 
         // then
         assertThat(token).isEqualTo("first");
@@ -125,17 +184,37 @@ class AadTokenProviderTest {
     void throwsAfterThreeAttempts_whenEntraKeepsFailing() {
         // given
         var entra = new FakeEntra(clock);
-        for (int i = 0; i < 4; i++) {
+        int moreFailuresThanAttempts = 4;
+        for (int i = 0; i < moreFailuresThanAttempts; i++) {
             entra.willFail(new IllegalStateException("Entra unreachable"));
         }
-        var provider = providerFor(entra);
+        var tokenProvider = providerFor(entra);
 
         // when
-        ThrowingCallable getToken = provider::getToken;
+        ThrowingCallable getToken = tokenProvider::getToken;
 
         // then
         assertThatThrownBy(getToken).hasMessageContaining("Failed to acquire AAD token");
         assertThat(entra.requests()).isEqualTo(3);
+    }
+
+    @Test
+    void stopsRetrying_whenTheNextAttemptWouldStartPastTheRetryBudget() {
+        // given
+        var entra = new FakeEntra(clock);
+        var failureAfterAzureIdentityRetries = Duration.ofSeconds(6);
+        for (int i = 0; i < 3; i++) {
+            entra.willFailAfter(failureAfterAzureIdentityRetries, new IllegalStateException("Entra unreachable"));
+        }
+        var tokenProvider = new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
+                EARLY_REFRESH_TIMEOUT, clock, clock::advanceMillis);
+
+        // when
+        ThrowingCallable getToken = tokenProvider::getToken;
+
+        // then
+        assertThatThrownBy(getToken).hasMessageContaining("Failed to acquire AAD token");
+        assertThat(entra.requests()).isEqualTo(2);
     }
 
     @Test
@@ -163,8 +242,7 @@ class AadTokenProviderTest {
 
     @Test
     void getToken_whenExpiryIsInsideRefreshBuffer_triggersRefresh() {
-        // expiry is "now + (buffer - 1)" — production code's `now + buffer` will land past expiry,
-        // forcing shouldRefreshToken() to return true on the second call.
+        // the first token expires inside the refresh buffer, so the second call does not reuse it
         AccessToken nearExpiry = new AccessToken("old-token",
                 OffsetDateTime.now().plusSeconds(REFRESH_BUFFER_SECONDS - 1));
         AccessToken fresh = new AccessToken("new-token", OffsetDateTime.now().plusHours(1));
@@ -213,8 +291,8 @@ class AadTokenProviderTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private AadTokenProvider providerFor(FakeEntra entra) {
-        return new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS, clock,
-                NO_WAIT);
+        return new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
+                EARLY_REFRESH_TIMEOUT, clock, NO_WAIT);
     }
 
     /**
@@ -224,7 +302,7 @@ class AadTokenProviderTest {
     private static final class FakeEntra {
 
         private final MutableClock clock;
-        private final Deque<Object> answers = new ArrayDeque<>();
+        private final Deque<Mono<AccessToken>> answers = new ArrayDeque<>();
         private int requests;
 
         private FakeEntra(MutableClock clock) {
@@ -232,11 +310,22 @@ class AadTokenProviderTest {
         }
 
         void willIssue(AccessToken token) {
-            answers.add(token);
+            answers.add(Mono.just(token));
         }
 
         void willFail(RuntimeException failure) {
-            answers.add(failure);
+            answers.add(Mono.error(failure));
+        }
+
+        void willFailAfter(Duration took, RuntimeException failure) {
+            answers.add(Mono.defer(() -> {
+                clock.advance(took);
+                return Mono.error(failure);
+            }));
+        }
+
+        void willHang() {
+            answers.add(Mono.never());
         }
 
         int requests() {
@@ -251,13 +340,7 @@ class AadTokenProviderTest {
                     return Mono.just(cached);
                 }
                 requests++;
-                Object answer = answers.poll();
-                if (answer instanceof RuntimeException failure) {
-                    return Mono.error(failure);
-                }
-                AccessToken issued = (AccessToken) answer;
-                cache.set(issued);
-                return Mono.just(issued);
+                return answers.remove().doOnNext(cache::set);
             });
         }
     }
@@ -270,8 +353,16 @@ class AadTokenProviderTest {
             this.now = now;
         }
 
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
         void advanceMinutes(long minutes) {
-            now = now.plus(Duration.ofMinutes(minutes));
+            advance(Duration.ofMinutes(minutes));
+        }
+
+        void advanceMillis(long millis) {
+            advance(Duration.ofMillis(millis));
         }
 
         OffsetDateTime offsetNow() {

@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class JmsConfigConnectionFactoryTest {
 
     @Test
-    void connectsServiceBusThroughBoundedFailover() {
+    void connectsThroughBoundedFailover_whenBrokerIsServiceBus() {
         // given
         var serviceBus = messagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
                 "amqps://ns.servicebus.windows.net");
@@ -21,13 +21,13 @@ class JmsConfigConnectionFactoryTest {
         var qpidFactory = (JmsConnectionFactory) factory;
         assertThat(qpidFactory.getRemoteURI())
                 .isEqualTo(
-                        "failover:(amqps://ns.servicebus.windows.net)?failover.maxReconnectAttempts=20&failover.maxReconnectDelay=10000");
+                        "failover:(amqps://ns.servicebus.windows.net)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000");
         assertThat(qpidFactory.getSendTimeout()).isEqualTo(15000);
         assertThat(qpidFactory.getRequestTimeout()).isEqualTo(15000);
     }
 
     @Test
-    void connectsRabbitMqWithoutFailover() {
+    void connectsWithoutFailover_whenBrokerIsRabbitMq() {
         // given
         var rabbitMq = messagingProperties(MessagingProperties.BrokerType.RABBITMQ, "amqp://rabbitmq:5672");
 
