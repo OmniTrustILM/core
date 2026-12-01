@@ -1000,11 +1000,25 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
-        void doesNotTakeThemForTheSameIssuer_whenTheAuthorityReferencesDiffer() {
-            // given
+        void takesThemForTheSameIssuer_whenOnlyTheSequenceNumberOfTheAuthorityDiffers() {
+            // given — the issuer was rekeyed between the two certificates
             CvcCertificateEntity first = createIssuedEntity("terminal-00001.cvc-der");
             CvcCertificateEntity successor = createIssuedEntity("terminal-00002.cvc-der");
             successor.setAuthorityReference("SEILMDV00002");
+
+            // when
+            boolean same = handler.sameHolderAndIssuer(successor, first);
+
+            // then
+            assertThat(same).isTrue();
+        }
+
+        @Test
+        void doesNotTakeThemForTheSameIssuer_whenTheMnemonicOfTheAuthorityDiffers() {
+            // given
+            CvcCertificateEntity first = createIssuedEntity("terminal-00001.cvc-der");
+            CvcCertificateEntity successor = createIssuedEntity("terminal-00002.cvc-der");
+            successor.setAuthorityReference("SEILMXX00001");
 
             // when
             boolean same = handler.sameHolderAndIssuer(successor, first);
