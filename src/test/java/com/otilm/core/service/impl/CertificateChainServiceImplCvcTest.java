@@ -24,6 +24,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.CvcFixtures.read;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -53,7 +57,7 @@ class CertificateChainServiceImplCvcTest {
     void createTheService() {
         handler = new CvcCertificateTypeHandler();
         handler.setCvcCertificateRepository(cvcCertificateRepository);
-        when(registry.find(CertificateType.CVC.getCode())).thenReturn(Optional.of(handler));
+        lenient().when(registry.find(CertificateType.CVC.getCode())).thenReturn(Optional.of(handler));
         service = new CertificateChainServiceImpl(certificateRepository, x509CertificateRepository, chainWriter,
                 certificateService, registry);
     }
@@ -155,6 +159,26 @@ class CertificateChainServiceImplCvcTest {
 
         // then
         assertThat(complete).isFalse();
+    }
+
+    @Test
+    void returnsTheIncompleteChain_whenTheIssuerOfTheCvcIsDeletedWhileTheChainIsRead() {
+        // given
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der");
+        UUID deletedIssuer = UUID.randomUUID();
+        terminal.setIssuerCertificateUuid(deletedIssuer);
+        when(certificateRepository.findCertificateChainUuids(eq(terminal.getUuid()), anyInt()))
+                .thenReturn(List.of(terminal.getUuid().toString(), deletedIssuer.toString()));
+        when(certificateRepository.findChainWithAssociationsByUuidIn(List.of(deletedIssuer))).thenReturn(List.of());
+
+        // when
+        Certificate last = service.constructCertificateChainFromInventory(terminal, new ArrayList<>());
+
+        // then
+        assertThat(last).isSameAs(terminal);
+        assertThat(terminal.getIssuerCertificateUuid()).isNull();
+        verify(chainWriter).applyIssuerReference(terminal.getUuid(), null);
+        verify(chainWriter, never()).clearIssuerReference(any());
     }
 
     private void stubTheIssuersOf(String holderReference, Certificate... certificates) {

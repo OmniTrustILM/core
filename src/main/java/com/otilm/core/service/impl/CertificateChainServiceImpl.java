@@ -208,8 +208,13 @@ public class CertificateChainServiceImpl implements CertificateChainService {
             } else {
                 // Dangling FK — clear the references and return an incomplete chain.
                 lastCertificate.setIssuerCertificateUuid(null);
-                X509CertificateEntity.from(lastCertificate).setIssuerSerialNumber(null);
-                chainWriter.clearIssuerReference(lastCertificate.getUuid());
+                X509CertificateEntity x509 = X509CertificateEntity.fromOrNull(lastCertificate);
+                if (x509 != null) {
+                    x509.setIssuerSerialNumber(null);
+                    chainWriter.clearIssuerReference(lastCertificate.getUuid());
+                } else {
+                    chainWriter.applyIssuerReference(lastCertificate.getUuid(), null);
+                }
                 break;
             }
         }
