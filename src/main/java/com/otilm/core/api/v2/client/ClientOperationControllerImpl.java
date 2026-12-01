@@ -22,11 +22,14 @@ import com.otilm.api.model.core.v2.ClientCertificateRegistrationDto;
 import com.otilm.api.model.core.v2.ClientCertificateRekeyRequestDto;
 import com.otilm.api.model.core.v2.ClientCertificateRenewRequestDto;
 import com.otilm.api.model.core.v2.ClientCertificateRevocationDto;
+import com.otilm.api.model.core.v2.ClientCvcaRolloverPrepareRequestDto;
+import com.otilm.api.model.core.v2.ClientCvcaRolloverPrepareResponseDto;
 import com.otilm.core.aop.AuditLogged;
 import com.otilm.core.logging.LogResource;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.v2.ClientOperationExternalService;
+import com.otilm.core.service.v2.CvcaRolloverExternalService;
 import java.io.IOException;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
@@ -39,6 +42,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class ClientOperationControllerImpl implements ClientOperationController {
 
     private ClientOperationExternalService clientOperationService;
+
+    private CvcaRolloverExternalService cvcaRolloverService;
+
+    @Autowired
+    public void setCvcaRolloverService(CvcaRolloverExternalService cvcaRolloverService) {
+        this.cvcaRolloverService = cvcaRolloverService;
+    }
 
     @Autowired
     public void setClientOperationService(ClientOperationExternalService clientOperationService) {
@@ -253,5 +263,40 @@ public class ClientOperationControllerImpl implements ClientOperationController 
         return clientOperationService
                 .listAvailableOperations(SecuredParentUUID.fromString(authorityUuid),
                         SecuredUUID.fromString(raProfileUuid));
+    }
+
+    @Override
+    @AuditLogged(module = Module.CERTIFICATES, resource = Resource.CERTIFICATE,
+            affiliatedResource = Resource.RA_PROFILE, operation = Operation.PREPARE_CVCA_ROLLOVER)
+    public ClientCvcaRolloverPrepareResponseDto prepareCvcaRollover(String authorityUuid,
+            @LogResource(uuid = true, affiliated = true) String raProfileUuid,
+            @LogResource(uuid = true) String certificateUuid, ClientCvcaRolloverPrepareRequestDto request)
+            throws NotFoundException, ConnectorException, CertificateException, AlreadyExistException,
+            AttributeException {
+        return cvcaRolloverService
+                .prepareCvcaRollover(SecuredParentUUID.fromString(authorityUuid), SecuredUUID.fromString(raProfileUuid),
+                        certificateUuid, request);
+    }
+
+    @Override
+    @AuditLogged(module = Module.CERTIFICATES, resource = Resource.CERTIFICATE,
+            affiliatedResource = Resource.RA_PROFILE, operation = Operation.ACTIVATE_CVCA_ROLLOVER)
+    public void activateCvcaRollover(String authorityUuid,
+            @LogResource(uuid = true, affiliated = true) String raProfileUuid,
+            @LogResource(uuid = true) String certificateUuid) throws NotFoundException, ConnectorException {
+        cvcaRolloverService
+                .activateCvcaRollover(SecuredParentUUID.fromString(authorityUuid),
+                        SecuredUUID.fromString(raProfileUuid), certificateUuid);
+    }
+
+    @Override
+    @AuditLogged(module = Module.CERTIFICATES, resource = Resource.CERTIFICATE,
+            affiliatedResource = Resource.RA_PROFILE, operation = Operation.CANCEL_CVCA_ROLLOVER)
+    public void cancelCvcaRollover(String authorityUuid,
+            @LogResource(uuid = true, affiliated = true) String raProfileUuid,
+            @LogResource(uuid = true) String certificateUuid) throws NotFoundException, ConnectorException {
+        cvcaRolloverService
+                .cancelCvcaRollover(SecuredParentUUID.fromString(authorityUuid), SecuredUUID.fromString(raProfileUuid),
+                        certificateUuid);
     }
 }

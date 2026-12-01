@@ -35,6 +35,9 @@ import com.otilm.api.model.connector.v3.authority.AuthorityConnectionResponseDto
 import com.otilm.api.model.connector.v3.authority.CaCertificatesRequestDtoV3;
 import com.otilm.api.model.connector.v3.authority.CaCertificatesResponseDto;
 import com.otilm.api.model.connector.v3.authority.CertificateTypesRequestDtoV3;
+import com.otilm.api.model.connector.v3.authority.CvcaRolloverPrepareRequestDtoV3;
+import com.otilm.api.model.connector.v3.authority.CvcaRolloverPrepareResponseDto;
+import com.otilm.api.model.connector.v3.authority.CvcaRolloverRequestDtoV3;
 import com.otilm.api.model.connector.v3.authority.SupportedCertificateTypeDtoV3;
 import com.otilm.api.model.connector.v3.certificate.CertificateAttributeListRequestDtoV3;
 import com.otilm.api.model.connector.v3.certificate.CertificateDataResponseDto;
@@ -1867,5 +1870,60 @@ class AuthorityProviderV3AdapterTest {
     private static ConnectorProblemException identifyRefusal(String detail) {
         var problem = ProblemDetailExtended.fromErrorCode(ErrorCode.RESOURCE_NOT_FOUND, detail, null, null);
         return new ConnectorProblemException(problem);
+    }
+
+    // ── CvcaKeyRollover ───────────────────────────────────────────────────────
+    @Nested
+    class CvcaKeyRollover {
+
+        @Test
+        void sendsTheCvcaAndTheNextHolderReference_whenARolloverIsPrepared() throws ConnectorException {
+            // given
+            CvcaRolloverPrepareResponseDto prepared = new CvcaRolloverPrepareResponseDto();
+            when(authorityClientV3.prepareCvcaRollover(eq(connectorInfo), any(CvcaRolloverPrepareRequestDtoV3.class)))
+                    .thenReturn(prepared);
+
+            // when
+            CvcaRolloverPrepareResponseDto response = adapter
+                    .prepareCvcaRollover(authority, raProfile, "Y3ZjYQ==", "SEILMCVCA00002");
+
+            // then
+            assertThat(response).isSameAs(prepared);
+            ArgumentCaptor<CvcaRolloverPrepareRequestDtoV3> sent = ArgumentCaptor
+                    .forClass(CvcaRolloverPrepareRequestDtoV3.class);
+            verify(authorityClientV3).prepareCvcaRollover(eq(connectorInfo), sent.capture());
+            assertThat(sent.getValue().getCvcaCertificate()).isEqualTo("Y3ZjYQ==");
+            assertThat(sent.getValue().getNextHolderReference()).isEqualTo("SEILMCVCA00002");
+        }
+
+        @Test
+        void sendsTheCvcaAndTheMetadata_whenARolloverIsActivated() throws ConnectorException {
+            // given
+            List<MetadataAttribute> meta = List.of(mock(MetadataAttribute.class));
+
+            // when
+            adapter.activateCvcaRollover(authority, raProfile, "Y3ZjYQ==", meta);
+
+            // then
+            ArgumentCaptor<CvcaRolloverRequestDtoV3> sent = ArgumentCaptor.forClass(CvcaRolloverRequestDtoV3.class);
+            verify(authorityClientV3).activateCvcaRollover(eq(connectorInfo), sent.capture());
+            assertThat(sent.getValue().getCvcaCertificate()).isEqualTo("Y3ZjYQ==");
+            assertThat(sent.getValue().getMeta()).isSameAs(meta);
+        }
+
+        @Test
+        void sendsTheCvcaWithoutMetadata_whenARolloverIsCancelledAndNoneIsStored() throws ConnectorException {
+            // given
+            List<MetadataAttribute> noMeta = List.of();
+
+            // when
+            adapter.cancelCvcaRollover(authority, raProfile, "Y3ZjYQ==", noMeta);
+
+            // then
+            ArgumentCaptor<CvcaRolloverRequestDtoV3> sent = ArgumentCaptor.forClass(CvcaRolloverRequestDtoV3.class);
+            verify(authorityClientV3).cancelCvcaRollover(eq(connectorInfo), sent.capture());
+            assertThat(sent.getValue().getCvcaCertificate()).isEqualTo("Y3ZjYQ==");
+            assertThat(sent.getValue().getMeta()).isNull();
+        }
     }
 }

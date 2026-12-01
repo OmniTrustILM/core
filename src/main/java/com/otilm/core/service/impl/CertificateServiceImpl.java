@@ -2372,6 +2372,11 @@ public class CertificateServiceImpl
     }
 
     @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.UPDATE)
+    public void checkUpdatePermissions() {
+    }
+
+    @Override
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.ANY)
     public List<BaseAttribute> getCsrGenerationAttributes() {
         return requestAttributeService.getDefaultSet();

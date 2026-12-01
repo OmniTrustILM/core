@@ -18,6 +18,9 @@ import com.otilm.api.model.common.error.ErrorCode;
 import com.otilm.api.model.connector.v3.authority.AuthorityConnectionResponseDto;
 import com.otilm.api.model.connector.v3.authority.CaCertificatesRequestDtoV3;
 import com.otilm.api.model.connector.v3.authority.CertificateTypesRequestDtoV3;
+import com.otilm.api.model.connector.v3.authority.CvcaRolloverPrepareRequestDtoV3;
+import com.otilm.api.model.connector.v3.authority.CvcaRolloverPrepareResponseDto;
+import com.otilm.api.model.connector.v3.authority.CvcaRolloverRequestDtoV3;
 import com.otilm.api.model.connector.v3.authority.SupportedCertificateTypeDtoV3;
 import com.otilm.api.model.connector.v3.certificate.CertificateAttributeListRequestDtoV3;
 import com.otilm.api.model.connector.v3.certificate.CertificateDataResponseDto;
@@ -94,6 +97,7 @@ import org.springframework.stereotype.Component;
 public class AuthorityProviderV3Adapter extends AbstractAuthorityProviderAdapter
         implements
             RegisterCapability,
+            CvcaKeyRolloverCapability,
             AsyncOperationCapability {
 
     private static final Logger logger = LoggerFactory.getLogger(AuthorityProviderV3Adapter.class);
@@ -390,6 +394,50 @@ public class AuthorityProviderV3Adapter extends AbstractAuthorityProviderAdapter
                         .map(cert -> AdapterOperationResult
                                 .syncOk(cert.getCertificateData(), cert.getMeta(), cert.getCertificateType()))
                         .toList();
+    }
+
+    // ---- CVCA key rollover ----
+
+    @Override
+    public CvcaRolloverPrepareResponseDto prepareCvcaRollover(AuthorityInstanceReference authority, RaProfile raProfile,
+            String cvcaCertificate, String nextHolderReference) throws ConnectorException {
+        ApiClientConnectorInfo connectorDto = connectorForApiClient(authority);
+        CvcaRolloverPrepareRequestDtoV3 request = new CvcaRolloverPrepareRequestDtoV3();
+        request.setRaProfileAttributes(resolvedRaProfileAttributes(raProfile, authority));
+        request.setAuthorityAttributes(authorityAttributesFor(authority));
+        request.setCvcaCertificate(cvcaCertificate);
+        request.setNextHolderReference(nextHolderReference);
+        return connectorApiFactory
+                .getAuthorityInstanceApiClientV3(connectorDto)
+                .prepareCvcaRollover(connectorDto, request);
+    }
+
+    @Override
+    public void activateCvcaRollover(AuthorityInstanceReference authority, RaProfile raProfile, String cvcaCertificate,
+            List<MetadataAttribute> meta) throws ConnectorException {
+        ApiClientConnectorInfo connectorDto = connectorForApiClient(authority);
+        connectorApiFactory
+                .getAuthorityInstanceApiClientV3(connectorDto)
+                .activateCvcaRollover(connectorDto, rolloverRequest(authority, raProfile, cvcaCertificate, meta));
+    }
+
+    @Override
+    public void cancelCvcaRollover(AuthorityInstanceReference authority, RaProfile raProfile, String cvcaCertificate,
+            List<MetadataAttribute> meta) throws ConnectorException {
+        ApiClientConnectorInfo connectorDto = connectorForApiClient(authority);
+        connectorApiFactory
+                .getAuthorityInstanceApiClientV3(connectorDto)
+                .cancelCvcaRollover(connectorDto, rolloverRequest(authority, raProfile, cvcaCertificate, meta));
+    }
+
+    private CvcaRolloverRequestDtoV3 rolloverRequest(AuthorityInstanceReference authority, RaProfile raProfile,
+            String cvcaCertificate, List<MetadataAttribute> meta) throws ConnectorException {
+        CvcaRolloverRequestDtoV3 request = new CvcaRolloverRequestDtoV3();
+        request.setRaProfileAttributes(resolvedRaProfileAttributes(raProfile, authority));
+        request.setAuthorityAttributes(authorityAttributesFor(authority));
+        request.setCvcaCertificate(cvcaCertificate);
+        request.setMeta(meta == null || meta.isEmpty() ? null : meta);
+        return request;
     }
 
     // ---- RegisterCapability ----
