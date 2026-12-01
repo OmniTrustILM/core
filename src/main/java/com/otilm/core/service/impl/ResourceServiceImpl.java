@@ -184,8 +184,9 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
     @ExternalAuthorizationDynamic(action = ResourceAction.LIST)
     public List<NameAndUuidDto> getResourceObjects(SecuredResource resource, SecurityFilter filter,
             List<SearchFilterRequestDto> filters, PaginationRequestDto pagination) throws NotSupportedException {
-        scopeToListingParent(resource.getResource(), filter);
-        return doListResourceObjects(resource.getResource(), filter, filters, pagination);
+        Resource listedResource = Objects.requireNonNull(resource, "resource").getResource();
+        scopeToListingParent(listedResource, filter);
+        return doListResourceObjects(listedResource, filter, filters, pagination);
     }
 
     @Override

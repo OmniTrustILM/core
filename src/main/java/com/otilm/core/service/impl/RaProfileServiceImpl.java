@@ -116,6 +116,8 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
     private static final Logger logger = LoggerFactory.getLogger(RaProfileServiceImpl.class);
 
+    private static final String AUTHORITY_REF_PROPERTY = "authorityInstanceReferenceUuid";
+
     private RaProfileRepository raProfileRepository;
     private AuthorityInstanceReferenceRepository authorityInstanceReferenceRepository;
     private CertificateRepository certificateRepository;
@@ -141,7 +143,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.LIST,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.LIST)
     public List<RaProfileDto> listRaProfiles(SecurityFilter filter, Optional<Boolean> enabled) {
-        filter.setParentRefProperty("authorityInstanceReferenceUuid");
+        filter.setParentRefProperty(AUTHORITY_REF_PROPERTY);
         return enabled
                 .map(isEnabled -> raProfileRepository
                         .findUsingSecurityFilter(filter, isEnabled)
@@ -825,7 +827,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.LIST,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.LIST)
     public Long statisticsRaProfilesCount(SecurityFilter filter) {
-        filter.setParentRefProperty("authorityInstanceReferenceUuid");
+        filter.setParentRefProperty(AUTHORITY_REF_PROPERTY);
         return raProfileRepository.countUsingSecurityFilter(filter, null);
     }
 
@@ -874,8 +876,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
     @Override
     public Optional<ListingParent> listingParent() {
-        return Optional
-                .of(new ListingParent(Resource.AUTHORITY, ResourceAction.LIST, "authorityInstanceReferenceUuid"));
+        return Optional.of(new ListingParent(Resource.AUTHORITY, ResourceAction.LIST, AUTHORITY_REF_PROPERTY));
     }
 
     @Override

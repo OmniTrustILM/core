@@ -118,7 +118,7 @@ public class ObjectFilterAspect {
             SecurityFilter secFilter) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (!(auth instanceof PlatformAuthenticationToken authToken)) {
-            throw new RuntimeException("Unsupported authentication type.");
+            throw new IllegalStateException("Unsupported authentication type.");
         }
         Map<String, String> properties = new HashMap<>();
         properties.put(NAME, parentResource.getCode());
