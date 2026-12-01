@@ -254,10 +254,17 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
             CvcCertificate subject = CvcCodec.parseCertificate(certificate.encoded());
             CvcBody signer = CvcCodec.parseCertificate(issuer.encoded()).body();
             return signer.holderReference().equals(subject.body().authorityReference())
-                    && CvcCrypto.verify(subject, signer.publicKey());
+                    && CvcCrypto.verify(subject, signer.publicKey())
+                    && (!isSignedWithOwnKey(subject, signer) || "cvca".equals(signer.authorization().role()));
         } catch (CvcFormatException e) {
             return false;
         }
+    }
+
+    /** Only a CVCA issues itself; a Document Verifier or a terminal that signs itself has no issuer. */
+    private static boolean isSignedWithOwnKey(CvcCertificate subject, CvcBody signer) {
+        return subject.body().holderReference().equals(signer.holderReference())
+                && Arrays.equals(subject.body().publicKey().point(), signer.publicKey().point());
     }
 
     @Override
@@ -271,15 +278,6 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         return authorityReference == null
                 ? List.of()
                 : List.copyOf(cvcCertificateRepository.findByHolderReference(authorityReference));
-    }
-
-    @Override
-    public boolean canBeRoot(ParsedCertificate certificate) {
-        try {
-            return "cvca".equals(CvcCodec.parseCertificate(certificate.encoded()).body().authorization().role());
-        } catch (CvcFormatException e) {
-            return false;
-        }
     }
 
     @Override

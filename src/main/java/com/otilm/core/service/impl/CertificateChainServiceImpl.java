@@ -262,7 +262,7 @@ public class CertificateChainServiceImpl implements CertificateChainService {
         }
         Optional<ParsedCertificate> parsed = parsedOrEmpty(handler.get(), lastCertificate);
         if (parsed.isPresent() && handler.get().isIssuedBy(parsed.get(), parsed.get())) {
-            return handler.get().canBeRoot(parsed.get());
+            return true;
         }
         linkIssuerThroughHandler(lastCertificate, new HashSet<>());
         UUID issuerUuid = lastCertificate.getIssuerCertificateUuid();

@@ -157,6 +157,15 @@ public final class CvcMutatedFixtures {
 
     /** A CVCA certificate with a valid signature of its own key, which carries no domain parameters. */
     public static byte[] selfSignedCvcaWithoutParameters() {
+        return selfSigned("SEXXXCVCA00001", (byte) 0xC3);
+    }
+
+    /** A certificate of a Document Verifier that is signed with its own key, which no authority issues. */
+    public static byte[] selfSignedDocumentVerifier() {
+        return selfSigned("SEXXXDV00001", (byte) 0x83);
+    }
+
+    private static byte[] selfSigned(String holderReference, byte authorization) {
         try {
             BouncyCastleProvider provider = new BouncyCastleProvider();
             KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", provider);
@@ -169,10 +178,10 @@ public final class CvcMutatedFixtures {
             copyUnsigned(w.getAffineY(), point, 33);
             byte[] keyOid = new ASN1ObjectIdentifier("0.4.0.127.0.7.2.2.2.2.3").getEncoded();
             byte[] terminalType = new ASN1ObjectIdentifier("0.4.0.127.0.7.3.1.2.1").getEncoded();
-            byte[] reference = "SEXXXCVCA00001".getBytes(StandardCharsets.ISO_8859_1);
+            byte[] reference = holderReference.getBytes(StandardCharsets.ISO_8859_1);
             byte[] body = tlv(0x7F4E, tlv(0x5F29, new byte[]{0}), tlv(0x42, reference),
                     tlv(0x7F49, keyOid, tlv(0x86, point)), tlv(0x5F20, reference),
-                    tlv(0x7F4C, terminalType, tlv(0x53, new byte[]{(byte) 0xC3})),
+                    tlv(0x7F4C, terminalType, tlv(0x53, new byte[]{authorization})),
                     tlv(0x5F25, new byte[]{2, 6, 1, 0, 3, 0}), tlv(0x5F24, new byte[]{3, 6, 1, 0, 2, 7}));
             Signature signer = Signature.getInstance("SHA256withPLAIN-ECDSA", provider);
             signer.initSign(pair.getPrivate());

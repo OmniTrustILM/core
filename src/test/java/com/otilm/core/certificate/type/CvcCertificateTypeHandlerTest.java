@@ -711,27 +711,29 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
-        void takesACvcaForARoot_whenItIsSignedWithItsOwnKey() {
+        void takesACvcaForItsOwnIssuer_whenItIsSignedWithItsOwnKey() {
             // given
             ParsedCertificate cvca = parseCertificate("cvca.cvc-der");
 
             // when
-            boolean root = handler.canBeRoot(cvca);
+            boolean issuedByItself = handler.isIssuedBy(cvca, cvca);
 
             // then
-            assertThat(root).isTrue();
+            assertThat(issuedByItself).isTrue();
         }
 
         @Test
-        void doesNotTakeADvForARoot_whenOnlyACvcaEndsAChain() {
+        void doesNotTakeADocumentVerifierForItsOwnIssuer_whenItIsSignedWithItsOwnKey() {
             // given
-            ParsedCertificate dv = parseCertificate("dv.cvc-der");
+            ParsedCertificate dv = handler
+                    .parseCertificate(CvcMutatedFixtures.selfSignedDocumentVerifier())
+                    .orElseThrow();
 
             // when
-            boolean root = handler.canBeRoot(dv);
+            boolean issuedByItself = handler.isIssuedBy(dv, dv);
 
             // then
-            assertThat(root).isFalse();
+            assertThat(issuedByItself).isFalse();
         }
 
         @Test

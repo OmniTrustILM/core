@@ -102,14 +102,6 @@ public interface CertificateTypeHandler {
     /** Whether the issuer issued the certificate; false for a type that links no issuer. */
     boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer);
 
-    /**
-     * Whether a certificate that is signed with its own key ends a chain. By default every one does; a type whose roots
-     * are of one role says no for the others.
-     */
-    default boolean canBeRoot(ParsedCertificate certificate) {
-        return true;
-    }
-
     Set<CertificateFormat> downloadFormats();
 
     /**
