@@ -1,22 +1,28 @@
 package com.otilm.core.signing.contentsigning.profile;
 
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.connector.v2.ConnectorInterface;
+import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.scheme.ManagedSigningType;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureLevelDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.core.dao.entity.Connector;
+import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.entity.signing.SigningProfileVersion;
+import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import com.otilm.core.signing.contentsigning.declaration.FamilyAlgorithms;
 import com.otilm.core.signing.contentsigning.state.ContentSigningTransitions;
+import com.otilm.core.signing.formatting.SignatureFormattingInterfaces;
 import com.otilm.core.signing.record.SigningRecordFloor;
 import jakarta.annotation.Nullable;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -32,11 +38,13 @@ public class ContentSigningWorkflowValidator {
 
     private final SigningProfileVersionRepository versionRepository;
     private final ContentSigningDeclarations declarations;
+    private final ConnectorInterfaceRepository connectorInterfaceRepository;
 
     public ContentSigningWorkflowValidator(SigningProfileVersionRepository versionRepository,
-            ContentSigningDeclarations declarations) {
+            ContentSigningDeclarations declarations, ConnectorInterfaceRepository connectorInterfaceRepository) {
         this.versionRepository = versionRepository;
         this.declarations = declarations;
+        this.connectorInterfaceRepository = connectorInterfaceRepository;
     }
 
     /**
@@ -52,8 +60,8 @@ public class ContentSigningWorkflowValidator {
     }
 
     /**
-     * Checks that the connector declares the family and the level and that Core executes the level. The
-     * formatting-attribute discovery applies this same check, so a form built from its answer passes save.
+     * Checks that the connector serves content signing and declares the family and the level, and that Core executes
+     * the level. Formatting-attribute discovery and profile save share this check.
      *
      * @return the connector's declaration of the family
      */
@@ -61,10 +69,19 @@ public class ContentSigningWorkflowValidator {
             SignatureLevel level) {
         requireFamily(family);
         requireLevel(level);
+        requireContentSigning(connector);
         SignatureFamilyDeclarationDto declared = requireDeclaredFamily(connector, family);
         requireDeclaredLevel(connector, declared, level);
         requireExecutableLevel(level);
         return declared;
+    }
+
+    /** Discovery runs outside a transaction, where the connector's lazy interfaces cannot load. */
+    private void requireContentSigning(Connector connector) {
+        List<ConnectorInterfaceEntity> formattingInterfaces = connectorInterfaceRepository
+                .findByConnectorUuidAndInterfaceCode(connector.getUuid(), ConnectorInterface.SIGNATURE_FORMATTING);
+        SignatureFormattingInterfaces
+                .requireServes(formattingInterfaces, connector.getName(), FeatureFlag.CONTENT_SIGNING);
     }
 
     private SignatureFamilyDeclarationDto requireDeclaredFamily(Connector connector, String family) {

@@ -127,6 +127,22 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
             """)
     boolean existsUsingKeyThroughRequest(@Param("keyUuid") UUID keyUuid);
 
+    @Query("""
+            SELECT c.uuid AS uuid, c.keyUuid AS keyUuid
+              FROM Certificate c
+             WHERE c.uuid IN :uuids
+               AND c.keyUuid IS NOT NULL
+            """)
+    List<CertificateKeyLink> findKeyLinksByUuidIn(@Param("uuids") Collection<UUID> uuids);
+
+    /** A certificate and the key it certifies. */
+    interface CertificateKeyLink {
+
+        UUID getUuid();
+
+        UUID getKeyUuid();
+    }
+
     /** Whether the source has a successor that is still waiting to be issued. */
     @Query("""
             SELECT COUNT(cr) > 0
