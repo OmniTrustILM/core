@@ -50,6 +50,7 @@ import com.otilm.core.util.FilterPredicatesBuilder;
 import jakarta.persistence.metamodel.Attribute;
 import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -874,8 +875,8 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
     }
 
     // A list field whose stored values the caller may not see is offered as one typed value, so a condition saved
-    // from it holds a scalar, as text or as a number. An integral one is compared by numeric value in any notation, so
-    // a typed value outside the field's range matches nothing instead of failing every evaluation.
+    // from it holds a scalar, as text or as a number. An integral one is parsed as the listing filter parses it, in
+    // plain integer notation, but at any magnitude, so a value outside the field's range matches nothing.
     private static boolean isListedValue(Object objectValue, Object conditionValue) {
         if (conditionValue instanceof Collection<?> values) {
             return values.contains(objectValue);
@@ -892,7 +893,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
     }
 
     private static boolean isSameIntegral(long objectValue, String typedValue) {
-        return BigDecimal.valueOf(objectValue).compareTo(new BigDecimal(typedValue)) == 0;
+        return BigInteger.valueOf(objectValue).equals(new BigInteger(typedValue));
     }
 
     // Entity date attributes arrive as java.util.Date from the legacy columns and as OffsetDateTime or Instant from
