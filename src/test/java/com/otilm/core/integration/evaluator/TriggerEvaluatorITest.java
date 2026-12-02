@@ -358,7 +358,9 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
             "NOT_EQUALS, 2048, false",
             "NOT_EQUALS, 4096, true",
             "EQUALS, 02048, true",
-            "NOT_EQUALS, 02048, false"})
+            "NOT_EQUALS, 02048, false",
+            "EQUALS, 2147483648, false",
+            "NOT_EQUALS, 2147483648, true"})
     void comparesATypedKeySize_whenTheConditionHoldsOneValue(FilterConditionOperator operator, String typedKeySize,
             boolean expected) throws Exception {
         // given

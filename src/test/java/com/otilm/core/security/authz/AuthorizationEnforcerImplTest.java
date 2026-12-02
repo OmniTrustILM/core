@@ -255,7 +255,7 @@ class AuthorizationEnforcerImplTest {
     }
 
     @Test
-    void allowsListing_withoutConsultingTheProfile_whenCoreGrantsTheListAction() {
+    void allowsListingWithoutConsultingTheProfile_whenCoreGrantsTheListAction() {
         // given
         when(core.decide(any(), any())).thenReturn(new AuthorizationDecision(true));
 

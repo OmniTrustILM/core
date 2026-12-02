@@ -387,22 +387,27 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     @Test
-    void listsOnlyRaProfilesUnderPermittedAuthorities_whenTheUserMayListSomeAuthorities() throws Exception {
+    void listsOnlyCatalogueRaProfilesUnderPermittedAuthorities_whenTheUserMayListSomeAuthorities() throws Exception {
         // given
-        UUID permittedAuthority = estRouteSeeder.seedRaProfile(RA_PROFILE_NAME).getAuthorityInstanceReferenceUuid();
-        estRouteSeeder.seedRaProfile("hidden RA profile");
-        restrictObjectAccess(Resource.AUTHORITY, ResourceAction.LIST, List.of(permittedAuthority));
-        injectProfile(false, """
-                [{"name": "certificates", "allowAllActions": false, "actions": ["list"], "objects": []}]
-                """);
+        restrictRaProfilesToOnePermittedAuthority();
 
         // when
         List<SearchFieldDataByGroupDto> catalogue = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(valuesOf(field(catalogue, FilterField.RA_PROFILE_NAME))).containsExactly(RA_PROFILE_NAME);
+    }
+
+    @Test
+    void listsOnlyRuleFieldRaProfilesUnderPermittedAuthorities_whenTheUserMayListSomeAuthorities() throws Exception {
+        // given
+        restrictRaProfilesToOnePermittedAuthority();
+
+        // when
         List<SearchFieldDataByGroupDto> ruleFields = resourceService
                 .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
 
         // then
-        assertThat(valuesOf(field(catalogue, FilterField.RA_PROFILE_NAME))).containsExactly(RA_PROFILE_NAME);
         assertThat(valuesOf(field(ruleFields, FilterField.RA_PROFILE_NAME)))
                 .extracting(value -> ((NameAndUuidDto) value).getName())
                 .containsExactly(RA_PROFILE_NAME);
@@ -1001,5 +1006,14 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         SecurityContextHolder
                 .getContext()
                 .setAuthentication(new PlatformAuthenticationToken(new PlatformUserDetails(info)));
+    }
+
+    private void restrictRaProfilesToOnePermittedAuthority() throws Exception {
+        UUID permittedAuthority = estRouteSeeder.seedRaProfile(RA_PROFILE_NAME).getAuthorityInstanceReferenceUuid();
+        estRouteSeeder.seedRaProfile("hidden RA profile");
+        restrictObjectAccess(Resource.AUTHORITY, ResourceAction.LIST, List.of(permittedAuthority));
+        injectProfile(false, """
+                [{"name": "certificates", "allowAllActions": false, "actions": ["list"], "objects": []}]
+                """);
     }
 }
