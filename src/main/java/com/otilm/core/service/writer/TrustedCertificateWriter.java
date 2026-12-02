@@ -336,7 +336,7 @@ public class TrustedCertificateWriter {
     /** Records a completed comparison with the platform, which also completes the first import. */
     @Transactional
     public void recordSyncSucceeded(OffsetDateTime checkedAt) {
-        TrustedCertificateSync sync = syncRecord();
+        TrustedCertificateSync sync = syncRecordForUpdate();
         sync.setInitialImportDone(true);
         sync.setLastSuccessfulCheckAt(checkedAt);
         sync.setLastError(null);
@@ -346,7 +346,7 @@ public class TrustedCertificateWriter {
     /** Records why a comparison failed; when the last one succeeded and whether the import has run stay as they are. */
     @Transactional
     public void recordSyncFailed(String error) {
-        TrustedCertificateSync sync = syncRecord();
+        TrustedCertificateSync sync = syncRecordForUpdate();
         sync.setLastError(error);
         trustedCertificateSyncRepository.save(sync);
     }

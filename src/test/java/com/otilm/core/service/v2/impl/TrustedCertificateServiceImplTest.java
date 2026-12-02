@@ -494,37 +494,12 @@ class TrustedCertificateServiceImplTest {
     @Test
     void deletesWhatThePlatformStoredForV1_whenThePlatformPurposeIsRemovedWhileTheCreateIsInFlight() throws Exception {
         // given — a Remove lands between the create and its answer, so the row is no longer trusted for the platform
-        X509Certificate generated = CertificateGeneratorHelper
-                .generateCACertificate(null, "CN=Platform CA " + UUID.randomUUID());
-        X509CertificateEntity ca = aCertificate()
-                .withUuid(UUID.randomUUID())
-                .withSubjectType(CertificateSubjectType.ROOT_CA)
-                .withNotAfter(new Date(System.currentTimeMillis() + 365L * 86_400_000L))
-                .withCertificateContentId(1L)
-                .build();
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(generated.getEncoded()));
-        TrustedCertificateSync sync = new TrustedCertificateSync();
-        sync.setInitialImportDone(true);
-        TrustedCertificate row = new TrustedCertificate();
-        row.setUuid(UUID.randomUUID());
-        var x509Only = new CertificateTypeHandlerRegistry(List.of(new X509CertificateTypeHandler()));
-        when(platformTrustManager.isManaged()).thenReturn(true);
-        when(trustedCertificateSyncRepository.findById(TrustedCertificateSync.SINGLETON_UUID))
-                .thenReturn(Optional.of(sync));
-        when(certificateTypeHandlerRegistry.detectCertificate(any()))
-                .thenAnswer(call -> x509Only.detectCertificate(call.getArgument(0)));
-        when(certificateRepository.findByFingerprint(any())).thenReturn(Optional.of(ca));
-        when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
-        when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
-        when(platformTrustManager.create(any()))
-                .thenReturn(new PlatformRecord("p1", null, null, TrustedCertificatePlatformState.PENDING, null));
-        when(writer.recordPlatformUuidWhileTrustedForThePlatform(row.getUuid(), "p1")).thenReturn(false);
+        V1Create v1 = stubV1CreateUpToTheCreate();
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(v1.trustUuid(), "p1")).thenReturn(false);
         when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
-        byte[] file = generated.getEncoded();
 
         // when
-        ThrowingCallable create = () -> service.addPlatformTrust(file);
+        ThrowingCallable create = () -> service.addPlatformTrust(v1.file());
 
         // then
         assertThatThrownBy(create)
@@ -533,6 +508,21 @@ class TrustedCertificateServiceImplTest {
         verify(platformTrustManager).delete("p1");
         verify(platformTrustManager).apply();
         verify(writer, never()).recordObserved(any(), any(), any(), any());
+    }
+
+    @Test
+    void keepsARemovalToRetryForV1_whenTheDeleteOfWhatThePlatformStoredFails() throws Exception {
+        // given — the platform refuses the delete that would undo a v1 create a Remove overtook
+        V1Create v1 = stubV1CreateUpToTheCreate();
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(v1.trustUuid(), "p1")).thenReturn(false);
+        doThrow(new ProvisioningException("unreachable")).when(platformTrustManager).delete("p1");
+
+        // when
+        ThrowingCallable create = () -> service.addPlatformTrust(v1.file());
+
+        // then
+        assertThatThrownBy(create).isInstanceOf(ValidationException.class);
+        verify(writer).keepRemovalToRetry(eq(v1.certificateUuid()), eq("p1"), eq("The platform removal failed"), any());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -562,6 +552,39 @@ class TrustedCertificateServiceImplTest {
         request.setCertificateUuids(List.of(certificateUuid.toString()));
         request.setPurposes(EnumSet.of(TrustedCertificatePurpose.PLATFORM));
         return new PlatformAdd(request, certificateUuid, row.getUuid());
+    }
+
+    /** Stubs a v1 create of a new platform CA up to its create, which the platform answers with "p1". */
+    private V1Create stubV1CreateUpToTheCreate() throws Exception {
+        X509Certificate generated = CertificateGeneratorHelper
+                .generateCACertificate(null, "CN=Platform CA " + UUID.randomUUID());
+        X509CertificateEntity ca = aCertificate()
+                .withUuid(UUID.randomUUID())
+                .withSubjectType(CertificateSubjectType.ROOT_CA)
+                .withNotAfter(new Date(System.currentTimeMillis() + 365L * 86_400_000L))
+                .withCertificateContentId(1L)
+                .build();
+        CertificateContent content = new CertificateContent();
+        content.setContent(Base64.getEncoder().encodeToString(generated.getEncoded()));
+        TrustedCertificateSync sync = new TrustedCertificateSync();
+        sync.setInitialImportDone(true);
+        TrustedCertificate row = new TrustedCertificate();
+        row.setUuid(UUID.randomUUID());
+        var x509Only = new CertificateTypeHandlerRegistry(List.of(new X509CertificateTypeHandler()));
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(trustedCertificateSyncRepository.findById(TrustedCertificateSync.SINGLETON_UUID))
+                .thenReturn(Optional.of(sync));
+        when(certificateTypeHandlerRegistry.detectCertificate(any()))
+                .thenAnswer(call -> x509Only.detectCertificate(call.getArgument(0)));
+        when(certificateRepository.findByFingerprint(any())).thenReturn(Optional.of(ca));
+        when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
+        when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
+        when(platformTrustManager.create(any()))
+                .thenReturn(new PlatformRecord("p1", null, null, TrustedCertificatePlatformState.PENDING, null));
+        return new V1Create(generated.getEncoded(), ca.getUuid(), row.getUuid());
+    }
+
+    private record V1Create(byte[] file, UUID certificateUuid, UUID trustUuid) {
     }
 
     private record PlatformAdd(TrustedCertificateAddRequestDto request, UUID certificateUuid, UUID trustUuid) {

@@ -28,6 +28,12 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -724,6 +730,34 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsTheLastDeployment_whenADeploymentStartsWhileAComparisonRecordsItsOutcome() throws Exception {
+        // given — the sync record exists; a deployment starts on another thread while the comparison's write is open
+        writer.recordSyncSucceeded(OffsetDateTime.now(ZoneOffset.UTC));
+        var comparison = new TransactionTemplate(transactionManager);
+        ExecutorService deployments = Executors.newSingleThreadExecutor();
+
+        try {
+            // when
+            comparison.executeWithoutResult(status -> {
+                writer.recordSyncSucceeded(OffsetDateTime.now(ZoneOffset.UTC));
+                Future<?> started = deployments
+                        .submit(() -> writer.recordApplyStarted(4512L, OffsetDateTime.now(ZoneOffset.UTC)));
+                giveTimeToFinish(started);
+            });
+            deployments.shutdown();
+            assertThat(deployments.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            deployments.shutdownNow();
+        }
+
+        // then
+        TrustedCertificateSync sync = trustedCertificateSyncRepository
+                .findById(TrustedCertificateSync.SINGLETON_UUID)
+                .orElseThrow();
+        assertThat(sync.getLastApplyDeploymentId()).isEqualTo(4512L);
+    }
+
+    @Test
     void createsTheSyncRecord_whenTheSchemaHasNone() {
         // given — the test schema is built from the entities, without the row the migration inserts
         var checkedAt = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
@@ -741,6 +775,23 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /**
+     * Waits a moment for a concurrent write: one that takes no lock commits within it, one that waits for a lock does
+     * not.
+     */
+    private static void giveTimeToFinish(Future<?> write) {
+        try {
+            write.get(2, TimeUnit.SECONDS);
+        } catch (TimeoutException waitingForALock) {
+            // the write commits once the caller's transaction ends
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException(e.getCause());
+        }
+    }
 
     private void cachePlatformValidation(boolean enabled) {
         CertificateValidationSettingsDto validation = new CertificateValidationSettingsDto();

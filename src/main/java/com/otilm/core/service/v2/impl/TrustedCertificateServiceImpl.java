@@ -389,6 +389,8 @@ public class TrustedCertificateServiceImpl
         }
         PlatformBatch batch = new PlatformBatch(now);
         BulkItem stored = new BulkItem(platformRecord.uuid());
+        stored.certificate = X509CertificateEntity.from(certificate);
+        stored.trustUuid = intent.trustUuid();
         if (!writer.recordPlatformUuidWhileTrustedForThePlatform(intent.trustUuid(), platformRecord.uuid())) {
             batch.withdraw(stored, platformRecord.uuid());
             batch.apply();
@@ -397,7 +399,6 @@ public class TrustedCertificateServiceImpl
         writer
                 .recordObserved(intent.trustUuid(), platformRecord.state(),
                         PlatformStateMessages.observed(platformRecord), now);
-        stored.trustUuid = intent.trustUuid();
         batch.include(stored);
         batch.apply();
         return platformRecord.uuid();
