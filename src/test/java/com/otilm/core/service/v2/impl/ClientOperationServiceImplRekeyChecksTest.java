@@ -13,7 +13,6 @@ import com.otilm.core.certificate.type.ParsedRequest;
 import com.otilm.core.certificate.type.RequestFormatResolver;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
-import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.security.authz.SecuredParentUUID;
@@ -31,6 +30,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -86,15 +86,13 @@ class ClientOperationServiceImplRekeyChecksTest {
         raProfile.setUuid(UUID.randomUUID());
         raProfile.setEnabled(true);
         raProfile.setAuthorityInstanceReference(authority);
-        CertificateContent content = new CertificateContent();
-        content.setContent("AQID");
         predecessor = aCertificate()
                 .withUuid(UUID.randomUUID())
                 .withState(CertificateState.ISSUED)
                 .withArchived(false)
                 .withRaProfile(raProfile)
                 .withRaProfileUuid(raProfile.getUuid())
-                .withCertificateContent(content)
+                .withCertificateContent(aCertificateContent().withContent("AQID").build())
                 .build();
         authorityUuid = SecuredParentUUID.fromUUID(authority.getUuid());
         raProfileUuid = SecuredUUID.fromUUID(raProfile.getUuid());

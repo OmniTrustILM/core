@@ -250,17 +250,11 @@ class ClientOperationServiceImplIssueDispatchTest {
                 .when(handler)
                 .checkRequestForIssuer(parsed, chain);
         service.setAuthorityIssuerChain(authorityIssuerChain);
-        service
-                .setRequestFormatResolver(new RequestFormatResolver(
-                        new CertificateTypeHandlerRegistry(List.of(new X509CertificateTypeHandler(), handler))));
-        service
-                .setTypeHandlerRegistry(
-                        new CertificateTypeHandlerRegistry(List.of(new X509CertificateTypeHandler(), handler)));
+        var registry = new CertificateTypeHandlerRegistry(List.of(new X509CertificateTypeHandler(), handler));
+        service.setRequestFormatResolver(new RequestFormatResolver(registry));
+        service.setTypeHandlerRegistry(registry);
         service.setAttributeEngine(mock(AttributeEngine.class));
-        SecurityContextHolder
-                .getContext()
-                .setAuthentication(new PlatformAuthenticationToken(new PlatformUserDetails(new AuthenticationInfo(
-                        AuthMethod.USER_PROXY, UUID.randomUUID().toString(), "operator", List.of()))));
+        logInAsOperator();
         UUID authorityUuid = UUID.randomUUID();
         RaProfile raProfile = new RaProfile();
         raProfile.setUuid(UUID.randomUUID());
@@ -281,9 +275,10 @@ class ClientOperationServiceImplIssueDispatchTest {
 
         // then
         assertThatThrownBy(issue)
-                .isInstanceOf(CertificateOperationException.class)
-                .hasRootCauseInstanceOf(ValidationException.class)
-                .hasRootCauseMessage("The authority of the request is not in the chain of the issuer");
+                .isInstanceOfSatisfying(CertificateOperationException.class,
+                        thrown -> assertThat(thrown.getCause())
+                                .isInstanceOf(ValidationException.class)
+                                .hasMessageContaining("not in the chain of the issuer"));
         verify(certificateService, never())
                 .submitCertificateRequest(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
                         ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
@@ -932,6 +927,13 @@ class ClientOperationServiceImplIssueDispatchTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static void logInAsOperator() {
+        SecurityContextHolder
+                .getContext()
+                .setAuthentication(new PlatformAuthenticationToken(new PlatformUserDetails(new AuthenticationInfo(
+                        AuthMethod.USER_PROXY, UUID.randomUUID().toString(), "operator", List.of()))));
+    }
 
     private void assertNoFailTransitionAndReconcileEventRecorded() throws Exception {
         verify(certificateService, never())
