@@ -40,12 +40,14 @@ import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeVersionHelper;
 import com.otilm.core.client.ConnectorApiFactory;
+import com.otilm.core.dao.entity.Comment;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.notifications.NotificationInstanceMappedAttributes;
 import com.otilm.core.dao.entity.notifications.NotificationInstanceReference;
 import com.otilm.core.dao.entity.notifications.NotificationProfile;
 import com.otilm.core.dao.entity.notifications.NotificationProfileVersion;
 import com.otilm.core.dao.entity.notifications.PendingNotification;
+import com.otilm.core.dao.repository.CommentRepository;
 import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.notifications.NotificationInstanceReferenceRepository;
 import com.otilm.core.dao.repository.notifications.NotificationProfileVersionRepository;
@@ -53,9 +55,12 @@ import com.otilm.core.dao.repository.notifications.PendingNotificationRepository
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.messaging.model.NotificationMessage;
 import com.otilm.core.messaging.model.NotificationRecipient;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.notification.NotificationSubject;
 import com.otilm.core.security.authn.client.RoleManagementApiClient;
 import com.otilm.core.security.authn.client.UserManagementApiClient;
+import com.otilm.core.security.authz.AuthorizationEnforcer;
+import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.NotificationInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.TriggerInternalService;
@@ -111,6 +116,8 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
     private TransactionHandler transactionHandler;
     private PendingNotificationWriter pendingNotificationWriter;
     private NotificationObjectDataService notificationObjectDataService;
+    private CommentRepository commentRepository;
+    private AuthorizationEnforcer authorizationEnforcer;
 
     private static final Map<ResourceEvent, String> eventToLegacyNotificationTypeMapping = new EnumMap<>(
             ResourceEvent.class);
@@ -566,6 +573,11 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                 for (UUID groupUuid : resourceObjectAssociationService.getGroupUuids(resource, objectUuid)) {
                     recipients.add(new NotificationRecipient(RecipientType.GROUP, groupUuid));
                 }
+
+                if (event == ResourceEvent.COMMENT_CREATED) {
+                    findRepliedToAuthor(data, resource, objectUuid, ownerInfo)
+                            .ifPresent(author -> recipients.add(new NotificationRecipient(RecipientType.USER, author)));
+                }
             }
             case CERTIFICATE_DISCOVERED -> {
                 CertificateDiscoveredEventData eventData = (CertificateDiscoveredEventData) getEventData(event, data);
@@ -606,6 +618,26 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         }
 
         return recipients;
+    }
+
+    /**
+     * The author of the comment a reply answers, who asked and so waits for the answer without necessarily owning the
+     * object. Left out when they wrote the reply themselves or already receive the notification as the owner, and when
+     * they can no longer read the host object: a notification names the object and who acts on it.
+     */
+    private Optional<UUID> findRepliedToAuthor(Object data, Resource resource, UUID objectUuid,
+            NameAndUuidDto ownerInfo) {
+        CommentEventData eventData = (CommentEventData) getEventData(ResourceEvent.COMMENT_CREATED, data);
+        if (eventData == null || eventData.getParentUuid() == null) {
+            return Optional.empty();
+        }
+        UUID ownerUuid = ownerInfo == null ? null : UUID.fromString(ownerInfo.getUuid());
+        return commentRepository
+                .findById(eventData.getParentUuid())
+                .map(Comment::getAuthorUuid)
+                .filter(author -> !author.equals(eventData.getAuthorUuid()) && !author.equals(ownerUuid))
+                .filter(author -> authorizationEnforcer
+                        .isAuthorizedAs(author, resource, ResourceAction.DETAIL, SecuredUUID.fromUUID(objectUuid)));
     }
 
     /**
