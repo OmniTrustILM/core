@@ -148,6 +148,9 @@ public class TrustedCertificateServiceImpl
     private static final String PLATFORM_REFUSED = "The platform refused the certificate";
     private static final String NOT_APPLIED = "The platform did not apply the change";
     private static final String V1_NOT_MANAGED = "Platform trust is not managed in this deployment";
+    private static final String V1_ALREADY_PLATFORM = "Certificate is already trusted for the platform";
+    private static final String V1_REMOVED_ON_PLATFORM = V1_ALREADY_PLATFORM
+            + ", but the platform no longer holds it; Re-apply sends it again";
     private static final String NO_CONTENT = "Certificate has no content";
     private static final String NOT_CHANGED = "The trusted certificate could not be changed";
     private static final String REMOVED_WHILE_STORED = "Platform trust was removed while the platform stored the "
@@ -375,7 +378,8 @@ public class TrustedCertificateServiceImpl
         Certificate certificate = linkOrUpload(derOf(parsed), now);
         TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(certificate.getUuid()).orElse(null);
         if (row != null && row.isPlatform()) {
-            throw new AlreadyExistException("Certificate is already trusted for the platform");
+            boolean removedOnPlatform = row.getPlatformState() == TrustedCertificatePlatformState.MISSING;
+            throw new AlreadyExistException(removedOnPlatform ? V1_REMOVED_ON_PLATFORM : V1_ALREADY_PLATFORM);
         }
         Optional<String> refusal = TrustCandidateValidator.check(certificate, false, now);
         if (refusal.isPresent()) {

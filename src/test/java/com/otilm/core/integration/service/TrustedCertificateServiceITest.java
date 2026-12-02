@@ -588,6 +588,24 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
         assertThatThrownBy(get).isInstanceOf(NotFoundException.class);
     }
 
+    @Test
+    void answersConflictPointingToReapply_whenV1CreatesACertificateThePlatformNoLongerHolds() throws Exception {
+        // given
+        X509Certificate generated = generateRootCa();
+        TrustedCertificate missing = persistRow(generated, false, true);
+        writer.recordObserved(missing.getUuid(), TrustedCertificatePlatformState.MISSING, null, OffsetDateTime.now());
+
+        // when
+        ThrowingCallable create = () -> v1Service.createTrustedCertificate(v1Request(generated));
+
+        // then
+        assertThatThrownBy(create)
+                .isInstanceOf(AlreadyExistException.class)
+                .hasMessageContaining("the platform no longer holds it")
+                .hasMessageContaining("Re-apply");
+        wireMockServer.verify(0, anyRequestedFor(anyUrl()));
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static X509Certificate generateRootCa() throws Exception {
