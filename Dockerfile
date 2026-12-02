@@ -43,7 +43,9 @@ LABEL org.opencontainers.image.authors="ILM <support@otilm.com>"
 # add non root user ilm
 RUN addgroup --system --gid 10001 ilm && adduser --system --home /opt/otilm --uid 10001 --ingroup ilm ilm
 
-# Pick up Alpine security fixes published after the alpine:3.24 image was built
+# Pick up Alpine security fixes published after the alpine:3.24 image was built.
+# A per-run value stops the build cache replaying an upgrade layer made before those fixes existed.
+ARG APK_UPGRADE_RUN
 RUN apk update && \
   apk --no-cache upgrade && \
   apk add --no-cache curl
