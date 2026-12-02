@@ -91,7 +91,7 @@ public final class RequestAttributesCheck {
     }
 
     private static String notAllowedReason(DataAttribute definition) {
-        String group = ContentSigningFormattingAttributes.groupOf(definition);
+        String group = ContentSigningFormattingAttributes.attributeGroupCode(definition);
         return group == null
                 ? "'%s' is not allowed by the Signing Profile".formatted(definition.getName())
                 : "'%s' belongs to group '%s', which the Signing Profile does not allow"
@@ -175,7 +175,7 @@ public final class RequestAttributesCheck {
     }
 
     private static String permissionName(DataAttribute definition) {
-        String group = ContentSigningFormattingAttributes.groupOf(definition);
+        String group = ContentSigningFormattingAttributes.attributeGroupCode(definition);
         return group == null ? definition.getName() : group;
     }
 

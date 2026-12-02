@@ -17,8 +17,9 @@ import com.otilm.api.clients.mq.ProxyClient;
 import com.otilm.api.clients.mq.TokenInstanceApiClient;
 import com.otilm.api.clients.mq.discovery.v2.DiscoveryMqTimeouts;
 import com.otilm.api.clients.mq.signing.SignatureFormattingApiClient;
-import com.otilm.api.clients.mq.signing.contentsigning.ContentSigningFormattingApiClient;
+import com.otilm.api.clients.mq.v2.InfoApiClient;
 import com.otilm.api.clients.mq.v2.KeyApiClient;
+import com.otilm.api.clients.mq.v2.MetricsApiClient;
 import com.otilm.api.clients.mq.v2.TokenApiClient;
 import com.otilm.api.model.connector.cryptography.v2.OperationResponseValidator;
 import jakarta.validation.Validator;
@@ -41,6 +42,21 @@ public class ProxyClientConfig {
     @Bean
     public HealthApiClient mqHealthApiClient(ProxyClient proxyClient) {
         return new HealthApiClient(proxyClient);
+    }
+
+    @Bean
+    public InfoApiClient mqInfoApiClientV2(ProxyClient proxyClient) {
+        return new InfoApiClient(proxyClient);
+    }
+
+    @Bean
+    public com.otilm.api.clients.mq.v2.HealthApiClient mqHealthApiClientV2(ProxyClient proxyClient) {
+        return new com.otilm.api.clients.mq.v2.HealthApiClient(proxyClient);
+    }
+
+    @Bean
+    public MetricsApiClient mqMetricsApiClientV2(ProxyClient proxyClient) {
+        return new MetricsApiClient(proxyClient);
     }
 
     /**
@@ -243,12 +259,18 @@ public class ProxyClientConfig {
     }
 
     /**
-     * Create MQ-based ContentSigningFormattingApiClient bean. Used when a content-signing formatting connector has a
-     * proxy set.
+     * Creates the v2 MQ client that reads a proxied content-signing connector's declaration during registration, then
+     * lists its formatting attributes and validates signing profiles against it.
      */
     @Bean
-    public ContentSigningFormattingApiClient mqContentSigningFormattingApiClient(ProxyClient proxyClient,
-            Validator validator) {
-        return new ContentSigningFormattingApiClient(proxyClient, validator);
+    public com.otilm.api.clients.mq.signing.v2.SignatureFormattingApiClient mqSignatureFormattingApiClientV2(
+            ProxyClient proxyClient, Validator validator) {
+        return new com.otilm.api.clients.mq.signing.v2.SignatureFormattingApiClient(proxyClient, validator);
+    }
+
+    @Bean
+    public com.otilm.api.clients.mq.signing.v2.ContentSigningApiClient mqContentSigningApiClientV2(
+            ProxyClient proxyClient) {
+        return new com.otilm.api.clients.mq.signing.v2.ContentSigningApiClient(proxyClient);
     }
 }
