@@ -179,20 +179,31 @@ public class TrustedCertificateWriter {
      * Removes all trust from a row as it stands under its lock: a row the platform may hold has its removal marked
      * pending, any other is deleted, so a platform purpose an update added after the caller read the row is not lost.
      *
-     * @return true when the removal is pending on the platform; false when the row was deleted or is gone
+     * @return what the locked row held when its removal is now pending on the platform; empty when the row was deleted
+     * or is gone
      */
     @Transactional
-    public boolean removeAllTrust(UUID trustUuid, boolean platformManaged) {
+    public Optional<PendingRemoval> removeAllTrust(UUID trustUuid, boolean platformManaged) {
         Optional<TrustedCertificate> row = trustedCertificateRepository.findByUuidForUpdate(trustUuid);
         if (row.isEmpty()) {
-            return false;
+            return Optional.empty();
         }
         if (platformManaged && (row.get().isPlatform() || row.get().isPlatformRemovalPending())) {
+            PendingRemoval locked = new PendingRemoval(row.get().isPlatform(), row.get().getPlatformUuid());
             markRemovalPending(trustUuid);
-            return true;
+            return Optional.of(locked);
         }
         delete(trustUuid);
-        return false;
+        return Optional.empty();
+    }
+
+    /**
+     * A row whose platform removal is now pending, as it stood under its lock.
+     *
+     * @param wasPlatform whether the row was trusted for the platform
+     * @param platformUuid the platform's identifier of its certificate; {@code null} when none was recorded
+     */
+    public record PendingRemoval(boolean wasPlatform, String platformUuid) {
     }
 
     /**

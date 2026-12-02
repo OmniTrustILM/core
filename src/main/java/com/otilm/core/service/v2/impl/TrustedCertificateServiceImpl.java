@@ -64,6 +64,7 @@ import com.otilm.core.service.trust.ProvisioningPlatformTrust;
 import com.otilm.core.service.trust.TrustCandidateValidator;
 import com.otilm.core.service.v2.TrustedCertificateExternalService;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
+import com.otilm.core.service.writer.TrustedCertificateWriter.PendingRemoval;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.RequestValidatorHelper;
 import com.otilm.core.util.SearchHelper;
@@ -561,18 +562,19 @@ public class TrustedCertificateServiceImpl
      * confirms it; any other row is deleted at once.
      */
     private void removeTrust(BulkItem item, boolean managed, PlatformBatch batch) {
-        TrustedCertificate row = item.row;
-        if (!writer.removeAllTrust(row.getUuid(), managed)) {
+        Optional<PendingRemoval> pending = writer.removeAllTrust(item.row.getUuid(), managed);
+        if (pending.isEmpty()) {
             item.trustUuid = null;
             return;
         }
-        Optional<String> platformUuid = batch.platformUuidOf(item);
+        PendingRemoval locked = pending.get();
+        Optional<String> platformUuid = batch.platformUuidOf(item, locked.platformUuid());
         if (platformUuid.isEmpty()) {
             if (item.message == null) {
-                writer.delete(row.getUuid());
+                writer.delete(item.row.getUuid());
                 item.trustUuid = null;
             }
-        } else if (row.isPlatform() || row.getPlatformUuid() == null) {
+        } else if (locked.wasPlatform() || locked.platformUuid() == null) {
             batch.remove(item, platformUuid.get());
         }
     }
@@ -735,8 +737,13 @@ public class TrustedCertificateServiceImpl
          * recorded. When the platform cannot be read the removal is marked failed, so Re-apply retries it.
          */
         private Optional<String> platformUuidOf(BulkItem item) {
-            if (item.row.getPlatformUuid() != null) {
-                return Optional.of(item.row.getPlatformUuid());
+            return platformUuidOf(item, item.row.getPlatformUuid());
+        }
+
+        /** The platform's identifier of a row's certificate, given the one recorded for it, if any. */
+        private Optional<String> platformUuidOf(BulkItem item, String recordedPlatformUuid) {
+            if (recordedPlatformUuid != null) {
+                return Optional.of(recordedPlatformUuid);
             }
             String fingerprint = item.row.getCertificate().getFingerprint();
             try {

@@ -26,6 +26,7 @@ import com.otilm.core.util.mockbeans.ProducerMocks;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -257,14 +258,31 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         writer.setPurposes(row.getUuid(), true, true);
 
         // when
-        boolean pending = writer.removeAllTrust(row.getUuid(), true);
+        Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), true);
 
         // then
-        assertThat(pending).isTrue();
+        assertThat(pending).isPresent();
         TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
         assertThat(reloaded.isPlatformRemovalPending()).isTrue();
         assertThat(reloaded.isPlatform()).isFalse();
         assertThat(reloaded.isValidation()).isFalse();
+    }
+
+    @Test
+    void returnsWhatTheLockedRowHeld_whenAnUpdateReTrustedAPendingRemoval() {
+        // given — Remove read the row with its removal pending under p0; an update then re-trusted it under p1
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.recordPlatformUuid(row.getUuid(), "p0");
+        writer.markRemovalPending(row.getUuid());
+        writer.setPurposes(row.getUuid(), false, true);
+        writer.recordPlatformUuid(row.getUuid(), "p1");
+
+        // when
+        Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), true);
+
+        // then
+        assertThat(pending).contains(new TrustedCertificateWriter.PendingRemoval(true, "p1"));
     }
 
     @Test
@@ -274,10 +292,10 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         TrustedCertificate row = writer.insert(ca, true, false, null);
 
         // when
-        boolean pending = writer.removeAllTrust(row.getUuid(), true);
+        Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), true);
 
         // then
-        assertThat(pending).isFalse();
+        assertThat(pending).isEmpty();
         assertThat(trustedCertificateRepository.findById(row.getUuid())).isEmpty();
     }
 
@@ -288,10 +306,10 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
 
         // when
-        boolean pending = writer.removeAllTrust(row.getUuid(), false);
+        Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), false);
 
         // then
-        assertThat(pending).isFalse();
+        assertThat(pending).isEmpty();
         assertThat(trustedCertificateRepository.findById(row.getUuid())).isEmpty();
     }
 

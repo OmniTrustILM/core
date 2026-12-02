@@ -355,6 +355,30 @@ class TrustedCertificateServiceImplTest {
         verify(writer, never()).recordObserved(any(), any(), any(), any());
     }
 
+    @Test
+    void sendsTheDeleteForTheLockedRowsEntry_whenAnUpdateReTrustedAPendingRemoval() {
+        // given — Remove read the row pending removal under p0; an update re-trusted it under p1 before the lock
+        TrustedCertificate stale = aTrustedRow(false, true);
+        stale.setPlatform(false);
+        stale.setPlatformRemovalPending(true);
+        stale.setPlatformUuid("p0");
+        stale.setPlatformState(TrustedCertificatePlatformState.REMOVING);
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(trustedCertificateRepository.findWithCertificateByUuid(stale.getUuid())).thenReturn(Optional.of(stale));
+        when(writer.removeAllTrust(stale.getUuid(), true))
+                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval(true, "p1")));
+        when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
+        TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
+        request.setUuids(List.of(stale.getUuid().toString()));
+
+        // when
+        service.removeTrustedCertificates(request);
+
+        // then
+        verify(platformTrustManager).delete("p1");
+        verify(platformTrustManager, never()).delete("p0");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /** Stubs an Add for the platform of one inventory CA up to its create, which the platform answers with "p1". */
