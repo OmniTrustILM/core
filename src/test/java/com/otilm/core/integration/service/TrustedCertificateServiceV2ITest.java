@@ -88,7 +88,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         String lastBySubject = "CN=Charlie";
         wireMockServer
                 .stubFor(get(urlPathEqualTo("/api/v1/trusted-certificates"))
-                        .willReturn(okJson(provisioningRecords(lastBySubject, "CN=Alpha", "CN=Bravo"))));
+                        .willReturn(okJson(buildProvisioningRecords(lastBySubject, "CN=Alpha", "CN=Bravo"))));
         var secondPageOfTwo = aSearchRequest().withItemsPerPage(2).withPageNumber(2).build();
 
         // when
@@ -187,7 +187,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static String provisioningRecords(String... subjects) {
+    private static String buildProvisioningRecords(String... subjects) {
         return Stream
                 .of(subjects)
                 .map(subject -> PROVISIONING_RECORD_JSON
