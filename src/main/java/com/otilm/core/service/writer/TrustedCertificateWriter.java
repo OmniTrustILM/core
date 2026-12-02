@@ -212,6 +212,17 @@ public class TrustedCertificateWriter {
         }
     }
 
+    /**
+     * Records the uuid the platform answered a create with, unless the row lost its platform purpose while the platform
+     * stored the certificate, as a Remove running meanwhile leaves it.
+     *
+     * @return false when the row is gone or no longer trusted for the platform
+     */
+    @Transactional
+    public boolean recordPlatformUuidWhileTrustedForThePlatform(UUID trustUuid, String platformUuid) {
+        return trustedCertificateRepository.updatePlatformUuidWhereTrustedForThePlatform(trustUuid, platformUuid) == 1;
+    }
+
     @Transactional
     public void recordPlatformUuid(UUID trustUuid, String platformUuid) {
         TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();

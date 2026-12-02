@@ -220,6 +220,36 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void leavesThePlatformUuidUnset_whenThePlatformPurposeWasDroppedBeforeTheCreateAnswered() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING);
+        writer.markRemovalPending(row.getUuid());
+
+        // when
+        boolean recorded = writer.recordPlatformUuidWhileTrustedForThePlatform(row.getUuid(), "p1");
+
+        // then
+        assertThat(recorded).isFalse();
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformUuid()).isNull();
+    }
+
+    @Test
+    void recordsThePlatformUuid_whenTheRowIsStillTrustedForThePlatform() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING);
+
+        // when
+        boolean recorded = writer.recordPlatformUuidWhileTrustedForThePlatform(row.getUuid(), "p1");
+
+        // then
+        assertThat(recorded).isTrue();
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformUuid())
+                .isEqualTo("p1");
+    }
+
+    @Test
     void forgetsThePlatform_whenClearingAPendingRemoval() {
         // given
         X509CertificateEntity ca = persistCa(false);
