@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -50,10 +51,11 @@ class FailoverBrokerUrlTest {
         assertThat(provider.getMaxReconnectDelay()).isEqualTo(10000);
     }
 
-    @Test
-    void keepsTheCommaInTheOption_whenQpidParsesAResolvedPlainUrl() throws Exception {
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"TLSv1.2,TLSv1.3", "pass)word", "pa(ss"})
+    void keepsTheOptionValue_whenQpidParsesAResolvedPlainUrl(String valueWithFailoverSyntax) throws Exception {
         // given
-        var resolved = FailoverBrokerUrl.resolve("amqps://ns?transport.enabledProtocols=TLSv1.2,TLSv1.3");
+        var resolved = FailoverBrokerUrl.resolve("amqps://ns?transport.option=" + valueWithFailoverSyntax);
 
         // when
         List<URI> brokers = URISupport.parseComposite(URI.create(resolved)).getComponents();
@@ -61,7 +63,7 @@ class FailoverBrokerUrlTest {
         // then
         assertThat(brokers).hasSize(1);
         assertThat(PropertyUtil.parseQuery(brokers.getFirst()))
-                .containsEntry("transport.enabledProtocols", "TLSv1.2,TLSv1.3");
+                .containsEntry("transport.option", valueWithFailoverSyntax);
     }
 
     @Test
@@ -100,6 +102,11 @@ class FailoverBrokerUrlTest {
                                         "comma in a plain URL is escaped, since failover reads a comma as a broker separator",
                                         "amqps://ns?transport.enabledProtocols=TLSv1.2,TLSv1.3"),
                                         "failover:(amqps://ns?transport.enabledProtocols=TLSv1.2%2CTLSv1.3)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                        Arguments
+                                .of(named(
+                                        "parentheses in a plain URL are escaped, since failover reads them as the broker group",
+                                        "amqps://ns?transport.trustStorePassword=(pass)word)"),
+                                        "failover:(amqps://ns?transport.trustStorePassword=%28pass%29word%29)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("slashes after the failover scheme are dropped, as Qpid drops them",
                                         "failover://(amqps://ns)"),
