@@ -632,7 +632,7 @@ class AuthorityProviderV3AdapterTest {
     void replacesConnectorWords_whenAnEncryptedValueSentForIdentifyIsRemovedBeforeTheAnswer() throws Exception {
         // given
         var encryptedValue = "upstream-api-password";
-        ObjectAttributeContent encryptedRow = sealedRow("apiPassword", encryptedValue);
+        ObjectAttributeContent encryptedRow = createSealedRow("apiPassword", encryptedValue);
         var raProfileEdited = new AtomicBoolean();
         lenient().when(attributeEngine.getStoredObjectDataAttributesContent(any())).thenReturn(List.of());
         doAnswer(invocation -> raProfileEdited.get() ? List.of() : List.of(encryptedRow))
@@ -1574,7 +1574,7 @@ class AuthorityProviderV3AdapterTest {
         // given
         var encryptedValue = "upstream-api-password";
         var reasonQuotingValue = "login with " + encryptedValue + " refused";
-        ObjectAttributeContent encryptedRow = sealedRow("apiPassword", encryptedValue);
+        ObjectAttributeContent encryptedRow = createSealedRow("apiPassword", encryptedValue);
         lenient().when(attributeEngine.getStoredObjectDataAttributesContent(any())).thenReturn(List.of());
         doReturn(List.of(encryptedRow))
                 .when(attributeEngine)
@@ -1600,7 +1600,7 @@ class AuthorityProviderV3AdapterTest {
         // given
         var encryptedPin = 48151623;
         var reasonQuotingPin = "token login with PIN " + encryptedPin + " refused";
-        ObjectAttributeContent encryptedRow = sealedRow("tokenPin", String.valueOf(encryptedPin));
+        ObjectAttributeContent encryptedRow = createSealedRow("tokenPin", String.valueOf(encryptedPin));
         lenient().when(attributeEngine.getStoredObjectDataAttributesContent(any())).thenReturn(List.of());
         doReturn(List.of(encryptedRow))
                 .when(attributeEngine)
@@ -1837,7 +1837,7 @@ class AuthorityProviderV3AdapterTest {
     }
 
     /** A row as the attribute engine stores a protected value, sealed under the test application's key. */
-    private static ObjectAttributeContent sealedRow(String name, String value) {
+    private static ObjectAttributeContent createSealedRow(String name, String value) {
         Security.addProvider(new BouncyCastleProvider());
         new SecretsUtil().setEncryptionKeyStatic(TEST_APPLICATION_ENCRYPTION_KEY);
         String sealed = SecretsUtil.encryptAndEncodeSecretString(value);
