@@ -18,13 +18,16 @@ import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.X509CertificateTypeHandler;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.TrustedCertificate;
+import com.otilm.core.dao.entity.TrustedCertificateSync;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
+import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.trust.PlatformApplyResult;
@@ -37,6 +40,7 @@ import com.otilm.core.service.trust.TrustedCertificateReconciler;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.settings.SettingsCache;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.X509Certificate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
@@ -319,6 +323,50 @@ class TrustedCertificateServiceImplTest {
             assertThat(item.getMessage())
                     .isEqualTo("Platform trust was removed while the platform stored the certificate");
         });
+        verify(platformTrustManager).delete("p1");
+        verify(platformTrustManager).apply();
+        verify(writer, never()).recordObserved(any(), any(), any(), any());
+    }
+
+    @Test
+    void deletesWhatThePlatformStoredForV1_whenThePlatformPurposeIsRemovedWhileTheCreateIsInFlight() throws Exception {
+        // given — a Remove lands between the create and its answer, so the row is no longer trusted for the platform
+        X509Certificate generated = CertificateGeneratorHelper
+                .generateCACertificate(null, "CN=Platform CA " + UUID.randomUUID());
+        X509CertificateEntity ca = aCertificate()
+                .withUuid(UUID.randomUUID())
+                .withSubjectType(CertificateSubjectType.ROOT_CA)
+                .withNotAfter(new Date(System.currentTimeMillis() + 365L * 86_400_000L))
+                .withCertificateContentId(1L)
+                .build();
+        CertificateContent content = new CertificateContent();
+        content.setContent(Base64.getEncoder().encodeToString(generated.getEncoded()));
+        TrustedCertificateSync sync = new TrustedCertificateSync();
+        sync.setInitialImportDone(true);
+        TrustedCertificate row = new TrustedCertificate();
+        row.setUuid(UUID.randomUUID());
+        var x509Only = new CertificateTypeHandlerRegistry(List.of(new X509CertificateTypeHandler()));
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(trustedCertificateSyncRepository.findById(TrustedCertificateSync.SINGLETON_UUID))
+                .thenReturn(Optional.of(sync));
+        when(certificateTypeHandlerRegistry.detectCertificate(any()))
+                .thenAnswer(call -> x509Only.detectCertificate(call.getArgument(0)));
+        when(certificateRepository.findByFingerprint(any())).thenReturn(Optional.of(ca));
+        when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
+        when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
+        when(platformTrustManager.create(any()))
+                .thenReturn(new PlatformRecord("p1", null, null, TrustedCertificatePlatformState.PENDING, null));
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(row.getUuid(), "p1")).thenReturn(false);
+        when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
+        byte[] file = generated.getEncoded();
+
+        // when
+        ThrowingCallable create = () -> service.addPlatformTrust(file);
+
+        // then
+        assertThatThrownBy(create)
+                .isInstanceOf(ValidationException.class)
+                .hasMessage("Platform trust was removed while the platform stored the certificate");
         verify(platformTrustManager).delete("p1");
         verify(platformTrustManager).apply();
         verify(writer, never()).recordObserved(any(), any(), any(), any());

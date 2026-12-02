@@ -388,12 +388,16 @@ public class TrustedCertificateServiceImpl
             intent.withdraw();
             throw e;
         }
-        writer.recordPlatformUuid(intent.trustUuid(), platformRecord.uuid());
+        PlatformBatch batch = new PlatformBatch(now);
+        BulkItem stored = new BulkItem(platformRecord.uuid());
+        if (!writer.recordPlatformUuidWhileTrustedForThePlatform(intent.trustUuid(), platformRecord.uuid())) {
+            batch.withdraw(stored, platformRecord.uuid());
+            batch.apply();
+            throw new ValidationException(REMOVED_WHILE_STORED);
+        }
         writer
                 .recordObserved(intent.trustUuid(), platformRecord.state(),
                         PlatformStateMessages.observed(platformRecord), now);
-        PlatformBatch batch = new PlatformBatch(now);
-        BulkItem stored = new BulkItem(platformRecord.uuid());
         stored.trustUuid = intent.trustUuid();
         batch.include(stored);
         batch.apply();
