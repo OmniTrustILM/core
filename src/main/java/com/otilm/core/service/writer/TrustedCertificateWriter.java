@@ -11,6 +11,7 @@ import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.handler.SubtreeRevalidation;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -164,11 +165,42 @@ public class TrustedCertificateWriter {
      * a platform row never lands on one whose removal started meanwhile, nor the other way round.
      */
     @Transactional
-    public void recordObservedIfIntentUnchanged(UUID trustUuid, boolean platform, boolean platformRemovalPending,
+    public boolean recordObservedIfIntentUnchanged(UUID trustUuid, boolean platform, boolean platformRemovalPending,
             TrustedCertificatePlatformState state, String message, OffsetDateTime checkedAt) {
-        trustedCertificateRepository
+        return trustedCertificateRepository
                 .updateObservedIfIntentUnchanged(trustUuid, platform, platformRemovalPending, state, message,
-                        checkedAt);
+                        checkedAt) == 1;
+    }
+
+    /**
+     * Removes all trust from a row as it stands under its lock: a row the platform may hold has its removal marked
+     * pending, any other is deleted, so a platform purpose an update added after the caller read the row is not lost.
+     *
+     * @return what the locked row held when its removal is now pending on the platform; empty when the row was deleted
+     * or is gone
+     */
+    @Transactional
+    public Optional<PendingRemoval> removeAllTrust(UUID trustUuid, boolean platformManaged) {
+        Optional<TrustedCertificate> row = trustedCertificateRepository.findByUuidForUpdate(trustUuid);
+        if (row.isEmpty()) {
+            return Optional.empty();
+        }
+        if (platformManaged && (row.get().isPlatform() || row.get().isPlatformRemovalPending())) {
+            PendingRemoval locked = new PendingRemoval(row.get().isPlatform(), row.get().getPlatformUuid());
+            pendRemoval(row.get());
+            return Optional.of(locked);
+        }
+        deleteRow(row.get());
+        return Optional.empty();
+    }
+
+    /**
+     * A row whose platform removal is now pending, as it stood under its lock.
+     *
+     * @param wasPlatform whether the row was trusted for the platform
+     * @param platformUuid the platform's identifier of its certificate; {@code null} when none was recorded
+     */
+    public record PendingRemoval(boolean wasPlatform, String platformUuid) {
     }
 
     /**
@@ -185,7 +217,10 @@ public class TrustedCertificateWriter {
 
     @Transactional
     public void markRemovalPending(UUID trustUuid) {
-        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
+        pendRemoval(trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow());
+    }
+
+    private void pendRemoval(TrustedCertificate row) {
         boolean hadValidation = row.isValidation();
         row.setValidation(false);
         row.setPlatform(false);
@@ -221,6 +256,54 @@ public class TrustedCertificateWriter {
     @Transactional
     public boolean recordPlatformUuidWhileTrustedForThePlatform(UUID trustUuid, String platformUuid) {
         return trustedCertificateRepository.updatePlatformUuidWhereTrustedForThePlatform(trustUuid, platformUuid) == 1;
+    }
+
+    /**
+     * Keeps the removal Re-apply retries for a certificate the platform still holds after its row lost the platform
+     * purpose: a create a Remove overtook could not be undone. A row gone meanwhile is recreated holding nothing but
+     * the pending removal; a row trusted for the platform again is left as it is. Without a platform uuid, Re-apply
+     * finds the certificate by fingerprint.
+     */
+    @Transactional
+    public void keepRemovalToRetry(UUID certificateUuid, String platformUuid, String message,
+            OffsetDateTime checkedAt) {
+        keepRemoval(certificateUuid, platformUuid, TrustedCertificatePlatformState.REMOVAL_FAILED, message, checkedAt);
+    }
+
+    /**
+     * Keeps a pending removal for a certificate the platform may still hold after its row lost the platform purpose, in
+     * the given state: {@code REMOVING} while a deployment carries the delete, {@code REMOVAL_FAILED} for Re-apply.
+     */
+    @Transactional
+    public void keepPendingRemoval(UUID certificateUuid, String platformUuid, TrustedCertificatePlatformState state,
+            String message, OffsetDateTime checkedAt) {
+        keepRemoval(certificateUuid, platformUuid, state, message, checkedAt);
+    }
+
+    private void keepRemoval(UUID certificateUuid, String platformUuid, TrustedCertificatePlatformState state,
+            String message, OffsetDateTime checkedAt) {
+        TrustedCertificate row = trustedCertificateRepository
+                .findByCertificateUuidForUpdate(certificateUuid)
+                .orElseGet(() -> newRow(certificateUuid, checkedAt));
+        if (row.isPlatform()) {
+            return;
+        }
+        row.setPlatformRemovalPending(true);
+        if (platformUuid != null) {
+            row.setPlatformUuid(platformUuid);
+        }
+        row.setPlatformState(state);
+        row.setPlatformStateMessage(message);
+        row.setPlatformStateCheckedAt(checkedAt);
+        row.setUpdatedAt(checkedAt);
+        trustedCertificateRepository.saveAndFlush(row);
+    }
+
+    private static TrustedCertificate newRow(UUID certificateUuid, OffsetDateTime createdAt) {
+        TrustedCertificate row = new TrustedCertificate();
+        row.setCertificateUuid(certificateUuid);
+        row.setCreatedAt(createdAt);
+        return row;
     }
 
     @Transactional

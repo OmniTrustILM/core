@@ -175,6 +175,10 @@ public record MessagingProperties(@NotNull MessagingProperties.BrokerType broker
     /**
      * AAD (Azure Active Directory) authentication configuration for ServiceBus. When enabled is true, the connection
      * will use OAuth2 token authentication instead of SAS token (user/password).
+     *
+     * @param tokenRefreshInterval seconds before expiry from which a cached token is no longer used for a new
+     * connection; despite the name, not a periodic refresh
+     * @param tokenGettingTimeout seconds to wait for one token request to Entra ID
      */
     public record AadAuth(String tenantId, String clientId, String clientSecret, int tokenRefreshInterval,
             int tokenGettingTimeout) {

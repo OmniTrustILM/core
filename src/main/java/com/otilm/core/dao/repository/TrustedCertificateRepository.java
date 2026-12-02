@@ -81,6 +81,10 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
             """)
     int updateUnreachable(@Param("unknown") TrustedCertificatePlatformState unknown, @Param("message") String message);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM TrustedCertificate t WHERE t.certificateUuid = :certificateUuid")
+    Optional<TrustedCertificate> findByCertificateUuidForUpdate(@Param("certificateUuid") UUID certificateUuid);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE TrustedCertificate t
@@ -88,7 +92,7 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
                    t.updatedAt = CURRENT_TIMESTAMP
              WHERE t.uuid = :uuid AND t.platform = :platform AND t.platformRemovalPending = :removalPending
             """)
-    void updateObservedIfIntentUnchanged(@Param("uuid") UUID uuid, @Param("platform") boolean platform,
+    int updateObservedIfIntentUnchanged(@Param("uuid") UUID uuid, @Param("platform") boolean platform,
             @Param("removalPending") boolean removalPending, @Param("state") TrustedCertificatePlatformState state,
             @Param("message") String message, @Param("checkedAt") OffsetDateTime checkedAt);
 

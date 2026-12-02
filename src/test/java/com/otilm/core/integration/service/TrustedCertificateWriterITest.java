@@ -26,6 +26,7 @@ import com.otilm.core.util.mockbeans.ProducerMocks;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -247,6 +248,160 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         assertThat(recorded).isTrue();
         assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformUuid())
                 .isEqualTo("p1");
+    }
+
+    @Test
+    void pendsTheRemoval_whenAnUpdateAddedThePlatformPurposeAfterTheRowWasRead() {
+        // given — Remove read a validation-only row; an update then trusted it for the platform
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, false, null);
+        writer.setPurposes(row.getUuid(), true, true);
+
+        // when
+        Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), true);
+
+        // then
+        assertThat(pending).isPresent();
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatformRemovalPending()).isTrue();
+        assertThat(reloaded.isPlatform()).isFalse();
+        assertThat(reloaded.isValidation()).isFalse();
+    }
+
+    @Test
+    void returnsWhatTheLockedRowHeld_whenAnUpdateReTrustedAPendingRemoval() {
+        // given — Remove read the row with its removal pending under p0; an update then re-trusted it under p1
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.recordPlatformUuid(row.getUuid(), "p0");
+        writer.markRemovalPending(row.getUuid());
+        writer.setPurposes(row.getUuid(), false, true);
+        writer.recordPlatformUuid(row.getUuid(), "p1");
+
+        // when
+        Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), true);
+
+        // then
+        assertThat(pending).contains(new TrustedCertificateWriter.PendingRemoval(true, "p1"));
+    }
+
+    @Test
+    void deletesTheRow_whenItHoldsNoPlatformPurpose() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, false, null);
+
+        // when
+        Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), true);
+
+        // then
+        assertThat(pending).isEmpty();
+        assertThat(trustedCertificateRepository.findById(row.getUuid())).isEmpty();
+    }
+
+    @Test
+    void deletesThePlatformRow_whenPlatformTrustIsNotManaged() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+
+        // when
+        Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), false);
+
+        // then
+        assertThat(pending).isEmpty();
+        assertThat(trustedCertificateRepository.findById(row.getUuid())).isEmpty();
+    }
+
+    @Test
+    void keepsTheRemovalRemoving_whenADeploymentCarriesIt() {
+        // given — a Remove deleted the row; the delete undoing the create is on its way to the platform
+        X509CertificateEntity ca = persistCa(false);
+
+        // when
+        writer
+                .keepPendingRemoval(ca.getUuid(), "p1", TrustedCertificatePlatformState.REMOVING, null,
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(ca.getUuid()).orElseThrow();
+        assertThat(row.isPlatformRemovalPending()).isTrue();
+        assertThat(row.getPlatformUuid()).isEqualTo("p1");
+        assertThat(row.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVING);
+    }
+
+    @Test
+    void keepsTheKnownPlatformUuid_whenTheRetryHasNone() {
+        // given — a create whose answer was lost names no uuid, but the row already knows one
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, false, null);
+        writer.recordPlatformUuid(row.getUuid(), "p0");
+
+        // when
+        writer
+                .keepRemovalToRetry(ca.getUuid(), null, "The platform removal failed",
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.getPlatformUuid()).isEqualTo("p0");
+        assertThat(reloaded.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
+    }
+
+    @Test
+    void recreatesTheRowWithTheRemovalPending_whenTheRowIsGone() {
+        // given — a Remove deleted the row while the platform stored the certificate
+        X509CertificateEntity ca = persistCa(false);
+
+        // when
+        writer
+                .keepRemovalToRetry(ca.getUuid(), "p1", "The platform removal failed",
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(ca.getUuid()).orElseThrow();
+        assertThat(row.isPlatformRemovalPending()).isTrue();
+        assertThat(row.isPlatform()).isFalse();
+        assertThat(row.isValidation()).isFalse();
+        assertThat(row.getPlatformUuid()).isEqualTo("p1");
+        assertThat(row.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
+    }
+
+    @Test
+    void keepsTheValidationPurposeAndPendsTheRemoval_whenOnlyThePlatformPurposeWasDropped() {
+        // given — an update dropped the platform purpose while the platform stored the certificate
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, false, null);
+
+        // when
+        writer
+                .keepRemovalToRetry(ca.getUuid(), "p1", "The platform removal failed",
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isValidation()).isTrue();
+        assertThat(reloaded.isPlatformRemovalPending()).isTrue();
+        assertThat(reloaded.getPlatformUuid()).isEqualTo("p1");
+        assertThat(reloaded.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
+    }
+
+    @Test
+    void leavesTheRow_whenItIsTrustedForThePlatformAgain() {
+        // given — an Add restored the platform purpose before the failed delete was recorded
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLYING);
+
+        // when
+        writer
+                .keepRemovalToRetry(ca.getUuid(), "p1", "The platform removal failed",
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatformRemovalPending()).isFalse();
+        assertThat(reloaded.getPlatformUuid()).isNull();
+        assertThat(reloaded.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.APPLYING);
     }
 
     @Test

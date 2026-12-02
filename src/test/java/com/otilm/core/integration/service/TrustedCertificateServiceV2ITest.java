@@ -68,6 +68,7 @@ import com.zaxxer.hikari.HikariPoolMXBean;
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -85,6 +86,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -404,6 +406,25 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         assertThatThrownBy(add).isInstanceOf(ValidationException.class);
         assertThat(certificateRepository.count()).isZero();
         assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "-----BEGIN CERTIFICATE-----\n@@@@\n-----END CERTIFICATE-----\n",
+            "-----BEGIN CERTIFICATE-----\nMIIB\n"})
+    void throwsValidation_whenABlockAfterTheFirstCertificateCannotBeRead(String unreadableBlock) throws Exception {
+        // given — a damaged chain file: a corrupt body, or a last block cut off before its END line
+        String damagedChain = pemOf(generateRootCa(Validity.TEN_YEARS)) + unreadableBlock;
+        TrustedCertificateAddRequestDto request = anAddRequest(
+                new UploadedFile(damagedChain.getBytes(StandardCharsets.US_ASCII)),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
     }
 
     @Test
@@ -1113,7 +1134,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void holdsNoConnection_whileTheCreateOfAnAddedFileIsInFlight() throws Exception {
+    void holdsNoConnection_whenTheCreateOfAnAddedFileIsInFlight() throws Exception {
         // given
         wireMockServer
                 .stubFor(post(urlPathEqualTo(BASE_PATH))
@@ -1887,14 +1908,11 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
                         delete(urlPathEqualTo(BASE_PATH + "/" + platformUuid)).willReturn(aResponse().withStatus(204)));
     }
 
-    private static void awaitCreateRequest() throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (wireMockServer.findAll(postRequestedFor(urlPathEqualTo(BASE_PATH))).isEmpty()) {
-            if (System.nanoTime() > deadline) {
-                throw new IllegalStateException("The platform never received the create");
-            }
-            Thread.sleep(50);
-        }
+    private static void awaitCreateRequest() {
+        Awaitility
+                .await("the platform receives the create")
+                .atMost(Duration.ofSeconds(20))
+                .until(() -> !wireMockServer.findAll(postRequestedFor(urlPathEqualTo(BASE_PATH))).isEmpty());
     }
 
     private void archive(Certificate certificate) {

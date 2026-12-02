@@ -73,6 +73,7 @@ import com.otilm.core.service.trust.TrustedCertificateDeploymentTracker;
 import com.otilm.core.service.trust.TrustedCertificateReconciler;
 import com.otilm.core.service.v2.TrustedCertificateExternalService;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
+import com.otilm.core.service.writer.TrustedCertificateWriter.PendingRemoval;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.RequestValidatorHelper;
 import com.otilm.core.util.SearchHelper;
@@ -111,6 +112,7 @@ import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.function.TriFunction;
 import org.bouncycastle.openssl.PEMParser;
+import org.bouncycastle.util.encoders.DecoderException;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -121,15 +123,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Implementation of {@link TrustedCertificateExternalService} and {@link TrustedCertificateInternalService}: the trust
- * table is the intent, the platform is told about it through the {@link PlatformTrustManager}.
+ * The trust table holds the intent; the platform learns it through the {@link PlatformTrustManager}.
  *
  * <p>
- * Methods that call the platform run outside a transaction; every local write goes through
- * {@link TrustedCertificateWriter} in a short transaction of its own. A write is not undone when a later platform call
- * fails: the row keeps the intent and shows the observed state, and Re-apply retries. The deprecated v1 create and
- * delete are the exception: they take their write back when the platform refuses or never receives the call, so a
- * 2.20.0 client sees the failure and can retry.
+ * Methods that call the platform run outside a transaction, and each local write goes through
+ * {@link TrustedCertificateWriter} in a short transaction of its own. A failed platform call undoes no write: the row
+ * keeps the intent and shows the observed state, and Re-apply retries. The deprecated v1 create and delete are the
+ * exception: they take their write back when the platform refuses or never receives the call, so a 2.20.0 client sees
+ * the failure and can retry.
  */
 @Service(Resource.Codes.TRUSTED_CERTIFICATE)
 @RequiredArgsConstructor
@@ -151,6 +152,8 @@ public class TrustedCertificateServiceImpl
     private static final String NOT_CHANGED = "The trusted certificate could not be changed";
     private static final String REMOVED_WHILE_STORED = "Platform trust was removed while the platform stored the "
             + "certificate";
+    private static final String WITHDRAWAL_FAILED = REMOVED_WHILE_STORED
+            + ", which the platform still holds until Re-apply removes it";
     private static final int DEFAULT_EXPIRING_THRESHOLD_DAYS = 30;
     /** The repository's fallback order, which the list never reaches: every list request carries a sort. */
     private static final BiFunction<Root<TrustedCertificate>, CriteriaBuilder, Order> BY_ROW_UUID = (root, cb) -> cb
@@ -177,10 +180,6 @@ public class TrustedCertificateServiceImpl
     private final TrustedCertificateReconciler reconciler;
     private final TrustedCertificateDeploymentTracker deploymentTracker;
 
-    /**
-     * Lists every trusted certificate, archived ones included, since the expiry warning is the only expiry signal an
-     * archived trust anchor gets. Rows waiting for the platform are refreshed from it first.
-     */
     @Override
     @ExternalAuthorization(resource = Resource.TRUSTED_CERTIFICATE, action = ResourceAction.LIST)
     public List<SearchFieldDataByGroupDto> getSearchableFieldInformation() {
@@ -191,8 +190,8 @@ public class TrustedCertificateServiceImpl
     }
 
     /**
-     * Refreshes every row in a transitional state first, whichever page it falls on, then reads one page in the
-     * database: the uuids of the page under the filters and order, then those rows with what a list item shows.
+     * Lists archived trusted certificates too, since the expiry warning is the only expiry signal an archived trust
+     * anchor gets. Rows in a transitional state are refreshed from the platform first, whichever page they fall on.
      */
     @Override
     @OutsideTransaction
@@ -557,9 +556,9 @@ public class TrustedCertificateServiceImpl
                     default -> 0;
                 };
             }
-        } catch (IOException e) {
-            // content the PEM reader cannot read is left to detection
-            return false;
+        } catch (IOException | DecoderException e) {
+            // a corrupt block, or a last block cut off before its END line, is not one certificate either
+            throw new ValidationException(NOT_ONE_CERTIFICATE);
         }
         return count > 1;
     }
@@ -683,21 +682,20 @@ public class TrustedCertificateServiceImpl
      * confirms it; any other row is deleted at once.
      */
     private void removeTrust(BulkItem item, boolean managed, PlatformBatch batch) {
-        TrustedCertificate row = item.row;
-        boolean platformIntent = row.isPlatform() || row.isPlatformRemovalPending();
-        if (!managed || !platformIntent) {
-            writer.delete(row.getUuid());
+        Optional<PendingRemoval> pending = writer.removeAllTrust(item.row.getUuid(), managed);
+        if (pending.isEmpty()) {
             item.trustUuid = null;
             return;
         }
-        writer.markRemovalPending(row.getUuid());
-        Optional<String> platformUuid = batch.platformUuidOf(item);
+        PendingRemoval locked = pending.get();
+        Optional<String> platformUuid = batch.platformUuidOf(item, locked.platformUuid());
         if (platformUuid.isEmpty()) {
             if (item.message == null) {
-                writer.delete(row.getUuid());
+                // an Add that restored the row while the platform was read keeps it
+                writer.settleConfirmedRemoval(item.row.getUuid());
                 item.trustUuid = null;
             }
-        } else if (row.isPlatform() || row.getPlatformUuid() == null) {
+        } else if (locked.wasPlatform() || locked.platformUuid() == null) {
             batch.remove(item, platformUuid.get());
         }
     }
@@ -937,7 +935,7 @@ public class TrustedCertificateServiceImpl
         private final List<BulkItem> onPlatform = new ArrayList<>();
         private final List<BulkItem> removing = new ArrayList<>();
         private List<PlatformRecord> platformRecords;
-        private boolean withdrawn;
+        private final List<Withdrawal> withdrawals = new ArrayList<>();
 
         private PlatformBatch(OffsetDateTime now) {
             this.now = now;
@@ -951,13 +949,19 @@ public class TrustedCertificateServiceImpl
                     return;
                 }
                 writer
-                        .recordObserved(item.trustUuid, platformRecord.state(),
+                        .recordObservedIfIntentUnchanged(item.trustUuid, true, false, platformRecord.state(),
                                 PlatformStateMessages.observed(platformRecord), now);
                 onPlatform.add(item);
             } catch (ProvisioningException e) {
                 logger.warn("Platform did not store trusted certificate {}", item.trustUuid, e);
-                writer.recordObserved(item.trustUuid, TrustedCertificatePlatformState.FAILED, PLATFORM_REFUSED, now);
-                item.message = PLATFORM_REFUSED;
+                if (writer
+                        .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
+                                TrustedCertificatePlatformState.FAILED, PLATFORM_REFUSED, now)) {
+                    item.message = PLATFORM_REFUSED;
+                } else {
+                    // the platform may hold the certificate although its answer was lost
+                    keepRemovalToRetry(item, null, REMOVED_WHILE_STORED);
+                }
             }
         }
 
@@ -974,11 +978,39 @@ public class TrustedCertificateServiceImpl
             item.refuse(REMOVED_WHILE_STORED);
             try {
                 platformTrustManager.delete(platformUuid);
-                withdrawn = true;
+                withdrawals.add(new Withdrawal(item, platformUuid));
             } catch (ProvisioningException e) {
                 logger
                         .warn("Platform did not remove the certificate it stored for removed trust {}", item.reference,
                                 e);
+                keepRemovalToRetry(item, platformUuid, WITHDRAWAL_FAILED);
+            }
+        }
+
+        /** Records the removal the platform still owes, so Re-apply sends it again. */
+        private void keepRemovalToRetry(BulkItem item, String platformUuid, String refusal) {
+            item.refuse(refusal);
+            try {
+                writer
+                        .keepRemovalToRetry(item.certificateUuid(), platformUuid, PlatformStateMessages.REMOVAL_FAILED,
+                                now);
+            } catch (RuntimeException e) {
+                logger
+                        .error("Could not record the removal the platform owes for trusted certificate {}",
+                                item.reference, e);
+            }
+        }
+
+        /** Keeps a withdrawal the deployment carries as a pending removal, so a failed deployment is retried. */
+        private void trackWithdrawal(Withdrawal withdrawal) {
+            try {
+                writer
+                        .keepPendingRemoval(withdrawal.item().certificateUuid(), withdrawal.platformUuid(),
+                                TrustedCertificatePlatformState.REMOVING, null, now);
+            } catch (RuntimeException e) {
+                logger
+                        .error("Could not record the removal the platform deploys for trusted certificate {}",
+                                withdrawal.item().reference, e);
             }
         }
 
@@ -1004,8 +1036,13 @@ public class TrustedCertificateServiceImpl
          * recorded. When the platform cannot be read the removal is marked failed, so Re-apply retries it.
          */
         private Optional<String> platformUuidOf(BulkItem item) {
-            if (item.row.getPlatformUuid() != null) {
-                return Optional.of(item.row.getPlatformUuid());
+            return platformUuidOf(item, item.row.getPlatformUuid());
+        }
+
+        /** The platform's identifier of a row's certificate, given the one recorded for it, if any. */
+        private Optional<String> platformUuidOf(BulkItem item, String recordedPlatformUuid) {
+            if (recordedPlatformUuid != null) {
+                return Optional.of(recordedPlatformUuid);
             }
             String fingerprint = item.row.getCertificate().getFingerprint();
             try {
@@ -1034,14 +1071,14 @@ public class TrustedCertificateServiceImpl
         }
 
         /**
-         * Applies the stored changes and sets the state of the rows involved: a started deployment means applying, a
-         * platform without apply reports no state, and nothing to apply leaves the state the platform reported. When
-         * the platform cannot be asked, stored rows stay pending and removals are marked failed, both for Re-apply.
+         * Applies the stored changes once and records the outcome on the rows still trusted for the platform. When the
+         * platform cannot be asked, stored rows stay pending, and removals and withdrawals are kept failed for
+         * Re-apply.
          *
          * @return false when the platform could not be asked to apply
          */
         private boolean apply() {
-            if (onPlatform.isEmpty() && removing.isEmpty() && !withdrawn) {
+            if (onPlatform.isEmpty() && removing.isEmpty() && withdrawals.isEmpty()) {
                 return true;
             }
             PlatformApplyResult result;
@@ -1054,6 +1091,9 @@ public class TrustedCertificateServiceImpl
                                 .recordObserved(item.trustUuid, TrustedCertificatePlatformState.REMOVAL_FAILED,
                                         PlatformStateMessages.REMOVAL_FAILED, now));
                 Stream.concat(onPlatform.stream(), removing.stream()).forEach(item -> item.message = NOT_APPLIED);
+                withdrawals
+                        .forEach(withdrawal -> keepRemovalToRetry(withdrawal.item(), withdrawal.platformUuid(),
+                                WITHDRAWAL_FAILED));
                 return false;
             }
             switch (result.outcome()) {
@@ -1061,12 +1101,14 @@ public class TrustedCertificateServiceImpl
                     deploymentTracker.started(result.deployment(), now);
                     onPlatform
                             .forEach(item -> writer
-                                    .recordObserved(item.trustUuid, TrustedCertificatePlatformState.APPLYING, null,
-                                            now));
+                                    .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
+                                            TrustedCertificatePlatformState.APPLYING, null, now));
+                    withdrawals.forEach(this::trackWithdrawal);
                 }
                 case NOT_SUPPORTED -> onPlatform
                         .forEach(item -> writer
-                                .recordObserved(item.trustUuid, TrustedCertificatePlatformState.UNKNOWN,
+                                .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
+                                        TrustedCertificatePlatformState.UNKNOWN,
                                         ProvisioningPlatformTrust.NO_STATE_MESSAGE, now));
                 case NOTHING_TO_APPLY -> logger.debug("Platform had nothing to apply");
             }
@@ -1112,8 +1154,8 @@ public class TrustedCertificateServiceImpl
     }
 
     /**
-     * The rows were read before the platform was; each write re-checks the row, so a row changed in the meantime, by a
-     * restore, an update or a concurrent list, is left as it is.
+     * Records what the platform shows for a pending removal. The row was read before the platform was, so each write
+     * re-checks it and leaves a row that a restore, an update or another list changed meanwhile as it is.
      */
     private void refreshRemoval(TrustRow row, PlatformRecord platformRecord, OffsetDateTime now) {
         if (platformRecord == null) {
@@ -1282,9 +1324,8 @@ public class TrustedCertificateServiceImpl
     }
 
     /**
-     * The order a list request asked for, subject ascending when it named none. Only the fields the searchable fields
-     * publish as sortable are accepted: the listing orders from its own code rather than from configurable columns,
-     * whose catalogue would otherwise decide.
+     * The order a list request asked for, subject ascending when it named none. Only fields published as sortable are
+     * accepted, because the listing sorts in its own code rather than through the configurable columns.
      */
     private static SortSpecification sortOf(SearchSortRequestDto sort) {
         if (sort == null) {
@@ -1349,6 +1390,10 @@ public class TrustedCertificateServiceImpl
         }
     }
 
+    /** A certificate the platform stored for trust removed meanwhile, and asked to delete again. */
+    private record Withdrawal(BulkItem item, String platformUuid) {
+    }
+
     /** One requested certificate of a bulk operation, carried through its steps. */
     private static final class BulkItem {
 
@@ -1373,6 +1418,10 @@ public class TrustedCertificateServiceImpl
 
         private boolean isAccepted() {
             return refusal == null;
+        }
+
+        private UUID certificateUuid() {
+            return certificate != null ? certificate.getUuid() : row.getCertificateUuid();
         }
 
         private void refuse(String reason) {
