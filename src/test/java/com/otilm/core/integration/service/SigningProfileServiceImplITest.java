@@ -4065,23 +4065,23 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             }
 
             @Test
-            void bulkEnable_multipleProfiles() throws NotFoundException {
+            void enablesEveryListedProfile_whenBulkEnabling() throws Exception {
                 // given: three profiles from setUp that it leaves disabled
                 SecuredUUID firstUuid = SecuredUUID.fromString(defaultDelegatedSigningProfile.getUuid());
                 SecuredUUID secondUuid = SecuredUUID.fromString(defaultRawSigningProfile.getUuid());
                 SecuredUUID thirdUuid = SecuredUUID.fromString(defaultManagedStaticKeySigningProfile.getUuid());
 
-                assertFalse(signingProfileService.getSigningProfile(firstUuid, null).isEnabled());
-                assertFalse(signingProfileService.getSigningProfile(secondUuid, null).isEnabled());
-                assertFalse(signingProfileService.getSigningProfile(thirdUuid, null).isEnabled());
+                assertThat(signingProfileService.getSigningProfile(firstUuid, null).isEnabled()).isFalse();
+                assertThat(signingProfileService.getSigningProfile(secondUuid, null).isEnabled()).isFalse();
+                assertThat(signingProfileService.getSigningProfile(thirdUuid, null).isEnabled()).isFalse();
 
                 // when
                 signingProfileService.bulkEnableSigningProfiles(List.of(firstUuid, secondUuid, thirdUuid));
 
                 // then
-                assertTrue(signingProfileService.getSigningProfile(firstUuid, null).isEnabled());
-                assertTrue(signingProfileService.getSigningProfile(secondUuid, null).isEnabled());
-                assertTrue(signingProfileService.getSigningProfile(thirdUuid, null).isEnabled());
+                assertThat(signingProfileService.getSigningProfile(firstUuid, null).isEnabled()).isTrue();
+                assertThat(signingProfileService.getSigningProfile(secondUuid, null).isEnabled()).isTrue();
+                assertThat(signingProfileService.getSigningProfile(thirdUuid, null).isEnabled()).isTrue();
             }
 
             @Test
