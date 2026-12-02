@@ -82,7 +82,7 @@ Application supports two types of message brokers:
   - **SAS (Shared Access Signature)** - uses connection string with policy name and key
   - **AAD (Azure Active Directory / Entra ID)** - uses OAuth2 with Service Principal credentials
 
-Core connects to Azure Service Bus through Qpid failover, so a connection that Service Bus closes when its token expires reconnects with a new token. Unless `BROKER_URL` sets them, Core adds the Qpid options `failover.maxReconnectAttempts`, `failover.startupMaxReconnectAttempts`, `failover.maxReconnectDelay`, `jms.sendTimeout` and `jms.requestTimeout`. They limit reconnecting to about two minutes, a connection that has never connected to one attempt, and a send or request to 15 seconds.
+Core connects to Azure Service Bus through Qpid failover, so a connection that Service Bus closes when its token expires reconnects with a new token. Unless `BROKER_URL` sets them, Core adds the Qpid options `failover.maxReconnectAttempts`, `failover.startupMaxReconnectAttempts`, `failover.maxReconnectDelay`, `jms.sendTimeout` and `jms.requestTimeout`. They allow 20 reconnect attempts at most 10 seconds apart, one attempt for a connection that has never connected, and 15 seconds for a send or request waiting for a reconnect, which Qpid checks every few seconds. When connection attempts are slow, recovery and a waiting send take longer than these values.
 
 ### Authentication configuration
 

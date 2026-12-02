@@ -67,6 +67,19 @@ class FailoverBrokerUrlTest {
     }
 
     @Test
+    void keepsTheConfiguredSendTimeout_whenItsOptionNameIsEncoded() {
+        // given
+        var encodedSendTimeout = 5000;
+        var resolved = FailoverBrokerUrl.resolve("amqps://ns?jms%2EsendTimeout=" + encodedSendTimeout);
+
+        // when
+        JmsConnectionFactory factory = new JmsConnectionFactory(resolved);
+
+        // then
+        assertThat(factory.getSendTimeout()).isEqualTo(encodedSendTimeout);
+    }
+
+    @Test
     void throwsIllegalArgument_whenTheFailoverGroupIsNotClosed() {
         // given
         var unclosedGroup = "failover:(amqps://ns?jms.clientID=node";
@@ -93,6 +106,14 @@ class FailoverBrokerUrlTest {
                                 .of(named("jms and failover options move to the failover URL",
                                         "amqps://ns?amqp.idleTimeout=120000&jms.prefetchPolicy.all=0&failover.maxReconnectAttempts=5"),
                                         "failover:(amqps://ns?amqp.idleTimeout=120000)?jms.prefetchPolicy.all=0&failover.maxReconnectAttempts=5&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                        Arguments
+                                .of(named("provider options move to the failover URL",
+                                        "amqps://ns?amqp.idleTimeout=120000&provider.futureType=conservative"),
+                                        "failover:(amqps://ns?amqp.idleTimeout=120000)?provider.futureType=conservative&failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.sendTimeout=15000&jms.requestTimeout=15000"),
+                        Arguments
+                                .of(named("encoded option name is the option Qpid decodes it to",
+                                        "failover:(amqps://ns)?jms%2EsendTimeout=-1"),
+                                        "failover:(amqps://ns)?jms%2EsendTimeout=-1&failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000&jms.requestTimeout=15000"),
                         Arguments
                                 .of(named("failover URL without parentheses, whose options belong to the nested URL",
                                         "failover:amqps://ns?amqp.idleTimeout=120000&jms.sendTimeout=5000"),

@@ -1,6 +1,8 @@
 package com.otilm.core.messaging.jms.configuration;
 
 import java.net.URISyntaxException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -20,11 +22,14 @@ import org.apache.qpid.jms.util.URISupport;
 final class FailoverBrokerUrl {
 
     private static final String FAILOVER_SCHEME = "failover:";
+    private static final List<String> CONNECTION_OPTION_PREFIXES = List.of("jms.", "failover.", "provider.");
 
     /**
-     * About two minutes of reconnecting with Qpid's back-off. After that the connection fails, and the listener
-     * containers and the producer pool recover it on their own schedule. A connection that has never connected fails
-     * after one attempt, so neither start-up nor a send that opens a new pooled connection waits out the reconnects.
+     * Twenty reconnect attempts at most ten seconds apart: about 100 seconds of Qpid's back-off, plus the time each
+     * attempt takes. After that the connection fails, and the listener containers and the producer pool recover it on
+     * their own schedule. A connection that has never connected fails after one attempt, so neither start-up nor a send
+     * that opens a new pooled connection waits out the reconnects. A send or request waiting for a reconnect fails once
+     * its timeout has passed, which Qpid checks every few seconds.
      */
     private static final Map<String, String> DEFAULT_OPTIONS = defaultOptions();
 
@@ -53,7 +58,7 @@ final class FailoverBrokerUrl {
             nestedUrls = wrapMovingConnectionOptions(escaped, options);
         }
         DEFAULT_OPTIONS.forEach((name, value) -> {
-            if (options.stream().noneMatch(option -> option.startsWith(name + "="))) {
+            if (options.stream().noneMatch(option -> optionName(option).equals(name))) {
                 options.add(name + "=" + value);
             }
         });
@@ -74,8 +79,8 @@ final class FailoverBrokerUrl {
     }
 
     /**
-     * Qpid applies {@code jms.*} and {@code failover.*} options only from the failover URL itself, so they move out of
-     * the configured URL; transport options stay with it.
+     * Qpid applies {@code jms.*}, {@code failover.*} and {@code provider.*} options only from the failover URL itself,
+     * so they move out of the configured URL; transport options stay with it.
      */
     private static String wrapMovingConnectionOptions(String brokerUrl, List<String> connectionOptions) {
         int queryStart = brokerUrl.indexOf('?');
@@ -84,7 +89,8 @@ final class FailoverBrokerUrl {
         }
         List<String> transportOptions = new ArrayList<>();
         for (String option : queryOptions(brokerUrl.substring(queryStart))) {
-            if (option.startsWith("jms.") || option.startsWith("failover.")) {
+            String name = optionName(option);
+            if (CONNECTION_OPTION_PREFIXES.stream().anyMatch(name::startsWith)) {
                 connectionOptions.add(option);
             } else {
                 transportOptions.add(option);
@@ -93,6 +99,13 @@ final class FailoverBrokerUrl {
         String address = brokerUrl.substring(0, queryStart);
         String nestedUrl = transportOptions.isEmpty() ? address : address + "?" + String.join("&", transportOptions);
         return FAILOVER_SCHEME + "(" + nestedUrl + ")";
+    }
+
+    /** Decodes the name the way Qpid does before applying an option, so an encoded name still counts as set. */
+    private static String optionName(String option) {
+        int equals = option.indexOf('=');
+        String encodedName = equals < 0 ? option : option.substring(0, equals);
+        return URLDecoder.decode(encodedName, StandardCharsets.UTF_8);
     }
 
     private static List<String> queryOptions(String query) {
