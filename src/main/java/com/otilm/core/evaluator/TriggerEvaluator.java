@@ -280,6 +280,10 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             throw new RuleException("Cannot resolve property " + fieldIdentifier + " on resource " + resource
                     + "; the object does not hold the association the condition reads through.");
         }
+        if (objectValue == null && filterField.isNativeArrayField()) {
+            // The search reads a missing array, such as the purposes of a certificate without a trust row, as empty
+            objectValue = List.of();
+        }
 
         FilterFieldType fieldType = filterField.getType().getFieldType();
 

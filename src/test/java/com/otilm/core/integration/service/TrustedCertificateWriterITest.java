@@ -40,6 +40,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -216,6 +217,105 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         assertThat(reloaded.isPlatform()).isFalse();
         assertThat(reloaded.isPlatformRemovalPending()).isTrue();
         verify(validationProducer, never()).produceMessage(any());
+    }
+
+    @Test
+    void forgetsThePlatform_whenClearingAPendingRemoval() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, true, TrustedCertificatePlatformState.APPLIED);
+        writer.recordPlatformUuid(row.getUuid(), "p1");
+        writer.setPurposes(row.getUuid(), true, false);
+
+        // when
+        writer.clearRemovalPending(row.getUuid());
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatformRemovalPending()).isFalse();
+        assertThat(reloaded.isValidation()).isTrue();
+        assertThat(reloaded.getPlatformUuid()).isNull();
+        assertThat(reloaded.getPlatformState()).isNull();
+    }
+
+    @Test
+    void refusesToClearThePendingRemoval_whenNoPurposeIsLeft() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.markRemovalPending(row.getUuid());
+
+        // when
+        ThrowingCallable clear = () -> writer.clearRemovalPending(row.getUuid());
+
+        // then
+        assertThatThrownBy(clear).isInstanceOf(IllegalArgumentException.class);
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().isPlatformRemovalPending())
+                .isTrue();
+    }
+
+    @Test
+    void keepsARestoredRow_whenSettlingARemovalReadBeforeTheRestore() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.markRemovalPending(row.getUuid());
+        writer.setPurposes(row.getUuid(), false, true);
+
+        // when
+        writer.settleConfirmedRemoval(row.getUuid());
+
+        // then
+        TrustedCertificate restored = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(restored.isPlatform()).isTrue();
+        assertThat(restored.isPlatformRemovalPending()).isFalse();
+    }
+
+    @Test
+    void doesNothing_whenSettlingTheRemovalOfARowAlreadyGone() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.markRemovalPending(row.getUuid());
+        writer.delete(row.getUuid());
+
+        // when
+        ThrowingCallable settleAgain = () -> writer.settleConfirmedRemoval(row.getUuid());
+
+        // then
+        assertThatNoException().isThrownBy(settleAgain);
+    }
+
+    @Test
+    void deletesTheRow_whenSettlingARemovalThatLeftNoPurpose() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.markRemovalPending(row.getUuid());
+
+        // when
+        writer.settleConfirmedRemoval(row.getUuid());
+
+        // then
+        assertThat(trustedCertificateRepository.findById(row.getUuid())).isEmpty();
+    }
+
+    @Test
+    void keepsTheState_whenTheIntentChangedSinceTheObservationWasRead() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, true, TrustedCertificatePlatformState.APPLYING);
+        writer.setPurposes(row.getUuid(), true, false);
+        writer.recordObserved(row.getUuid(), TrustedCertificatePlatformState.REMOVING, null, OffsetDateTime.now());
+
+        // when
+        writer
+                .recordObservedIfIntentUnchanged(row.getUuid(), true, false, TrustedCertificatePlatformState.APPLIED,
+                        null, OffsetDateTime.now());
+
+        // then
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformState())
+                .isEqualTo(TrustedCertificatePlatformState.REMOVING);
     }
 
     @Test

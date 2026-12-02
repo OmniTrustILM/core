@@ -18,6 +18,7 @@ import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.UuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
@@ -68,6 +69,10 @@ import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.logging.enums.AuthMethod;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.oid.OidCategory;
+import com.otilm.api.model.core.search.FilterConditionOperator;
+import com.otilm.api.model.core.search.FilterFieldSource;
+import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
+import com.otilm.api.model.core.search.SearchFieldDataDto;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
 import com.otilm.core.attribute.CsrAttributes;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -137,6 +142,7 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
+import com.otilm.core.enums.FilterField;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.jms.producers.NotificationProducer;
 import com.otilm.core.messaging.model.NotificationMessage;
@@ -203,6 +209,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.jetbrains.annotations.NotNull;
@@ -690,6 +697,32 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
             // when / then
             assertThatCode(() -> certificateService.getSearchableFieldInformationByGroup()).doesNotThrowAnyException();
+        }
+
+        @Test
+        void offersTheTrustedForFilter_whenAskedForTheSearchableFields() {
+            // given
+            startAuthServiceWithNoUsers();
+
+            // when
+            List<SearchFieldDataByGroupDto> groups = certificateService.getSearchableFieldInformationByGroup();
+
+            // then
+            SearchFieldDataDto trustedFor = groups
+                    .stream()
+                    .filter(group -> group.getFilterFieldSource() == FilterFieldSource.PROPERTY)
+                    .flatMap(group -> group.getSearchFieldData().stream())
+                    .filter(field -> FilterField.TRUSTED_FOR.name().equals(field.getFieldIdentifier()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(trustedFor.getConditions())
+                    .containsExactlyInAnyOrder(FilterConditionOperator.CONTAINS, FilterConditionOperator.NOT_CONTAINS,
+                            FilterConditionOperator.EQUALS, FilterConditionOperator.NOT_EQUALS,
+                            FilterConditionOperator.EMPTY, FilterConditionOperator.NOT_EMPTY);
+            assertThat(trustedFor.getValue())
+                    .asInstanceOf(InstanceOfAssertFactories.LIST)
+                    .containsExactlyInAnyOrder(TrustedCertificatePurpose.VALIDATION.getCode(),
+                            TrustedCertificatePurpose.PLATFORM.getCode());
         }
 
         @ParameterizedTest
@@ -2309,6 +2342,38 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .stubFor(WireMock
                             .post(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH))
                             .willReturn(WireMock.okJson("{}")));
+        }
+    }
+
+    // ── TrustOnDetail ────────────────────────────────────────────────────────
+    @Nested
+    class TrustOnDetail {
+
+        @Test
+        void showsTheTrust_whenAnEndEntityIsTrustedForThePlatform() throws Exception {
+            // given — an end-entity certificate imported as platform-trusted still shows its trust
+            TrustedCertificate trust = trustedCertificateWriter
+                    .insert(certificate, false, true, TrustedCertificatePlatformState.APPLIED);
+
+            // when
+            CertificateDetail dto = certificateService.getCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(dto.getTrust()).isNotNull();
+            assertThat(dto.getTrust().getTrustedCertificateUuid()).isEqualTo(trust.getUuid().toString());
+            assertThat(dto.getTrust().getPurposes()).containsExactly(TrustedCertificatePurpose.PLATFORM);
+            assertThat(dto.getTrust().getPlatformState()).isEqualTo(TrustedCertificatePlatformState.APPLIED);
+        }
+
+        @Test
+        void showsNoTrust_whenTheCertificateIsNotTrusted() throws Exception {
+            // given — the certificate has no trust row
+
+            // when
+            CertificateDetail dto = certificateService.getCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(dto.getTrust()).isNull();
         }
     }
 
@@ -4306,6 +4371,16 @@ class CertificateServiceITest extends BaseSpringBootTest {
                         .post(WireMock.urlPathMatching("/v2/authorityProvider/authorities/[^/]+/certificates/identify"))
                         .willReturn(WireMock
                                 .okJson("{\"meta\":[{\"version\": 2,\"uuid\":\"b42ab690-60fd-11ed-9b6a-0242ac120002\",\"name\":\"ejbcaUsername\",\"description\":\"EJBCA Username\",\"content\":[{\"reference\":\"ShO0lp7qbnE=\",\"data\":\"ShO0lp7qbnE=\"}],\"type\":\"meta\",\"contentType\":\"string\",\"properties\":{\"label\":\"EJBCA Username\",\"visible\":true,\"group\":null,\"global\":false}}]}")));
+    }
+
+    private void startAuthServiceWithNoUsers() {
+        authServiceMock = new WireMockServer(WireMockPorts.AUTH_SERVICE);
+        authServiceMock.start();
+        WireMock.configureFor("localhost", authServiceMock.port());
+        authServiceMock
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/auth/users"))
+                        .willReturn(WireMock.okJson("{ \"data\": [] }")));
     }
 
     private WireMockServer mockUpdateUser() {

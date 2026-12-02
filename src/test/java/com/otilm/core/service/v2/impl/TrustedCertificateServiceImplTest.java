@@ -1,0 +1,239 @@
+package com.otilm.core.service.v2.impl;
+
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
+import com.otilm.api.model.client.trustedcertificate.v2.PlatformBundleCertificateDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateAddRequestDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateApplyRequestDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkResultDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificatePlatformDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateRemoveRequestDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateUpdateRequestDto;
+import com.otilm.api.model.core.certificate.CertificateSubjectType;
+import com.otilm.api.model.core.settings.CertificateSettingsDto;
+import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
+import com.otilm.api.model.core.settings.PlatformSettingsDto;
+import com.otilm.api.model.core.settings.SettingsSection;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.dao.entity.TrustedCertificate;
+import com.otilm.core.dao.entity.X509CertificateEntity;
+import com.otilm.core.dao.repository.CertificateContentRepository;
+import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.TrustedCertificateRepository;
+import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
+import com.otilm.core.security.authz.AuthorizationEnforcer;
+import com.otilm.core.service.CertificateUploadService;
+import com.otilm.core.service.trust.PlatformTrustManager;
+import com.otilm.core.service.trust.PlatformTrustNotManagedException;
+import com.otilm.core.service.writer.TrustedCertificateWriter;
+import com.otilm.core.settings.SettingsCache;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Date;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/** Paths where ILM does not manage platform trust; every Spring test context manages it, so they are covered here. */
+@ExtendWith(MockitoExtension.class)
+class TrustedCertificateServiceImplTest {
+
+    @Mock
+    private TrustedCertificateRepository trustedCertificateRepository;
+    @Mock
+    private TrustedCertificateSyncRepository trustedCertificateSyncRepository;
+    @Mock
+    private CertificateRepository certificateRepository;
+    @Mock
+    private CertificateContentRepository certificateContentRepository;
+    @Mock
+    private TrustedCertificateWriter writer;
+    @Mock
+    private PlatformTrustManager platformTrustManager;
+    @Mock
+    private AuthorizationEnforcer authorizationEnforcer;
+    @Mock
+    private CertificateTypeHandlerRegistry certificateTypeHandlerRegistry;
+    @Mock
+    private CertificateUploadService certificateUploadService;
+
+    @InjectMocks
+    private TrustedCertificateServiceImpl service;
+
+    private PlatformSettingsDto originalPlatformSettings;
+
+    @BeforeEach
+    void cacheThirtyDayExpiringThreshold() {
+        originalPlatformSettings = SettingsCache.getSettings(SettingsSection.PLATFORM);
+        CertificateValidationSettingsDto validation = new CertificateValidationSettingsDto();
+        validation.setExpiringThreshold(30);
+        CertificateSettingsDto certificates = new CertificateSettingsDto();
+        certificates.setValidation(validation);
+        PlatformSettingsDto platform = new PlatformSettingsDto();
+        platform.setCertificates(certificates);
+        new SettingsCache().cacheSettings(SettingsSection.PLATFORM, platform);
+    }
+
+    @AfterEach
+    void restoreTheSettingsCache() {
+        new SettingsCache()
+                .cacheSettings(SettingsSection.PLATFORM,
+                        originalPlatformSettings != null ? originalPlatformSettings : new PlatformSettingsDto());
+    }
+
+    @Test
+    void throwsNotManaged_whenAddingThePlatformPurposeWherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        TrustedCertificateAddRequestDto request = new TrustedCertificateAddRequestDto();
+        request.setCertificateUuids(List.of(UUID.randomUUID().toString()));
+        request.setPurposes(EnumSet.allOf(TrustedCertificatePurpose.class));
+
+        // when
+        ThrowingCallable add = () -> service.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(PlatformTrustNotManagedException.class);
+        verifyNoInteractions(certificateRepository, writer);
+    }
+
+    @Test
+    void marksTheExpiringBundleCertificate_whenReadingTheDeploymentBundle() {
+        // given
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        PlatformBundleCertificateDto expiringSoon = aBundleCertificate("CN=Soon", now.plusDays(10));
+        PlatformBundleCertificateDto expiringLater = aBundleCertificate("CN=Later", now.plusDays(90));
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        when(platformTrustManager.source()).thenReturn(TrustedCertificatePlatformSource.DEPLOYMENT);
+        when(platformTrustManager.bundle()).thenReturn(List.of(expiringSoon, expiringLater));
+
+        // when
+        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
+
+        // then
+        assertThat(platform.isManaged()).isFalse();
+        assertThat(platform.getSource()).isEqualTo(TrustedCertificatePlatformSource.DEPLOYMENT);
+        assertThat(platform.getSync()).isNull();
+        assertThat(platform.getCertificates())
+                .extracting(PlatformBundleCertificateDto::getSubject, PlatformBundleCertificateDto::isExpiring)
+                .containsExactly(tuple("CN=Soon", true), tuple("CN=Later", false));
+        verifyNoInteractions(trustedCertificateSyncRepository);
+    }
+
+    @Test
+    void throwsNotManaged_whenUpdatingToThePlatformWherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        TrustedCertificateUpdateRequestDto request = new TrustedCertificateUpdateRequestDto();
+        request.setUuids(List.of(UUID.randomUUID().toString()));
+        request.setPurposes(EnumSet.of(TrustedCertificatePurpose.PLATFORM));
+
+        // when
+        ThrowingCallable update = () -> service.updateTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(update).isInstanceOf(PlatformTrustNotManagedException.class);
+        verifyNoInteractions(trustedCertificateRepository, writer);
+    }
+
+    @Test
+    void endsTheRemovalLocally_whenDroppingThePlatformWherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        TrustedCertificate bothPurposes = aTrustedRow(true, true);
+        when(trustedCertificateRepository.findWithCertificateByUuid(bothPurposes.getUuid()))
+                .thenReturn(Optional.of(bothPurposes));
+        TrustedCertificateUpdateRequestDto request = new TrustedCertificateUpdateRequestDto();
+        request.setUuids(List.of(bothPurposes.getUuid().toString()));
+        request.setPurposes(EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        TrustedCertificateBulkResultDto result = service.updateTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> assertThat(item.isSuccess()).isTrue());
+        verify(writer).setPurposes(bothPurposes.getUuid(), true, false);
+        verify(writer).clearRemovalPending(bothPurposes.getUuid());
+        verify(platformTrustManager, never()).delete(any());
+        verify(platformTrustManager, never()).apply();
+    }
+
+    @Test
+    void deletesThePlatformRowAtOnce_whenRemovingWherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        TrustedCertificate platformOnly = aTrustedRow(false, true);
+        when(trustedCertificateRepository.findWithCertificateByUuid(platformOnly.getUuid()))
+                .thenReturn(Optional.of(platformOnly));
+        TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
+        request.setUuids(List.of(platformOnly.getUuid().toString()));
+
+        // when
+        TrustedCertificateBulkResultDto result = service.removeTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> assertThat(item.isSuccess()).isTrue());
+        verify(writer).delete(platformOnly.getUuid());
+        verify(platformTrustManager, never()).delete(any());
+    }
+
+    @Test
+    void throwsNotManaged_whenReapplyingWherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+
+        // when
+        ThrowingCallable reapply = () -> service.applyTrustedCertificates(new TrustedCertificateApplyRequestDto());
+
+        // then
+        assertThatThrownBy(reapply).isInstanceOf(PlatformTrustNotManagedException.class);
+        verifyNoInteractions(trustedCertificateRepository, writer);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static TrustedCertificate aTrustedRow(boolean validation, boolean platform) {
+        X509CertificateEntity certificate = aCertificate()
+                .withUuid(UUID.randomUUID())
+                .withSubjectType(CertificateSubjectType.ROOT_CA)
+                .withNotAfter(new Date(System.currentTimeMillis() + 365L * 86_400_000L))
+                .build();
+        TrustedCertificate row = new TrustedCertificate();
+        row.setUuid(UUID.randomUUID());
+        row.setCertificateUuid(certificate.getUuid());
+        row.setCertificate(certificate);
+        row.setValidation(validation);
+        row.setPlatform(platform);
+        row.setPlatformUuid("p1");
+        row.setPlatformState(TrustedCertificatePlatformState.APPLIED);
+        return row;
+    }
+
+    private static PlatformBundleCertificateDto aBundleCertificate(String subject, OffsetDateTime notAfter) {
+        PlatformBundleCertificateDto certificate = new PlatformBundleCertificateDto();
+        certificate.setSubject(subject);
+        certificate.setNotBefore(notAfter.minusYears(1));
+        certificate.setNotAfter(notAfter);
+        return certificate;
+    }
+}

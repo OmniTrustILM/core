@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "provisioning.trusted-certificates.enabled", havingValue = "false", matchIfMissing = true)
 public class DeploymentBundlePlatformTrust implements PlatformTrustManager {
 
-    static final String NOT_MANAGED_MESSAGE = "Platform trust is set in the deployment configuration";
+    public static final String NOT_MANAGED_MESSAGE = "Platform trust is set in the deployment configuration";
 
     private final TrustedCertificatesConfig trustedCertificatesConfig;
 

@@ -115,6 +115,77 @@ public class TrustedCertificateWriter {
         }
     }
 
+    /**
+     * Ends a platform removal that left nothing on the platform, for a row that keeps a purpose. The row's platform
+     * identity and observed state go with it.
+     *
+     * @throws IllegalArgumentException when the row keeps no purpose; such a row is deleted instead
+     */
+    @Transactional
+    public void clearRemovalPending(UUID trustUuid) {
+        TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
+        if (!row.isValidation() && !row.isPlatform()) {
+            throw new IllegalArgumentException("Trusted certificate %s would keep no purpose".formatted(trustUuid));
+        }
+        row.setPlatformRemovalPending(false);
+        if (!row.isPlatform()) {
+            row.setPlatformUuid(null);
+            row.setPlatformState(null);
+            row.setPlatformStateMessage(null);
+            row.setPlatformStateCheckedAt(null);
+        }
+        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        trustedCertificateRepository.save(row);
+    }
+
+    /**
+     * Ends a platform removal the platform has confirmed: a row left without purpose is deleted, one that keeps
+     * validation stays without its platform identity. The confirmation was read before this call, so the row is locked
+     * and checked again: one gone, restored or no longer pending in the meantime is left as it is.
+     */
+    @Transactional
+    public void settleConfirmedRemoval(UUID trustUuid) {
+        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElse(null);
+        if (row == null || !row.isPlatformRemovalPending() || row.isPlatform()) {
+            return;
+        }
+        if (!row.isValidation()) {
+            trustedCertificateRepository.delete(row);
+            return;
+        }
+        row.setPlatformRemovalPending(false);
+        row.setPlatformUuid(null);
+        row.setPlatformState(null);
+        row.setPlatformStateMessage(null);
+        row.setPlatformStateCheckedAt(null);
+        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        trustedCertificateRepository.save(row);
+    }
+
+    /**
+     * Records a platform state read before this call, unless the row's platform intent changed since: a state read for
+     * a platform row never lands on one whose removal started meanwhile, nor the other way round.
+     */
+    @Transactional
+    public void recordObservedIfIntentUnchanged(UUID trustUuid, boolean platform, boolean platformRemovalPending,
+            TrustedCertificatePlatformState state, String message, OffsetDateTime checkedAt) {
+        trustedCertificateRepository
+                .updateObservedIfIntentUnchanged(trustUuid, platform, platformRemovalPending, state, message,
+                        checkedAt);
+    }
+
+    /**
+     * Records that the platform is removing a certificate whose removal is still pending. A removal ILM marked failed
+     * stays failed: while the platform still lists the certificate, Re-apply is its retry, and only the platform's
+     * confirmation ends it.
+     */
+    @Transactional
+    public void recordRemovingUnlessRemovalFailed(UUID trustUuid, OffsetDateTime checkedAt) {
+        trustedCertificateRepository
+                .updateRemovingUnlessRemovalFailed(trustUuid, TrustedCertificatePlatformState.REMOVING,
+                        TrustedCertificatePlatformState.REMOVAL_FAILED, checkedAt);
+    }
+
     @Transactional
     public void markRemovalPending(UUID trustUuid) {
         TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();

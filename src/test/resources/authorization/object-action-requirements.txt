@@ -639,6 +639,7 @@ tokens:list | TokenInstanceServiceImpl.listResourceObjects(SecurityFilter, List,
 tokens:list | TokenInstanceServiceImpl.listTokenInstances(SecurityFilter) | checks [] | reads []
 tokens:update | TokenInstanceServiceImpl.evaluatePermissionChain(SecuredUUID) | checks [] | reads []
 tokens:update | TokenInstanceServiceImpl.updateTokenInstance(SecuredUUID, TokenInstanceRequestDto) | checks [CredentialInternalService.loadFullCredentialData credentials:detail] | reads [Resource.TOKEN]
+trustedCertificates:create | TrustedCertificateServiceImpl.addTrustedCertificates(TrustedCertificateAddRequestDto) | checks [enforcer.enforce] | reads [Resource.CERTIFICATE, ResourceAction.CREATE]
 tspProfileBasicCredentials:create under tspProfiles:detail | TspProfileBasicCredentialServiceImpl.create(SecuredParentUUID, TspBasicCredentialCreateRequestDto) | checks [SecretExternalService.createSecret secrets:create under vaults:detail, SecretExternalService.deleteSecret secrets:delete, UserManagementExternalService.getUser users:detail] | reads []
 tspProfileBasicCredentials:delete under tspProfiles:detail | TspProfileBasicCredentialServiceImpl.delete(SecuredParentUUID, SecuredUUID) | checks [SecretExternalService.deleteOwnedSecret secrets:delete] | reads [Resource.TSP_PROFILE_BASIC_CREDENTIAL]
 tspProfileBasicCredentials:detail under tspProfiles:detail | TspProfileBasicCredentialServiceImpl.get(SecuredParentUUID, SecuredUUID) | checks [UserManagementExternalService.getUser users:detail] | reads []

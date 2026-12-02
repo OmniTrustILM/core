@@ -2,19 +2,22 @@ package com.otilm.core.dao.repository;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
 import com.otilm.core.dao.entity.TrustedCertificate;
+import com.otilm.core.model.trust.PlatformWaitingRow;
+import jakarta.persistence.LockModeType;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public interface TrustedCertificateRepository extends JpaRepository<TrustedCertificate, UUID> {
+public interface TrustedCertificateRepository extends SecurityFilterRepository<TrustedCertificate, UUID> {
 
     Optional<TrustedCertificate> findByCertificateUuid(UUID certificateUuid);
 
@@ -26,6 +29,53 @@ public interface TrustedCertificateRepository extends JpaRepository<TrustedCerti
     List<TrustedCertificate> findAllByPlatformTrueOrPlatformRemovalPendingTrue();
 
     List<TrustedCertificate> findAllByPlatformStateIn(Collection<TrustedCertificatePlatformState> states);
+
+    @Query("""
+            SELECT new com.otilm.core.model.trust.PlatformWaitingRow(
+                       t.uuid, c.fingerprint, t.platformUuid, t.platform, t.platformRemovalPending)
+              FROM TrustedCertificate t JOIN t.certificate c
+             WHERE t.platformState IN :states OR t.platformRemovalPending = true
+            """)
+    List<PlatformWaitingRow> findWaitingRows(@Param("states") Collection<TrustedCertificatePlatformState> states);
+
+    @EntityGraph(attributePaths = {"certificate", "certificate.certificateContent"})
+    List<TrustedCertificate> findAllWithCertificateByPlatformStateIn(
+            Collection<TrustedCertificatePlatformState> states);
+
+    @EntityGraph(attributePaths = {"certificate", "certificate.certificateContent", "certificate.raProfile"})
+    Optional<TrustedCertificate> findWithCertificateByUuid(UUID uuid);
+
+    /** The rows of one list page, with what a list item shows; in no particular order. */
+    @EntityGraph(attributePaths = {"certificate", "certificate.raProfile"})
+    List<TrustedCertificate> findAllWithCertificateByUuidIn(Collection<UUID> uuids);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM TrustedCertificate t WHERE t.uuid = :uuid")
+    Optional<TrustedCertificate> findByUuidForUpdate(@Param("uuid") UUID uuid);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE TrustedCertificate t
+               SET t.platformState = :state, t.platformStateMessage = :message, t.platformStateCheckedAt = :checkedAt,
+                   t.updatedAt = CURRENT_TIMESTAMP
+             WHERE t.uuid = :uuid AND t.platform = :platform AND t.platformRemovalPending = :removalPending
+            """)
+    void updateObservedIfIntentUnchanged(@Param("uuid") UUID uuid, @Param("platform") boolean platform,
+            @Param("removalPending") boolean removalPending, @Param("state") TrustedCertificatePlatformState state,
+            @Param("message") String message, @Param("checkedAt") OffsetDateTime checkedAt);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE TrustedCertificate t
+               SET t.platformState = :removing, t.platformStateMessage = NULL, t.platformStateCheckedAt = :checkedAt,
+                   t.updatedAt = CURRENT_TIMESTAMP
+             WHERE t.uuid = :uuid AND t.platform = false AND t.platformRemovalPending = true
+               AND (t.platformState IS NULL OR t.platformState <> :removalFailed)
+            """)
+    void updateRemovingUnlessRemovalFailed(@Param("uuid") UUID uuid,
+            @Param("removing") TrustedCertificatePlatformState removing,
+            @Param("removalFailed") TrustedCertificatePlatformState removalFailed,
+            @Param("checkedAt") OffsetDateTime checkedAt);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

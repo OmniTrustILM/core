@@ -6,6 +6,8 @@ import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import com.otilm.api.model.common.enums.IPlatformEnum;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyFormat;
@@ -70,6 +72,7 @@ import com.otilm.core.dao.entity.Secret2SyncVaultProfile_;
 import com.otilm.core.dao.entity.Secret_;
 import com.otilm.core.dao.entity.TokenInstanceReference_;
 import com.otilm.core.dao.entity.TokenProfile_;
+import com.otilm.core.dao.entity.TrustedCertificate_;
 import com.otilm.core.dao.entity.VaultInstance_;
 import com.otilm.core.dao.entity.VaultProfile_;
 import com.otilm.core.dao.entity.X509CertificateEntity_;
@@ -162,6 +165,9 @@ public enum FilterField {
             false, null),
     TRUSTED_CA(Resource.CERTIFICATE, null, null, X509CertificateEntity_.trustedCa, "Trusted CA",
             SearchFieldTypeEnum.BOOLEAN),
+    /** The purposes the certificate's trust row holds; a certificate without a trust row holds none. */
+    TRUSTED_FOR(Resource.CERTIFICATE, null, List.of(Certificate_.trust), TrustedCertificate_.purposes, "Trusted for",
+            SearchFieldTypeEnum.NATIVE_ARRAY, TrustedCertificatePurpose.class),
     CERTIFICATE_PROTOCOL(Resource.CERTIFICATE, null, List.of(Certificate_.protocolAssociation),
             CertificateProtocolAssociation_.protocol, "Certificate Protocol", SearchFieldTypeEnum.LIST,
             CertificateProtocol.class),
@@ -523,7 +529,26 @@ public enum FilterField {
     SIGNING_RECORD_SIGNED_DOCUMENT_RETRIEVED_AT(Resource.SIGNING_RECORD, null, null,
             SigningRecord_.signedDocumentRetrievedAt, "Signed Document Retrieved At", SearchFieldTypeEnum.DATETIME),
     SIGNING_RECORD_CREATED(Resource.SIGNING_RECORD, null, null, Audited_.created, Constants.CREATED_AT,
-            SearchFieldTypeEnum.DATETIME);
+            SearchFieldTypeEnum.DATETIME),
+
+    // Trusted Certificate. A trust row joins the inventory certificate it trusts.
+    TRUSTED_CERTIFICATE_SUBJECT_DN(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            X509CertificateEntity_.subjectDn, "Subject DN", SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_ISSUER_DN(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            X509CertificateEntity_.issuerDn, "Issuer DN", SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_SERIAL_NUMBER(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.serialNumber, "Serial Number", SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_FINGERPRINT(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.fingerprint, "Fingerprint", SearchFieldTypeEnum.STRING),
+    /** The row's purposes, from the column the database derives from its two purpose flags. */
+    TRUSTED_CERTIFICATE_PURPOSE(Resource.TRUSTED_CERTIFICATE, null, null, TrustedCertificate_.purposes, "Purpose",
+            SearchFieldTypeEnum.NATIVE_ARRAY, TrustedCertificatePurpose.class),
+    TRUSTED_CERTIFICATE_PLATFORM_STATE(Resource.TRUSTED_CERTIFICATE, null, null, TrustedCertificate_.platformState,
+            "Platform State", SearchFieldTypeEnum.LIST, TrustedCertificatePlatformState.class),
+    TRUSTED_CERTIFICATE_ARCHIVED(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.archived, "Archived", SearchFieldTypeEnum.BOOLEAN),
+    TRUSTED_CERTIFICATE_EXPIRES(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.notAfter, "Expires At", SearchFieldTypeEnum.DATETIME);
 
     private static final FilterField[] VALUES;
 
