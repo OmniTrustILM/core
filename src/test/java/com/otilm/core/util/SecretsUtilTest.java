@@ -10,11 +10,16 @@ import com.otilm.api.model.connector.secrets.content.KeyStoreType;
 import com.otilm.api.model.connector.secrets.content.KeyValueSecretContent;
 import com.otilm.api.model.connector.secrets.content.PrivateKeySecretContent;
 import com.otilm.api.model.connector.secrets.content.SecretKeySecretContent;
+import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.security.Security;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.Assertions;
@@ -30,6 +35,7 @@ class SecretsUtilTest {
 
     private static final String ENCRYPTION_KEY = "test123";
     private static final String PLAINTEXT = "correct horse battery staple ✓";
+    private static final String EARLIER_RELEASE_ALGORITHM = "PBEWithSHA256And256BitAES-CBC-BC";
 
     @BeforeAll
     static void configureEncryption() {
@@ -105,19 +111,31 @@ class SecretsUtilTest {
     }
 
     @Test
-    void writesV1Encoding_whenNoVersionIsGiven() {
-        // given — earlier releases read only v1, so this release still writes it
+    void writesV1ThatEarlierReleasesRead_whenNoVersionIsGiven() throws Exception {
+        // given — pods of the earlier release read only v1 and may run beside this one
 
         // when
         String encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT);
 
         // then
         assertThat(encoded).startsWith("v1|");
-        assertThat(SecretsUtil.decodeAndDecryptSecretString(encoded)).isEqualTo(PLAINTEXT);
+        assertThat(decryptAsEarlierReleases(encoded)).isEqualTo(PLAINTEXT);
     }
 
     @Test
-    void decryptsV2Encoding() {
+    void returnsPlaintext_whenValueIsV1WrittenByAnEarlierRelease() throws Exception {
+        // given
+        var storedByEarlierRelease = encryptAsEarlierReleases(PLAINTEXT);
+
+        // when
+        String decrypted = SecretsUtil.decodeAndDecryptSecretString(storedByEarlierRelease);
+
+        // then
+        assertThat(decrypted).isEqualTo(PLAINTEXT);
+    }
+
+    @Test
+    void returnsPlaintext_whenValueIsV2Encoded() {
         // given
         var encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V2);
 
@@ -131,18 +149,6 @@ class SecretsUtilTest {
     }
 
     @Test
-    void decryptsV1Encoding() {
-        // given
-        var encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V1);
-
-        // when
-        String decrypted = SecretsUtil.decodeAndDecryptSecretString(encoded);
-
-        // then
-        assertThat(decrypted).isEqualTo(PLAINTEXT);
-    }
-
-    @Test
     void drawsFreshTwelveByteNonce_whenEncryptingTheSameSecretTwice() {
         // given — the same plaintext under the same key
 
@@ -151,8 +157,8 @@ class SecretsUtilTest {
         String second = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V2);
 
         // then
-        byte[] firstNonce = nonceOf(first);
-        byte[] secondNonce = nonceOf(second);
+        byte[] firstNonce = decodeNonce(first);
+        byte[] secondNonce = decodeNonce(second);
         assertThat(firstNonce).hasSize(12);
         assertThat(secondNonce).hasSize(12).isNotEqualTo(firstNonce);
     }
@@ -198,7 +204,36 @@ class SecretsUtilTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static byte[] nonceOf(String v2Encoded) {
+    private static byte[] decodeNonce(String v2Encoded) {
         return Base64.getDecoder().decode(v2Encoded.split("\\|")[1]);
+    }
+
+    // The v1 format as releases before v2 wrote and read it, kept independent of SecretsUtil.
+    private static String encryptAsEarlierReleases(String plaintext) throws Exception {
+        byte[] salt = new byte[32];
+        new SecureRandom().nextBytes(salt);
+        byte[] ciphertext = earlierReleaseCipher(Cipher.ENCRYPT_MODE, salt, 1000)
+                .doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+        Base64.Encoder encoder = Base64.getEncoder();
+        return "v1|" + encoder.encodeToString(ciphertext) + "|" + encoder.encodeToString(salt) + "|1000";
+    }
+
+    private static String decryptAsEarlierReleases(String encoded) throws Exception {
+        String[] parts = encoded.split("\\|");
+        assertThat(parts).hasSize(4).startsWith("v1");
+        byte[] ciphertext = Base64.getDecoder().decode(parts[1]);
+        byte[] salt = Base64.getDecoder().decode(parts[2]);
+        Cipher cipher = earlierReleaseCipher(Cipher.DECRYPT_MODE, salt, Integer.parseInt(parts[3]));
+        return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+    }
+
+    private static Cipher earlierReleaseCipher(int mode, byte[] salt, int iterations) throws Exception {
+        var keySpec = new PBEKeySpec(ENCRYPTION_KEY.toCharArray(), salt, iterations);
+        var key = SecretKeyFactory
+                .getInstance(EARLIER_RELEASE_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME)
+                .generateSecret(keySpec);
+        Cipher cipher = Cipher.getInstance(EARLIER_RELEASE_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
+        cipher.init(mode, key);
+        return cipher;
     }
 }
