@@ -17,6 +17,7 @@ import com.otilm.api.model.client.certificate.RemoveCertificateDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.UuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
@@ -82,6 +83,7 @@ import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateEventHistory;
+import com.otilm.core.dao.entity.CertificateLocation;
 import com.otilm.core.dao.entity.CertificateRegistrationAuthorization;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.CertificateRelationId;
@@ -91,15 +93,18 @@ import com.otilm.core.dao.entity.Connector2FunctionGroup;
 import com.otilm.core.dao.entity.Crl;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.EntityInstanceReference;
 import com.otilm.core.dao.entity.FunctionGroup;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.GroupAssociation;
+import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.OwnerAssociation;
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.RegistrationState;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
@@ -108,6 +113,7 @@ import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
+import com.otilm.core.dao.repository.CertificateLocationRepository;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
@@ -120,14 +126,17 @@ import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CrlRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
+import com.otilm.core.dao.repository.EntityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
 import com.otilm.core.dao.repository.GroupRepository;
+import com.otilm.core.dao.repository.LocationRepository;
 import com.otilm.core.dao.repository.OwnerAssociationRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
+import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.jms.producers.NotificationProducer;
 import com.otilm.core.messaging.model.NotificationMessage;
@@ -149,6 +158,7 @@ import com.otilm.core.service.CertificateEventHistoryExternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.handler.authority.lifecycle.InvalidTransitionException;
 import com.otilm.core.service.impl.CertificateServiceImpl;
+import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateTestData;
@@ -268,6 +278,21 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateRepository certificateRepository;
+
+    @Autowired
+    private TrustedCertificateRepository trustedCertificateRepository;
+
+    @Autowired
+    private TrustedCertificateWriter trustedCertificateWriter;
+
+    @Autowired
+    private LocationRepository locationRepository;
+
+    @Autowired
+    private CertificateLocationRepository certificateLocationRepository;
+
+    @Autowired
+    private EntityInstanceReferenceRepository entityInstanceReferenceRepository;
 
     @Autowired
     private CertificateRegistrationAuthorizationRepository authorizationRepository;
@@ -2035,6 +2060,255 @@ class CertificateServiceITest extends BaseSpringBootTest {
             X509CertificateTypeHandler handler = spy(x509Handler);
             doReturn(EnumSet.of(CertificateFormat.RAW)).when(handler).downloadFormats();
             return handler;
+        }
+    }
+
+    // ── TrustedCertificateGuards ─────────────────────────────────────────────
+    @Nested
+    class TrustedCertificateGuards {
+
+        @Test
+        void refusesToDelete_whenTheCertificateIsTrusted() {
+            // given
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(uuid);
+
+            // then
+            assertThatThrownBy(delete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Certificate is trusted. Remove trust first.");
+            assertThat(certificateRepository.findByUuid(certificate.getUuid())).isPresent();
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isPresent();
+        }
+
+        @Test
+        void recordsFailedHistory_whenRefusingToDeleteATrustedCertificate() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(uuid);
+
+            // then
+            assertThatThrownBy(delete).isInstanceOf(ValidationException.class);
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is trusted. Remove trust first.");
+        }
+
+        @Test
+        void recordsFailedHistory_whenBulkDeletingATrustedCertificate() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            RemoveCertificateDto request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is trusted. Remove trust first.");
+        }
+
+        @Test
+        void reportsTheSkippedTrustedCertificate_whenBulkDeleting() {
+            // given
+            var trustedCaName = "Trusted Test CA";
+            certificate.setCommonName(trustedCaName);
+            certificateRepository.save(certificate);
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            X509CertificateEntity untrusted = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+            RemoveCertificateDto request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString(), untrusted.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid())).isPresent();
+            assertThat(certificateRepository.findByUuid(untrusted.getUuid())).isEmpty();
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer).onNotificationMessage(published.capture());
+            assertThat(published.getValue())
+                    .extracting(NotificationMessage::getResource, NotificationMessage::getObjectUuid,
+                            message -> ((InternalNotificationEventData) message.getData()).getText(),
+                            message -> ((InternalNotificationEventData) message.getData()).getDetail())
+                    .containsExactly(Resource.CERTIFICATE, certificate.getUuid(),
+                            "Unable to delete certificate " + certificate.getUuid(),
+                            "Could not delete certificate %s with UUID %s: Certificate is trusted. Remove trust first."
+                                    .formatted(trustedCaName, certificate.getUuid()));
+            verify(notificationProducer, never())
+                    .produceInternalNotificationMessage(any(), Mockito.eq(certificate.getUuid()), any(), any(), any());
+        }
+
+        @Test
+        void removesNothingFromLocations_whenTheCertificateIsTrusted() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            storeInLocation(certificate);
+            stubLocationRemoval();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(uuid);
+
+            // then
+            assertThatThrownBy(delete).isInstanceOf(ValidationException.class);
+            mockServer.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH)));
+            assertThat(certificateLocationRepository.findByCertificateUuidIn(List.of(certificate.getUuid())))
+                    .hasSize(1);
+        }
+
+        @Test
+        void removesOnlyTheUntrustedCertificateFromLocations_whenBulkDeleting() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            X509CertificateEntity untrusted = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+            storeInLocation(certificate);
+            storeInLocation(untrusted);
+            stubLocationRemoval();
+            RemoveCertificateDto request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString(), untrusted.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            mockServer.verify(1, WireMock.postRequestedFor(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH)));
+            assertThat(certificateLocationRepository.findByCertificateUuidIn(List.of(certificate.getUuid())))
+                    .hasSize(1);
+            assertThat(certificateRepository.findByUuid(untrusted.getUuid())).isEmpty();
+        }
+
+        @Test
+        void keepsTheTrust_whenArchivingATrustedCertificate() throws Exception {
+            // given
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+
+            // when
+            certificateService.archiveCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().isArchived()).isTrue();
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isPresent();
+        }
+
+        @Test
+        void archivesTheTrustedCertificateWithTheOthers_whenBulkArchiving() {
+            // given
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+            X509CertificateEntity untrusted = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+
+            // when
+            certificateService
+                    .bulkArchiveCertificates(List.of(certificate.getSecuredUuid(), untrusted.getSecuredUuid()));
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().isArchived()).isTrue();
+            assertThat(certificateRepository.findByUuid(untrusted.getUuid()).orElseThrow().isArchived()).isTrue();
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isPresent();
+        }
+
+        @Test
+        void addsAValidationTrustRow_whenTrustedCaIsSet() throws Exception {
+            // given
+            certificate.setTrustedCa(false);
+            certificateRepository.save(certificate);
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid()))
+                    .hasValueSatisfying(trust -> {
+                        assertThat(trust.isValidation()).isTrue();
+                        assertThat(trust.isPlatform()).isFalse();
+                    });
+        }
+
+        @Test
+        void removesTheValidationOnlyTrustRow_whenTrustedCaIsCleared() throws Exception {
+            // given
+            certificate.setTrustedCa(false);
+            certificateRepository.save(certificate);
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(false).build();
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isEmpty();
+        }
+
+        @Test
+        void keepsThePlatformTrust_whenTrustedCaIsCleared() throws Exception {
+            // given
+            certificate.setTrustedCa(false);
+            certificateRepository.save(certificate);
+            TrustedCertificate trust = trustedCertificateWriter
+                    .insert(certificate, true, true, TrustedCertificatePlatformState.APPLIED);
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(false).build();
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            TrustedCertificate reloaded = trustedCertificateRepository.findById(trust.getUuid()).orElseThrow();
+            assertThat(reloaded.isValidation()).isFalse();
+            assertThat(reloaded.isPlatform()).isTrue();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────────
+
+        private static final String LOCATION_REMOVAL_PATH = "/v1/entityProvider/entities/[^/]+/locations/remove";
+
+        private void storeInLocation(X509CertificateEntity held) {
+            EntityInstanceReference entity = new EntityInstanceReference();
+            entity.setEntityInstanceUuid(UUID.randomUUID().toString());
+            entity.setConnector(connector);
+            entity = entityInstanceReferenceRepository.save(entity);
+            Location location = new Location();
+            location.setUuid(UUID.randomUUID());
+            location.setName("location of " + held.getUuid());
+            location.setEntityInstanceReference(entity);
+            location.setEnabled(true);
+            location.setSupportMultipleEntries(true);
+            CertificateLocation certificateLocation = new CertificateLocation();
+            certificateLocation.setCertificate(held);
+            certificateLocation.setLocation(location);
+            location.getCertificates().add(certificateLocation);
+            locationRepository.save(location);
+        }
+
+        private void stubLocationRemoval() {
+            mockServer
+                    .stubFor(WireMock
+                            .post(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH))
+                            .willReturn(WireMock.okJson("{}")));
         }
     }
 

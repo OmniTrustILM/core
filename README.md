@@ -82,6 +82,8 @@ Application supports two types of message brokers:
   - **SAS (Shared Access Signature)** - uses connection string with policy name and key
   - **AAD (Azure Active Directory / Entra ID)** - uses OAuth2 with Service Principal credentials
 
+Core connects to Azure Service Bus through Qpid failover, so a connection that Service Bus closes when its token expires reconnects with a new token. Unless `BROKER_URL` sets them, Core adds the Qpid options `failover.maxReconnectAttempts`, `failover.startupMaxReconnectAttempts`, `failover.maxReconnectDelay`, `jms.sendTimeout` and `jms.requestTimeout`. They allow 20 reconnect attempts at most 10 seconds apart, one attempt for a connection that has never connected, and 15 seconds for a send or request waiting for a reconnect, which Qpid checks every few seconds. When connection attempts are slow, recovery and a waiting send take longer than these values.
+
 ### Authentication configuration
 
 | Broker              | Authentication    | Required variables                                                               |
@@ -118,7 +120,7 @@ Application supports two types of message brokers:
 | `BROKER_AZURE_TENANT_ID`              | Azure AD tenant ID (required for ServiceBus+AAD authentication)                                                                                  | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
 | `BROKER_AZURE_CLIENT_ID`              | Azure AD application (client) ID (required for ServiceBus+AAD)                                                                                   | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
 | `BROKER_AZURE_CLIENT_SECRET`          | Azure AD client secret (required for ServiceBus+AAD authentication)                                                                              | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
-| `BROKER_AZURE_TOKEN_REFRESH_INTERVAL` | Azure AD token refresh interval in seconds (required for ServiceBus+AAD authentication)                                                          | ![](https://img.shields.io/badge/-NO-red.svg)             | `300`               |
+| `BROKER_AZURE_TOKEN_REFRESH_INTERVAL` | Seconds before expiry from which a cached Azure AD token is no longer used for a new connection; not a periodic refresh                          | ![](https://img.shields.io/badge/-NO-red.svg)             | `300`               |
 | `BROKER_AZURE_TOKEN_GETTING_TIMEOUT`  | Azure AD token getting timeout in seconds (required for ServiceBus+AAD authentication)                                                           | ![](https://img.shields.io/badge/-NO-red.svg)             | `30`                |
 | `BROKER_EXCHANGE`                     | Message broker exchange/topic name                                                                                                               | ![](https://img.shields.io/badge/-NO-red.svg)             | `ilm`               |
 | `BROKER_VHOST`                        | Message broker vhost (for RabbitMQ only)                                                                                                         | ![](https://img.shields.io/badge/-NO-red.svg)             | `N/A`               |

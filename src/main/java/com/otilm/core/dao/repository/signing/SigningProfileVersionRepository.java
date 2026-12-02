@@ -1,6 +1,7 @@
 package com.otilm.core.dao.repository.signing;
 
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
+import com.otilm.core.dao.entity.signing.SigningProfile;
 import com.otilm.core.dao.entity.signing.SigningProfileVersion;
 import com.otilm.core.signing.CertificateHold;
 import java.util.Collection;
@@ -36,13 +37,14 @@ public interface SigningProfileVersionRepository extends JpaRepository<SigningPr
     @Query("SELECT DISTINCT v.signingProfile.name FROM SigningProfileVersion v WHERE v.tokenProfileUuid = :tokenProfileUuid AND v.version = v.signingProfile.latestVersion ORDER BY v.signingProfile.name")
     List<String> findSigningProfileNamesUsingTokenProfileInLatestVersion(UUID tokenProfileUuid);
 
-    @Query("SELECT DISTINCT v.signingProfile.name FROM SigningProfileVersion v WHERE v.timestampSourceProfileUuid = :timestampSourceProfileUuid ORDER BY v.signingProfile.name")
-    List<String> findSigningProfileNamesUsingTimestampSourceProfile(UUID timestampSourceProfileUuid);
+    @Query("SELECT DISTINCT p FROM SigningProfileVersion v JOIN v.signingProfile p WHERE v.timestampSourceProfileUuid = :timestampSourceProfileUuid ORDER BY p.name")
+    List<SigningProfile> findSigningProfilesUsingTimestampSourceProfile(UUID timestampSourceProfileUuid);
 
-    @Query("SELECT DISTINCT v.signingProfile.name FROM SigningProfileVersion v WHERE v.timestampSourceProfileUuid = :timestampSourceProfileUuid AND v.version = v.signingProfile.latestVersion ORDER BY v.signingProfile.name")
-    List<String> findSigningProfileNamesUsingTimestampSourceProfileInLatestVersion(UUID timestampSourceProfileUuid);
+    @Query("SELECT p FROM SigningProfileVersion v JOIN v.signingProfile p WHERE v.timestampSourceProfileUuid = :timestampSourceProfileUuid AND v.version = p.latestVersion ORDER BY p.name")
+    List<SigningProfile> findSigningProfilesUsingTimestampSourceProfileInLatestVersion(UUID timestampSourceProfileUuid);
 
-    @Query("SELECT v FROM SigningProfileVersion v WHERE v.signingProfileUuid = :signingProfileUuid AND v.version = v.signingProfile.latestVersion")
+    /** Fetches the profile with its version, so a caller outside a transaction reads the profile in the same query. */
+    @Query("SELECT v FROM SigningProfileVersion v JOIN FETCH v.signingProfile p WHERE v.signingProfileUuid = :signingProfileUuid AND v.version = p.latestVersion")
     Optional<SigningProfileVersion> findLatestByProfileUuid(UUID signingProfileUuid);
 
     /**
