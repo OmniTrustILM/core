@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.http.Fault;
-import com.otilm.api.clients.signing.contentsigning.ContentSigningFormattingPaths;
+import com.otilm.api.clients.signing.v2.ContentSigningPaths;
+import com.otilm.api.clients.signing.v2.SignatureFormattingPaths;
 import com.otilm.api.model.client.connector.v2.ConnectorInterface;
+import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.content.data.ProtectionLevel;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
@@ -16,14 +18,14 @@ import com.otilm.api.model.common.error.ErrorCode;
 import com.otilm.api.model.common.error.ProblemDetailExtended;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ContentSigningFormattingAttributesDto;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ContentSigningFormattingOperation;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ProfileAttributeErrorDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.SignedDocumentResponseDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.TimestampImprintResponseDto;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ValidateProfileResponseDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.ContentSigningDeclarationDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
+import com.otilm.api.model.connector.signatures.formatting.v2.SigningProfileAttributeErrorDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.ValidateSigningProfileResponseDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.util.SignatureFamilyFixtures;
 import com.otilm.core.util.builders.SignatureFamilyDeclarationDtoBuilder;
@@ -38,9 +40,9 @@ import org.springframework.util.unit.DataSize;
 import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
 
 /**
- * Mock of a V2 content-signing formatting connector, backing {@code CONTENT_SIGNING} workflow profiles. It serves
- * {@link ConnectorInterface#CONTENT_SIGNING_FORMATTING} and declares the four AdES families up to {@code SIGNED}, plus
- * {@link ConnectorInterface#SIGNATURE_FORMATTING} for the legacy flat attributes route.
+ * Mock of a content-signing formatting connector, backing {@code CONTENT_SIGNING} workflow profiles. It serves
+ * {@link ConnectorInterface#SIGNATURE_FORMATTING} v2 with the {@link FeatureFlag#CONTENT_SIGNING} feature and declares
+ * the four AdES families up to {@code SIGNED}.
  */
 public class ContentSigningFormattingMock extends BaseConnectorMock {
 
@@ -55,8 +57,7 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
                 .of(interfaceInfo(ConnectorInterface.INFO, List.of()),
                         interfaceInfo(ConnectorInterface.HEALTH, List.of()),
                         interfaceInfo(ConnectorInterface.METRICS, List.of()),
-                        interfaceInfo(ConnectorInterface.SIGNATURE_FORMATTING, List.of()),
-                        interfaceInfo(ConnectorInterface.CONTENT_SIGNING_FORMATTING, List.of())));
+                        interfaceInfo(ConnectorInterface.SIGNATURE_FORMATTING, List.of(FeatureFlag.CONTENT_SIGNING))));
         stubAdesFamiliesUpTo(SignatureLevel.SIGNED);
         stubValidateProfileAnswering(Set.of(DocumentTransferMode.INLINE));
     }
@@ -70,14 +71,14 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
                         .withHighestLevel(highestLevel)
                         .build())
                 .toList();
-        return stubDeclaration(new ContentSigningDeclarationDto(new ArrayList<>(families)));
+        return stubDeclaration(new SignatureFormattingDeclarationDto(new ArrayList<>(families)));
     }
 
     /** Stubs the declaration route Core reads when it connects or reconnects the connector. */
-    public ContentSigningFormattingMock stubDeclaration(ContentSigningDeclarationDto declaration) {
+    public ContentSigningFormattingMock stubDeclaration(SignatureFormattingDeclarationDto declaration) {
         server
                 .stubFor(WireMock
-                        .get(WireMock.urlPathMatching(".*" + ContentSigningFormattingPaths.DECLARATION))
+                        .get(WireMock.urlPathMatching(".*" + SignatureFormattingPaths.DECLARATION))
                         .willReturn(WireMock.okJson(serialize(declaration, "content-signing declaration"))));
         return this;
     }
@@ -87,38 +88,39 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
      * constructor stubs {@code INLINE}, which every family the mock declares accepts.
      */
     public ContentSigningFormattingMock stubValidateProfileAnswering(Set<DocumentTransferMode> transferModes) {
-        return stubValidateProfile(new ValidateProfileResponseDto(List.of(), transferModes));
+        return stubValidateProfile(new ValidateSigningProfileResponseDto(List.of(), transferModes));
     }
 
     /** Answers {@code validateProfile}, which Signing Profile save calls, with one error for {@code attributeName}. */
     public ContentSigningFormattingMock stubValidateProfileReporting(String attributeName, String reason) {
-        return stubValidateProfile(new ValidateProfileResponseDto(
-                List.of(new ProfileAttributeErrorDto(attributeName, reason)), Set.of(DocumentTransferMode.INLINE)));
+        return stubValidateProfile(new ValidateSigningProfileResponseDto(
+                List.of(new SigningProfileAttributeErrorDto(attributeName, reason)),
+                Set.of(DocumentTransferMode.INLINE)));
     }
 
     /** Drops the connection on {@code validateProfile}, as an unreachable connector does to Signing Profile save. */
     public ContentSigningFormattingMock stubValidateProfileUnreachable() {
         server
                 .stubFor(WireMock
-                        .post(WireMock.urlPathMatching(".*" + ContentSigningFormattingPaths.VALIDATE_PROFILE))
+                        .post(WireMock.urlPathMatching(".*" + SignatureFormattingPaths.VALIDATE_PROFILE))
                         .willReturn(WireMock.aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
         return this;
     }
 
-    private ContentSigningFormattingMock stubValidateProfile(ValidateProfileResponseDto response) {
+    private ContentSigningFormattingMock stubValidateProfile(ValidateSigningProfileResponseDto response) {
         server
                 .stubFor(WireMock
-                        .post(WireMock.urlPathMatching(".*" + ContentSigningFormattingPaths.VALIDATE_PROFILE))
+                        .post(WireMock.urlPathMatching(".*" + SignatureFormattingPaths.VALIDATE_PROFILE))
                         .willReturn(WireMock.okJson(serialize(response, "profile validation result"))));
         return this;
     }
 
     public ContentSigningFormattingMock stubBaselineAndTimestampOperations() {
         stubComputeDtbs(ComputeDtbsEchoTransformer.NAME);
-        stubOperation(ContentSigningFormattingOperation.EMBED_SIGNATURE_VALUE, signedDocumentJson("signed-document"));
-        stubOperation(ContentSigningFormattingOperation.COMPUTE_SIGNATURE_TIMESTAMP_IMPRINT,
+        stubOperation(SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, signedDocumentJson("signed-document"));
+        stubOperation(SignatureFormattingOperation.COMPUTE_SIGNATURE_TIMESTAMP_IMPRINT,
                 timestampImprintJson(new byte[32]));
-        stubOperation(ContentSigningFormattingOperation.EMBED_SIGNATURE_TIMESTAMP,
+        stubOperation(SignatureFormattingOperation.EMBED_SIGNATURE_TIMESTAMP,
                 signedDocumentJson("timestamped-document"));
         return this;
     }
@@ -128,7 +130,7 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
      * {@code mediaType}.
      */
     public ContentSigningFormattingMock stubEmbedSignatureValueNaming(String mediaType) {
-        stubOperation(ContentSigningFormattingOperation.EMBED_SIGNATURE_VALUE,
+        stubOperation(SignatureFormattingOperation.EMBED_SIGNATURE_VALUE,
                 signedDocumentJson("signed-document", mediaType));
         return this;
     }
@@ -145,8 +147,8 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
         server
                 .stubFor(WireMock
                         .post(WireMock
-                                .urlPathMatching(".*" + ContentSigningFormattingPaths
-                                        .operation(ContentSigningFormattingOperation.COMPUTE_DTBS)))
+                                .urlPathMatching(".*"
+                                        + ContentSigningPaths.operation(SignatureFormattingOperation.COMPUTE_DTBS)))
                         .willReturn(WireMock
                                 .aResponse()
                                 .withStatus(problem.getStatus())
@@ -160,7 +162,7 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
      */
     public ContentSigningFormattingMock stubComputeDtbsExceeding(DataSize readLimit) {
         String oversizedFormattingContext = "A".repeat(Math.toIntExact(readLimit.toBytes()));
-        stubOperation(ContentSigningFormattingOperation.COMPUTE_DTBS,
+        stubOperation(SignatureFormattingOperation.COMPUTE_DTBS,
                 "{\"formattingContext\":\"" + oversizedFormattingContext + "\"}");
         return this;
     }
@@ -173,8 +175,8 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
         server
                 .stubFor(WireMock
                         .post(WireMock
-                                .urlPathMatching(".*" + ContentSigningFormattingPaths
-                                        .operation(ContentSigningFormattingOperation.COMPUTE_DTBS)))
+                                .urlPathMatching(".*"
+                                        + ContentSigningPaths.operation(SignatureFormattingOperation.COMPUTE_DTBS)))
                         .atPriority(1)
                         .withRequestBody(WireMock
                                 .matchingJsonPath("$.document.document",
@@ -191,8 +193,8 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
         server
                 .stubFor(WireMock
                         .post(WireMock
-                                .urlPathMatching(".*" + ContentSigningFormattingPaths
-                                        .operation(ContentSigningFormattingOperation.COMPUTE_DTBS)))
+                                .urlPathMatching(".*"
+                                        + ContentSigningPaths.operation(SignatureFormattingOperation.COMPUTE_DTBS)))
                         .willReturn(WireMock
                                 .aResponse()
                                 .withStatus(200)
@@ -200,10 +202,10 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
                                 .withTransformers(transformerName)));
     }
 
-    private void stubOperation(ContentSigningFormattingOperation operation, String responseJson) {
+    private void stubOperation(SignatureFormattingOperation operation, String responseJson) {
         server
                 .stubFor(WireMock
-                        .post(WireMock.urlPathMatching(".*" + ContentSigningFormattingPaths.operation(operation)))
+                        .post(WireMock.urlPathMatching(".*" + ContentSigningPaths.operation(operation)))
                         .willReturn(WireMock.okJson(responseJson)));
     }
 
@@ -271,12 +273,46 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
     public ContentSigningFormattingMock stubPerOperationFormattingAttributes() {
         try {
             String body = profileListing(List.of());
-            for (ContentSigningFormattingOperation operation : ContentSigningFormattingOperation.values()) {
+            for (SignatureFormattingOperation operation : SignatureFormattingOperation.values()) {
                 server
                         .stubFor(WireMock
                                 .get(WireMock
-                                        .urlPathMatching(".*" + ContentSigningFormattingPaths.attributes(operation)))
+                                        .urlPathMatching(".*" + SignatureFormattingPaths.attributesPath(operation)))
                                 .willReturn(WireMock.okJson(body)));
+            }
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Failed to serialize the formatting attribute listing for WireMock stub", e);
+        }
+        return this;
+    }
+
+    /**
+     * Lists no attributes on every operation for {@code family} and refuses every other family, as a connector that
+     * serves only that family does.
+     */
+    public ContentSigningFormattingMock stubPerOperationFormattingAttributesServingOnly(String family) {
+        ProblemDetailExtended unservedFamily = ProblemDetailExtended
+                .fromErrorCode(ErrorCode.PARAMETER_UNSUPPORTED, "family not served by the mock", null, null);
+        try {
+            String body = profileListing(List.of());
+            for (SignatureFormattingOperation operation : SignatureFormattingOperation.values()) {
+                String listingPath = ".*" + SignatureFormattingPaths.attributesPath(operation);
+                server
+                        .stubFor(WireMock
+                                .get(WireMock.urlPathMatching(listingPath))
+                                .atPriority(1)
+                                .withQueryParam(SignatureFormattingPaths.FAMILY_PARAMETER, WireMock.equalTo(family))
+                                .willReturn(WireMock.okJson(body)));
+                server
+                        .stubFor(WireMock
+                                .get(WireMock.urlPathMatching(listingPath))
+                                .atPriority(2)
+                                .willReturn(WireMock
+                                        .aResponse()
+                                        .withStatus(unservedFamily.getStatus())
+                                        .withHeader("Content-Type", "application/problem+json")
+                                        .withBody(serialize(ObjectMapperFactory.wire(), unservedFamily,
+                                                "problem document"))));
             }
         } catch (JsonProcessingException e) {
             throw new RuntimeException("Failed to serialize the formatting attribute listing for WireMock stub", e);
@@ -299,11 +335,11 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
             boolean required) {
         try {
             String body = profileListing(List.of(attributeDefinition(attrUuid, attrName, required)));
-            for (ContentSigningFormattingOperation operation : ContentSigningFormattingOperation.values()) {
+            for (SignatureFormattingOperation operation : SignatureFormattingOperation.values()) {
                 server
                         .stubFor(WireMock
                                 .get(WireMock
-                                        .urlPathMatching(".*" + ContentSigningFormattingPaths.attributes(operation)))
+                                        .urlPathMatching(".*" + SignatureFormattingPaths.attributesPath(operation)))
                                 .willReturn(WireMock.okJson(body)));
             }
         } catch (JsonProcessingException e) {
@@ -324,11 +360,11 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
         definition.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
         try {
             String body = profileListing(List.of(definition));
-            for (ContentSigningFormattingOperation operation : ContentSigningFormattingOperation.values()) {
+            for (SignatureFormattingOperation operation : SignatureFormattingOperation.values()) {
                 server
                         .stubFor(WireMock
                                 .get(WireMock
-                                        .urlPathMatching(".*" + ContentSigningFormattingPaths.attributes(operation)))
+                                        .urlPathMatching(".*" + SignatureFormattingPaths.attributesPath(operation)))
                                 .willReturn(WireMock.okJson(body)));
             }
         } catch (JsonProcessingException e) {
@@ -341,12 +377,12 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
      * Declares one attribute on a single operation, so a caller can tell which operations an aggregate actually fetched
      * from the names it returns.
      */
-    public ContentSigningFormattingMock stubFormattingAttributeDefinitionFor(
-            ContentSigningFormattingOperation operation, UUID attrUuid, String attrName) {
+    public ContentSigningFormattingMock stubFormattingAttributeDefinitionFor(SignatureFormattingOperation operation,
+            UUID attrUuid, String attrName) {
         try {
             server
                     .stubFor(WireMock
-                            .get(WireMock.urlPathMatching(".*" + ContentSigningFormattingPaths.attributes(operation)))
+                            .get(WireMock.urlPathMatching(".*" + SignatureFormattingPaths.attributesPath(operation)))
                             .willReturn(WireMock
                                     .okJson(profileListing(List.of(attributeDefinition(attrUuid, attrName, false))))));
         } catch (JsonProcessingException e) {
@@ -372,14 +408,14 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
         try {
             String computeDtbsListing = requestListing(requestAttributes);
             String emptyListing = profileListing(List.of());
-            for (ContentSigningFormattingOperation operation : ContentSigningFormattingOperation.values()) {
-                String body = operation == ContentSigningFormattingOperation.COMPUTE_DTBS
+            for (SignatureFormattingOperation operation : SignatureFormattingOperation.values()) {
+                String body = operation == SignatureFormattingOperation.COMPUTE_DTBS
                         ? computeDtbsListing
                         : emptyListing;
                 server
                         .stubFor(WireMock
                                 .get(WireMock
-                                        .urlPathMatching(".*" + ContentSigningFormattingPaths.attributes(operation)))
+                                        .urlPathMatching(".*" + SignatureFormattingPaths.attributesPath(operation)))
                                 .willReturn(WireMock.okJson(body)));
             }
         } catch (JsonProcessingException e) {
@@ -391,21 +427,36 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
     /** The number of requests Core made for attribute definitions, across every content-signing operation. */
     public int attributeDefinitionListings() {
         int listings = 0;
-        for (ContentSigningFormattingOperation operation : ContentSigningFormattingOperation.values()) {
+        for (SignatureFormattingOperation operation : SignatureFormattingOperation.values()) {
             listings += server
                     .findAll(WireMock
                             .getRequestedFor(WireMock
-                                    .urlPathMatching(".*" + ContentSigningFormattingPaths.attributes(operation))))
+                                    .urlPathMatching(".*" + SignatureFormattingPaths.attributesPath(operation))))
                     .size();
         }
         return listings;
     }
 
     /**
+     * The {@code family} query parameter of each attribute listing for {@code operation}, in call order. An empty entry
+     * marks a listing that omitted it.
+     */
+    public List<String> familiesRequestedBy(SignatureFormattingOperation operation) {
+        return server
+                .findAll(WireMock
+                        .getRequestedFor(
+                                WireMock.urlPathMatching(".*" + SignatureFormattingPaths.attributesPath(operation))))
+                .stream()
+                .map(request -> request.queryParameter(SignatureFormattingPaths.FAMILY_PARAMETER))
+                .map(family -> family.isPresent() ? family.firstValue() : "")
+                .toList();
+    }
+
+    /**
      * The {@code signatureAlgorithm} each request to {@code operation} carried, in call order. An empty entry marks a
      * request that named none.
      */
-    public List<String> signatureAlgorithmsReceivedBy(ContentSigningFormattingOperation operation) {
+    public List<String> signatureAlgorithmsReceivedBy(SignatureFormattingOperation operation) {
         return bodiesReceivedBy(operation)
                 .stream()
                 .map(body -> body.path("signatureAlgorithm"))
@@ -415,7 +466,7 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
 
     /** The {@code requestAttributes} each computeDtbs request carried, in call order. */
     public List<JsonNode> requestAttributesReceivedByComputeDtbs() {
-        return bodiesReceivedBy(ContentSigningFormattingOperation.COMPUTE_DTBS)
+        return bodiesReceivedBy(SignatureFormattingOperation.COMPUTE_DTBS)
                 .stream()
                 .map(body -> body.path("requestAttributes"))
                 .toList();
@@ -423,24 +474,24 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
 
     /** The {@code document} transfer each computeDtbs request carried, in call order. */
     public List<JsonNode> documentTransfersReceivedByComputeDtbs() {
-        return bodiesReceivedBy(ContentSigningFormattingOperation.COMPUTE_DTBS)
+        return bodiesReceivedBy(SignatureFormattingOperation.COMPUTE_DTBS)
                 .stream()
                 .map(body -> body.path("document"))
                 .toList();
     }
 
     /** The {@code formattingAttributes} each request to {@code operation} carried, in call order. */
-    public List<JsonNode> formattingAttributesReceivedBy(ContentSigningFormattingOperation operation) {
+    public List<JsonNode> formattingAttributesReceivedBy(SignatureFormattingOperation operation) {
         return bodiesReceivedBy(operation).stream().map(body -> body.path("formattingAttributes")).toList();
     }
 
-    private List<JsonNode> bodiesReceivedBy(ContentSigningFormattingOperation operation) {
-        return bodiesPostedTo(ContentSigningFormattingPaths.operation(operation));
+    private List<JsonNode> bodiesReceivedBy(SignatureFormattingOperation operation) {
+        return bodiesPostedTo(ContentSigningPaths.operation(operation));
     }
 
     /** The bodies of the {@code validateProfile} requests Core sent, in call order. */
     public List<JsonNode> validateProfileRequests() {
-        return bodiesPostedTo(ContentSigningFormattingPaths.VALIDATE_PROFILE);
+        return bodiesPostedTo(SignatureFormattingPaths.VALIDATE_PROFILE);
     }
 
     private List<JsonNode> bodiesPostedTo(String path) {
@@ -460,13 +511,11 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
     }
 
     private static String profileListing(List<BaseAttribute> profileAttributes) throws JsonProcessingException {
-        return OBJECT_MAPPER
-                .writeValueAsString(new ContentSigningFormattingAttributesDto(profileAttributes, List.of()));
+        return OBJECT_MAPPER.writeValueAsString(new SignatureFormattingAttributesDto(profileAttributes, List.of()));
     }
 
     private static String requestListing(List<BaseAttribute> requestAttributes) throws JsonProcessingException {
-        return OBJECT_MAPPER
-                .writeValueAsString(new ContentSigningFormattingAttributesDto(List.of(), requestAttributes));
+        return OBJECT_MAPPER.writeValueAsString(new SignatureFormattingAttributesDto(List.of(), requestAttributes));
     }
 
     /** A string request attribute in {@code group}, or ungrouped when {@code group} is {@code null}. */

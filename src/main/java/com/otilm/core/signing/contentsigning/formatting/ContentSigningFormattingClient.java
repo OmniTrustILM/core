@@ -3,7 +3,7 @@ package com.otilm.core.signing.contentsigning.formatting;
 import com.otilm.api.clients.ApiClientConnectorInfo;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.ValidationException;
-import com.otilm.api.interfaces.client.v1.signing.contentsigning.ContentSigningFormattingSyncApiClient;
+import com.otilm.api.interfaces.client.v2.signing.ContentSigningSyncApiClient;
 import com.otilm.api.model.connector.signatures.contentsigning.common.ComputeDtbsRequestDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.ComputeDtbsResponseDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.EmbedSignatureValueRequestDto;
@@ -122,8 +122,7 @@ public class ContentSigningFormattingClient {
      */
     private <T> T call(String step, ApiClientConnectorInfo connector, ConnectorCall<T> operation,
             Function<Exception, Classification> classifier) throws SigningEngineException {
-        ContentSigningFormattingSyncApiClient apiClient = connectorApiFactory
-                .getContentSigningFormattingApiClient(connector);
+        ContentSigningSyncApiClient apiClient = connectorApiFactory.getContentSigningApiClientV2(connector);
         try {
             return operation.execute(apiClient);
         } catch (ConnectorException | ValidationException | IllegalStateException e) {
@@ -135,6 +134,6 @@ public class ContentSigningFormattingClient {
 
     @FunctionalInterface
     private interface ConnectorCall<T> {
-        T execute(ContentSigningFormattingSyncApiClient client) throws ConnectorException;
+        T execute(ContentSigningSyncApiClient client) throws ConnectorException;
     }
 }

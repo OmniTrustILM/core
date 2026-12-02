@@ -1,6 +1,6 @@
 package com.otilm.core.dao.entity;
 
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.ContentSigningDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -30,5 +30,5 @@ public class ConnectorContentSigningDeclaration {
 
     @Column(name = "declaration", nullable = false, columnDefinition = "jsonb")
     @JdbcTypeCode(SqlTypes.JSON)
-    private ContentSigningDeclarationDto declaration;
+    private SignatureFormattingDeclarationDto declaration;
 }

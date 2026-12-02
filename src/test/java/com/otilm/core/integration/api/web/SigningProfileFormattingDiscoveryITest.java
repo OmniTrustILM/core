@@ -18,7 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class SigningProfileFormattingDiscoveryITest extends BaseSpringBootTest {
 
-    private static final String PATH = "/v1/signingProfiles/signatureFormattingConnectors/%s/contentSigningFormattingAttributes";
+    private static final String PATH = "/v1/signingProfiles/signatureFormattingConnectors/%s/contentSigningAttributes";
 
     @Autowired
     private MockMvc mockMvc;

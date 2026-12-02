@@ -57,6 +57,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class FormattingAttributeDefinitionsTest {
 
+    private static final String FAMILY = "pades";
+
     private static final Duration TTL = Duration.ofMinutes(5);
     private static final ContentSigningFormattingDefinitions NO_DEFINITIONS = new ContentSigningFormattingDefinitions(
             List.of(), List.of());
@@ -111,14 +113,14 @@ class FormattingAttributeDefinitionsTest {
         void asksTheContentSigningFormatterAgain_whenTheConnectorIsReloadedAfterAnEdit() throws Exception {
             // given — a signature that captured the connector before an edit loads after the edit cleared the cache
             var workflow = contentSigningWorkflowAt(SignatureLevel.SIGNED);
-            when(contentSigningFormattingAttributes.aggregate(any(), any())).thenReturn(NO_DEFINITIONS);
+            when(contentSigningFormattingAttributes.aggregate(any(), any(), any())).thenReturn(NO_DEFINITIONS);
             definitions.forContentSigning(connectorAt("http://before-edit.test"), workflow);
 
             // when
             definitions.forContentSigning(connectorAt("http://after-edit.test"), workflow);
 
             // then
-            verify(contentSigningFormattingAttributes, times(2)).aggregate(any(), any());
+            verify(contentSigningFormattingAttributes, times(2)).aggregate(any(), any(), any());
         }
 
         @Test
@@ -159,13 +161,13 @@ class FormattingAttributeDefinitionsTest {
         void readsTheOperationsTheLevelReaches_whenTheProfileSignsContent() throws Exception {
             // given
             var level = SignatureLevel.TIMESTAMPED;
-            when(contentSigningFormattingAttributes.aggregate(any(), any())).thenReturn(NO_DEFINITIONS);
+            when(contentSigningFormattingAttributes.aggregate(any(), any(), any())).thenReturn(NO_DEFINITIONS);
 
             // when
             definitions.forContentSigning(formatter, contentSigningWorkflowAt(level));
 
             // then
-            verify(contentSigningFormattingAttributes).aggregate(formatter, level);
+            verify(contentSigningFormattingAttributes).aggregate(formatter, FAMILY, level);
         }
     }
 
@@ -179,7 +181,7 @@ class FormattingAttributeDefinitionsTest {
             // given
             BaseAttribute profileAttribute = aDataAttribute().withName("data_formattingPolicy").build();
             DataAttributeV3 requestAttribute = aDataAttribute().withName("data_formattingLocation").build();
-            when(contentSigningFormattingAttributes.aggregate(any(), any()))
+            when(contentSigningFormattingAttributes.aggregate(any(), any(), any()))
                     .thenReturn(new ContentSigningFormattingDefinitions(List.of(profileAttribute),
                             List.of(requestAttribute)));
 
@@ -304,6 +306,6 @@ class FormattingAttributeDefinitionsTest {
     }
 
     private ManagedContentSigningWorkflow contentSigningWorkflowAt(SignatureLevel level) {
-        return new ManagedContentSigningWorkflow(connectorUuid, List.of(), null, level, null, null, null);
+        return new ManagedContentSigningWorkflow(connectorUuid, List.of(), FAMILY, level, null, null, null);
     }
 }

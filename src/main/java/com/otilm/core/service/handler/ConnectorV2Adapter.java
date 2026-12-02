@@ -12,7 +12,7 @@ import com.otilm.api.model.client.connector.v2.ConnectorInterfaceInfo;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.connector.v2.HealthInfo;
 import com.otilm.api.model.client.connector.v2.InfoResponse;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.ContentSigningDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
 import com.otilm.api.model.core.connector.v2.ConnectInfo;
 import com.otilm.api.model.core.connector.v2.ConnectInfoV2;
 import com.otilm.core.client.ConnectorApiFactory;
@@ -22,6 +22,7 @@ import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.repository.ConnectorContentSigningDeclarationRepository;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.service.writer.KeyTransferCapabilityWriter;
+import com.otilm.core.signing.formatting.SignatureFormattingInterfaces;
 import com.otilm.core.util.NullUtil;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -92,17 +93,18 @@ public class ConnectorV2Adapter implements ConnectorAdapter {
         connectInfo.setConnector(infoResponse.getConnector());
         connectInfo.setInterfaces(infoResponse.getInterfaces());
         if (servesContentSigning(connectInfo)) {
-            connectInfo.setContentSigningDeclaration(declarationOf(connectorInfo));
+            connectInfo.setSignatureFormattingDeclaration(declarationOf(connectorInfo));
         }
         return connectInfo;
     }
 
     /** The connector has already answered its info. A 404 or 500 here therefore marks a faulty connector. */
-    private ContentSigningDeclarationDto declarationOf(ApiClientConnectorInfo connectorInfo) throws ConnectorException {
+    private SignatureFormattingDeclarationDto declarationOf(ApiClientConnectorInfo connectorInfo)
+            throws ConnectorException {
         try {
             return connectorApiFactory
-                    .getContentSigningFormattingApiClient(connectorInfo)
-                    .getDeclaration(connectorInfo);
+                    .getSignatureFormattingApiClientV2(connectorInfo)
+                    .getFormattingDeclaration(connectorInfo);
         } catch (ConnectorEntityNotFoundException | ConnectorServerException e) {
             throw new ConnectorException("Unable to read the content-signing declaration: " + e.getMessage(), e,
                     connectorInfo);
@@ -111,7 +113,8 @@ public class ConnectorV2Adapter implements ConnectorAdapter {
 
     /**
      * Requires the info, health and metrics interfaces and at least one functional interface. Refuses an interface
-     * entry that has no code, and a content-signing formatting connector without a declaration.
+     * entry that has no code, a signing workflow advertised on the wrong signatureFormatting version, and a
+     * content-signing formatting connector without a declaration.
      */
     @Override
     public void validateConnection(ConnectInfo connectInfoV2) {
@@ -146,7 +149,9 @@ public class ConnectorV2Adapter implements ConnectorAdapter {
                     "Connector is missing any functional interface. At least one functional interface must be implemented in addition to mandatory interfaces.");
         }
 
-        if (servesContentSigning(connectInfo) && connectInfo.getContentSigningDeclaration() == null) {
+        connectInfo.getInterfaces().forEach(SignatureFormattingInterfaces::requireWorkflowsOnTheirVersion);
+
+        if (servesContentSigning(connectInfo) && connectInfo.getSignatureFormattingDeclaration() == null) {
             throw new ValidationException(
                     "A content-signing formatting connector must send its content-signing declaration.");
         }
@@ -217,8 +222,8 @@ public class ConnectorV2Adapter implements ConnectorAdapter {
 
     private void syncContentSigningDeclaration(Connector connector, ConnectInfoV2 connectInfo) {
         if (servesContentSigning(connectInfo)) {
-            ContentSigningDeclarationDto declaration = Objects
-                    .requireNonNull(connectInfo.getContentSigningDeclaration(),
+            SignatureFormattingDeclarationDto declaration = Objects
+                    .requireNonNull(connectInfo.getSignatureFormattingDeclaration(),
                             "validateConnection refuses a content-signing formatting connector without a declaration");
             contentSigningDeclarationRepository
                     .save(new ConnectorContentSigningDeclaration(connector.getUuid(), declaration));
@@ -228,9 +233,6 @@ public class ConnectorV2Adapter implements ConnectorAdapter {
     }
 
     private static boolean servesContentSigning(ConnectInfoV2 connectInfo) {
-        return connectInfo
-                .getInterfaces()
-                .stream()
-                .anyMatch(i -> i.getCode() == ConnectorInterface.CONTENT_SIGNING_FORMATTING);
+        return connectInfo.getInterfaces().stream().anyMatch(SignatureFormattingInterfaces::servesContentSigning);
     }
 }

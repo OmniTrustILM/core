@@ -416,7 +416,7 @@ public abstract class SigningProfileTestBase extends BaseSpringBootTest {
         ConnectorInterfaceEntity connectorInterface = new ConnectorInterfaceEntity();
         connectorInterface.setConnectorUuid(connector.getUuid());
         connectorInterface.setInterfaceCode(ConnectorInterface.SIGNATURE_FORMATTING);
-        connectorInterface.setVersion("1.0.0");
+        connectorInterface.setVersion("v1");
         connectorInterface.setFeatures(List.of(FeatureFlag.TIMESTAMPING));
         connectorInterfaceRepository.save(connectorInterface);
 
