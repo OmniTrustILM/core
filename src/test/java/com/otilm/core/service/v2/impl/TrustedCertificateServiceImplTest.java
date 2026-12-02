@@ -58,6 +58,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -206,7 +207,7 @@ class TrustedCertificateServiceImplTest {
 
         // then
         assertThat(result.getItems()).singleElement().satisfies(item -> assertThat(item.isSuccess()).isTrue());
-        verify(writer).delete(platformOnly.getUuid());
+        verify(writer).removeAllTrust(platformOnly.getUuid(), false);
         verify(platformTrustManager, never()).delete(any());
     }
 
@@ -308,6 +309,52 @@ class TrustedCertificateServiceImplTest {
         verify(writer, never()).recordObserved(any(), any(), any(), any());
     }
 
+    @Test
+    void keepsARemovalToRetry_whenTheCreateFailsAfterARemoveDroppedThePlatformPurpose() {
+        // given — the create's answer is lost while a Remove ends the trust, so the platform may hold the certificate
+        PlatformAdd add = stubPlatformAddUpToTheCreate();
+        when(platformTrustManager.create(any())).thenThrow(new ProvisioningException("timed out"));
+        when(writer
+                .recordObservedIfIntentUnchanged(eq(add.trustUuid()), eq(true), eq(false),
+                        eq(TrustedCertificatePlatformState.FAILED), eq("The platform refused the certificate"), any()))
+                .thenReturn(false);
+
+        // when
+        TrustedCertificateBulkResultDto result = service.addTrustedCertificates(add.request());
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage())
+                    .isEqualTo("Platform trust was removed while the platform stored the certificate");
+        });
+        verify(writer)
+                .keepRemovalToRetry(eq(add.certificateUuid()), isNull(), eq("The platform removal failed"), any());
+        verify(writer, never()).recordObserved(any(), any(), any(), any());
+    }
+
+    @Test
+    void recordsTheRefusal_whenTheCreateFailsForARowStillTrustedForThePlatform() {
+        // given
+        PlatformAdd add = stubPlatformAddUpToTheCreate();
+        when(platformTrustManager.create(any())).thenThrow(new ProvisioningException("refused"));
+        when(writer
+                .recordObservedIfIntentUnchanged(eq(add.trustUuid()), eq(true), eq(false),
+                        eq(TrustedCertificatePlatformState.FAILED), eq("The platform refused the certificate"), any()))
+                .thenReturn(true);
+
+        // when
+        TrustedCertificateBulkResultDto result = service.addTrustedCertificates(add.request());
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isTrue();
+            assertThat(item.getMessage()).isEqualTo("The platform refused the certificate");
+        });
+        verify(writer, never()).keepRemovalToRetry(any(), any(), any(), any());
+        verify(writer, never()).recordObserved(any(), any(), any(), any());
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /** Stubs an Add for the platform of one inventory CA up to its create, which the platform answers with "p1". */
@@ -328,7 +375,8 @@ class TrustedCertificateServiceImplTest {
         when(certificateRepository.findByUuid(certificateUuid)).thenReturn(Optional.of(ca));
         when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
         when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
-        when(platformTrustManager.create(any()))
+        lenient()
+                .when(platformTrustManager.create(any()))
                 .thenReturn(new PlatformRecord("p1", null, null, TrustedCertificatePlatformState.PENDING, null));
         TrustedCertificateAddRequestDto request = new TrustedCertificateAddRequestDto();
         request.setCertificateUuids(List.of(certificateUuid.toString()));

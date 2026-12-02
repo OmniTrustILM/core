@@ -562,13 +562,10 @@ public class TrustedCertificateServiceImpl
      */
     private void removeTrust(BulkItem item, boolean managed, PlatformBatch batch) {
         TrustedCertificate row = item.row;
-        boolean platformIntent = row.isPlatform() || row.isPlatformRemovalPending();
-        if (!managed || !platformIntent) {
-            writer.delete(row.getUuid());
+        if (!writer.removeAllTrust(row.getUuid(), managed)) {
             item.trustUuid = null;
             return;
         }
-        writer.markRemovalPending(row.getUuid());
         Optional<String> platformUuid = batch.platformUuidOf(item);
         if (platformUuid.isEmpty()) {
             if (item.message == null) {
@@ -676,8 +673,14 @@ public class TrustedCertificateServiceImpl
                 onPlatform.add(item);
             } catch (ProvisioningException e) {
                 logger.warn("Platform did not store trusted certificate {}", item.trustUuid, e);
-                writer.recordObserved(item.trustUuid, TrustedCertificatePlatformState.FAILED, PLATFORM_REFUSED, now);
-                item.message = PLATFORM_REFUSED;
+                if (writer
+                        .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
+                                TrustedCertificatePlatformState.FAILED, PLATFORM_REFUSED, now)) {
+                    item.message = PLATFORM_REFUSED;
+                } else {
+                    // the platform may hold the certificate although its answer was lost
+                    keepRemovalToRetry(item, null, REMOVED_WHILE_STORED);
+                }
             }
         }
 
@@ -694,13 +697,13 @@ public class TrustedCertificateServiceImpl
                 logger
                         .warn("Platform did not remove the certificate it stored for removed trust {}", item.reference,
                                 e);
-                keepRemovalToRetry(item, platformUuid);
+                keepRemovalToRetry(item, platformUuid, WITHDRAWAL_FAILED);
             }
         }
 
         /** Records the removal the platform still owes, so Re-apply sends it again. */
-        private void keepRemovalToRetry(BulkItem item, String platformUuid) {
-            item.refuse(WITHDRAWAL_FAILED);
+        private void keepRemovalToRetry(BulkItem item, String platformUuid, String refusal) {
+            item.refuse(refusal);
             try {
                 writer.keepRemovalToRetry(item.certificateUuid(), platformUuid, REMOVAL_FAILED, now);
             } catch (RuntimeException e) {
@@ -780,7 +783,9 @@ public class TrustedCertificateServiceImpl
                                 .recordObserved(item.trustUuid, TrustedCertificatePlatformState.REMOVAL_FAILED,
                                         REMOVAL_FAILED, now));
                 Stream.concat(onPlatform.stream(), removing.stream()).forEach(item -> item.message = NOT_APPLIED);
-                withdrawals.forEach(withdrawal -> keepRemovalToRetry(withdrawal.item(), withdrawal.platformUuid()));
+                withdrawals
+                        .forEach(withdrawal -> keepRemovalToRetry(withdrawal.item(), withdrawal.platformUuid(),
+                                WITHDRAWAL_FAILED));
                 return false;
             }
             switch (result.outcome()) {

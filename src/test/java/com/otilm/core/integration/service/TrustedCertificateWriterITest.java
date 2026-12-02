@@ -250,6 +250,70 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void pendsTheRemoval_whenAnUpdateAddedThePlatformPurposeAfterTheRowWasRead() {
+        // given — Remove read a validation-only row; an update then trusted it for the platform
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, false, null);
+        writer.setPurposes(row.getUuid(), true, true);
+
+        // when
+        boolean pending = writer.removeAllTrust(row.getUuid(), true);
+
+        // then
+        assertThat(pending).isTrue();
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatformRemovalPending()).isTrue();
+        assertThat(reloaded.isPlatform()).isFalse();
+        assertThat(reloaded.isValidation()).isFalse();
+    }
+
+    @Test
+    void deletesTheRow_whenItHoldsNoPlatformPurpose() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, false, null);
+
+        // when
+        boolean pending = writer.removeAllTrust(row.getUuid(), true);
+
+        // then
+        assertThat(pending).isFalse();
+        assertThat(trustedCertificateRepository.findById(row.getUuid())).isEmpty();
+    }
+
+    @Test
+    void deletesThePlatformRow_whenPlatformTrustIsNotManaged() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+
+        // when
+        boolean pending = writer.removeAllTrust(row.getUuid(), false);
+
+        // then
+        assertThat(pending).isFalse();
+        assertThat(trustedCertificateRepository.findById(row.getUuid())).isEmpty();
+    }
+
+    @Test
+    void keepsTheKnownPlatformUuid_whenTheRetryHasNone() {
+        // given — a create whose answer was lost names no uuid, but the row already knows one
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, false, null);
+        writer.recordPlatformUuid(row.getUuid(), "p0");
+
+        // when
+        writer
+                .keepRemovalToRetry(ca.getUuid(), null, "The platform removal failed",
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.getPlatformUuid()).isEqualTo("p0");
+        assertThat(reloaded.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
+    }
+
+    @Test
     void recreatesTheRowWithTheRemovalPending_whenTheRowIsGone() {
         // given — a Remove deleted the row while the platform stored the certificate
         X509CertificateEntity ca = persistCa(false);
