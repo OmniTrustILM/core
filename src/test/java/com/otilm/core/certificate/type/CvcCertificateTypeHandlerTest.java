@@ -2,6 +2,7 @@ package com.otilm.core.certificate.type;
 
 import com.otilm.api.exception.CertificateRequestException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
@@ -14,11 +15,19 @@ import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.core.attribute.CvcRequestAttributes;
 import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.certificate.type.cvc.CvcCrypto;
+import com.otilm.core.certificate.type.cvc.CvcRequest;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
+import com.otilm.core.service.CryptographicOperationInternalService;
 import com.otilm.core.util.CvcMutatedFixtures;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Security;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -30,16 +39,25 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.otilm.core.util.CvcFixtures.read;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class CvcCertificateTypeHandlerTest {
 
@@ -382,20 +400,6 @@ class CvcCertificateTypeHandlerTest {
             assertThatThrownBy(parsing)
                     .isInstanceOf(CertificateTypeHandlerException.class)
                     .hasMessageContaining("domain parameters");
-        }
-
-        @Test
-        void refusesToGenerateARequest_whenTheClientDoesNotSendOne() {
-            // given — a request is built by its applicant, who holds the key
-
-            // when
-            ThrowingCallable generating = () -> handler
-                    .generateRequest(List.of(), List.of(), CertificateRequestFormat.CVC, null, List.of());
-
-            // then
-            assertThatThrownBy(generating)
-                    .isInstanceOf(CertificateTypeHandlerException.class)
-                    .hasMessageContaining("client");
         }
 
         @Test
@@ -1503,5 +1507,150 @@ class CvcCertificateTypeHandlerTest {
 
     private static ParsedCertificate copyWithEncoding(ParsedCertificate certificate, byte[] encoded) {
         return new ParsedCertificate(certificate.typeCode(), encoded, certificate.properties());
+    }
+
+    @Nested
+    class GeneratingARequest {
+
+        private static final String HOLDER = "SEILMTERM00009";
+
+        private final CryptographicOperationInternalService crypto = mock(CryptographicOperationInternalService.class);
+        private final CvcCertificateTypeHandler generating = new CvcCertificateTypeHandler();
+        private final RequestSigning signing = new RequestSigning(UUID.randomUUID(), UUID.randomUUID(), List.of(), null,
+                null, null);
+
+        @BeforeAll
+        static void registerBouncyCastle() {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+
+        @BeforeEach
+        void injectTheCryptographicService() {
+            generating.setCryptographicOperationService(crypto);
+        }
+
+        @Test
+        void returnsRequestThatReadRequestAccepts_whenChainAndHolderGiven() throws Exception {
+            // given
+            KeyPair keyPair = ecKeyPair();
+            givenTheTokenSignsWith(keyPair);
+
+            // when
+            String request = generating
+                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC, signing,
+                            dvChain());
+
+            // then
+            CvcRequest parsed = CvcCodec.parseRequest(Base64.getDecoder().decode(request));
+            assertThat(parsed.body().holderReference()).isEqualTo(HOLDER);
+            assertThat(parsed.body().authorityReference()).isEqualTo("SEILMDV00001");
+            assertThat(CvcCrypto.verifyInner(parsed)).isTrue();
+            assertThat(generating.readRequest(request, CertificateRequestFormat.CVC).typeCode())
+                    .isEqualTo(generating.typeCode());
+        }
+
+        @Test
+        void refuses_whenTheChainIsEmpty() {
+            // given — an authority that gave no CA certificate
+
+            // when
+            ThrowingCallable generate = () -> generating
+                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC, signing,
+                            List.of());
+
+            // then
+            assertThatThrownBy(generate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("no CA certificate");
+            verifyNoInteractions(crypto);
+        }
+
+        @Test
+        void refuses_whenTheFirstChainEntryIsNotCvc() {
+            // given
+            var notCvc = new ParsedCertificate("x509", new byte[]{1, 2, 3}, null);
+
+            // when
+            ThrowingCallable generate = () -> generating
+                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC, signing,
+                            List.of(notCvc));
+
+            // then
+            assertThatThrownBy(generate).isInstanceOf(ValidationException.class).hasMessageContaining("not a CVC");
+            verifyNoInteractions(crypto);
+        }
+
+        @Test
+        void refuses_whenTheHolderReferenceIsMissing() {
+            // given — no attribute of the request carries the holder reference
+
+            // when
+            ThrowingCallable generate = () -> generating
+                    .generateRequest(List.of(), List.of(), CertificateRequestFormat.CVC, signing, dvChain());
+
+            // then
+            assertThatThrownBy(generate).isInstanceOf(ValidationException.class).hasMessageContaining("missing");
+            verifyNoInteractions(crypto);
+        }
+
+        @Test
+        void asksNoSignature_whenTheHolderReferenceIsMalformed() {
+            // given
+            var malformed = holderReference("seILM1");
+
+            // when
+            ThrowingCallable generate = () -> generating
+                    .generateRequest(List.of(), malformed, CertificateRequestFormat.CVC, signing, dvChain());
+
+            // then
+            assertThatThrownBy(generate).isInstanceOf(ValidationException.class).hasMessageContaining("seILM1");
+            verifyNoInteractions(crypto);
+        }
+
+        @Test
+        void refuses_whenTheFormatIsNotCvc() {
+            // given — a request asked for in the format of X.509
+
+            // when
+            ThrowingCallable generate = () -> generating
+                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.PKCS10, signing,
+                            dvChain());
+
+            // then
+            assertThatThrownBy(generate).isInstanceOf(ValidationException.class);
+            verifyNoInteractions(crypto);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private void givenTheTokenSignsWith(KeyPair keyPair) throws Exception {
+            when(crypto.resolveCvcSigningKey(any(), any(), any()))
+                    .thenReturn(new CvcSigningKey(keyPair.getPublic().getEncoded(), "SHA-256"));
+            when(crypto.signCvcRequestBody(any(), any(), any(), any())).thenAnswer(invocation -> {
+                Signature signature = Signature.getInstance("SHA256withPLAIN-ECDSA", "BC");
+                signature.initSign(keyPair.getPrivate());
+                signature.update(invocation.<byte[]>getArgument(3));
+                return signature.sign();
+            });
+        }
+
+        private static KeyPair ecKeyPair() throws Exception {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", "BC");
+            generator.initialize(new ECGenParameterSpec("secp256r1"));
+            return generator.generateKeyPair();
+        }
+
+        private static List<RequestAttribute> holderReference(String value) {
+            return List
+                    .of(aCustomAttribute()
+                            .withUuid(CvcRequestAttributes.HOLDER_REFERENCE_UUID)
+                            .withName(CvcRequestAttributes.HOLDER_REFERENCE_ATTRIBUTE_NAME)
+                            .withStringContent(value)
+                            .build());
+        }
+
+        private List<ParsedCertificate> dvChain() {
+            return List.of(generating.parseCertificate(read("dv.cvc-der")).orElseThrow());
+        }
     }
 }

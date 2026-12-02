@@ -7,6 +7,7 @@ import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.DataAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** The attributes of a request for a card verifiable certificate, which a request of another type does not have. */
 public final class CvcRequestAttributes {
@@ -17,7 +18,13 @@ public final class CvcRequestAttributes {
 
     private static final String HOLDER_REFERENCE_PATTERN = "^[A-Z]{2}[A-Za-z0-9]{1,9}[0-9A-Z]{5}$";
 
+    private static final Pattern HOLDER_REFERENCE = Pattern.compile(HOLDER_REFERENCE_PATTERN);
+
     private CvcRequestAttributes() {
+    }
+
+    public static boolean isHolderReference(String value) {
+        return HOLDER_REFERENCE.matcher(value).matches();
     }
 
     public static List<DataAttributeV3> cvcRequestAttributes() {

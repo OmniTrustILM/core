@@ -1,9 +1,11 @@
 package com.otilm.core.certificate.type;
 
 import com.otilm.api.exception.CertificateRequestException;
+import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.common.attribute.v3.content.BaseAttributeContentV3;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
 import com.otilm.api.model.core.certificate.CertificateOperation;
@@ -21,11 +23,14 @@ import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.certificate.type.cvc.CvcFormatException;
 import com.otilm.core.certificate.type.cvc.CvcPublicKey;
 import com.otilm.core.certificate.type.cvc.CvcRequest;
+import com.otilm.core.certificate.type.cvc.CvcRequestBuilder;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
 import com.otilm.core.dao.repository.CvcCertificateRepository;
+import com.otilm.core.service.CryptographicOperationInternalService;
 import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
@@ -43,6 +48,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /**
@@ -65,10 +71,17 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     private static final String ROLE_TERMINAL = "terminal";
     private static final String EC_PUBLIC_KEY_ALGORITHM = "ECDSA";
     private static final String RSA_PUBLIC_KEY_ALGORITHM = "RSA";
-    private static final String NOT_GENERATED = "The platform does not build CVC requests: a CV request carries the key "
-            + "and the signatures of its applicant, so the client sends it";
+    private static final String NOT_GENERATED = "The platform does not build a CVC rekey request: "
+            + "it carries the signature of the current key, so the client sends it";
 
     private Clock clock = Clock.systemUTC();
+    private CryptographicOperationInternalService cryptographicOperationService;
+
+    @Autowired
+    public void setCryptographicOperationService(
+            @Lazy CryptographicOperationInternalService cryptographicOperationService) {
+        this.cryptographicOperationService = cryptographicOperationService;
+    }
 
     /** Replaces the clock the validity of the current certificate is read with, for tests. */
     void setClock(Clock clock) {
@@ -159,8 +172,62 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public String generateRequest(List<DataAttributeV3> definitions, List<RequestAttribute> requestAttributes,
-            CertificateRequestFormat format, RequestSigning signing, List<ParsedCertificate> issuerChain) {
-        throw new CertificateTypeHandlerException(NOT_GENERATED);
+            CertificateRequestFormat format, RequestSigning signing, List<ParsedCertificate> issuerChain)
+            throws NotFoundException {
+        if (format != CertificateRequestFormat.CVC) {
+            throw new CertificateTypeHandlerException("A CVC request is built in the format "
+                    + CertificateRequestFormat.CVC.getCode() + ", not in " + format.getCode());
+        }
+        String holderReference = holderReferenceOf(requestAttributes);
+        String authorityReference = authorityReferenceOf(issuerChain);
+        try {
+            CvcSigningKey signingKey = cryptographicOperationService
+                    .resolveCvcSigningKey(signing.keyUuid(), signing.tokenProfileUuid(), signing.signatureAttributes());
+            CvcPublicKey key = CvcRequestBuilder.keyOf(signingKey.publicKeyInfo(), signingKey.hash());
+            byte[] body = CvcRequestBuilder.body(key, holderReference, authorityReference);
+            byte[] signature = cryptographicOperationService
+                    .signCvcRequestBody(signing.keyUuid(), signing.tokenProfileUuid(), signing.signatureAttributes(),
+                            body);
+            return Base64.getEncoder().encodeToString(CvcRequestBuilder.request(body, signature));
+        } catch (CvcFormatException e) {
+            throw new CertificateTypeHandlerException("The CVC request cannot be built: " + e.getMessage());
+        }
+    }
+
+    private static String holderReferenceOf(List<RequestAttribute> requestAttributes) {
+        String holderReference = null;
+        for (RequestAttribute attribute : requestAttributes == null ? List.<RequestAttribute>of() : requestAttributes) {
+            boolean isHolderReference = CvcRequestAttributes.HOLDER_REFERENCE_UUID
+                    .equals(String.valueOf(attribute.getUuid()))
+                    || CvcRequestAttributes.HOLDER_REFERENCE_ATTRIBUTE_NAME.equals(attribute.getName());
+            List<?> content = attribute.getContent();
+            if (isHolderReference && content != null && !content.isEmpty()
+                    && content.getFirst() instanceof BaseAttributeContentV3<?> item
+                    && item.getData() instanceof String value) {
+                holderReference = value;
+            }
+        }
+        if (holderReference == null || holderReference.isBlank()) {
+            throw new CertificateTypeHandlerException("The holder reference of the CVC request is missing");
+        }
+        if (!CvcRequestAttributes.isHolderReference(holderReference)) {
+            throw new CertificateTypeHandlerException("The holder reference " + holderReference
+                    + " is not a country code, a mnemonic of up to 9 characters and a 5 character sequence number");
+        }
+        return holderReference;
+    }
+
+    private String authorityReferenceOf(List<ParsedCertificate> issuerChain) {
+        if (issuerChain == null || issuerChain.isEmpty()) {
+            throw new CertificateTypeHandlerException(
+                    "The authority gave no CA certificate, so the authority reference of the request is unknown");
+        }
+        try {
+            return CvcCodec.parseCertificate(issuerChain.getFirst().encoded()).body().holderReference();
+        } catch (CvcFormatException e) {
+            throw new CertificateTypeHandlerException(
+                    "The issuing certificate of the authority is not a CVC: " + e.getMessage());
+        }
     }
 
     @Override
