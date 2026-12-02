@@ -412,4 +412,9 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
     public String toStringShort() {
         return String.format("Certificate(UUID=%s, serialNumber=%s, fingerprint=%s)", uuid, serialNumber, fingerprint);
     }
+
+    /** What names the certificate in the audit log: its serial number, or what a type without one names it by. */
+    public String identityLabel() {
+        return serialNumber;
+    }
 }
