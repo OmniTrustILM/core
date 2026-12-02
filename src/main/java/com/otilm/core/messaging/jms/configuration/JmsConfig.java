@@ -1,11 +1,8 @@
 package com.otilm.core.messaging.jms.configuration;
 
-import com.azure.core.credential.TokenCredential;
-import com.azure.identity.ClientSecretCredentialBuilder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import jakarta.jms.ConnectionFactory;
-import java.util.function.Supplier;
 import org.apache.qpid.jms.JmsConnectionExtensions;
 import org.apache.qpid.jms.JmsConnectionFactory;
 import org.messaginghub.pooled.jms.JmsPoolConnectionFactory;
@@ -105,16 +102,12 @@ public class JmsConfig {
 
     private void configureServiceBusAuthentication(JmsConnectionFactory factory, MessagingProperties props) {
         if (props.aadAuth() != null && props.aadAuth().isEnabled()) {
-            // AAD (Entra ID) OAuth2 authentication
-            logger.info("Connecting to ServiceBus: {} using AAD authentication", props.getEffectiveBrokerUrl());
+            ServiceBusCredential credential = ServiceBusCredential.select(props.aadAuth(), System::getenv);
+            logger
+                    .info("Connecting to ServiceBus: {} using AAD authentication with {} credential",
+                            props.getEffectiveBrokerUrl(), props.aadAuth().credentialType());
 
-            Supplier<TokenCredential> credentialFactory = () -> new ClientSecretCredentialBuilder()
-                    .tenantId(props.aadAuth().tenantId())
-                    .clientId(props.aadAuth().clientId())
-                    .clientSecret(props.aadAuth().clientSecret())
-                    .build();
-
-            AadTokenProvider tokenProvider = new AadTokenProvider(credentialFactory,
+            AadTokenProvider tokenProvider = new AadTokenProvider(credential::build,
                     props.aadAuth().tokenRefreshInterval(), props.aadAuth().tokenGettingTimeout());
 
             // ServiceBus requires "$jwt" username for OAuth2 token authentication

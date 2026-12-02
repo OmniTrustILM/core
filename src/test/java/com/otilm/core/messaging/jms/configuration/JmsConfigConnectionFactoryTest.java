@@ -25,6 +25,22 @@ class JmsConfigConnectionFactoryTest {
     }
 
     @Test
+    void authenticatesWithEntraIdToken_whenManagedIdentityIsSelectedWithoutSas() {
+        // given
+        var managedIdentity = new MessagingProperties.AadAuth(MessagingProperties.CredentialType.MANAGED_IDENTITY, null,
+                null, null, 300, 30);
+        var serviceBusWithoutSas = new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
+                "amqps://ns.servicebus.windows.net", null, null, "ilm", null, null, null, null, null, managedIdentity,
+                null, null, null, null, null);
+
+        // when
+        JmsConnectionFactory factory = (JmsConnectionFactory) new JmsConfig().connectionFactory(serviceBusWithoutSas);
+
+        // then
+        assertThat(factory.getUsername()).isEqualTo("$jwt");
+    }
+
+    @Test
     void connectsWithoutFailover_whenBrokerIsRabbitMq() {
         // given
         var rabbitMq = createMessagingProperties(MessagingProperties.BrokerType.RABBITMQ, "amqp://rabbitmq:5672");
