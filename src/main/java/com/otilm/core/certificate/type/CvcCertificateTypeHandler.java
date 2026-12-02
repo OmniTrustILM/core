@@ -12,6 +12,7 @@ import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.core.attribute.CvcRequestAttributes;
 import com.otilm.core.certificate.type.cvc.CvcAuthorization;
 import com.otilm.core.certificate.type.cvc.CvcBody;
 import com.otilm.core.certificate.type.cvc.CvcCertificate;
@@ -326,6 +327,11 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         } catch (IllegalArgumentException | CvcFormatException e) {
             return false;
         }
+    }
+
+    @Override
+    public Optional<List<DataAttributeV3>> fixedRequestAttributes() {
+        return Optional.of(CvcRequestAttributes.cvcRequestAttributes());
     }
 
     @Override

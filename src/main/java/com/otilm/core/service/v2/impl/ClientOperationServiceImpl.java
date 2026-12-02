@@ -4024,7 +4024,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             if (raProfile == null) {
                 throw new ValidationException("Cannot generate certificate request without specifying RA profile");
             }
-            List<DataAttributeV3> definitions = issuanceDefinitionResolver.resolve(raProfile);
+            List<DataAttributeV3> definitions = handler.fixedRequestAttributes().orElse(null);
+            if (definitions == null) {
+                definitions = issuanceDefinitionResolver.resolve(raProfile);
+            }
 
             // validate and update definitions of certificate request attributes with the attribute engine
             attributeEngine.validateUpdateDataAttributes(null, null, definitions, request.getCsrAttributes());

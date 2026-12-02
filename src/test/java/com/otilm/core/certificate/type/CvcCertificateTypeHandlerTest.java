@@ -2,6 +2,7 @@ package com.otilm.core.certificate.type;
 
 import com.otilm.api.exception.CertificateRequestException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
 import com.otilm.api.model.core.certificate.CertificateOperation;
@@ -10,6 +11,7 @@ import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.core.attribute.CvcRequestAttributes;
 import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.dao.entity.Certificate;
@@ -45,6 +47,20 @@ class CvcCertificateTypeHandlerTest {
     private static final String NOT_CVC_HOLDER = "FRFOREIGN00001";
 
     private final CvcCertificateTypeHandler handler = new CvcCertificateTypeHandler();
+
+    @Test
+    void fixesTheRequestAttributesToTheCvcSet_whenAskedForThem() {
+        // given — a type whose requests have a holder reference, not the attributes of an RA profile
+
+        // when
+        Optional<List<DataAttributeV3>> attributes = handler.fixedRequestAttributes();
+
+        // then
+        assertThat(attributes)
+                .hasValueSatisfying(set -> assertThat(set)
+                        .extracting(DataAttributeV3::getName)
+                        .containsExactly(CvcRequestAttributes.HOLDER_REFERENCE_ATTRIBUTE_NAME));
+    }
 
     @Test
     void declaresValidationRenewalRekeyAndComplianceCheck_whenAskedForTheSupportedOperations() {

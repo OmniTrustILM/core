@@ -132,6 +132,14 @@ public interface CertificateTypeHandler {
      */
     byte[] encode(List<ParsedCertificate> certificates, CertificateFormat format, CertificateFormatEncoding encoding);
 
+    /**
+     * The attributes of a request of the type when they are fixed by the type itself, which the attribute set of an RA
+     * profile does not replace; empty for a type whose request attributes the RA profile configures.
+     */
+    default Optional<List<DataAttributeV3>> fixedRequestAttributes() {
+        return Optional.empty();
+    }
+
     /** Whether certificates of the type can be stored; a type without an entity cannot, which is the default. */
     default boolean storesCertificates() {
         return false;
