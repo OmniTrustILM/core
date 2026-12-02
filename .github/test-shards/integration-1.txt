@@ -18,6 +18,7 @@ com/otilm/core/integration/api/web/SettingControllerSigningITest.java
 com/otilm/core/integration/api/web/SigningProfileFormattingDiscoveryITest.java
 com/otilm/core/integration/api/web/SigningRecordStatisticsControllerITest.java
 com/otilm/core/integration/api/web/TokenKeyListingPageHttpITest.java
+com/otilm/core/integration/client/ConnectorApiFactoryProxyRoutingITest.java
 com/otilm/core/integration/cluster/ClusterOperationSynchronizerITest.java
 com/otilm/core/integration/config/ErrorDispatchStatusITest.java
 com/otilm/core/integration/config/JsonColumnFormatMapperITest.java
@@ -69,11 +70,14 @@ com/otilm/core/integration/service/CbomSyncITest.java
 com/otilm/core/integration/service/CertificateImportITest.java
 com/otilm/core/integration/service/CmpProfileServiceITest.java
 com/otilm/core/integration/service/ConnectorServiceITest.java
+com/otilm/core/integration/service/ConnectorServiceV2ProxyITest.java
 com/otilm/core/integration/service/CoreCallbackServiceITest.java
 com/otilm/core/integration/service/CryptographicAssetOccurrencesITest.java
 com/otilm/core/integration/service/CryptographicKeyExportServiceV2ITest.java
 com/otilm/core/integration/service/CryptographicKeyImportServiceV2ITest.java
 com/otilm/core/integration/service/CryptographicKeyServiceITest.java
+com/otilm/core/integration/service/CvcCertificateDetectionITest.java
+com/otilm/core/integration/service/CvcCertificateValidationITest.java
 com/otilm/core/integration/service/DiscoveryServiceITest.java
 com/otilm/core/integration/service/EstRouteResolverITest.java
 com/otilm/core/integration/service/KeyTransferCapabilityWriterConcurrencyITest.java

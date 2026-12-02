@@ -120,6 +120,7 @@ import com.otilm.core.signing.engine.resolver.ManagedSchemeResolver;
 import com.otilm.core.signing.engine.signer.SignerFactory;
 import com.otilm.core.signing.formatting.FormattingAttributeDefinitions;
 import com.otilm.core.signing.formatting.FormattingAttributesCheck;
+import com.otilm.core.signing.rawsigning.RawSigningCertificateFilter;
 import com.otilm.core.signing.rawsigning.RawSigningProfileRules;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.CertificateEligibilityUtil;
@@ -172,6 +173,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     private ManagedSchemeResolver managedSchemeResolver;
     private SignerFactory signerFactory;
     private DataDigestSigningCapability dataDigestSigningCapability;
+    private RawSigningCertificateFilter rawSigningCertificateFilter;
     private CertificateInternalService certificateService;
     private ConnectorInternalService connectorService;
     private TokenProfileInternalService tokenProfileService;
@@ -290,9 +292,12 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.LIST)
     public List<CertificateDto> listSigningCertificates(SigningWorkflowType signingWorkflowType,
             boolean qualifiedTimestamp, boolean requireNonRepudiation, Set<String> requiredExtendedKeyUsageOids) {
-        return certificateService
+        List<CertificateDto> eligibleCertificates = certificateService
                 .listDigitalSigningCertificates(SecurityFilter.create(), signingWorkflowType, qualifiedTimestamp,
                         CertificatePurposeRequirements.of(requireNonRepudiation, requiredExtendedKeyUsageOids));
+        return signingWorkflowType == SigningWorkflowType.RAW_SIGNING
+                ? rawSigningCertificateFilter.retainDataDigestSigningKeys(eligibleCertificates)
+                : eligibleCertificates;
     }
 
     @Override
@@ -1785,6 +1790,11 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     @Autowired
     public void setDataDigestSigningCapability(DataDigestSigningCapability dataDigestSigningCapability) {
         this.dataDigestSigningCapability = dataDigestSigningCapability;
+    }
+
+    @Autowired
+    public void setRawSigningCertificateFilter(RawSigningCertificateFilter rawSigningCertificateFilter) {
+        this.rawSigningCertificateFilter = rawSigningCertificateFilter;
     }
 
     @Autowired
