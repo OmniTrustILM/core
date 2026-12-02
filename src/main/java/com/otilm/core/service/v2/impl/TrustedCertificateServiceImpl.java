@@ -109,13 +109,12 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 /**
- * Implementation of {@link TrustedCertificateExternalService} and {@link TrustedCertificateInternalService}: the trust
- * table is the intent, the platform is told about it through the {@link PlatformTrustManager}.
+ * The trust table holds the intent; the platform learns it through the {@link PlatformTrustManager}.
  *
  * <p>
- * Methods that call the platform run outside a transaction; every local write goes through
- * {@link TrustedCertificateWriter} in a short transaction of its own. A write is not undone when a later platform call
- * fails: the row keeps the intent and shows the observed state, and Re-apply retries.
+ * Methods that call the platform run outside a transaction, and each local write goes through
+ * {@link TrustedCertificateWriter} in a short transaction of its own. A failed platform call undoes no write: the row
+ * keeps the intent and shows the observed state, and Re-apply retries.
  */
 @Service(Resource.Codes.TRUSTED_CERTIFICATE)
 @RequiredArgsConstructor
@@ -163,10 +162,6 @@ public class TrustedCertificateServiceImpl
     private final CertificateTypeHandlerRegistry certificateTypeHandlerRegistry;
     private final CertificateUploadService certificateUploadService;
 
-    /**
-     * Lists every trusted certificate, archived ones included, since the expiry warning is the only expiry signal an
-     * archived trust anchor gets. Rows waiting for the platform are refreshed from it first.
-     */
     @Override
     @ExternalAuthorization(resource = Resource.TRUSTED_CERTIFICATE, action = ResourceAction.LIST)
     public List<SearchFieldDataByGroupDto> getSearchableFieldInformation() {
@@ -177,8 +172,8 @@ public class TrustedCertificateServiceImpl
     }
 
     /**
-     * Refreshes every row in a transitional state first, whichever page it falls on, then reads one page in the
-     * database: the uuids of the page under the filters and order, then those rows with what a list item shows.
+     * Lists archived trusted certificates too, since the expiry warning is the only expiry signal an archived trust
+     * anchor gets. Rows in a transitional state are refreshed from the platform first, whichever page they fall on.
      */
     @Override
     @OutsideTransaction
@@ -765,9 +760,9 @@ public class TrustedCertificateServiceImpl
         }
 
         /**
-         * Applies the stored changes and sets the state of the rows involved: a started deployment means applying, a
-         * platform without apply reports no state, and nothing to apply leaves the state the platform reported. When
-         * the platform cannot be asked, stored rows stay pending and removals are marked failed, both for Re-apply.
+         * Applies the stored changes once and records the outcome on the rows still trusted for the platform. When the
+         * platform cannot be asked, stored rows stay pending, and removals and withdrawals are kept failed for
+         * Re-apply.
          *
          * @return false when the platform could not be asked to apply
          */
@@ -841,8 +836,8 @@ public class TrustedCertificateServiceImpl
     }
 
     /**
-     * The rows were read before the platform was; each write re-checks the row, so a row changed in the meantime, by a
-     * restore, an update or a concurrent list, is left as it is.
+     * Records what the platform shows for a pending removal. The row was read before the platform was, so each write
+     * re-checks it and leaves a row that a restore, an update or another list changed meanwhile as it is.
      */
     private void refreshRemoval(PlatformWaitingRow row, PlatformRecord platformRecord, OffsetDateTime now) {
         if (platformRecord == null) {
@@ -1007,9 +1002,8 @@ public class TrustedCertificateServiceImpl
     }
 
     /**
-     * The order a list request asked for, subject ascending when it named none. Only the fields the searchable fields
-     * publish as sortable are accepted: the listing orders from its own code rather than from configurable columns,
-     * whose catalogue would otherwise decide.
+     * The order a list request asked for, subject ascending when it named none. Only fields published as sortable are
+     * accepted, because the listing sorts in its own code rather than through the configurable columns.
      */
     private static SortSpecification sortOf(SearchSortRequestDto sort) {
         if (sort == null) {
