@@ -1380,6 +1380,15 @@ public class CertificateServiceImpl
                                                 .toList()),
                         SearchHelper.prepareSearch(FilterField.PRIVATE_KEY),
                         SearchHelper
+                                .prepareSearch(FilterField.CERTIFICATE_TYPE,
+                                        List.of(CertificateType.X509.getCode(), CertificateType.CVC.getCode())),
+                        SearchHelper.prepareSearch(FilterField.HOLDER_REFERENCE),
+                        SearchHelper.prepareSearch(FilterField.AUTHORITY_REFERENCE),
+                        SearchHelper
+                                .prepareSearch(FilterField.CVC_ROLE,
+                                        List.of("cvca", "dv-domestic", "dv-foreign", "terminal")),
+                        SearchHelper.prepareSearch(FilterField.CVC_TERMINAL_TYPE),
+                        SearchHelper
                                 .prepareSearch(FilterField.SUBJECT_TYPE,
                                         Arrays
                                                 .stream(CertificateSubjectType.values())

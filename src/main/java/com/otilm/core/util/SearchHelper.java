@@ -74,7 +74,8 @@ public class SearchHelper {
                         FilterField.SCEP_PROFILE, FilterField.CMP_PROFILE, FilterField.EST_PROFILE,
                         FilterField.ACME_ACCOUNT, FilterField.SUCCEEDING_CERTIFICATES,
                         FilterField.PRECEDING_CERTIFICATES, FilterField.RENEWAL_WINDOW_END,
-                        FilterField.RENEWAL_WINDOW_SOURCE,
+                        FilterField.RENEWAL_WINDOW_SOURCE, FilterField.HOLDER_REFERENCE,
+                        FilterField.AUTHORITY_REFERENCE, FilterField.CVC_ROLE, FilterField.CVC_TERMINAL_TYPE,
                         // CertificateDto carries no trust purposes.
                         FilterField.TRUSTED_FOR,
 
