@@ -15,10 +15,12 @@ import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.client.ConnectorApiFactory;
+import com.otilm.core.dao.entity.Comment;
 import com.otilm.core.dao.entity.notifications.NotificationInstanceReference;
 import com.otilm.core.dao.entity.notifications.NotificationProfile;
 import com.otilm.core.dao.entity.notifications.NotificationProfileVersion;
 import com.otilm.core.dao.entity.notifications.PendingNotification;
+import com.otilm.core.dao.repository.CommentRepository;
 import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.notifications.NotificationInstanceReferenceRepository;
 import com.otilm.core.dao.repository.notifications.NotificationProfileVersionRepository;
@@ -26,9 +28,11 @@ import com.otilm.core.dao.repository.notifications.PendingNotificationRepository
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.messaging.model.NotificationMessage;
 import com.otilm.core.messaging.model.NotificationRecipient;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.notification.NotificationSubject;
 import com.otilm.core.security.authn.client.RoleManagementApiClient;
 import com.otilm.core.security.authn.client.UserManagementApiClient;
+import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.service.NotificationInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.TriggerInternalService;
@@ -55,13 +59,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -93,7 +98,8 @@ class NotificationListenerTest {
                 // The real handler, invoked directly rather than through its proxy, runs the work without a
                 // transaction -- which is what this unencumbered unit context wants.
                 new TransactionHandler(), mock(PendingNotificationWriter.class),
-                mock(NotificationObjectDataService.class));
+                mock(NotificationObjectDataService.class), mock(CommentRepository.class),
+                mock(AuthorizationEnforcer.class));
     }
 
     @Test
@@ -194,7 +200,8 @@ class NotificationListenerTest {
     }
 
     @Test
-    void connectorAcceptedSendSurvivesFailedSuppressionWrite() throws Exception {
+    void deliversWithoutReportingAFailure_whenTheSuppressionWriteFailsAfterTheConnectorAccepted() throws Exception {
+        // given
         // The connector accepted the notification; the suppression-state write then fails. The
         // failure must be logged and swallowed: reporting it as a delivery failure (trigger
         // history) would misstate a delivery that already happened, and letting it escape would
@@ -241,13 +248,16 @@ class NotificationListenerTest {
                 mock(PendingNotificationRepository.class), versionRepository, instanceRefRepository,
                 mock(GroupRepository.class), mock(UserManagementApiClient.class), mock(RoleManagementApiClient.class),
                 mock(ResourceObjectAssociationService.class), new TransactionHandler(), failingWriter,
-                mock(NotificationObjectDataService.class));
+                mock(NotificationObjectDataService.class), mock(CommentRepository.class),
+                mock(AuthorizationEnforcer.class));
 
         NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE,
                 UUID.randomUUID(), List.of(profileUuid), List.of(), null, UUID.randomUUID(), null);
 
-        assertDoesNotThrow(() -> listener.processMessage(message));
+        // when
+        listener.processMessage(message);
 
+        // then
         verify(apiClient).sendNotification(any(), any(), any());
         verify(failingWriter)
                 .recordSent(eq(profileUuid), eq(Resource.CERTIFICATE), any(), eq(ResourceEvent.CERTIFICATE_EXPIRING),
@@ -495,7 +505,8 @@ class NotificationListenerTest {
             listener = new NotificationListener(JsonMapper.builder().findAndAddModules().build(), attributeEngine,
                     notificationService, triggerService, connectorApiFactory, connectorService, pendingRepository,
                     versionRepository, instanceRefRepository, groupRepository, userClient, roleClient,
-                    objectAssociationService, new TransactionHandler(), writer, objectDataService);
+                    objectAssociationService, new TransactionHandler(), writer, objectDataService,
+                    mock(CommentRepository.class), mock(AuthorizationEnforcer.class));
         }
 
         @Test
@@ -710,6 +721,201 @@ class NotificationListenerTest {
                     .thenReturn(Optional.of(instanceRef));
             when(apiClient.listMappingAttributes(any(), any())).thenReturn(List.of());
             when(connectorApiFactory.getNotificationInstanceApiClient(any())).thenReturn(apiClient);
+        }
+    }
+
+    // ── ReplyDefaultRecipients ───────────────────────────────────────────────────
+
+    @Nested
+    @ExtendWith(MockitoExtension.class)
+    class ReplyDefaultRecipients {
+
+        @Mock
+        private ResourceObjectAssociationService objectAssociationService;
+        @Mock
+        private CommentRepository commentRepository;
+        @Mock
+        private AuthorizationEnforcer authorizationEnforcer;
+
+        private final UUID hostUuid = UUID.randomUUID();
+        private final UUID ownerUuid = UUID.randomUUID();
+        private final UUID groupUuid = UUID.randomUUID();
+        private final UUID parentUuid = UUID.randomUUID();
+
+        private NotificationListener listener;
+
+        @BeforeEach
+        void createListenerForAnOwnedHostInAGroup() {
+            listener = new NotificationListener(JsonMapper.builder().findAndAddModules().build(),
+                    mock(AttributeEngine.class), notificationService, mock(TriggerInternalService.class),
+                    mock(ConnectorApiFactory.class), mock(ConnectorInternalService.class),
+                    mock(PendingNotificationRepository.class), mock(NotificationProfileVersionRepository.class),
+                    mock(NotificationInstanceReferenceRepository.class), mock(GroupRepository.class),
+                    mock(UserManagementApiClient.class), mock(RoleManagementApiClient.class), objectAssociationService,
+                    new TransactionHandler(), mock(PendingNotificationWriter.class),
+                    mock(NotificationObjectDataService.class), commentRepository, authorizationEnforcer);
+            when(objectAssociationService.getOwner(Resource.RA_PROFILE, hostUuid))
+                    .thenReturn(new NameAndUuidDto(ownerUuid.toString(), "tst-owner"));
+            when(objectAssociationService.getGroupUuids(Resource.RA_PROFILE, hostUuid)).thenReturn(List.of(groupUuid));
+        }
+
+        @Test
+        void addsTheParentCommentAuthor_whenTheCommentIsAReply() {
+            // given
+            var parentAuthor = UUID.randomUUID();
+            stubParentCommentWrittenBy(parentAuthor);
+            stubHostVisibleTo(parentAuthor, true);
+            CommentEventData reply = createReplyData(UUID.randomUUID());
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_CREATED, reply, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertThat(recipients)
+                    .extracting(NotificationRecipient::getRecipientType, NotificationRecipient::getRecipientUuid)
+                    .containsExactly(tuple(RecipientType.USER, ownerUuid), tuple(RecipientType.GROUP, groupUuid),
+                            tuple(RecipientType.USER, parentAuthor));
+        }
+
+        @Test
+        void addsTheParentCommentAuthorToTheGroups_whenTheObjectHasNoOwner() {
+            // given
+            when(objectAssociationService.getOwner(Resource.RA_PROFILE, hostUuid)).thenReturn(null);
+            var parentAuthor = UUID.randomUUID();
+            stubParentCommentWrittenBy(parentAuthor);
+            stubHostVisibleTo(parentAuthor, true);
+            CommentEventData reply = createReplyData(UUID.randomUUID());
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_CREATED, reply, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertThat(recipients)
+                    .extracting(NotificationRecipient::getRecipientType, NotificationRecipient::getRecipientUuid)
+                    .containsExactly(tuple(RecipientType.GROUP, groupUuid), tuple(RecipientType.USER, parentAuthor));
+        }
+
+        @Test
+        void omitsTheParentCommentAuthor_whenTheyWroteTheReply() {
+            // given
+            var parentAuthor = UUID.randomUUID();
+            stubParentCommentWrittenBy(parentAuthor);
+            CommentEventData ownReply = createReplyData(parentAuthor);
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_CREATED, ownReply, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertOwnerAndGroupOnly(recipients);
+            verifyNoInteractions(authorizationEnforcer);
+        }
+
+        @Test
+        void listsTheParentCommentAuthorOnce_whenTheyOwnTheObject() {
+            // given
+            stubParentCommentWrittenBy(ownerUuid);
+            CommentEventData reply = createReplyData(UUID.randomUUID());
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_CREATED, reply, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertOwnerAndGroupOnly(recipients);
+            verifyNoInteractions(authorizationEnforcer);
+        }
+
+        @Test
+        void omitsTheParentCommentAuthor_whenTheyCanNoLongerViewTheObject() {
+            // given
+            var revokedAuthor = UUID.randomUUID();
+            stubParentCommentWrittenBy(revokedAuthor);
+            stubHostVisibleTo(revokedAuthor, false);
+            CommentEventData reply = createReplyData(UUID.randomUUID());
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_CREATED, reply, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertOwnerAndGroupOnly(recipients);
+        }
+
+        @Test
+        void keepsTheOwnerAndGroups_whenTheParentCommentNoLongerExists() {
+            // given
+            when(commentRepository.findById(parentUuid)).thenReturn(Optional.empty());
+            CommentEventData reply = createReplyData(UUID.randomUUID());
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_CREATED, reply, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertOwnerAndGroupOnly(recipients);
+        }
+
+        @Test
+        void resolvesToTheOwnerAndGroupsOnly_whenTheCommentStartsAThread() {
+            // given
+            CommentEventData root = createReplyData(UUID.randomUUID());
+            root.setParentUuid(null);
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_CREATED, root, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertOwnerAndGroupOnly(recipients);
+            verifyNoInteractions(commentRepository, authorizationEnforcer);
+        }
+
+        @Test
+        void resolvesToTheOwnerAndGroupsOnly_whenAThreadIsResolved() {
+            // given — resolution data that names a parent, which only a created reply may act on
+            CommentEventData resolution = createReplyData(UUID.randomUUID());
+
+            // when
+            List<NotificationRecipient> recipients = listener
+                    .getDefaultRecipients(ResourceEvent.COMMENT_RESOLVED, resolution, Resource.RA_PROFILE, hostUuid);
+
+            // then
+            assertOwnerAndGroupOnly(recipients);
+            verifyNoInteractions(commentRepository, authorizationEnforcer);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private void stubParentCommentWrittenBy(UUID authorUuid) {
+            var parent = new Comment();
+            parent.setAuthorUuid(authorUuid);
+            when(commentRepository.findById(parentUuid)).thenReturn(Optional.of(parent));
+        }
+
+        private void stubHostVisibleTo(UUID userUuid, boolean visible) {
+            when(authorizationEnforcer
+                    .isAuthorizedAs(eq(userUuid), eq(Resource.RA_PROFILE), eq(ResourceAction.DETAIL),
+                            argThat(host -> hostUuid.equals(host.getValue()))))
+                    .thenReturn(visible);
+        }
+
+        private CommentEventData createReplyData(UUID replyAuthorUuid) {
+            var data = new CommentEventData();
+            data.setCommentUuid(UUID.randomUUID());
+            data.setParentUuid(parentUuid);
+            data.setResource(Resource.RA_PROFILE);
+            data.setObjectUuid(hostUuid);
+            data.setAuthorUuid(replyAuthorUuid);
+            return data;
+        }
+
+        private void assertOwnerAndGroupOnly(List<NotificationRecipient> recipients) {
+            assertThat(recipients)
+                    .extracting(NotificationRecipient::getRecipientType, NotificationRecipient::getRecipientUuid)
+                    .containsExactly(tuple(RecipientType.USER, ownerUuid), tuple(RecipientType.GROUP, groupUuid));
         }
     }
 
