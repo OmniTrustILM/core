@@ -123,6 +123,7 @@ import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.authority.AdapterOperationOutcome;
 import com.otilm.core.service.handler.authority.AdapterOperationResult;
 import com.otilm.core.service.handler.authority.AsyncOperationCapability;
+import com.otilm.core.service.handler.authority.AuthorityIssuerChain;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.AuthorityRevokeFailures;
@@ -272,6 +273,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private CertificateRegistrationAuthorizationWriter registrationAuthorizationWriter;
     private ResourceObjectAssociationService objectAssociationService;
     private CertificateRequestWriter certificateRequestWriter;
+    private AuthorityIssuerChain authorityIssuerChain;
+
+    @Autowired
+    public void setAuthorityIssuerChain(AuthorityIssuerChain authorityIssuerChain) {
+        this.authorityIssuerChain = authorityIssuerChain;
+    }
 
     @Autowired
     public void setObjectAssociationService(ResourceObjectAssociationService objectAssociationService) {
@@ -608,8 +615,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         // database transaction stays open across the connector round-trips unless the caller brought its own (SCEP
         // manual approval). Ordering constraint: the uploaded-CSR attribute validation inside prepareRequest
         // must run before the issue-attribute merge.
-        PreparedRequest prepared = prepareRequest(handlerOf(certificateType), request, raProfile);
+        CertificateTypeHandler handler = handlerOf(certificateType);
+        PreparedRequest prepared = prepareRequest(handler, request, raProfile);
         String certificateRequest = prepared.csr();
+        checkAgainstAuthorityChain(handler, certificateRequest, request.getFormat(), raProfile);
         claimSignAttributeSchemas(certificateRequest, request, certificateType);
         if (raProfile != null) {
             extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueAttributes());
@@ -664,6 +673,29 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     inherited.setProtocolProfileUuid(sourceAssociation.getProtocolProfileUuid());
                     certificateProtocolAssociationRepository.save(inherited);
                 });
+    }
+
+    /** Names the certificate that a renewal or rekey issued: by its serial number, or by its name where it has none. */
+    static void recordNewCertificate(Map<String, Object> additionalInformation, CertificateDetail issued) {
+        if (issued.getSerialNumber() != null) {
+            additionalInformation.put("New Certificate Serial Number", issued.getSerialNumber());
+        } else {
+            additionalInformation.put("New Certificate Name", issued.getDisplayName());
+        }
+    }
+
+    /**
+     * For a type whose requests depend on the chain of the authority, refuses a request the chain cannot honour before
+     * anything is sent, and registers the certificates of the chain that the inventory lacks.
+     */
+    void checkAgainstAuthorityChain(CertificateTypeHandler handler, String certificateRequest,
+            CertificateRequestFormat format, RaProfile raProfile) throws CertificateRequestException {
+        if (raProfile == null || certificateRequest == null || !handler.needsIssuerChain()) {
+            return;
+        }
+        List<ParsedCertificate> chain = authorityIssuerChain.read(raProfile, handler);
+        handler.checkRequestForIssuer(handler.readRequest(certificateRequest, format), chain);
+        authorityIssuerChain.store(chain);
     }
 
     private record PreparedRequest(String csr, List<String> requestAttributeWarnings) {
@@ -2246,7 +2278,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         eventLogger
                 .logEvent(operationForAction(originatingAction), OperationResult.SUCCESS, null,
-                        List.of(new ResourceObjectIdentity(certificate.getSerialNumber(), certificate.getUuid())),
+                        List.of(new ResourceObjectIdentity(certificate.identityLabel(), certificate.getUuid())),
                         "Connector accepted asynchronously (HTTP 202); certificate is in PENDING_ISSUE, awaiting poll completion");
 
         logger
@@ -2710,6 +2742,37 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                 beforeDispatch);
     }
 
+    /** The request of a renewal: the one sent, or the stored one of the certificate, checked as a successor request. */
+    ParsedRequest chooseRenewalRequest(CertificateTypeHandler handler, ClientCertificateRenewRequestDto request,
+            Certificate oldCertificate) throws CertificateRequestException {
+        ParsedCertificate current = currentCertificateOf(handler, oldCertificate);
+        ParsedRequest certificateRequest;
+        if (request.getRequest() != null) {
+            certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
+            handler.requireSameKey(certificateRequest, current);
+        } else {
+            if (!handler.reusesStoredRequest()) {
+                throw new ValidationException(
+                        "A renewal of a certificate of type " + oldCertificate.getCertificateType().getLabel()
+                                + " needs a new request authenticated with the current certificate");
+            }
+            certificateRequest = getExistingCsr(handler, oldCertificate);
+        }
+        handler.checkSuccessiveRequest(certificateRequest, current);
+        return certificateRequest;
+    }
+
+    /**
+     * A request sent for a rekey: it carries a new key, and it is checked as a successor request of the certificate.
+     */
+    void checkRekeyRequest(CertificateTypeHandler handler, ClientCertificateRekeyRequestDto request,
+            Certificate oldCertificate) throws CertificateRequestException {
+        ParsedRequest certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
+        ParsedCertificate current = currentCertificateOf(handler, oldCertificate);
+        handler.checkRekeyRequest(certificateRequest, current);
+        handler.checkSuccessiveRequest(certificateRequest, current);
+    }
+
     private ClientCertificateDataResponseDto submitAndQueueRenewal(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid, String certificateUuid, ClientCertificateRenewRequestDto request,
             CertificateProtocolInfo protocolInfo, Consumer<UUID> beforeDispatch) throws NotFoundException,
@@ -2745,14 +2808,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         // CSR decision making
         CertificateTypeHandler handler = handlerOf(oldCertificate.getCertificateType());
-        ParsedRequest certificateRequest;
-        if (request.getRequest() != null) {
-            certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
-            handler.requireSameKey(certificateRequest, currentCertificateOf(handler, oldCertificate));
-        } else {
-            // Check if the request is for using the existing CSR
-            certificateRequest = getExistingCsr(handler, oldCertificate);
-        }
+        ParsedRequest certificateRequest = chooseRenewalRequest(handler, request, oldCertificate);
 
         ClientCertificateRequestDto certificateRequestDto = new ClientCertificateRequestDto();
         certificateRequestDto.setRaProfileUuid(raProfileUuid.getValue());
@@ -2907,7 +2963,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     .issueRequestedCertificate(certificateUuid, renewResult.certificateData(), renewResult.meta(),
                             renewResult.certificateType());
 
-            additionalInformation.put("New Certificate Serial Number", certificateDetailDto.getSerialNumber());
+            recordNewCertificate(additionalInformation, certificateDetailDto);
             certificateEventHistoryService
                     .addEventHistory(oldCertificate.getUuid(), CertificateEvent.RENEW, CertificateEventStatus.SUCCESS,
                             "Renewed using RA Profile " + raProfile.getName(),
@@ -3033,8 +3089,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         CertificateTypeHandler handler = handlerOf(oldCertificate.getCertificateType());
         ClientCertificateRequestDto certificateRequestDto = new ClientCertificateRequestDto();
         if (request.getRequest() != null) {
-            ParsedRequest certificateRequest = handler.readRequest(request.getRequest(), request.getFormat());
-            handler.checkRekeyRequest(certificateRequest, currentCertificateOf(handler, oldCertificate));
+            checkRekeyRequest(handler, request, oldCertificate);
 
             certificateRequestDto.setRequest(request.getRequest());
             certificateRequestDto.setFormat(request.getFormat());
@@ -3185,7 +3240,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     .issueRequestedCertificate(certificateUuid, rekeyResult.certificateData(), rekeyResult.meta(),
                             rekeyResult.certificateType());
 
-            additionalInformation.put("New Certificate Serial Number", certificateDetailDto.getSerialNumber());
+            recordNewCertificate(additionalInformation, certificateDetailDto);
             certificateEventHistoryService
                     .addEventHistory(oldCertificate.getUuid(), CertificateEvent.REKEY, CertificateEventStatus.SUCCESS,
                             "Rekeyed using RA Profile " + raProfile.getName(),
@@ -3449,7 +3504,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         eventLogger
                 .logEvent(Operation.REVOKE, OperationResult.SUCCESS, null,
-                        List.of(new ResourceObjectIdentity(certificate.getSerialNumber(), certificate.getUuid())),
+                        List.of(new ResourceObjectIdentity(certificate.identityLabel(), certificate.getUuid())),
                         "Connector accepted asynchronously (HTTP 202); certificate transitioned to PENDING_REVOKE");
 
         logger.info("Certificate {} transitioned to PENDING_REVOKE", certificate.getUuid());
@@ -4553,7 +4608,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                         cause);
         eventLogger
                 .logEvent(Operation.CANCEL, OperationResult.FAILURE, null,
-                        List.of(new ResourceObjectIdentity(cert.getSerialNumber(), cert.getUuid())), eventLogMsg);
+                        List.of(new ResourceObjectIdentity(cert.identityLabel(), cert.getUuid())), eventLogMsg);
     }
 
     private void recordCancelSoftFailure(Certificate cert, CancelTarget target, String historyMsg, String eventLogMsg,
@@ -4563,7 +4618,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         logger.warn(logFormat, cert.getUuid(), logDetail, cause);
         eventLogger
                 .logEvent(Operation.CANCEL, OperationResult.SUCCESS, null,
-                        List.of(new ResourceObjectIdentity(cert.getSerialNumber(), cert.getUuid())), eventLogMsg);
+                        List.of(new ResourceObjectIdentity(cert.identityLabel(), cert.getUuid())), eventLogMsg);
     }
 
     /**
