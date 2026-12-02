@@ -51,23 +51,38 @@ public class SecretsUtil {
     private static final int ITERATIONS = 1000;
 
     private static final String LEGACY_V1_ALGORITHM = "PBEWithSHA256And256BitAES-CBC-BC";
+    private static final int LEGACY_V1_SALT_LENGTH_BYTES = 32;
+
+    // Earlier releases cannot read v2, so writes stay on v1 until no replica runs one; a rolling update mixes them.
+    private static final SecretEncodingVersion WRITE_VERSION = SecretEncodingVersion.V1;
 
     private static final ObjectMapper objectMapper = ObjectMapperFactory.secretThumbprint();
 
     /**
-     * Encrypts the secret with AES-256-GCM under a key derived from the platform encryption key with PBKDF2.
-     *
-     * <p>
-     * The result is {@code v2|base64(nonce)|base64(ciphertext)|base64(salt)|iterations}.
+     * Encrypts the secret under the platform encryption key, in the encoding version this release writes.
      *
      * @param secret the secret to encrypt, or {@code null}
      * @return the encoded ciphertext, or {@code null} when {@code secret} is {@code null}
      */
     public static String encryptAndEncodeSecretString(String secret) {
+        return encryptAndEncodeSecretString(secret, WRITE_VERSION);
+    }
+
+    static String encryptAndEncodeSecretString(String secret, SecretEncodingVersion version) {
         if (secret == null) {
             return null;
         }
+        return switch (version) {
+            case V1 -> encryptLegacyV1(secret);
+            case V2 -> encryptV2(secret);
+        };
+    }
 
+    /**
+     * Encodes {@code v2|base64(nonce)|base64(ciphertext)|base64(salt)|iterations}: AES-256-GCM under a key derived from
+     * the platform encryption key with PBKDF2-HMAC-SHA256.
+     */
+    private static String encryptV2(String secret) {
         byte[] salt = randomBytes(SALT_LENGTH_BYTES);
         byte[] nonce = randomBytes(GCM_NONCE_LENGTH_BYTES);
         byte[] ciphertext;
@@ -124,21 +139,44 @@ public class SecretsUtil {
         }
     }
 
-    // Read-only path for secrets stored before v2; nothing encrypts with this algorithm any more.
+    private static String encryptLegacyV1(String secret) {
+        byte[] salt = randomBytes(LEGACY_V1_SALT_LENGTH_BYTES);
+        byte[] ciphertext;
+        try {
+            ciphertext = legacyV1Cipher(Cipher.ENCRYPT_MODE, salt, ITERATIONS)
+                    .doFinal(secret.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Secret encryption with " + LEGACY_V1_ALGORITHM + " failed", e);
+        }
+
+        Base64.Encoder encoder = Base64.getEncoder();
+        return String
+                .join(SEPARATOR, SecretEncodingVersion.V1.getVersion(), encoder.encodeToString(ciphertext),
+                        encoder.encodeToString(salt), Integer.toString(ITERATIONS));
+    }
+
     private static String decryptLegacyV1(String[] parts) {
         Base64.Decoder decoder = Base64.getDecoder();
         byte[] ciphertext = decoder.decode(parts[1]);
         byte[] salt = decoder.decode(parts[2]);
         int iterations = Integer.parseInt(parts[3]);
-        PBEKeySpec keySpec = new PBEKeySpec(encryptionKey.toCharArray(), salt, iterations);
         try {
-            Cipher cipher = Cipher.getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
-            SecretKeyFactory factory = SecretKeyFactory
-                    .getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
-            cipher.init(Cipher.DECRYPT_MODE, factory.generateSecret(keySpec));
-            return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+            return new String(legacyV1Cipher(Cipher.DECRYPT_MODE, salt, iterations).doFinal(ciphertext),
+                    StandardCharsets.UTF_8);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Secret decryption with " + LEGACY_V1_ALGORITHM + " failed", e);
+        }
+    }
+
+    // CBC stays on purpose: v1 is the format of every stored secret and the write format until WRITE_VERSION moves.
+    private static Cipher legacyV1Cipher(int mode, byte[] salt, int iterations) throws GeneralSecurityException {
+        PBEKeySpec keySpec = new PBEKeySpec(encryptionKey.toCharArray(), salt, iterations);
+        try {
+            Cipher cipher = Cipher.getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME); // NOSONAR
+            SecretKeyFactory factory = SecretKeyFactory
+                    .getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
+            cipher.init(mode, factory.generateSecret(keySpec));
+            return cipher;
         } finally {
             keySpec.clearPassword();
         }

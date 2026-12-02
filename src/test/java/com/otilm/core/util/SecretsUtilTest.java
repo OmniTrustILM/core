@@ -10,25 +10,25 @@ import com.otilm.api.model.connector.secrets.content.KeyStoreType;
 import com.otilm.api.model.connector.secrets.content.KeyValueSecretContent;
 import com.otilm.api.model.connector.secrets.content.PrivateKeySecretContent;
 import com.otilm.api.model.connector.secrets.content.SecretKeySecretContent;
-import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.security.Security;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
-import javax.crypto.Cipher;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SecretsUtilTest {
 
     private static final String ENCRYPTION_KEY = "test123";
-    private static final String LEGACY_V1_ALGORITHM = "PBEWithSHA256And256BitAES-CBC-BC";
     private static final String PLAINTEXT = "correct horse battery staple ✓";
 
     @BeforeAll
@@ -105,65 +105,100 @@ class SecretsUtilTest {
     }
 
     @Test
-    void encryptedSecretRoundTripsInTheV2Encoding() {
+    void writesV1Encoding_whenNoVersionIsGiven() {
+        // given — earlier releases read only v1, so this release still writes it
+
+        // when
         String encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT);
 
-        Assertions.assertTrue(encoded.startsWith("v2|"), encoded);
-        Assertions.assertEquals(5, encoded.split("\\|").length);
-        Assertions.assertEquals(PLAINTEXT, SecretsUtil.decodeAndDecryptSecretString(encoded));
+        // then
+        assertThat(encoded).startsWith("v1|");
+        assertThat(SecretsUtil.decodeAndDecryptSecretString(encoded)).isEqualTo(PLAINTEXT);
     }
 
     @Test
-    void encryptingTheSameSecretTwiceGivesDifferentCiphertexts() {
-        Assertions
-                .assertNotEquals(SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT),
-                        SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT));
+    void decryptsV2Encoding() {
+        // given
+        var encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V2);
+
+        // when
+        String decrypted = SecretsUtil.decodeAndDecryptSecretString(encoded);
+
+        // then
+        assertThat(encoded).startsWith("v2|");
+        assertThat(encoded.split("\\|")).hasSize(5);
+        assertThat(decrypted).isEqualTo(PLAINTEXT);
     }
 
     @Test
-    void nullSecretEncryptsToNull() {
-        Assertions.assertNull(SecretsUtil.encryptAndEncodeSecretString(null));
+    void decryptsV1Encoding() {
+        // given
+        var encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V1);
+
+        // when
+        String decrypted = SecretsUtil.decodeAndDecryptSecretString(encoded);
+
+        // then
+        assertThat(decrypted).isEqualTo(PLAINTEXT);
     }
 
     @Test
-    void secretStoredInTheLegacyV1EncodingStillDecrypts() throws Exception {
-        Assertions.assertEquals(PLAINTEXT, SecretsUtil.decodeAndDecryptSecretString(encryptLegacyV1(PLAINTEXT)));
+    void drawsFreshTwelveByteNonce_whenEncryptingTheSameSecretTwice() {
+        // given — the same plaintext under the same key
+
+        // when
+        String first = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V2);
+        String second = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V2);
+
+        // then
+        byte[] firstNonce = nonceOf(first);
+        byte[] secondNonce = nonceOf(second);
+        assertThat(firstNonce).hasSize(12);
+        assertThat(secondNonce).hasSize(12).isNotEqualTo(firstNonce);
     }
 
     @Test
-    void tamperedV2CiphertextFailsAuthentication() {
-        String[] parts = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT).split("\\|");
+    void returnsNull_whenSecretIsNull() {
+        // given — no secret
+
+        // when
+        String encoded = SecretsUtil.encryptAndEncodeSecretString(null);
+
+        // then
+        assertThat(encoded).isNull();
+    }
+
+    @Test
+    void throwsIllegalState_whenV2CiphertextIsTampered() {
+        // given
+        String[] parts = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V2).split("\\|");
         byte[] ciphertext = Base64.getDecoder().decode(parts[2]);
         ciphertext[0] ^= 1;
         parts[2] = Base64.getEncoder().encodeToString(ciphertext);
-        String tampered = String.join("|", parts);
+        var tampered = String.join("|", parts);
 
-        Assertions.assertThrows(IllegalStateException.class, () -> SecretsUtil.decodeAndDecryptSecretString(tampered));
+        // when
+        ThrowingCallable decrypt = () -> SecretsUtil.decodeAndDecryptSecretString(tampered);
+
+        // then
+        assertThatThrownBy(decrypt).isInstanceOf(IllegalStateException.class);
     }
 
-    @Test
-    void valueWithoutASupportedEncodingIsRejected() {
-        Assertions
-                .assertThrows(IllegalArgumentException.class,
-                        () -> SecretsUtil.decodeAndDecryptSecretString("plain-text-secret"));
-        Assertions
-                .assertThrows(IllegalArgumentException.class,
-                        () -> SecretsUtil.decodeAndDecryptSecretString("v3|a|b|c|1000"));
+    @ParameterizedTest
+    @ValueSource(strings = {"plain-text-secret", "v3|a|b|c|1000", "v2|a|b|c"})
+    void throwsIllegalArgument_whenValueIsNotASupportedEncoding(String unsupported) {
+        // given — a value no encoding version names
+
+        // when
+        ThrowingCallable decrypt = () -> SecretsUtil.decodeAndDecryptSecretString(unsupported);
+
+        // then
+        assertThatThrownBy(decrypt).isInstanceOf(IllegalArgumentException.class);
     }
 
-    private static String encryptLegacyV1(String plaintext) throws Exception {
-        byte[] salt = new byte[32];
-        new SecureRandom().nextBytes(salt);
-        PBEKeySpec keySpec = new PBEKeySpec(ENCRYPTION_KEY.toCharArray(), salt, 1000);
-        Cipher cipher = Cipher.getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
-        cipher
-                .init(Cipher.ENCRYPT_MODE,
-                        SecretKeyFactory
-                                .getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME)
-                                .generateSecret(keySpec));
-        byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
-        return String
-                .join("|", "v1", Base64.getEncoder().encodeToString(ciphertext),
-                        Base64.getEncoder().encodeToString(salt), "1000");
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static byte[] nonceOf(String v2Encoded) {
+        return Base64.getDecoder().decode(v2Encoded.split("\\|")[1]);
     }
 }
