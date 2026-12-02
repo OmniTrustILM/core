@@ -126,6 +126,17 @@ public class CertificateUploadedEventHandler extends EventHandler<Certificate> {
         return context;
     }
 
+    /** The storing is not undone when the type cannot relate the certificate to the others of its kind. */
+    private void relateStoredCertificate(CertificateTypeHandler handler, Certificate certificate) {
+        try {
+            handler.afterStored(certificate);
+        } catch (RuntimeException e) {
+            logger
+                    .warn("The stored certificate {} could not be related to the others of its type: {}",
+                            certificate.getUuid(), e.getClass().getName());
+        }
+    }
+
     @Override
     @Transactional
     public void handleEvent(EventMessage eventMessage) throws EventException {
@@ -189,6 +200,7 @@ public class CertificateUploadedEventHandler extends EventHandler<Certificate> {
         }
 
         assignUploaderAsOwnerIfEnabled(certificate.getUuid(), eventHistory);
+        relateStoredCertificate(handler, certificate);
 
         saveEventHistory(eventHistory, EventStatus.FINISHED);
 

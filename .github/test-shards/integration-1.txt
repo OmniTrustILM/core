@@ -78,6 +78,7 @@ com/otilm/core/integration/service/CryptographicKeyImportServiceV2ITest.java
 com/otilm/core/integration/service/CryptographicKeyServiceITest.java
 com/otilm/core/integration/service/CvcCertificateDetectionITest.java
 com/otilm/core/integration/service/CvcCertificateValidationITest.java
+com/otilm/core/integration/service/CvcRolloverRelationITest.java
 com/otilm/core/integration/service/DiscoveryServiceITest.java
 com/otilm/core/integration/service/EstRouteResolverITest.java
 com/otilm/core/integration/service/KeyTransferCapabilityWriterConcurrencyITest.java

@@ -38,6 +38,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -54,6 +55,13 @@ import org.springframework.stereotype.Component;
 @Component
 public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
+    private CvcRolloverRelator rolloverRelator;
+
+    @Autowired
+    public void setRolloverRelator(CvcRolloverRelator rolloverRelator) {
+        this.rolloverRelator = rolloverRelator;
+    }
+
     private static final int COUNTRY_LENGTH = 2;
     private static final int SEQUENCE_LENGTH = 5;
     private static final String ROLE_CVCA = "cvca";
@@ -67,6 +75,11 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     /** Replaces the clock the validity of the current certificate is read with, for tests. */
     void setClock(Clock clock) {
         this.clock = clock;
+    }
+
+    @Override
+    public void afterStored(Certificate certificate) {
+        rolloverRelator.relate(certificate);
     }
 
     @Override

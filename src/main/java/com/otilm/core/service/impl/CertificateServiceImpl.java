@@ -1669,8 +1669,20 @@ public class CertificateServiceImpl
         certificateEventHistoryService
                 .addEventHistory(entity.getUuid(), CertificateEvent.UPLOAD, CertificateEventStatus.SUCCESS,
                         "Certificate uploaded", "");
+        relateStoredCertificate(handler, entity);
 
         return entity;
+    }
+
+    /** The storing is not undone when the type cannot relate the certificate to the others of its kind. */
+    private void relateStoredCertificate(CertificateTypeHandler handler, Certificate certificate) {
+        try {
+            handler.afterStored(certificate);
+        } catch (RuntimeException e) {
+            log
+                    .warn("The stored certificate {} could not be related to the others of its type: {}",
+                            certificate.getUuid(), e.getClass().getName());
+        }
     }
 
     @Override
@@ -2955,6 +2967,8 @@ public class CertificateServiceImpl
         dto
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid()));
+
+        relateStoredCertificate(handler, certificate);
 
         // check validity of certificate async from queue
         applicationEventPublisher.publishEvent(new CertificateValidationEvent(certificate.getUuid()));

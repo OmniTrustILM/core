@@ -204,6 +204,13 @@ public interface CertificateTypeHandler {
     }
 
     /**
+     * What the type does when a certificate of it has been stored, such as relating it to the certificates it belongs
+     * with. A failure of it does not fail the storing. By default nothing happens.
+     */
+    default void afterStored(Certificate certificate) {
+    }
+
+    /**
      * The operations the type supports for renewals that the platform starts by itself. By default those it supports at
      * all; a type whose requests the platform cannot build leaves renewal out, since a renewal needs a new request.
      */

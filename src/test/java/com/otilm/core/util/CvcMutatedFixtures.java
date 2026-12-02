@@ -57,6 +57,14 @@ public final class CvcMutatedFixtures {
         return field(sample, 0x7F49);
     }
 
+    /** The sample certificate with one bit of its signature flipped, so the signature no longer verifies. */
+    public static byte[] certificateWithDamagedSignature(String sample) {
+        CvcCertificate certificate = CvcFixtures.certificate(sample);
+        byte[] signature = certificate.signature().clone();
+        signature[signature.length - 1] ^= 0x01;
+        return tlv(0x7F21, certificate.body().encoded(), tlv(0x5F37, signature));
+    }
+
     /** A certificate that has the body fields of the sample, the key replaced where one is given. */
     public static byte[] certificateWithKey(String sample, byte[] key) {
         CvcCertificate certificate = CvcFixtures.certificate(sample);
