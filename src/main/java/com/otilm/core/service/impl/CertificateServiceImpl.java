@@ -1259,9 +1259,9 @@ public class CertificateServiceImpl
     }
 
     /**
-     * Tells the requester which trusted certificates the batch skipped. Only permitted certificates reach this, so the
-     * notification may name them, as the single delete does. It is sent once the batch commits, so a notification that
-     * cannot be sent never stops the deletion.
+     * Records the refused delete in the history of each trusted certificate the batch skipped and tells the requester.
+     * Only permitted certificates reach this, so the notification may name them, as the single delete does. It is sent
+     * once the batch commits, so a notification that cannot be sent never stops the deletion.
      */
     private void refuseTrustedCertificates(List<UUID> trustedUuids, UUID loggedUserUuid) {
         if (trustedUuids.isEmpty()) {
@@ -1269,6 +1269,9 @@ public class CertificateServiceImpl
         }
         for (Certificate trusted : certificateRepository.findAllById(trustedUuids)) {
             log.info("Unable to delete certificate {}. The certificate is trusted.", trusted.getUuid());
+            certificateEventHistoryService
+                    .addEventHistory(trusted.getUuid(), CertificateEvent.DELETE, CertificateEventStatus.FAILED,
+                            TRUSTED_CERTIFICATE_REFUSAL, (String) null);
             String refusal = "Could not delete certificate %s with UUID %s: %s"
                     .formatted(CertificateUtil.formatCommonName(trusted.getCommonName()), trusted.getUuid(),
                             TRUSTED_CERTIFICATE_REFUSAL);
