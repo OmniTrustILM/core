@@ -25,10 +25,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Checks that the Service Bus connection factory hides a connection the broker closes from listeners and producers.
- * <p>
  * RabbitMQ stands in for Service Bus: it closes client connections on request, as Service Bus does when a token
- * expires, and the factory's SAS credentials are a username and password that RabbitMQ accepts.
+ * expires, and accepts the factory's SAS credentials as a username and password.
  */
 @Testcontainers
 class ServiceBusFailoverTest {

@@ -47,8 +47,7 @@ final class FailoverBrokerUrl {
             // Without parentheses, Qpid reads the whole remainder as the one nested URL, options included
             nestedUrls = wrapMovingConnectionOptions(afterScheme, options);
         } else {
-            // A plain URL names one broker, but failover reads a comma as a separator between brokers; Qpid decodes
-            // the escaped comma back in the option's value
+            // A plain URL is one broker but failover splits on commas; Qpid decodes escaped commas in option values
             nestedUrls = wrapMovingConnectionOptions(brokerUrl.replace(",", "%2C"), options);
         }
         DEFAULT_OPTIONS.forEach((name, value) -> {

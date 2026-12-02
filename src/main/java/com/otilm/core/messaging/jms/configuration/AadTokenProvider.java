@@ -25,9 +25,9 @@ import org.springframework.retry.backoff.ThreadWaitSleeper;
  * token until shortly before expiry. A token is no longer handed out once it expires within
  * {@code tokenRefreshBufferSeconds}.
  * <p>
- * Qpid failover treats an exception from this provider as a SASL failure and stops reconnecting, so a fetch that a
- * connection cannot do without is retried, and a failed early refresh keeps the current token. An early refresh runs
- * while a connection waits, so it gets a short timeout and is not tried again for a minute after it fails.
+ * Qpid failover treats an exception from this provider as a SASL failure and stops reconnecting, so a required fetch is
+ * retried and a failed early refresh keeps the current token. An early refresh holds up a connection attempt, so it
+ * gets a short timeout and, once it fails, waits a minute before the next try.
  */
 public class AadTokenProvider implements BiFunction<Connection, URI, Object> {
 
