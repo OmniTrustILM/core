@@ -1,6 +1,7 @@
 package com.otilm.core.integration.service;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.settings.CertificateSettingsDto;
 import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
@@ -107,6 +108,34 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         assertThat(reloaded.isPlatformRemovalPending()).isTrue();
         assertThat(x509CertificateRepository.findByUuid(ca.getUuid()).orElseThrow().getTrustedCa()).isFalse();
         verify(validationProducer).produceMessage(argThat(message -> message.getUuids().contains(ca.getUuid())));
+    }
+
+    @Test
+    void holdsBothPurposes_whenInsertedForValidationAndThePlatform() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+
+        // when
+        TrustedCertificate row = writer.insert(ca, true, true, TrustedCertificatePlatformState.APPLIED);
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.getPurposes())
+                .containsExactly(TrustedCertificatePurpose.VALIDATION, TrustedCertificatePurpose.PLATFORM);
+    }
+
+    @Test
+    void holdsNoPurpose_whenItsPlatformRemovalIsPending() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, true, TrustedCertificatePlatformState.APPLIED);
+
+        // when
+        writer.markRemovalPending(row.getUuid());
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.getPurposes()).isEmpty();
     }
 
     @Test

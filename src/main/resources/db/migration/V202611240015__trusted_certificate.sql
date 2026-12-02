@@ -4,6 +4,11 @@ CREATE TABLE "trusted_certificate" (
     "validation"                BOOLEAN     NOT NULL,
     "platform"                  BOOLEAN     NOT NULL,
     "platform_removal_pending"  BOOLEAN     NOT NULL DEFAULT FALSE,
+    -- The purposes the row holds, by the names of TrustedCertificatePurpose, for the certificate and trusted
+    -- certificate filters; a pending platform removal adds none.
+    "purposes"                  TEXT[]      GENERATED ALWAYS AS (array_remove(ARRAY [
+                                                CASE WHEN "validation" THEN 'VALIDATION' END,
+                                                CASE WHEN "platform" THEN 'PLATFORM' END], NULL)) STORED,
     "platform_uuid"             VARCHAR(36),
     "platform_state"            TEXT,
     "platform_state_message"    TEXT,
@@ -20,7 +25,12 @@ CREATE TABLE "trusted_certificate_sync" (
     "uuid"                     UUID        NOT NULL PRIMARY KEY,
     "initial_import_done"      BOOLEAN     NOT NULL,
     "last_successful_check_at" TIMESTAMPTZ,
-    "last_error"               TEXT
+    "last_error"               TEXT,
+    -- The last platform deployment of the trusted certificates; the platform's error text is never stored.
+    "last_apply_deployment_id" BIGINT,
+    "last_apply_state"         TEXT,
+    "last_apply_started_at"    TIMESTAMPTZ,
+    "last_apply_finished_at"   TIMESTAMPTZ
 );
 
 INSERT INTO "trusted_certificate_sync" ("uuid", "initial_import_done")

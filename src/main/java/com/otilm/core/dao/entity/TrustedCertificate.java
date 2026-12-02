@@ -1,6 +1,7 @@
 package com.otilm.core.dao.entity;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -10,12 +11,17 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 import org.hibernate.annotations.Check;
 import org.hibernate.annotations.DynamicUpdate;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * What ILM trusts an inventory certificate for, and what the platform last reported about it.
@@ -52,6 +58,19 @@ public class TrustedCertificate extends UniquelyIdentified {
 
     @Column(name = "platform_removal_pending", nullable = false)
     private boolean platformRemovalPending;
+
+    /**
+     * The purposes {@code validation} and {@code platform} hold, as the certificate and trusted certificate filters
+     * read them. The database derives it on every write, so a row read before a change keeps the value it was read
+     * with.
+     */
+    @Setter(AccessLevel.NONE)
+    @Column(name = "purposes", columnDefinition = "text[] generated always as (array_remove(array["
+            + "case when validation then 'VALIDATION' end, case when platform then 'PLATFORM' end], null)) stored",
+            insertable = false, updatable = false)
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    private List<TrustedCertificatePurpose> purposes = new ArrayList<>();
 
     @Column(name = "platform_uuid", length = 36)
     private String platformUuid;

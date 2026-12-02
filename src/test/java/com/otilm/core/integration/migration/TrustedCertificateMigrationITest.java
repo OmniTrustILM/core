@@ -41,8 +41,7 @@ class TrustedCertificateMigrationITest extends BaseMigrationTest {
                         .build());
         certificateRepository.save(aCertificate().withSubjectType(CertificateSubjectType.END_ENTITY).build());
         var jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("DROP TABLE IF EXISTS trusted_certificate_sync");
-        jdbc.execute("DROP TABLE IF EXISTS trusted_certificate");
+        dropTrustTables(jdbc);
 
         // when
         runMigration();
@@ -58,11 +57,65 @@ class TrustedCertificateMigrationITest extends BaseMigrationTest {
         assertThat(jdbc
                 .queryForObject("SELECT trusted_ca FROM certificate WHERE uuid = ?", Boolean.class, trustedRootUuid))
                 .isTrue();
+        assertThat(jdbc.queryForObject("SELECT array_to_string(purposes, ',') FROM trusted_certificate", String.class))
+                .isEqualTo("VALIDATION");
         assertThat(jdbc.queryForObject("SELECT initial_import_done FROM trusted_certificate_sync", Boolean.class))
                 .isFalse();
+        assertThat(jdbc
+                .queryForObject("SELECT last_apply_deployment_id IS NULL AND last_apply_state IS NULL "
+                        + "AND last_apply_started_at IS NULL AND last_apply_finished_at IS NULL "
+                        + "FROM trusted_certificate_sync", Boolean.class))
+                .isTrue();
+    }
+
+    @Test
+    void derivesThePurposesFromTheFlags_whenARowIsStored() throws Exception {
+        // given
+        UUID validationOnly = persistCertificate();
+        UUID platformOnly = persistCertificate();
+        UUID validationAndPlatform = persistCertificate();
+        UUID removalPending = persistCertificate();
+        var jdbc = new JdbcTemplate(dataSource);
+        dropTrustTables(jdbc);
+        runMigration();
+
+        // when
+        insertTrustRow(jdbc, validationOnly, true, false, false);
+        insertTrustRow(jdbc, platformOnly, false, true, false);
+        insertTrustRow(jdbc, validationAndPlatform, true, true, false);
+        insertTrustRow(jdbc, removalPending, false, false, true);
+
+        // then
+        assertThat(purposesOf(jdbc, validationOnly)).isEqualTo("VALIDATION");
+        assertThat(purposesOf(jdbc, platformOnly)).isEqualTo("PLATFORM");
+        assertThat(purposesOf(jdbc, validationAndPlatform)).isEqualTo("VALIDATION,PLATFORM");
+        assertThat(purposesOf(jdbc, removalPending)).isEmpty();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private UUID persistCertificate() {
+        return certificateRepository.save(aCertificate().build()).getUuid();
+    }
+
+    private static void dropTrustTables(JdbcTemplate jdbc) {
+        jdbc.execute("DROP TABLE IF EXISTS trusted_certificate_sync");
+        jdbc.execute("DROP TABLE IF EXISTS trusted_certificate");
+    }
+
+    private static void insertTrustRow(JdbcTemplate jdbc, UUID certificateUuid, boolean validation, boolean platform,
+            boolean removalPending) {
+        jdbc
+                .update("INSERT INTO trusted_certificate (uuid, certificate_uuid, validation, platform, "
+                        + "platform_removal_pending, created_at, updated_at) VALUES (?, ?, ?, ?, ?, now(), now())",
+                        UUID.randomUUID(), certificateUuid, validation, platform, removalPending);
+    }
+
+    private static String purposesOf(JdbcTemplate jdbc, UUID certificateUuid) {
+        return jdbc
+                .queryForObject("SELECT array_to_string(purposes, ',') FROM trusted_certificate "
+                        + "WHERE certificate_uuid = ?", String.class, certificateUuid);
+    }
 
     private void runMigration() throws Exception {
         String migration = new ClassPathResource(MIGRATION_RESOURCE).getContentAsString(StandardCharsets.UTF_8);
