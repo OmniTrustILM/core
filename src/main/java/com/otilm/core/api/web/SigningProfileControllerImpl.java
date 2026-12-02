@@ -16,8 +16,8 @@ import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.PaginationResponseDto;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ContentSigningFormattingAttributesDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.logging.enums.Module;
@@ -169,11 +169,11 @@ public class SigningProfileControllerImpl implements SigningProfileController {
 
     @Override
     @AuditLogged(module = Module.SIGNING, resource = Resource.SIGNING_PROFILE, operation = Operation.LIST_ATTRIBUTES)
-    public ContentSigningFormattingAttributesDto listContentSigningFormattingConnectorAttributes(UUID connectorUuid,
+    public SignatureFormattingAttributesDto listSignatureFormattingConnectorContentSigningAttributes(UUID connectorUuid,
             String family, SignatureLevel level, @LogResource(uuid = true) UUID signingProfileUuid)
             throws NotFoundException, ConnectorException, AttributeException {
         return signingProfileService
-                .listContentSigningFormattingConnectorAttributes(connectorUuid, family, level,
+                .listSignatureFormattingConnectorContentSigningAttributes(connectorUuid, family, level,
                         SecuredUUID.fromUUID(signingProfileUuid));
     }
 

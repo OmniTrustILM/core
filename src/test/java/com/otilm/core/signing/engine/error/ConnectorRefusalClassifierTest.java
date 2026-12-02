@@ -46,7 +46,11 @@ class ConnectorRefusalClassifierTest {
 
         @ParameterizedTest
         @EnumSource(value = ErrorCode.class,
-                names = {"SIGNATURE_PLACEMENT_REJECTED", "DOCUMENT_SIGNING_FORBIDDEN", "SIGNATURE_NOT_FOUND"})
+                names = {
+                        "SIGNATURE_PLACEMENT_REJECTED",
+                        "DOCUMENT_SIGNING_FORBIDDEN",
+                        "SIGNATURE_NOT_FOUND",
+                        "SIGNATURE_LEVEL_NOT_REACHED"})
         void returnsInvalidInput_whenTheDocumentBreaksARule(ErrorCode documentRule) {
             // given
             var brokenRule = problemRefusal(documentRule);
@@ -99,6 +103,20 @@ class ConnectorRefusalClassifierTest {
             assertThat(classification)
                     .isEqualTo(new Classification(SigningEngineFailure.MISCONFIGURED,
                             "Signing configuration is not supported."));
+        }
+
+        @Test
+        void returnsConnectorFault_whenNoSourceYieldsTheValidationMaterial() {
+            // given
+            var unobtainableMaterial = problemRefusal(ErrorCode.VALIDATION_MATERIAL_UNAVAILABLE);
+
+            // when
+            Classification classification = ConnectorRefusalClassifier.classify(unobtainableMaterial, UNCLASSIFIED);
+
+            // then
+            assertThat(classification)
+                    .isEqualTo(new Classification(SigningEngineFailure.CONNECTOR_FAULT,
+                            ErrorCode.VALIDATION_MATERIAL_UNAVAILABLE.getTitle()));
         }
 
         @ParameterizedTest

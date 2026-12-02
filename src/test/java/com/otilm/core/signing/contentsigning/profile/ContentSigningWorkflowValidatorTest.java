@@ -1,6 +1,8 @@
 package com.otilm.core.signing.contentsigning.profile;
 
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.connector.v2.ConnectorInterface;
+import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.record.SigningRecordPersistenceMode;
 import com.otilm.api.model.client.signing.profile.scheme.ManagedSigningType;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
@@ -9,13 +11,16 @@ import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.client.signing.profile.workflow.timestamp.InternalTimestampSourceRequestDto;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.core.dao.entity.Connector;
+import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.entity.signing.SigningProfile;
 import com.otilm.core.dao.entity.signing.SigningProfileVersion;
+import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import com.otilm.core.util.SignatureFamilyFixtures;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -48,11 +53,14 @@ class ContentSigningWorkflowValidatorTest {
     @Mock
     ContentSigningDeclarations declarations;
 
+    @Mock
+    ConnectorInterfaceRepository connectorInterfaceRepository;
+
     ContentSigningWorkflowValidator validator;
 
     @BeforeEach
     void createValidator() {
-        validator = new ContentSigningWorkflowValidator(versionRepository, declarations);
+        validator = new ContentSigningWorkflowValidator(versionRepository, declarations, connectorInterfaceRepository);
     }
 
     @Nested
@@ -72,6 +80,24 @@ class ContentSigningWorkflowValidatorTest {
 
             // then
             assertThatCode(validate).doesNotThrowAnyException();
+        }
+
+        @Test
+        void rejects_whenTheConnectorServesOnlyTimestamping() {
+            // given
+            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.SIGNED);
+            var timestampingOnly = createFormattingInterface("v1", FeatureFlag.TIMESTAMPING);
+            stubFormattingInterfaces(connector, timestampingOnly);
+
+            // when
+            ThrowingCallable validate = () -> validator
+                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.SIGNED, null), connector,
+                            SIGNATURE_ALGORITHM, null);
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("requires the 'contentSigning' feature on signatureFormatting v2");
         }
 
         @Test
@@ -491,11 +517,31 @@ class ContentSigningWorkflowValidatorTest {
         return connectorDeclaring(aFamilyDeclaration(family).withHighestLevel(highestLevel).build());
     }
 
-    /** The stub is lenient. Some tests refuse the workflow before it consults the connector's declaration. */
+    /**
+     * The connector serves content signing on signatureFormatting v2, through lenient stubs. Some tests refuse the
+     * workflow before it consults the connector.
+     */
     private Connector connectorDeclaring(SignatureFamilyDeclarationDto declared) {
         Connector connector = aConnector().build();
         lenient().when(declarations.family(connector.getUuid(), declared.getCode())).thenReturn(Optional.of(declared));
+        stubFormattingInterfaces(connector, createFormattingInterface("v2", FeatureFlag.CONTENT_SIGNING));
         return connector;
+    }
+
+    private void stubFormattingInterfaces(Connector connector, ConnectorInterfaceEntity... interfaces) {
+        lenient()
+                .when(connectorInterfaceRepository
+                        .findByConnectorUuidAndInterfaceCode(connector.getUuid(),
+                                ConnectorInterface.SIGNATURE_FORMATTING))
+                .thenReturn(List.of(interfaces));
+    }
+
+    private static ConnectorInterfaceEntity createFormattingInterface(String version, FeatureFlag feature) {
+        ConnectorInterfaceEntity formatting = new ConnectorInterfaceEntity();
+        formatting.setInterfaceCode(ConnectorInterface.SIGNATURE_FORMATTING);
+        formatting.setVersion(version);
+        formatting.setFeatures(List.of(feature));
+        return formatting;
     }
 
     private void stubTimestampingProfile(UUID profileUuid, SigningRecordPersistenceMode mode, boolean recording) {

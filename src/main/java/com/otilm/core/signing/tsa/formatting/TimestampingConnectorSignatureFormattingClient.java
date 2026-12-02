@@ -58,7 +58,7 @@ public class TimestampingConnectorSignatureFormattingClient implements Signature
 
         try {
             return connectorApiFactory
-                    .getSignatureFormattingApiClient(connector)
+                    .getTimestampingFormattingApiClient(connector)
                     .formatDtbs(connector, requestDto)
                     .getDtbs();
         } catch (ConnectorException e) {
@@ -95,7 +95,7 @@ public class TimestampingConnectorSignatureFormattingClient implements Signature
 
         try {
             return connectorApiFactory
-                    .getSignatureFormattingApiClient(connector)
+                    .getTimestampingFormattingApiClient(connector)
                     .formatSigningResponse(connector, requestDto)
                     .getResponse();
         } catch (ConnectorException e) {
