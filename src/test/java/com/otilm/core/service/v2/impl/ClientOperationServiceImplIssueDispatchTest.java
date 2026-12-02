@@ -7,6 +7,7 @@ import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import com.otilm.api.exception.CertificateOperationException;
 import com.otilm.api.exception.ConnectorException;
+import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.core.certificate.CertificateEvent;
@@ -14,11 +15,15 @@ import com.otilm.api.model.core.certificate.CertificateEventStatus;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.api.model.core.logging.enums.AuthMethod;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
+import com.otilm.core.certificate.type.ParsedCertificate;
+import com.otilm.core.certificate.type.ParsedRequest;
 import com.otilm.core.certificate.type.RequestFormatResolver;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.certificate.type.X509CertificateTypeHandler;
@@ -32,6 +37,9 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.exception.ConnectorAcceptedButLocalFailureException;
 import com.otilm.core.messaging.jms.producers.EventProducer;
+import com.otilm.core.security.authn.PlatformAuthenticationToken;
+import com.otilm.core.security.authn.PlatformUserDetails;
+import com.otilm.core.security.authn.client.AuthenticationInfo;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
@@ -39,6 +47,7 @@ import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.authority.AdapterOperationResult;
 import com.otilm.core.service.handler.authority.AsyncOperationCapability;
+import com.otilm.core.service.handler.authority.AuthorityIssuerChain;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.CertificateOperation;
@@ -62,6 +71,7 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
@@ -220,6 +230,66 @@ class ClientOperationServiceImplIssueDispatchTest {
                 .hasMessageContaining(notIssued.getCode())
                 .hasMessageContaining(raProfile.getName());
         verifyNoInteractions(certificateService, adapterFactory);
+    }
+
+    @Test
+    void refusesTheRequestBeforeSubmitting_whenTheChainOfTheAuthorityCannotHonourIt() throws Exception {
+        // given
+        CertificateType chainBound = CertificateType.SSH;
+        CertificateTypeHandler handler = mock(CertificateTypeHandler.class);
+        when(handler.typeCode()).thenReturn(chainBound.getCode());
+        when(handler.supportedRequestFormats()).thenReturn(Set.of(CertificateRequestFormat.PKCS10));
+        when(handler.needsIssuerChain()).thenReturn(true);
+        ParsedRequest parsed = new ParsedRequest(chainBound.getCode(), CertificateRequestFormat.PKCS10,
+                "request".getBytes(), "holder", null);
+        when(handler.readRequest(ArgumentMatchers.any(), ArgumentMatchers.any())).thenReturn(parsed);
+        List<ParsedCertificate> chain = List.of();
+        AuthorityIssuerChain authorityIssuerChain = mock(AuthorityIssuerChain.class);
+        when(authorityIssuerChain.read(ArgumentMatchers.any(), ArgumentMatchers.eq(handler))).thenReturn(chain);
+        doThrow(new ValidationException("The authority of the request is not in the chain of the issuer"))
+                .when(handler)
+                .checkRequestForIssuer(parsed, chain);
+        service.setAuthorityIssuerChain(authorityIssuerChain);
+        service
+                .setRequestFormatResolver(new RequestFormatResolver(
+                        new CertificateTypeHandlerRegistry(List.of(new X509CertificateTypeHandler(), handler))));
+        service
+                .setTypeHandlerRegistry(
+                        new CertificateTypeHandlerRegistry(List.of(new X509CertificateTypeHandler(), handler)));
+        service.setAttributeEngine(mock(AttributeEngine.class));
+        SecurityContextHolder
+                .getContext()
+                .setAuthentication(new PlatformAuthenticationToken(new PlatformUserDetails(new AuthenticationInfo(
+                        AuthMethod.USER_PROXY, UUID.randomUUID().toString(), "operator", List.of()))));
+        UUID authorityUuid = UUID.randomUUID();
+        RaProfile raProfile = new RaProfile();
+        raProfile.setUuid(UUID.randomUUID());
+        raProfile.setName("chain-bound-profile");
+        raProfile.setEnabled(true);
+        raProfile.setAuthorityInstanceReferenceUuid(authorityUuid);
+        when(raProfileRepository.findByUuid(raProfile.getUuid())).thenReturn(Optional.of(raProfile));
+        when(raProfileRepository.findWithAuthorityByUuid(raProfile.getUuid())).thenReturn(Optional.of(raProfile));
+        ClientCertificateIssueRequestDto request = new ClientCertificateIssueRequestDto();
+        request.setCertificateType(chainBound);
+        request.setFormat(CertificateRequestFormat.PKCS10);
+        request.setRequest(Base64.getEncoder().encodeToString("request".getBytes()));
+
+        // when
+        ThrowingCallable issue = () -> service
+                .issueCertificate(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfile.getUuid()),
+                        request, null);
+
+        // then
+        assertThatThrownBy(issue)
+                .isInstanceOf(CertificateOperationException.class)
+                .hasRootCauseInstanceOf(ValidationException.class)
+                .hasRootCauseMessage("The authority of the request is not in the chain of the issuer");
+        verify(certificateService, never())
+                .submitCertificateRequest(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                        ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                        ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                        ArgumentMatchers.any());
+        verify(authorityIssuerChain, never()).store(ArgumentMatchers.any());
     }
 
     @Test
@@ -857,6 +927,7 @@ class ClientOperationServiceImplIssueDispatchTest {
 
     @AfterEach
     void releaseTheServiceLogger() {
+        SecurityContextHolder.clearContext();
         ((Logger) LoggerFactory.getLogger(ClientOperationServiceImpl.class)).detachAndStopAllAppenders();
     }
 
