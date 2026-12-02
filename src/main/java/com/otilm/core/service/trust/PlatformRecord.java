@@ -1,8 +1,18 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.core.util.CertificateUtil;
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.Optional;
+import org.bouncycastle.openssl.PEMParser;
+import org.bouncycastle.util.encoders.DecoderException;
+import org.bouncycastle.util.io.pem.PemObject;
 
 /**
  * A certificate as the platform holds it.
@@ -16,6 +26,36 @@ import java.util.Objects;
  */
 public record PlatformRecord(String uuid, String fingerprintSha256, byte[] content,
         TrustedCertificatePlatformState state, String message) {
+
+    private static final String PEM_BEGIN = "-----BEGIN ";
+
+    /**
+     * Parses a certificate given as PEM or DER. PEM is read as the platform reads it: the first PEM block counts,
+     * wherever it starts, so text before it and blocks after it are ignored.
+     *
+     * @return the certificate, empty when the content is absent or not a certificate
+     */
+    public static Optional<X509Certificate> parse(byte[] content) {
+        if (content == null) {
+            return Optional.empty();
+        }
+        try {
+            String text = new String(content, StandardCharsets.US_ASCII);
+            byte[] der = text.contains(PEM_BEGIN) ? firstPemBlock(text) : content;
+            return der == null ? Optional.empty() : Optional.ofNullable(CertificateUtil.getX509Certificate(der));
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static byte[] firstPemBlock(String text) {
+        try (PEMParser parser = new PEMParser(new StringReader(text))) {
+            PemObject block = parser.readPemObject();
+            return block == null ? null : block.getContent();
+        } catch (IOException | DecoderException e) {
+            return null;
+        }
+    }
 
     // Overridden so the content is compared by value and kept out of logs.
     @Override

@@ -42,6 +42,9 @@ public final class TrustCandidateValidator {
         if (!TRUSTABLE_SUBJECT_TYPES.contains(x509.getSubjectType())) {
             return Optional.of("Certificate is not a CA or self-signed certificate");
         }
+        if (x509.getNotAfter() == null) {
+            return Optional.of("Certificate must be valid for at least one more hour");
+        }
         Instant notAfter = x509.getNotAfter().toInstant();
         if (!notAfter.isAfter(now.toInstant())) {
             return Optional.of("Certificate has expired");

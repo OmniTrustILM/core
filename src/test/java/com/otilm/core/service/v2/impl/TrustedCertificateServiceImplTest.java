@@ -1,5 +1,7 @@
 package com.otilm.core.service.v2.impl;
 
+import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
@@ -24,10 +26,14 @@ import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.service.CertificateUploadService;
+import com.otilm.core.service.trust.PlatformTrustEntry;
 import com.otilm.core.service.trust.PlatformTrustManager;
 import com.otilm.core.service.trust.PlatformTrustNotManagedException;
+import com.otilm.core.service.trust.TrustedCertificateAuditor;
+import com.otilm.core.service.trust.TrustedCertificateReconciler;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.settings.SettingsCache;
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Date;
@@ -76,6 +82,10 @@ class TrustedCertificateServiceImplTest {
     private CertificateTypeHandlerRegistry certificateTypeHandlerRegistry;
     @Mock
     private CertificateUploadService certificateUploadService;
+    @Mock
+    private TrustedCertificateAuditor auditor;
+    @Mock
+    private TrustedCertificateReconciler reconciler;
 
     @InjectMocks
     private TrustedCertificateServiceImpl service;
@@ -208,6 +218,62 @@ class TrustedCertificateServiceImplTest {
         // then
         assertThatThrownBy(reapply).isInstanceOf(PlatformTrustNotManagedException.class);
         verifyNoInteractions(trustedCertificateRepository, writer);
+    }
+
+    @Test
+    void listsNoPlatformTrustForV1_wherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+
+        // when
+        List<PlatformTrustEntry> listed = service.listPlatformTrust();
+
+        // then
+        assertThat(listed).isEmpty();
+        verifyNoInteractions(trustedCertificateRepository);
+    }
+
+    @Test
+    void throwsNotFoundForV1_whenReadingWherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+
+        // when
+        ThrowingCallable get = () -> service.getPlatformTrustEntry("p1");
+
+        // then
+        assertThatThrownBy(get).isInstanceOf(NotFoundException.class);
+        verifyNoInteractions(trustedCertificateRepository);
+    }
+
+    @Test
+    void throwsNotManagedForV1_whenCreatingWherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+
+        // when
+        ThrowingCallable create = () -> service.addPlatformTrust("pem".getBytes(StandardCharsets.US_ASCII));
+
+        // then
+        assertThatThrownBy(create)
+                .isInstanceOf(ValidationException.class)
+                .hasMessage("Platform trust is not managed in this deployment");
+        verifyNoInteractions(authorizationEnforcer, certificateRepository, writer);
+        verify(platformTrustManager, never()).create(any());
+    }
+
+    @Test
+    void throwsNotFoundForV1_whenDeletingWherePlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+
+        // when
+        ThrowingCallable delete = () -> service.removePlatformTrust("p1");
+
+        // then
+        assertThatThrownBy(delete).isInstanceOf(NotFoundException.class);
+        verifyNoInteractions(trustedCertificateRepository, writer);
+        verify(platformTrustManager, never()).delete(any());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 package com.otilm.core.service.writer;
 
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificateApplyState;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
 import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.TrustedCertificateSync;
@@ -16,8 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Writes trusted certificate rows and the {@code trusted_ca} flag they derive; the certificate update keeps setting the
- * flag itself and calls {@link #syncValidationPurpose} for the row.
+ * Writes trusted certificate rows and the {@code trusted_ca} flag they derive.
  *
  * <p>
  * Methods use the default propagation ({@code REQUIRED}): they join an ambient transaction or open one. A change of the
@@ -54,42 +54,6 @@ public class TrustedCertificateWriter {
     }
 
     /**
-     * Brings the validation purpose of a certificate's trust row in line with a {@code trusted_ca} change the caller
-     * has already made and published the revalidation for: adds a validation row, or drops the purpose and deletes a
-     * row left without one. It never writes {@code trusted_ca} itself, so the caller's certificate stays attached.
-     */
-    @Transactional
-    public void syncValidationPurpose(UUID certificateUuid, boolean validation) {
-        TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(certificateUuid).orElse(null);
-        if (validation) {
-            if (row == null) {
-                OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-                TrustedCertificate created = new TrustedCertificate();
-                created.setCertificateUuid(certificateUuid);
-                created.setValidation(true);
-                created.setCreatedAt(now);
-                created.setUpdatedAt(now);
-                trustedCertificateRepository.save(created);
-            } else if (!row.isValidation()) {
-                row.setValidation(true);
-                row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
-                trustedCertificateRepository.save(row);
-            }
-            return;
-        }
-        if (row == null || !row.isValidation()) {
-            return;
-        }
-        if (row.isPlatform() || row.isPlatformRemovalPending()) {
-            row.setValidation(false);
-            row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
-            trustedCertificateRepository.save(row);
-        } else {
-            trustedCertificateRepository.delete(row);
-        }
-    }
-
-    /**
      * Replaces the purposes of a trust row. Dropping the platform purpose keeps the row with its removal pending until
      * the platform confirms it, and adding it back cancels that removal. Call it to drop the platform purpose only
      * where platform trust is managed; elsewhere delete the row.
@@ -99,11 +63,44 @@ public class TrustedCertificateWriter {
      */
     @Transactional
     public void setPurposes(UUID trustUuid, boolean validation, boolean platform) {
-        TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
+        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
         boolean removalPending = !platform && (row.isPlatform() || row.isPlatformRemovalPending());
         if (!validation && !platform && !removalPending) {
             throw new IllegalArgumentException("Trusted certificate %s would keep no purpose".formatted(trustUuid));
         }
+        applyPurposes(row, validation, platform, removalPending);
+    }
+
+    /**
+     * Adds purposes to a row as it stands under its lock, so a purpose another operation changed in the meantime is
+     * kept as that operation left it. Adding the platform purpose ends a pending removal.
+     */
+    @Transactional
+    public void addPurposes(UUID trustUuid, boolean validation, boolean platform) {
+        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
+        boolean keepsPlatform = row.isPlatform() || platform;
+        boolean removalPending = !keepsPlatform && row.isPlatformRemovalPending();
+        applyPurposes(row, row.isValidation() || validation, keepsPlatform, removalPending);
+    }
+
+    /**
+     * Drops purposes from a row as it stands under its lock. Dropping the platform purpose starts its removal; a row
+     * left with no purpose and no removal pending is deleted.
+     */
+    @Transactional
+    public void dropPurposes(UUID trustUuid, boolean validation, boolean platform) {
+        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
+        boolean keepsValidation = row.isValidation() && !validation;
+        boolean keepsPlatform = row.isPlatform() && !platform;
+        boolean removalPending = !keepsPlatform && (row.isPlatform() || row.isPlatformRemovalPending());
+        if (!keepsValidation && !keepsPlatform && !removalPending) {
+            deleteRow(row);
+            return;
+        }
+        applyPurposes(row, keepsValidation, keepsPlatform, removalPending);
+    }
+
+    private void applyPurposes(TrustedCertificate row, boolean validation, boolean platform, boolean removalPending) {
         boolean validationChanged = row.isValidation() != validation;
         row.setValidation(validation);
         row.setPlatform(platform);
@@ -123,7 +120,7 @@ public class TrustedCertificateWriter {
      */
     @Transactional
     public void clearRemovalPending(UUID trustUuid) {
-        TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
+        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
         if (!row.isValidation() && !row.isPlatform()) {
             throw new IllegalArgumentException("Trusted certificate %s would keep no purpose".formatted(trustUuid));
         }
@@ -188,7 +185,7 @@ public class TrustedCertificateWriter {
 
     @Transactional
     public void markRemovalPending(UUID trustUuid) {
-        TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
+        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
         boolean hadValidation = row.isValidation();
         row.setValidation(false);
         row.setPlatform(false);
@@ -202,7 +199,10 @@ public class TrustedCertificateWriter {
 
     @Transactional
     public void delete(UUID trustUuid) {
-        TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
+        deleteRow(trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow());
+    }
+
+    private void deleteRow(TrustedCertificate row) {
         boolean hadValidation = row.isValidation();
         UUID certificateUuid = row.getCertificateUuid();
         trustedCertificateRepository.delete(row);
@@ -220,29 +220,101 @@ public class TrustedCertificateWriter {
         trustedCertificateRepository.save(row);
     }
 
+    /**
+     * Records the uuid the platform lists a row's certificate under, read before this call: only while the row still
+     * holds the uuid then seen ({@code null} for none) and still has platform intent.
+     */
+    @Transactional
+    public void recordPlatformUuidIfUnchanged(UUID trustUuid, String seen, String platformUuid) {
+        if (seen == null) {
+            trustedCertificateRepository.updatePlatformUuidWhereNone(trustUuid, platformUuid);
+        } else {
+            trustedCertificateRepository.updatePlatformUuidWhereSeen(trustUuid, seen, platformUuid);
+        }
+    }
+
     @Transactional
     public void recordObserved(UUID trustUuid, TrustedCertificatePlatformState state, String message,
             OffsetDateTime checkedAt) {
         trustedCertificateRepository.updateObserved(trustUuid, state, message, checkedAt);
     }
 
+    /** Records a completed comparison with the platform, which also completes the first import. */
+    @Transactional
+    public void recordSyncSucceeded(OffsetDateTime checkedAt) {
+        TrustedCertificateSync sync = syncRecord();
+        sync.setInitialImportDone(true);
+        sync.setLastSuccessfulCheckAt(checkedAt);
+        sync.setLastError(null);
+        trustedCertificateSyncRepository.save(sync);
+    }
+
+    /** Records why a comparison failed; when the last one succeeded and whether the import has run stay as they are. */
+    @Transactional
+    public void recordSyncFailed(String error) {
+        TrustedCertificateSync sync = syncRecord();
+        sync.setLastError(error);
+        trustedCertificateSyncRepository.save(sync);
+    }
+
     /**
-     * Records the outcome of a comparison with the platform. The migration inserts the single row; a schema built from
-     * the entities has none, so a missing row is created.
+     * Marks every row with the platform purpose as of unknown state, leaving pending removals alone: an outage must not
+     * be read as the platform having dropped or applied anything.
      */
     @Transactional
-    public void recordSync(boolean initialImportDone, OffsetDateTime lastSuccessfulCheckAt, String lastError) {
-        TrustedCertificateSync sync = trustedCertificateSyncRepository
-                .findById(TrustedCertificateSync.SINGLETON_UUID)
-                .orElseGet(() -> {
-                    TrustedCertificateSync created = new TrustedCertificateSync();
-                    created.setUuid(TrustedCertificateSync.SINGLETON_UUID);
-                    return created;
-                });
-        sync.setInitialImportDone(initialImportDone);
-        sync.setLastSuccessfulCheckAt(lastSuccessfulCheckAt);
-        sync.setLastError(lastError);
+    public void recordUnreachable(String message) {
+        trustedCertificateRepository.updateUnreachable(TrustedCertificatePlatformState.UNKNOWN, message);
+    }
+
+    /** Records a platform deployment Core's apply started; it runs until the platform's apply status says otherwise. */
+    @Transactional
+    public void recordApplyStarted(long deploymentId, OffsetDateTime startedAt) {
+        TrustedCertificateSync sync = syncRecordForUpdate();
+        sync.setLastApplyDeploymentId(deploymentId);
+        sync.setLastApplyState(TrustedCertificateApplyState.IN_PROGRESS);
+        sync.setLastApplyStartedAt(startedAt);
+        sync.setLastApplyFinishedAt(null);
         trustedCertificateSyncRepository.save(sync);
+    }
+
+    /**
+     * Records the platform's apply status, read before this call. A deployment older than the one recorded is ignored,
+     * so a status read before an apply started never replaces it.
+     *
+     * @return whether this call recorded the deployment as failed for the first time, which the row lock makes true on
+     * one node only
+     */
+    @Transactional
+    public boolean recordLastApply(long deploymentId, TrustedCertificateApplyState state, OffsetDateTime startedAt,
+            OffsetDateTime finishedAt) {
+        TrustedCertificateSync sync = syncRecordForUpdate();
+        Long recorded = sync.getLastApplyDeploymentId();
+        if (recorded != null && deploymentId < recorded) {
+            return false;
+        }
+        boolean failedBefore = recorded != null && recorded == deploymentId
+                && sync.getLastApplyState() == TrustedCertificateApplyState.FAILED;
+        sync.setLastApplyDeploymentId(deploymentId);
+        sync.setLastApplyState(state);
+        sync.setLastApplyStartedAt(startedAt);
+        sync.setLastApplyFinishedAt(finishedAt);
+        trustedCertificateSyncRepository.save(sync);
+        return state == TrustedCertificateApplyState.FAILED && !failedBefore;
+    }
+
+    private TrustedCertificateSync syncRecordForUpdate() {
+        return trustedCertificateSyncRepository
+                .findByUuidForUpdate(TrustedCertificateSync.SINGLETON_UUID)
+                .orElseGet(this::syncRecord);
+    }
+
+    /** The migration inserts the single row; a schema built from the entities has none, so a missing row is created. */
+    private TrustedCertificateSync syncRecord() {
+        return trustedCertificateSyncRepository.findById(TrustedCertificateSync.SINGLETON_UUID).orElseGet(() -> {
+            TrustedCertificateSync created = new TrustedCertificateSync();
+            created.setUuid(TrustedCertificateSync.SINGLETON_UUID);
+            return created;
+        });
     }
 
     /**

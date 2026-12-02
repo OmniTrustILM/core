@@ -14,6 +14,7 @@ import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateApplyR
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkItemDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkResultDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateLastApplyDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateListDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificatePlatformDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateRemoveRequestDto;
@@ -22,6 +23,7 @@ import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateUpdate
 import com.otilm.api.model.common.PaginationResponseDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateTrustDto;
+import com.otilm.api.model.core.logging.enums.Operation;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.api.model.core.search.SearchFieldDataDto;
@@ -47,7 +49,7 @@ import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.mapper.workflows.PaginationResponseMapper;
 import com.otilm.core.model.auth.ResourceAction;
-import com.otilm.core.model.trust.PlatformWaitingRow;
+import com.otilm.core.model.trust.TrustRow;
 import com.otilm.core.provisioning.ProvisioningException;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
@@ -58,10 +60,17 @@ import com.otilm.core.service.TrustedCertificateInternalService;
 import com.otilm.core.service.trust.DeploymentBundlePlatformTrust;
 import com.otilm.core.service.trust.PlatformApplyResult;
 import com.otilm.core.service.trust.PlatformRecord;
+import com.otilm.core.service.trust.PlatformStateMessages;
+import com.otilm.core.service.trust.PlatformTrustEntry;
+import com.otilm.core.service.trust.PlatformTrustImportPendingException;
 import com.otilm.core.service.trust.PlatformTrustManager;
 import com.otilm.core.service.trust.PlatformTrustNotManagedException;
 import com.otilm.core.service.trust.ProvisioningPlatformTrust;
+import com.otilm.core.service.trust.ReconcileOutcome;
 import com.otilm.core.service.trust.TrustCandidateValidator;
+import com.otilm.core.service.trust.TrustedCertificateAuditor;
+import com.otilm.core.service.trust.TrustedCertificateDeploymentTracker;
+import com.otilm.core.service.trust.TrustedCertificateReconciler;
 import com.otilm.core.service.v2.TrustedCertificateExternalService;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.util.FilterPredicatesBuilder;
@@ -75,8 +84,11 @@ import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -100,6 +112,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Implementation of {@link TrustedCertificateExternalService} and {@link TrustedCertificateInternalService}: the trust
@@ -108,7 +121,9 @@ import org.springframework.stereotype.Service;
  * <p>
  * Methods that call the platform run outside a transaction; every local write goes through
  * {@link TrustedCertificateWriter} in a short transaction of its own. A write is not undone when a later platform call
- * fails: the row keeps the intent and shows the observed state, and Re-apply retries.
+ * fails: the row keeps the intent and shows the observed state, and Re-apply retries. The deprecated v1 create and
+ * delete are the exception: they take their write back when the platform refuses or never receives the call, so a
+ * 2.20.0 client sees the failure and can retry.
  */
 @Service(Resource.Codes.TRUSTED_CERTIFICATE)
 @RequiredArgsConstructor
@@ -124,9 +139,8 @@ public class TrustedCertificateServiceImpl
     private static final String NOT_PLATFORM_TRUSTED = "Trusted certificate is not trusted for the platform";
     private static final String NOT_ONE_CERTIFICATE = "Certificate content is not a single X.509 certificate";
     private static final String PLATFORM_REFUSED = "The platform refused the certificate";
-    private static final String DEPLOYMENT_FAILED = "The platform deployment failed";
-    private static final String REMOVAL_FAILED = "The platform removal failed";
     private static final String NOT_APPLIED = "The platform did not apply the change";
+    private static final String V1_NOT_MANAGED = "Platform trust is not managed in this deployment";
     private static final String NO_CONTENT = "Certificate has no content";
     private static final String NOT_CHANGED = "The trusted certificate could not be changed";
     private static final int DEFAULT_EXPIRING_THRESHOLD_DAYS = 30;
@@ -159,6 +173,9 @@ public class TrustedCertificateServiceImpl
     private final AuthorizationEnforcer authorizationEnforcer;
     private final CertificateTypeHandlerRegistry certificateTypeHandlerRegistry;
     private final CertificateUploadService certificateUploadService;
+    private final TrustedCertificateAuditor auditor;
+    private final TrustedCertificateReconciler reconciler;
+    private final TrustedCertificateDeploymentTracker deploymentTracker;
 
     /**
      * Lists every trusted certificate, archived ones included, since the expiry warning is the only expiry signal an
@@ -307,6 +324,7 @@ public class TrustedCertificateServiceImpl
         if (!platformTrustManager.isManaged()) {
             throw new PlatformTrustNotManagedException(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
         }
+        compareWithThePlatform();
         List<String> uuids = request == null ? null : request.getUuids();
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
@@ -320,6 +338,104 @@ public class TrustedCertificateServiceImpl
                 .filter(item -> item.message != null || !applied)
                 .forEach(item -> item.refuse(item.message != null ? item.message : NOT_APPLIED));
         return toBulkResult(items);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PlatformTrustEntry> listPlatformTrust() {
+        if (!platformTrustManager.isManaged()) {
+            return List.of();
+        }
+        requirePlatformTrustImported();
+        return trustedCertificateRepository.findPlatformTrusted().stream().map(this::toPlatformTrustEntry).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PlatformTrustEntry getPlatformTrustEntry(String platformUuid) throws NotFoundException {
+        return toPlatformTrustEntry(platformTrustedRow(platformUuid));
+    }
+
+    @Override
+    @OutsideTransaction
+    public String addPlatformTrust(byte[] certificateContent) throws AlreadyExistException {
+        if (!platformTrustManager.isManaged()) {
+            throw new ValidationException(V1_NOT_MANAGED);
+        }
+        requirePlatformTrustImported();
+        authorizationEnforcer.enforce(Resource.CERTIFICATE, ResourceAction.CREATE);
+        X509Certificate parsed = PlatformRecord
+                .parse(certificateContent)
+                .orElseThrow(() -> new ValidationException(NOT_ONE_CERTIFICATE));
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Certificate certificate = linkOrUpload(derOf(parsed), now);
+        TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(certificate.getUuid()).orElse(null);
+        if (row != null && row.isPlatform()) {
+            throw new AlreadyExistException("Certificate is already trusted for the platform");
+        }
+        Optional<String> refusal = TrustCandidateValidator.check(certificate, false, now);
+        if (refusal.isPresent()) {
+            throw new ValidationException(refusal.get());
+        }
+        String pem = pemOf(certificate);
+        PlatformIntent intent = recordPlatformIntent(certificate, row, now);
+
+        PlatformRecord platformRecord;
+        try {
+            platformRecord = platformTrustManager.create(pem);
+        } catch (ProvisioningException e) {
+            intent.withdraw();
+            throw e;
+        }
+        writer.recordPlatformUuid(intent.trustUuid(), platformRecord.uuid());
+        writer
+                .recordObserved(intent.trustUuid(), platformRecord.state(),
+                        PlatformStateMessages.observed(platformRecord), now);
+        PlatformBatch batch = new PlatformBatch(now);
+        BulkItem stored = new BulkItem(platformRecord.uuid());
+        stored.trustUuid = intent.trustUuid();
+        batch.include(stored);
+        batch.apply();
+        return platformRecord.uuid();
+    }
+
+    @Override
+    @OutsideTransaction
+    public void removePlatformTrust(String platformUuid) throws NotFoundException {
+        TrustedCertificate row = platformTrustedRow(platformUuid);
+        UUID trustUuid = row.getUuid();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        writer.dropPurposes(trustUuid, false, true);
+        try {
+            platformTrustManager.delete(platformUuid);
+        } catch (ProvisioningException e) {
+            // never received: the platform still trusts the certificate, so the client must not be told otherwise
+            writer.addPurposes(trustUuid, false, true);
+            writer
+                    .recordObserved(trustUuid, row.getPlatformState(), row.getPlatformStateMessage(),
+                            row.getPlatformStateCheckedAt());
+            throw e;
+        }
+        writer.recordObserved(trustUuid, TrustedCertificatePlatformState.REMOVING, null, now);
+        PlatformBatch batch = new PlatformBatch(now);
+        batch.includeRemoval(BulkItem.of(row));
+        batch.apply();
+    }
+
+    @Override
+    public void setValidationPurpose(UUID certificateUuid, boolean trusted) throws NotFoundException {
+        Certificate certificate = certificateRepository
+                .findByUuid(certificateUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+        TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(certificateUuid).orElse(null);
+        Optional<UUID> changed = trusted ? addValidationPurpose(certificate, row) : dropValidationPurpose(row);
+        changed
+                .ifPresent(trustUuid -> auditor
+                        .recordAfterCommit(Operation.UPDATE, trustUuid,
+                                trusted
+                                        ? "Trusted for validation through the certificate update"
+                                        : "Validation trust removed through the certificate update"));
     }
 
     @Override
@@ -445,7 +561,7 @@ public class TrustedCertificateServiceImpl
                 return;
             }
             TrustedCertificate row = item.row;
-            writer.setPurposes(row.getUuid(), row.isValidation() || requested.validation(), requested.platform());
+            writer.addPurposes(row.getUuid(), requested.validation(), requested.platform());
             if (requested.platform()) {
                 writer.recordObserved(row.getUuid(), TrustedCertificatePlatformState.PENDING, null, now);
             }
@@ -602,6 +718,164 @@ public class TrustedCertificateServiceImpl
         return List.copyOf(byKey.values());
     }
 
+    // ── v1 ──────────────────────────────────────────────────────────────────────
+
+    private void requirePlatformTrustImported() {
+        boolean imported = trustedCertificateSyncRepository
+                .findById(TrustedCertificateSync.SINGLETON_UUID)
+                .map(TrustedCertificateSync::isInitialImportDone)
+                .orElse(false);
+        if (!imported) {
+            throw new PlatformTrustImportPendingException();
+        }
+    }
+
+    /** A row the platform trusts under that uuid; one whose platform purpose is gone, its removal pending, is not. */
+    private TrustedCertificate platformTrustedRow(String platformUuid) throws NotFoundException {
+        if (!platformTrustManager.isManaged()) {
+            throw new NotFoundException("Trusted certificate", platformUuid);
+        }
+        requirePlatformTrustImported();
+        return trustedCertificateRepository
+                .findByPlatformUuid(platformUuid)
+                .filter(TrustedCertificate::isPlatform)
+                .orElseThrow(() -> new NotFoundException("Trusted certificate", platformUuid));
+    }
+
+    private PlatformTrustEntry toPlatformTrustEntry(TrustedCertificate row) {
+        X509CertificateEntity certificate = row.getCertificate();
+        byte[] der = contentOf(certificate);
+        X509Certificate parsed = PlatformRecord
+                .parse(der)
+                .orElseThrow(
+                        () -> new IllegalStateException("Trusted certificate " + row.getUuid() + " has no content"));
+        return new PlatformTrustEntry(row.getPlatformUuid(), PlatformTrustEntry.pem(der), certificate.getIssuerDn(),
+                certificate.getSubjectDn(), certificate.getSerialNumber(), PlatformTrustEntry.provisioningSans(parsed),
+                atUtcLocal(certificate.getNotBefore()), atUtcLocal(certificate.getNotAfter()));
+    }
+
+    /**
+     * The inventory certificate with this content: linked when the inventory has it, otherwise checked against the
+     * trust rules and uploaded, so a refused certificate leaves nothing in the inventory.
+     */
+    private Certificate linkOrUpload(byte[] content, OffsetDateTime now) {
+        DetectedCertificate detected = detectOneCertificate(content);
+        String fingerprint = detected.certificate().properties().fingerprint();
+        Optional<Certificate> inInventory = certificateRepository.findByFingerprint(fingerprint);
+        if (inInventory.isPresent()) {
+            return inInventory.get();
+        }
+        CertificateTypeHandler handler = detected.handler();
+        Certificate candidate = handler.stampIssued(handler.newCertificate(), detected.certificate());
+        Optional<String> refusal = TrustCandidateValidator.check(candidate, false, now);
+        if (refusal.isPresent()) {
+            throw new ValidationException(refusal.get());
+        }
+        try {
+            certificateUploadService.upload(Base64.getEncoder().encodeToString(content), null, true);
+        } catch (AlreadyExistException e) {
+            logger.debug("Certificate {} was uploaded concurrently; linking it", fingerprint);
+        } catch (CertificateException e) {
+            throw new ValidationException(e.getMessage());
+        }
+        return certificateRepository
+                .findByFingerprint(fingerprint)
+                .orElseThrow(() -> new IllegalStateException("Uploaded certificate " + fingerprint + " not found"));
+    }
+
+    /**
+     * Records the platform intent of a v1 create and how to take it back when the platform refuses the certificate: a
+     * new row goes, a validation row loses the platform purpose again, and a restored row returns to its removal.
+     */
+    private PlatformIntent recordPlatformIntent(Certificate certificate, TrustedCertificate row, OffsetDateTime now) {
+        if (row == null) {
+            UUID trustUuid = writer
+                    .insert(X509CertificateEntity.from(certificate), false, true,
+                            TrustedCertificatePlatformState.PENDING)
+                    .getUuid();
+            return new PlatformIntent(trustUuid, () -> writer.delete(trustUuid));
+        }
+        UUID trustUuid = row.getUuid();
+        writer.addPurposes(trustUuid, false, true);
+        writer.recordObserved(trustUuid, TrustedCertificatePlatformState.PENDING, null, now);
+        if (!row.isPlatformRemovalPending()) {
+            return new PlatformIntent(trustUuid, () -> {
+                writer.dropPurposes(trustUuid, false, true);
+                writer.clearRemovalPending(trustUuid);
+            });
+        }
+        TrustedCertificatePlatformState stateBefore = row.getPlatformState();
+        String messageBefore = row.getPlatformStateMessage();
+        OffsetDateTime checkedBefore = row.getPlatformStateCheckedAt();
+        return new PlatformIntent(trustUuid, () -> {
+            writer.dropPurposes(trustUuid, false, true);
+            writer.recordObserved(trustUuid, stateBefore, messageBefore, checkedBefore);
+        });
+    }
+
+    private record PlatformIntent(UUID trustUuid, Runnable withdrawal) {
+
+        void withdraw() {
+            withdrawal.run();
+        }
+    }
+
+    private static byte[] derOf(X509Certificate certificate) {
+        try {
+            return certificate.getEncoded();
+        } catch (CertificateEncodingException e) {
+            throw new ValidationException(NOT_ONE_CERTIFICATE);
+        }
+    }
+
+    private static LocalDateTime atUtcLocal(Date date) {
+        return date == null ? null : LocalDateTime.ofInstant(date.toInstant(), ZoneOffset.UTC);
+    }
+
+    // ── Certificate update ──────────────────────────────────────────────────────
+
+    private Optional<UUID> addValidationPurpose(Certificate certificate, TrustedCertificate row) {
+        if (row != null && row.isValidation()) {
+            return Optional.empty();
+        }
+        Optional<String> refusal = TrustCandidateValidator
+                .check(certificate, false, OffsetDateTime.now(ZoneOffset.UTC));
+        if (refusal.isPresent()) {
+            throw new ValidationException(refusal.get());
+        }
+        if (row == null) {
+            return Optional.of(writer.insert(X509CertificateEntity.from(certificate), true, false, null).getUuid());
+        }
+        writer.addPurposes(row.getUuid(), true, false);
+        return Optional.of(row.getUuid());
+    }
+
+    private Optional<UUID> dropValidationPurpose(TrustedCertificate row) {
+        if (row == null || !row.isValidation()) {
+            return Optional.empty();
+        }
+        writer.dropPurposes(row.getUuid(), true, false);
+        return Optional.of(row.getUuid());
+    }
+
+    /**
+     * Re-apply works from the observed states, which an outage left unknown and drift outside ILM left stale, so the
+     * platform is compared first. A platform that cannot be listed leaves every state unknown, which tells Re-apply
+     * nothing to send, so it is refused; a comparison that fails otherwise leaves the stored states to work from.
+     */
+    private void compareWithThePlatform() {
+        ReconcileOutcome outcome;
+        try {
+            outcome = reconciler.reconcile();
+        } catch (RuntimeException e) {
+            logger.warn("Could not compare the trusted certificates with the platform before applying", e);
+            return;
+        }
+        if (outcome.status() == ReconcileOutcome.Status.PLATFORM_UNREACHABLE) {
+            throw new ValidationException(PlatformStateMessages.UNREACHABLE);
+        }
+    }
+
     private static List<String> requireUuids(List<String> uuids) {
         if (uuids == null || uuids.isEmpty()) {
             throw new ValidationException("At least one trusted certificate is required");
@@ -628,13 +902,20 @@ public class TrustedCertificateServiceImpl
             try {
                 PlatformRecord platformRecord = platformTrustManager.create(item.pem);
                 writer.recordPlatformUuid(item.trustUuid, platformRecord.uuid());
-                writer.recordObserved(item.trustUuid, platformRecord.state(), observedMessage(platformRecord), now);
+                writer
+                        .recordObserved(item.trustUuid, platformRecord.state(),
+                                PlatformStateMessages.observed(platformRecord), now);
                 onPlatform.add(item);
             } catch (ProvisioningException e) {
                 logger.warn("Platform did not store trusted certificate {}", item.trustUuid, e);
                 writer.recordObserved(item.trustUuid, TrustedCertificatePlatformState.FAILED, PLATFORM_REFUSED, now);
                 item.message = PLATFORM_REFUSED;
             }
+        }
+
+        /** A removal the platform has received already takes part in the apply. */
+        private void includeRemoval(BulkItem item) {
+            removing.add(item);
         }
 
         /** A certificate the platform holds already takes part in the apply. */
@@ -682,8 +963,10 @@ public class TrustedCertificateServiceImpl
         }
 
         private void markRemovalFailed(BulkItem item) {
-            writer.recordObserved(item.trustUuid, TrustedCertificatePlatformState.REMOVAL_FAILED, REMOVAL_FAILED, now);
-            item.message = REMOVAL_FAILED;
+            writer
+                    .recordObserved(item.trustUuid, TrustedCertificatePlatformState.REMOVAL_FAILED,
+                            PlatformStateMessages.REMOVAL_FAILED, now);
+            item.message = PlatformStateMessages.REMOVAL_FAILED;
         }
 
         /**
@@ -705,14 +988,18 @@ public class TrustedCertificateServiceImpl
                 removing
                         .forEach(item -> writer
                                 .recordObserved(item.trustUuid, TrustedCertificatePlatformState.REMOVAL_FAILED,
-                                        REMOVAL_FAILED, now));
+                                        PlatformStateMessages.REMOVAL_FAILED, now));
                 Stream.concat(onPlatform.stream(), removing.stream()).forEach(item -> item.message = NOT_APPLIED);
                 return false;
             }
             switch (result.outcome()) {
-                case DEPLOYING -> onPlatform
-                        .forEach(item -> writer
-                                .recordObserved(item.trustUuid, TrustedCertificatePlatformState.APPLYING, null, now));
+                case DEPLOYING -> {
+                    deploymentTracker.started(result.deployment(), now);
+                    onPlatform
+                            .forEach(item -> writer
+                                    .recordObserved(item.trustUuid, TrustedCertificatePlatformState.APPLYING, null,
+                                            now));
+                }
                 case NOT_SUPPORTED -> onPlatform
                         .forEach(item -> writer
                                 .recordObserved(item.trustUuid, TrustedCertificatePlatformState.UNKNOWN,
@@ -731,7 +1018,7 @@ public class TrustedCertificateServiceImpl
      * the stored states are listed as they are.
      */
     private void refreshTransitionalRows() {
-        List<PlatformWaitingRow> rows = trustedCertificateRepository.findWaitingRows(TRANSITIONAL_STATES);
+        List<TrustRow> rows = trustedCertificateRepository.findWaitingRows(TRANSITIONAL_STATES);
         if (rows.isEmpty()) {
             return;
         }
@@ -743,7 +1030,7 @@ public class TrustedCertificateServiceImpl
             return;
         }
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        for (PlatformWaitingRow row : rows) {
+        for (TrustRow row : rows) {
             Optional<PlatformRecord> platformRecord = findRecord(platformRecords, row);
             if (row.platformRemovalPending()) {
                 refreshRemoval(row, platformRecord.orElse(null), now);
@@ -754,16 +1041,17 @@ public class TrustedCertificateServiceImpl
                         .filter(found -> !REMOVAL_STATES.contains(found.state()))
                         .ifPresent(found -> writer
                                 .recordObservedIfIntentUnchanged(row.uuid(), row.platform(), false, found.state(),
-                                        observedMessage(found), now));
+                                        PlatformStateMessages.observed(found), now));
             }
         }
+        deploymentTracker.refresh();
     }
 
     /**
      * The rows were read before the platform was; each write re-checks the row, so a row changed in the meantime, by a
      * restore, an update or a concurrent list, is left as it is.
      */
-    private void refreshRemoval(PlatformWaitingRow row, PlatformRecord platformRecord, OffsetDateTime now) {
+    private void refreshRemoval(TrustRow row, PlatformRecord platformRecord, OffsetDateTime now) {
         if (platformRecord == null) {
             writer.settleConfirmedRemoval(row.uuid());
             return;
@@ -771,28 +1059,19 @@ public class TrustedCertificateServiceImpl
         if (platformRecord.state() == TrustedCertificatePlatformState.REMOVAL_FAILED) {
             writer
                     .recordObservedIfIntentUnchanged(row.uuid(), false, true,
-                            TrustedCertificatePlatformState.REMOVAL_FAILED, REMOVAL_FAILED, now);
+                            TrustedCertificatePlatformState.REMOVAL_FAILED, PlatformStateMessages.REMOVAL_FAILED, now);
         } else {
             writer.recordRemovingUnlessRemovalFailed(row.uuid(), now);
         }
     }
 
     /** The platform's record of a row, matched by fingerprint or, once the platform named it, by its uuid. */
-    private static Optional<PlatformRecord> findRecord(List<PlatformRecord> platformRecords, PlatformWaitingRow row) {
+    private static Optional<PlatformRecord> findRecord(List<PlatformRecord> platformRecords, TrustRow row) {
         return platformRecords
                 .stream()
                 .filter(platformRecord -> Objects.equals(row.fingerprint(), platformRecord.fingerprintSha256())
                         || row.platformUuid() != null && row.platformUuid().equals(platformRecord.uuid()))
                 .findFirst();
-    }
-
-    /** Core's own text for a failed state; provisioning's error text never reaches the API. */
-    private static String observedMessage(PlatformRecord platformRecord) {
-        return switch (platformRecord.state()) {
-            case FAILED -> DEPLOYMENT_FAILED;
-            case REMOVAL_FAILED -> REMOVAL_FAILED;
-            default -> platformRecord.message();
-        };
     }
 
     // ── Mapping ─────────────────────────────────────────────────────────────────
@@ -857,8 +1136,22 @@ public class TrustedCertificateServiceImpl
             dto.setInitialImportDone(found.isInitialImportDone());
             dto.setLastSuccessfulCheckAt(found.getLastSuccessfulCheckAt());
             dto.setLastError(found.getLastError());
+            dto.setLastApply(toLastApplyDto(found));
         });
         return dto;
+    }
+
+    /** The platform's error text is never stored, so it cannot reach the answer. */
+    private static TrustedCertificateLastApplyDto toLastApplyDto(TrustedCertificateSync sync) {
+        if (sync.getLastApplyDeploymentId() == null) {
+            return null;
+        }
+        TrustedCertificateLastApplyDto lastApply = new TrustedCertificateLastApplyDto();
+        lastApply.setDeploymentId(String.valueOf(sync.getLastApplyDeploymentId()));
+        lastApply.setState(sync.getLastApplyState());
+        lastApply.setStartedAt(sync.getLastApplyStartedAt());
+        lastApply.setFinishedAt(sync.getLastApplyFinishedAt());
+        return lastApply;
     }
 
     private static TrustedCertificateBulkResultDto toBulkResult(List<BulkItem> items) {
@@ -886,8 +1179,7 @@ public class TrustedCertificateServiceImpl
             throw new ValidationException(NO_CONTENT);
         }
         byte[] der = Base64.getDecoder().decode(content.getContent());
-        String body = Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII)).encodeToString(der);
-        return "-----BEGIN CERTIFICATE-----\n" + body + "\n-----END CERTIFICATE-----\n";
+        return new String(PlatformTrustEntry.pem(der), StandardCharsets.US_ASCII);
     }
 
     private static OffsetDateTime atUtc(Date date) {

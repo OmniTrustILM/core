@@ -90,6 +90,7 @@ import com.otilm.core.tasks.CryptoAssetPqcSweepTask;
 import com.otilm.core.tasks.DiscoveryCertificateTask;
 import com.otilm.core.tasks.ScheduledJobInfo;
 import com.otilm.core.tasks.SystemScheduledJobs;
+import com.otilm.core.tasks.TrustedCertificateReconcileTask;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
@@ -517,7 +518,7 @@ class SchedulerServiceITest extends BaseSpringBootTest {
         ScheduledJobsResponseDto jobs = schedulerService
                 .listScheduledJobs(SecurityFilter.create(), new PaginationRequestDto());
 
-        Assertions.assertEquals(6, jobs.getScheduledJobs().size());
+        Assertions.assertEquals(7, jobs.getScheduledJobs().size());
 
         List<String> jobClassNames = jobs.getScheduledJobs().stream().map(ScheduledJobDto::getJobName).toList();
 
@@ -525,6 +526,9 @@ class SchedulerServiceITest extends BaseSpringBootTest {
         Assertions.assertTrue(jobClassNames.stream().anyMatch(name -> name.contains(CbomReconcileTask.NAME)));
         Assertions.assertTrue(jobClassNames.stream().anyMatch(name -> name.contains(CryptoAssetPqcSweepTask.NAME)));
         Assertions.assertTrue(jobClassNames.stream().anyMatch(name -> name.contains(CbomSyncSkipRetentionTask.NAME)));
+        Assertions
+                .assertTrue(
+                        jobClassNames.stream().anyMatch(name -> name.contains(TrustedCertificateReconcileTask.NAME)));
     }
 
     @Test

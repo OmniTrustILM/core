@@ -1,5 +1,6 @@
 package com.otilm.core.service;
 
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificateDto;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificateRequestDto;
@@ -8,7 +9,7 @@ import com.otilm.core.security.authz.SecuredUUID;
 import java.util.List;
 
 /**
- * Service for managing trusted certificates via the external provisioning API.
+ * The deprecated v1 trusted certificates API: what the platform trusts, under the platform's uuids.
  */
 public interface TrustedCertificateExternalService {
 
@@ -32,12 +33,13 @@ public interface TrustedCertificateExternalService {
      * Creates a new trusted certificate.
      *
      * @param request trusted certificate creation request
-     * @return created trusted certificate DTO
+     * @return the created trusted certificate; only its uuid, the platform's, is set
+     * @throws AlreadyExistException if the certificate is already trusted for the platform
      */
-    TrustedCertificateDto createTrustedCertificate(TrustedCertificateRequestDto request);
+    TrustedCertificateDto createTrustedCertificate(TrustedCertificateRequestDto request) throws AlreadyExistException;
 
     /**
-     * Deletes a trusted certificate.
+     * Drops the platform purpose of the certificate; validation trust stays.
      *
      * @param uuid the trusted certificate UUID
      * @throws NotFoundException if certificate not found

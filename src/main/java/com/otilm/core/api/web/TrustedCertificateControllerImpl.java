@@ -1,5 +1,6 @@
 package com.otilm.core.api.web;
 
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.interfaces.core.web.TrustedCertificateController;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificateDto;
@@ -42,7 +43,8 @@ public class TrustedCertificateControllerImpl implements TrustedCertificateContr
 
     @Override
     @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.CREATE)
-    public ResponseEntity<?> createTrustedCertificate(TrustedCertificateRequestDto request) {
+    public ResponseEntity<?> createTrustedCertificate(TrustedCertificateRequestDto request)
+            throws AlreadyExistException {
         TrustedCertificateDto trustedCertificateDto = trustedCertificateService.createTrustedCertificate(request);
 
         URI location = ServletUriComponentsBuilder

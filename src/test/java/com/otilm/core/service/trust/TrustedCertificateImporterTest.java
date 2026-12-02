@@ -1,0 +1,66 @@
+package com.otilm.core.service.trust;
+
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.core.logging.enums.Operation;
+import com.otilm.core.dao.entity.TrustedCertificate;
+import com.otilm.core.dao.entity.X509CertificateEntity;
+import com.otilm.core.dao.repository.TrustedCertificateRepository;
+import com.otilm.core.events.handlers.discovery.DiscoveredCertificateImport;
+import com.otilm.core.helpers.CertificateGeneratorHelper;
+import com.otilm.core.service.CertificateInternalService;
+import com.otilm.core.service.writer.TrustedCertificateWriter;
+import java.security.cert.X509Certificate;
+import java.time.OffsetDateTime;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class TrustedCertificateImporterTest {
+
+    @Mock
+    private TrustedCertificateRepository trustedCertificateRepository;
+    @Mock
+    private TrustedCertificateWriter writer;
+    @Mock
+    private CertificateInternalService certificateInternalService;
+    @Mock
+    private TrustedCertificateAuditor auditor;
+
+    @InjectMocks
+    private TrustedCertificateImporter importer;
+
+    @Test
+    void recordsTheImportWithItsOwnTransaction_whenItImportsACertificate() throws Exception {
+        // given — the record goes with the import's transaction, so a later failure of the comparison cannot lose it
+        X509Certificate onThePlatform = CertificateGeneratorHelper
+                .generateCACertificate(null, "CN=Platform CA " + UUID.randomUUID());
+        X509CertificateEntity inventory = new X509CertificateEntity();
+        inventory.setUuid(UUID.randomUUID());
+        when(certificateInternalService.createDiscoveredCertificateAtomic(any()))
+                .thenReturn(new DiscoveredCertificateImport(inventory));
+        when(trustedCertificateRepository.findByCertificateUuid(inventory.getUuid())).thenReturn(Optional.empty());
+        TrustedCertificate inserted = new TrustedCertificate();
+        inserted.setUuid(UUID.randomUUID());
+        when(writer.insert(any(), eq(false), eq(true), eq(TrustedCertificatePlatformState.APPLIED)))
+                .thenReturn(inserted);
+        PlatformRecord platformRecord = new PlatformRecord("p1", null, onThePlatform.getEncoded(),
+                TrustedCertificatePlatformState.APPLIED, null);
+
+        // when
+        importer.importRecord(platformRecord, OffsetDateTime.now());
+
+        // then
+        verify(auditor).recordImportAfterCommit(eq(Operation.CREATE), eq(inserted.getUuid()), anyString());
+    }
+}

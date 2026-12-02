@@ -171,7 +171,6 @@ import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.TrustedCertificateInternalService;
 import com.otilm.core.service.handler.KeystoreAvailability;
-import com.otilm.core.service.handler.SubtreeRevalidation;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.lifecycle.CertificateStateMachine;
@@ -183,7 +182,6 @@ import com.otilm.core.service.writer.CertificateValidationWriter;
 import com.otilm.core.service.writer.ComplianceProfileAssociationWriter;
 import com.otilm.core.service.writer.DiscoveryCertificateContentWriter;
 import com.otilm.core.service.writer.PendingNotificationWriter;
-import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.service.writer.est.EstProfileWriter;
 import com.otilm.core.service.writer.registration.CertificateRegistrationAuthorizationWriter;
 import com.otilm.core.settings.SettingsCache;
@@ -336,9 +334,7 @@ public class CertificateServiceImpl
     private ResourceObjectAssociationService objectAssociationService;
     private CertificateProtocolAssociationRepository certificateProtocolAssociationRepository;
     private ApplicationEventPublisher applicationEventPublisher;
-    private SubtreeRevalidation subtreeRevalidation;
     private TrustedCertificateRepository trustedCertificateRepository;
-    private TrustedCertificateWriter trustedCertificateWriter;
     private TrustedCertificateInternalService trustedCertificateInternalService;
     private ValidationProducer validationProducer;
     private AuthenticationCache authenticationCache;
@@ -630,11 +626,6 @@ public class CertificateServiceImpl
     }
 
     @Autowired
-    public void setSubtreeRevalidation(SubtreeRevalidation subtreeRevalidation) {
-        this.subtreeRevalidation = subtreeRevalidation;
-    }
-
-    @Autowired
     public void setTrustedCertificateRepository(TrustedCertificateRepository trustedCertificateRepository) {
         this.trustedCertificateRepository = trustedCertificateRepository;
     }
@@ -645,11 +636,6 @@ public class CertificateServiceImpl
     public void setTrustedCertificateInternalService(
             TrustedCertificateInternalService trustedCertificateInternalService) {
         this.trustedCertificateInternalService = trustedCertificateInternalService;
-    }
-
-    @Autowired
-    public void setTrustedCertificateWriter(TrustedCertificateWriter trustedCertificateWriter) {
-        this.trustedCertificateWriter = trustedCertificateWriter;
     }
 
     @Autowired
@@ -1023,6 +1009,10 @@ public class CertificateServiceImpl
         log
                 .debug("Updating certificate objects: RA {} groups {} owner {}", request.getRaProfileUuid(),
                         request.getGroupUuids(), request.getOwnerUuid());
+        // Checked first, so a caller who may not change trust changes nothing else either.
+        if (request.getTrustedCa() != null) {
+            authorizationEnforcer.enforce(Resource.TRUSTED_CERTIFICATE, ResourceAction.UPDATE);
+        }
         if (request.getRaProfileUuid() != null) {
             switchRaProfile(uuid,
                     request.getRaProfileUuid().isEmpty() ? null : SecuredUUID.fromString(request.getRaProfileUuid()),
@@ -1037,40 +1027,8 @@ public class CertificateServiceImpl
             updateOwner(uuid, request.getOwnerUuid().isEmpty() ? null : request.getOwnerUuid());
         }
         if (request.getTrustedCa() != null) {
-            updateTrustedCaMark(uuid, request.getTrustedCa());
+            trustedCertificateInternalService.setValidationPurpose(uuid.getValue(), request.getTrustedCa());
         }
-    }
-
-    /**
-     * Sets the trusted-CA mark on the given certificate and immediately triggers revalidation for the CA and all
-     * eligible descendants.
-     *
-     * <p>
-     * The {@link CertificateValidationEvent} is published via Spring so that
-     * {@code CertificateHandler.handleCertificateValidationEvent} (a {@code @TransactionalEventListener(AFTER_COMMIT)})
-     * only enqueues validation messages after the {@code trustedCa} flag is committed — preventing validators from
-     * reading the stale value.
-     * </p>
-     *
-     * @throws ValidationException if the certificate is archived or is not a CA
-     * @throws NotFoundException if the certificate does not exist
-     */
-    private void updateTrustedCaMark(SecuredUUID uuid, Boolean trustedCa) throws NotFoundException {
-        Certificate certificate = getCertificateEntity(uuid);
-        if (certificate.isArchived()) {
-            throw new ValidationException(
-                    "Certificate with UUID %s is archived and its trusted CA mark cannot be updated.".formatted(uuid));
-        }
-        X509CertificateEntity x509Certificate = X509CertificateEntity.from(certificate);
-        if (x509Certificate.getTrustedCa() == null) {
-            throw new ValidationException("Trying to mark certificate as trusted CA when certificate is not CA.");
-        }
-        if (Objects.equals(x509Certificate.getTrustedCa(), trustedCa)) {
-            return;
-        }
-        x509Certificate.setTrustedCa(trustedCa);
-        subtreeRevalidation.publishFor(certificate);
-        trustedCertificateWriter.syncValidationPurpose(certificate.getUuid(), trustedCa);
     }
 
     @Async

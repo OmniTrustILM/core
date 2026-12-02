@@ -319,6 +319,86 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsValidationAsTheRowHasItNow_whenAddingThePlatformPurpose() {
+        // given — validation was dropped after the caller read the row
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, true, TrustedCertificatePlatformState.APPLIED);
+        writer.setPurposes(row.getUuid(), false, true);
+
+        // when
+        writer.addPurposes(row.getUuid(), false, true);
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isValidation()).isFalse();
+        assertThat(reloaded.isPlatform()).isTrue();
+    }
+
+    @Test
+    void endsThePendingRemoval_whenAddingThePlatformPurposeBack() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, true, TrustedCertificatePlatformState.APPLIED);
+        writer.setPurposes(row.getUuid(), true, false);
+
+        // when
+        writer.addPurposes(row.getUuid(), false, true);
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatform()).isTrue();
+        assertThat(reloaded.isValidation()).isTrue();
+        assertThat(reloaded.isPlatformRemovalPending()).isFalse();
+    }
+
+    @Test
+    void startsTheRemovalAndKeepsValidation_whenDroppingThePlatformPurpose() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, true, TrustedCertificatePlatformState.APPLIED);
+
+        // when
+        writer.dropPurposes(row.getUuid(), false, true);
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatform()).isFalse();
+        assertThat(reloaded.isValidation()).isTrue();
+        assertThat(reloaded.isPlatformRemovalPending()).isTrue();
+    }
+
+    @Test
+    void deletesTheRowAndWithdrawsCaTrust_whenDroppingItsOnlyPurpose() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate validationOnly = writer.insert(ca, true, false, null);
+
+        // when
+        writer.dropPurposes(validationOnly.getUuid(), true, false);
+
+        // then
+        assertThat(trustedCertificateRepository.findById(validationOnly.getUuid())).isEmpty();
+        assertThat(x509CertificateRepository.findByUuid(ca.getUuid()).orElseThrow().getTrustedCa()).isFalse();
+    }
+
+    @Test
+    void keepsThePlatformAsTheRowHasItNow_whenDroppingValidation() {
+        // given — the platform purpose was dropped after the caller read the row
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, true, TrustedCertificatePlatformState.APPLIED);
+        writer.setPurposes(row.getUuid(), true, false);
+
+        // when
+        writer.dropPurposes(row.getUuid(), true, false);
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isValidation()).isFalse();
+        assertThat(reloaded.isPlatform()).isFalse();
+        assertThat(reloaded.isPlatformRemovalPending()).isTrue();
+    }
+
+    @Test
     void withdrawsCaTrust_whenTheValidationPurposeIsDropped() {
         // given
         X509CertificateEntity ca = persistCa(false);
@@ -378,6 +458,46 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void replacesThePlatformUuid_whenTheRowStillHoldsTheOneSeen() {
+        // given
+        TrustedCertificate row = writer.insert(persistCa(false), false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.recordPlatformUuid(row.getUuid(), "p1");
+
+        // when
+        writer.recordPlatformUuidIfUnchanged(row.getUuid(), "p1", "p2");
+
+        // then
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformUuid())
+                .isEqualTo("p2");
+    }
+
+    @Test
+    void keepsThePlatformUuid_whenTheRowMovedOnSinceItWasSeen() {
+        // given — the comparison saw no uuid, and a create recorded one meanwhile
+        TrustedCertificate row = writer.insert(persistCa(false), false, true, TrustedCertificatePlatformState.PENDING);
+        writer.recordPlatformUuid(row.getUuid(), "p-created");
+
+        // when
+        writer.recordPlatformUuidIfUnchanged(row.getUuid(), null, "p-listed");
+
+        // then
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformUuid())
+                .isEqualTo("p-created");
+    }
+
+    @Test
+    void recordsNoPlatformUuid_whenTheRowLostItsPlatformIntent() {
+        // given — a validation-only row: the platform's uuid belongs to no intent of it
+        TrustedCertificate row = writer.insert(persistCa(false), true, false, null);
+
+        // when
+        writer.recordPlatformUuidIfUnchanged(row.getUuid(), null, "p1");
+
+        // then
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformUuid()).isNull();
+    }
+
+    @Test
     void storesTheObservedState_whenRecorded() {
         // given
         TrustedCertificate row = writer.insert(persistCa(false), false, true, TrustedCertificatePlatformState.PENDING);
@@ -424,7 +544,7 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         var checkedAt = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
 
         // when
-        writer.recordSync(true, checkedAt, null);
+        writer.recordSyncSucceeded(checkedAt);
 
         // then
         TrustedCertificateSync sync = trustedCertificateSyncRepository
