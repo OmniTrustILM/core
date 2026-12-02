@@ -13,7 +13,6 @@ import com.otilm.core.service.model.Securable;
 import com.otilm.core.service.scep.impl.ScepServiceImpl;
 import com.otilm.core.util.DtoMapper;
 import com.otilm.core.util.ObjectAccessControlMapper;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -197,15 +196,14 @@ public class ScepProfile extends UniquelyIdentifiedAndAudited
 
     public String getChallengePassword() {
         if (challengePassword != null) {
-            return SecretsUtil.decodeAndDecryptSecretString(challengePassword, SecretEncodingVersion.V1);
+            return SecretsUtil.decodeAndDecryptSecretString(challengePassword);
         }
         return null;
     }
 
     public void setChallengePassword(String challengePassword) {
         if (challengePassword != null) {
-            this.challengePassword = SecretsUtil
-                    .encryptAndEncodeSecretString(challengePassword, SecretEncodingVersion.V1);
+            this.challengePassword = SecretsUtil.encryptAndEncodeSecretString(challengePassword);
         } else {
             this.challengePassword = null;
         }

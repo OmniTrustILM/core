@@ -81,7 +81,6 @@ import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.OperationAttributeResolver;
 import com.otilm.core.service.v2.ConnectorInternalService;
 import com.otilm.core.util.CertificateTestUtil;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretLeakProbe;
 import com.otilm.core.util.SecretsUtil;
 import java.net.URI;
@@ -1841,7 +1840,7 @@ class AuthorityProviderV3AdapterTest {
     private static ObjectAttributeContent sealedRow(String name, String value) {
         Security.addProvider(new BouncyCastleProvider());
         new SecretsUtil().setEncryptionKeyStatic(TEST_APPLICATION_ENCRYPTION_KEY);
-        String sealed = SecretsUtil.encryptAndEncodeSecretString(value, SecretEncodingVersion.V1);
+        String sealed = SecretsUtil.encryptAndEncodeSecretString(value);
         return new ObjectAttributeContent(UUID.randomUUID(), name, name, AttributeType.DATA,
                 AttributeContentType.STRING, new StringAttributeContentV3(), 3, sealed);
     }
