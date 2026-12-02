@@ -5,6 +5,7 @@
 - | AcmeServiceImpl.relatablePredecessor(UUID) | checks [CertificateInternalService.getCertificateEntity certificates:detail] | reads []
 - | AcmeServiceImpl.revokeCertificate(String, String, URI, boolean) | checks [ClientOperationInternalService.revokeCertificate raProfiles:detail under authorities:detail] | reads [Resource.ACME_PROFILE, Resource.CERTIFICATE]
 - | AttributeCallbackScopeResolver.resolveScopeChain(Resource, UUID, Set) | checks [enforcer.enforce] | reads [Resource.AUTHORITY, Resource.ENTITY, Resource.RA_PROFILE, Resource.TOKEN, Resource.TOKEN_PROFILE, ResourceAction.DETAIL]
+- | AuthorityIssuerChain.store(List) | checks [CertificateInternalService.createCertificate certificates:create] | reads []
 - | CertificateDiscoveredEventHandler.handleEvent(EventMessage) | checks [enforcer.enforce] | reads [Resource.CERTIFICATE, Resource.DISCOVERY, ResourceAction.CREATE]
 - | CertificateDiscoveredEventHandler.processBatch(Discovery, List) | checks [enforcer.enforce] | reads [Resource.CERTIFICATE, Resource.DISCOVERY, ResourceAction.CREATE]
 - | CertificateKeystoreSource.read(SecuredUUID) | checks [CertificateInternalService.getCertificateEntity certificates:detail] | reads [Resource.CRYPTOGRAPHIC_KEY_ITEM]

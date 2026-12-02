@@ -28,6 +28,7 @@ import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -60,6 +61,13 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     private static final String PUBLIC_KEY_ALGORITHM = "ECDSA";
     private static final String NOT_GENERATED = "The platform does not build CVC requests: a CV request carries the key "
             + "and the signatures of its applicant, so the client sends it";
+
+    private Clock clock = Clock.systemUTC();
+
+    /** Replaces the clock the validity of the current certificate is read with, for tests. */
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
 
     @Override
     public String typeCode() {
@@ -209,6 +217,27 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     @Override
+    public void checkSuccessiveRequest(ParsedRequest request, ParsedCertificate current) {
+        switch (current.properties().validity().statusAt(clock.instant())) {
+            case EXPIRED -> throw new ValidationException(
+                    "The certificate the request follows is expired, so a successor request cannot be authenticated "
+                            + "with it");
+            case NOT_YET_VALID -> throw new ValidationException(
+                    "The certificate the request follows is not valid yet, so a successor request cannot be "
+                            + "authenticated with it");
+            default -> {
+            }
+        }
+        if (!CvcCodec.parseRequest(request.encoded()).isAuthenticated()) {
+            throw new ValidationException("A request for a successor of a certificate carries the outer signature "
+                    + "made with the key of that certificate, this one carries none");
+        }
+        if (!verifySignature(request, current)) {
+            throw new ValidationException("The signatures of the request do not match the certificate it follows");
+        }
+    }
+
+    @Override
     public boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer) {
         try {
             CvcCertificate subject = CvcCodec.parseCertificate(certificate.encoded());
@@ -218,6 +247,16 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         } catch (CvcFormatException e) {
             return false;
         }
+    }
+
+    @Override
+    public boolean reusesStoredRequest() {
+        return false;
+    }
+
+    @Override
+    public boolean needsIssuerChain() {
+        return true;
     }
 
     @Override
