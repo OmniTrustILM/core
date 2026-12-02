@@ -12,12 +12,16 @@ import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.client.ConnectorApiFactory;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -120,6 +124,36 @@ class AttributeDefinitionResolverTest {
         assertFalse(message.contains("duplicate key"), "raw SQL fragment must not reach the wire");
         assertFalse(message.contains("constraint"), "raw SQL fragment must not reach the wire");
         Mockito.verify(txManager).rollback(any());
+    }
+
+    @Test
+    void throwsValidation_whenTheCommitFailsAndCompletesTheTransaction() throws Exception {
+        // given
+        Mockito.when(attributeEngine.getDataAttributeDefinitionStrict(any(), any(), any())).thenReturn(null);
+        DataAttributeV2 fetched = new DataAttributeV2();
+        fetched.setUuid(UUID.randomUUID().toString());
+        fetched.setName("ngAttr");
+        fetched.setContentType(AttributeContentType.STRING);
+        AttributeDefinitionsDto dto = new AttributeDefinitionsDto();
+        dto.setDefinitions(List.of(fetched));
+        Mockito.when(client.listDefinitions(any(), any())).thenReturn(dto);
+        var completedByTheFailedCommit = Mockito.mock(TransactionStatus.class);
+        Mockito.when(completedByTheFailedCommit.isCompleted()).thenReturn(true);
+        Mockito.when(txManager.getTransaction(any())).thenReturn(completedByTheFailedCommit);
+        Mockito
+                .doThrow(new DataIntegrityViolationException("duplicate key"))
+                .when(txManager)
+                .commit(completedByTheFailedCommit);
+        Mockito
+                .doThrow(new IllegalTransactionStateException("Transaction is already completed"))
+                .when(txManager)
+                .rollback(completedByTheFailedCommit);
+
+        // when
+        ThrowingCallable resolve = () -> resolver.resolve(connector, UUID.randomUUID(), "ngAttr", AttributeType.DATA);
+
+        // then
+        assertThatThrownBy(resolve).isInstanceOf(ValidationException.class);
     }
 
     @Test

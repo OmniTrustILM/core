@@ -10,8 +10,10 @@ import com.github.tomakehurst.wiremock.http.Request;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
+import com.otilm.api.model.client.connector.v2.attribute.AttributeDefinitionsDto;
 import com.otilm.api.model.client.cryptography.key.KeyRequestType;
 import com.otilm.api.model.common.attribute.common.AttributeType;
+import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
@@ -62,6 +64,7 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
     private static final String DESTROY_KEY = "/v2/cryptographyProvider/keys/destroy";
     private static final String LIST_KEYS = "/v2/cryptographyProvider/keys/list";
     private static final String RESOLVE_KEYS = "/v2/cryptographyProvider/keys/resolve";
+    private static final String ATTRIBUTE_REGISTRY = "/v2/attributes";
 
     private static final String CREATE_KEY = "/v2/cryptographyProvider/keys";
     private static final String CREATE_KEY_ATTRIBUTES = "/v2/cryptographyProvider/keys/create/attributes";
@@ -693,6 +696,18 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
         server
                 .verify(postRequestedFor(WireMock.urlPathEqualTo(LIST_KEYS))
                         .withRequestBody(WireMock.equalToJson(expectedRequestJson, true, true)));
+    }
+
+    /** The connector's attribute registry publishes the definitions. */
+    public CryptographyProviderV2ConnectorMock stubAttributeRegistry(BaseAttribute... definitions)
+            throws JsonProcessingException {
+        AttributeDefinitionsDto published = new AttributeDefinitionsDto();
+        published.setDefinitions(List.of(definitions));
+        server
+                .stubFor(WireMock
+                        .get(WireMock.urlPathEqualTo(ATTRIBUTE_REGISTRY))
+                        .willReturn(WireMock.okJson(ObjectMapperFactory.wire().writeValueAsString(published))));
+        return this;
     }
 
     /** Answers every key resolution with the answer, whatever it asks for. */

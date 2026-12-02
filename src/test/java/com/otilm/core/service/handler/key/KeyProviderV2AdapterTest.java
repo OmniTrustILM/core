@@ -1391,6 +1391,49 @@ class KeyProviderV2AdapterTest {
             assertThat(resolved).singleElement().usingRecursiveComparison().isEqualTo(listed);
         }
 
+        @Test
+        void carriesTheCreateFormValuesOfAFoundKeyPair() throws Exception {
+            // given
+            ListedKeyEntryV2Dto signer = aListedKeyPair().build();
+            ResolveKeysResponseV2Dto response = aKeyResolutionResponse().withAnswers(signer).build();
+            List<RequestAttribute> values = List
+                    .of(new RequestAttributeV3(UUID.randomUUID(), "rsaKeySize", AttributeContentType.INTEGER,
+                            List.of(new IntegerAttributeContentV3(8192))));
+            response.getResults().getFirst().setCreateKeyAttributes(values);
+            when(client.resolveKeys(any(), any())).thenReturn(response);
+
+            // when
+            List<ProviderKeyEntry> resolved = adapter.resolveKeyPairs(profile, List.of(keyPairMetaOf(signer)));
+
+            // then
+            assertThat(resolved.getFirst().createKeyAttributes()).isEqualTo(values);
+        }
+
+        @Test
+        void keepsEachKeysOwnCreateFormValues_whenTheConnectorAnswersOutOfOrder() throws Exception {
+            // given
+            ListedKeyEntryV2Dto smaller = aListedKeyPair().withStorageName("rsa-2048").build();
+            ListedKeyEntryV2Dto larger = aListedKeyPair().withStorageName("rsa-4096").build();
+            List<KeyResolutionV2Dto> inOrder = aKeyResolutionResponse()
+                    .withAnswers(smaller, larger)
+                    .build()
+                    .getResults();
+            List<RequestAttribute> smallerSize = rsaKeySize(2048);
+            List<RequestAttribute> largerSize = rsaKeySize(4096);
+            inOrder.getFirst().setCreateKeyAttributes(smallerSize);
+            inOrder.getLast().setCreateKeyAttributes(largerSize);
+            when(client.resolveKeys(any(), any())).thenReturn(new ResolveKeysResponseV2Dto(inOrder.reversed()));
+
+            // when
+            List<ProviderKeyEntry> resolved = adapter
+                    .resolveKeyPairs(profile, List.of(keyPairMetaOf(smaller), keyPairMetaOf(larger)));
+
+            // then
+            assertThat(resolved)
+                    .extracting(ProviderKeyEntry::createKeyAttributes)
+                    .containsExactly(smallerSize, largerSize);
+        }
+
         @ParameterizedTest
         @EnumSource(value = KeyEntryStatus.class,
                 names = {"NOT_FOUND", "UNADDRESSABLE", "UNREADABLE", "INVALID_HANDLE"})
@@ -1509,6 +1552,14 @@ class KeyProviderV2AdapterTest {
 
             // then
             assertThat(resolved.getFirst().diagnostic()).isNull();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static List<RequestAttribute> rsaKeySize(int bits) {
+            return List
+                    .of(new RequestAttributeV3(UUID.randomUUID(), "rsaKeySize", AttributeContentType.INTEGER,
+                            List.of(new IntegerAttributeContentV3(bits))));
         }
     }
 

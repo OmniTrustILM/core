@@ -46,6 +46,7 @@ import com.otilm.core.service.TokenKeyOnboardingExternalService;
 import com.otilm.core.service.handler.KeyImportGates;
 import com.otilm.core.service.handler.KeyListGates;
 import com.otilm.core.service.handler.key.KeyProviderAdapterFactory;
+import com.otilm.core.service.handler.key.OnboardedKeyAttributes;
 import com.otilm.core.service.writer.CryptographicKeyWriter;
 import com.otilm.core.util.CryptographyUtil;
 import com.otilm.core.util.UniqueViolations;
@@ -119,13 +120,14 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
     private final KeyImportRepository keyImportRepository;
     private final CryptographicKeyWriter cryptographicKeyWriter;
     private final AttributeEngine attributeEngine;
+    private final OnboardedKeyAttributes onboardedKeyAttributes;
 
     private AuditOperationDataOverride auditOperationDataOverride;
 
     public TokenKeyOnboardingServiceImpl(KeyListGates keyListGates, KeyImportGates keyImportGates,
             KeyProviderAdapterFactory keyProviderAdapterFactory, CryptographicKeyRepository cryptographicKeyRepository,
             KeyImportRepository keyImportRepository, CryptographicKeyWriter cryptographicKeyWriter,
-            AttributeEngine attributeEngine) {
+            AttributeEngine attributeEngine, OnboardedKeyAttributes onboardedKeyAttributes) {
         this.keyListGates = keyListGates;
         this.keyImportGates = keyImportGates;
         this.keyProviderAdapterFactory = keyProviderAdapterFactory;
@@ -133,6 +135,7 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
         this.keyImportRepository = keyImportRepository;
         this.cryptographicKeyWriter = cryptographicKeyWriter;
         this.attributeEngine = attributeEngine;
+        this.onboardedKeyAttributes = onboardedKeyAttributes;
     }
 
     @Autowired
@@ -520,7 +523,7 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
         Standing standing = withConnectorVerdict(standingOf(pair, onboarding.inventory()), resolution);
         return switch (standing.status()) {
             case ONBOARDABLE -> onboardAsKeyOfItsOwn(onboarding, selection, resolution, standing, result);
-            case ONBOARDABLE_INTO_KEY -> onboardIntoRecord(onboarding, pair, standing, result);
+            case ONBOARDABLE_INTO_KEY -> onboardIntoRecord(onboarding, resolution, standing, result);
             default -> blockedByStanding(result, standing);
         };
     }
@@ -537,11 +540,13 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
             return nameTaken(result, CryptographicKeyWriter.NAME_TAKEN.formatted(name));
         }
         TokenProfileFullModel profile = onboarding.profile();
+        List<RequestAttribute> keyAttributes = onboardedKeyAttributes
+                .storable(profile, resolution.createKeyAttributes());
         Optional<CryptographicKeyBasicModel> onboarded;
         try {
             onboarded = cryptographicKeyWriter
                     .onboardUnlessImporting(name, profile, standing.fingerprint(), pair.toOnboardedItems(name),
-                            onboarding.customAttributes(), onboarding.customAttributePermissions());
+                            keyAttributes, onboarding.customAttributes(), onboarding.customAttributePermissions());
         } catch (DataIntegrityViolationException e) {
             if (!UniqueViolations.isUniqueViolation(e)) {
                 throw e;
@@ -604,16 +609,19 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
      * The record keeps its name, owner, groups and custom attributes, as when an import adopts it. The result names it
      * only to a caller who may see it in detail.
      */
-    private TokenKeyOnboardingResultDto onboardIntoRecord(Onboarding onboarding, ProviderKeyPair pair,
+    private TokenKeyOnboardingResultDto onboardIntoRecord(Onboarding onboarding, ProviderKeyEntry resolution,
             Standing standing, TokenKeyOnboardingResultDto.TokenKeyOnboardingResultDtoBuilder result)
             throws AttributeException {
+        ProviderKeyPair pair = resolution.keyPair();
         PublicKeyHolderSummary publicKeyRecord = standing.holder();
         TokenProfileFullModel profile = onboarding.profile();
+        List<RequestAttribute> keyAttributes = onboardedKeyAttributes
+                .storable(profile, resolution.createKeyAttributes());
         Optional<CryptographicKeyBasicModel> onboarded;
         try {
             onboarded = cryptographicKeyWriter
                     .onboardIntoRecordUnlessImporting(publicKeyRecord.keyUuid(), profile, standing.fingerprint(),
-                            pair.toOnboardedItems(publicKeyRecord.keyName()));
+                            pair.toOnboardedItems(publicKeyRecord.keyName()), keyAttributes);
         } catch (ValidationException changedMeanwhile) {
             return failed(result, RECORD_CHANGED);
         } catch (DataIntegrityViolationException e) {
