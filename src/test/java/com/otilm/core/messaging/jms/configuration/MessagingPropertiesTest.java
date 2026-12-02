@@ -78,12 +78,12 @@ class MessagingPropertiesTest {
         var noAuthentication = new AadAuth(null, null, null, null, 300, 30);
 
         // when
-        ThrowingCallable bind = () -> new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
+        ThrowingCallable createProperties = () -> new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
                 "amqps://ns.servicebus.windows.net", null, null, "ilm", null, null, null, null, null, noAuthentication,
                 null, null, null, null, null);
 
         // then
-        assertThatThrownBy(bind)
+        assertThatThrownBy(createProperties)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("BROKER_AZURE_CREDENTIAL_TYPE");
     }

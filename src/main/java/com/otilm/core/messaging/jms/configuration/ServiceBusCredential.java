@@ -12,9 +12,10 @@ import org.apache.commons.lang3.StringUtils;
 /**
  * The Entra ID credential Core requests ServiceBus tokens with, of the type {@code aad-auth} selects.
  * <p>
- * The type is explicit rather than {@code DefaultAzureCredential}, so a deployment uses the identity it was configured
- * for, and a missing input fails start-up instead of falling through to another credential source. {@link #build()}
- * returns a new credential on every call, for {@link AadTokenProvider} to get past a credential's own token cache.
+ * The type is explicit rather than {@code DefaultAzureCredential}, so a missing input fails start-up instead of falling
+ * through to another credential source; {@link ManagedIdentity} names the one case where azure-identity picks the
+ * source itself. {@link #build()} returns a new credential on every call, for {@link AadTokenProvider} to get past a
+ * credential's own token cache.
  */
 sealed interface ServiceBusCredential {
 
@@ -109,8 +110,11 @@ sealed interface ServiceBusCredential {
     }
 
     /**
-     * MSAL keeps managed identity tokens in one cache for all credentials, so a new credential gets the cached token
-     * until MSAL renews it: after half its lifetime when that exceeds two hours, and otherwise shortly before expiry.
+     * In a pod the AKS workload identity webhook injects {@code AZURE_TENANT_ID} and {@code AZURE_FEDERATED_TOKEN_FILE}
+     * into, azure-identity exchanges the pod's federated token instead, for {@code clientId} or else
+     * {@code AZURE_CLIENT_ID}, so such a pod selects workload-identity. Elsewhere, MSAL keeps managed identity tokens
+     * in one cache for all credentials, so a new credential gets the cached token until MSAL renews it: after half its
+     * lifetime when that exceeds two hours, and otherwise shortly before expiry.
      *
      * @param clientId the client ID of a user-assigned identity, or {@code null} for the system-assigned one
      */

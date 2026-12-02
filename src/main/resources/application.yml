@@ -365,7 +365,8 @@ spring:
     username: ${BROKER_USERNAME:}
     password: ${BROKER_PASSWORD:}
     aad-auth: # Azure Active Directory (Entra) authentication for ServiceBus
-      # client-secret, workload-identity or managed-identity; unset, client-secret when a secret is configured.
+      # client-secret, workload-identity or managed-identity; unset, client-secret when tenant-id, client-id and
+      # client-secret are all set.
       # workload-identity falls back to AZURE_TENANT_ID and AZURE_CLIENT_ID, which the AKS webhook injects;
       # managed-identity takes client-id for a user-assigned identity.
       credential-type: ${BROKER_AZURE_CREDENTIAL_TYPE:}

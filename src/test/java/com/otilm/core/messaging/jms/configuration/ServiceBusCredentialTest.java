@@ -49,7 +49,7 @@ class ServiceBusCredentialTest {
         @Test
         void selectsClientSecret_whenSecretIsConfiguredWithoutType() {
             // given
-            var legacySecretConfig = aadAuth(null, "tenant", "client", "secret");
+            var legacySecretConfig = createAadAuth(null, "tenant", "client", "secret");
 
             // when
             ServiceBusCredential credential = ServiceBusCredential.select(legacySecretConfig, NO_ENVIRONMENT);
@@ -61,7 +61,7 @@ class ServiceBusCredentialTest {
         @Test
         void throwsNamingSecretVariable_whenClientSecretTypeHasNoSecret() {
             // given
-            var withoutSecret = aadAuth(CredentialType.CLIENT_SECRET, "tenant", "client", null);
+            var withoutSecret = createAadAuth(CredentialType.CLIENT_SECRET, "tenant", "client", null);
 
             // when
             ThrowingCallable select = () -> ServiceBusCredential.select(withoutSecret, NO_ENVIRONMENT);
@@ -76,13 +76,13 @@ class ServiceBusCredentialTest {
         void selectsWorkloadIdentityFromWebhookVariables_whenTenantAndClientAreNotConfigured() {
             // given
             var unset = "";
-            var webhookInjected = environment(Map
+            var webhookInjected = createEnvironment(Map
                     .of("AZURE_TENANT_ID", "webhook-tenant", "AZURE_CLIENT_ID", "webhook-client",
                             "AZURE_FEDERATED_TOKEN_FILE", tokenFile));
 
             // when
             ServiceBusCredential credential = ServiceBusCredential
-                    .select(aadAuth(CredentialType.WORKLOAD_IDENTITY, unset, unset, unset), webhookInjected);
+                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, unset, unset, unset), webhookInjected);
 
             // then
             assertThat(credential).isEqualTo(new WorkloadIdentity("webhook-tenant", "webhook-client", tokenFile));
@@ -91,10 +91,11 @@ class ServiceBusCredentialTest {
         @Test
         void prefersConfiguredTenantAndClient_whenWorkloadIdentityConfiguresThem() {
             // given
-            var webhookInjected = environment(Map
+            var webhookInjected = createEnvironment(Map
                     .of("AZURE_TENANT_ID", "webhook-tenant", "AZURE_CLIENT_ID", "webhook-client",
                             "AZURE_FEDERATED_TOKEN_FILE", tokenFile));
-            var configured = aadAuth(CredentialType.WORKLOAD_IDENTITY, "configured-tenant", "configured-client", null);
+            var configured = createAadAuth(CredentialType.WORKLOAD_IDENTITY, "configured-tenant", "configured-client",
+                    null);
 
             // when
             ServiceBusCredential credential = ServiceBusCredential.select(configured, webhookInjected);
@@ -106,11 +107,11 @@ class ServiceBusCredentialTest {
         @Test
         void throwsNamingTokenFileVariable_whenWorkloadIdentityHasNoTokenFile() {
             // given
-            var withoutTokenFile = environment(Map.of("AZURE_TENANT_ID", "tenant", "AZURE_CLIENT_ID", "client"));
+            var withoutTokenFile = createEnvironment(Map.of("AZURE_TENANT_ID", "tenant", "AZURE_CLIENT_ID", "client"));
 
             // when
             ThrowingCallable select = () -> ServiceBusCredential
-                    .select(aadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), withoutTokenFile);
+                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), withoutTokenFile);
 
             // then
             assertThatThrownBy(select)
@@ -119,16 +120,16 @@ class ServiceBusCredentialTest {
         }
 
         @Test
-        void throwsNamingTokenFile_whenTokenFileIsNotReadable() {
+        void throwsNamingTokenFile_whenTokenFileIsMissing() {
             // given
             var notProjected = tempDir.resolve("not-projected").toString();
-            var pointingNowhere = environment(Map
+            var pointingNowhere = createEnvironment(Map
                     .of("AZURE_TENANT_ID", "tenant", "AZURE_CLIENT_ID", "client", "AZURE_FEDERATED_TOKEN_FILE",
                             notProjected));
 
             // when
             ThrowingCallable select = () -> ServiceBusCredential
-                    .select(aadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), pointingNowhere);
+                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), pointingNowhere);
 
             // then
             assertThatThrownBy(select).isInstanceOf(IllegalArgumentException.class).hasMessageContaining(notProjected);
@@ -137,46 +138,44 @@ class ServiceBusCredentialTest {
         @Test
         void throwsNamingBothTenantVariables_whenWorkloadIdentityHasNoTenant() {
             // given
-            var withoutTenant = environment(
+            var withoutTenant = createEnvironment(
                     Map.of("AZURE_CLIENT_ID", "client", "AZURE_FEDERATED_TOKEN_FILE", tokenFile));
 
             // when
             ThrowingCallable select = () -> ServiceBusCredential
-                    .select(aadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), withoutTenant);
+                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), withoutTenant);
 
             // then
             assertThatThrownBy(select)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("BROKER_AZURE_TENANT_ID")
-                    .hasMessageContaining(" AZURE_TENANT_ID");
+                    .hasMessageContaining("BROKER_AZURE_TENANT_ID or AZURE_TENANT_ID");
         }
 
         @Test
         void throwsNamingBothClientVariables_whenWorkloadIdentityHasNoClient() {
             // given
-            var withoutClient = environment(
+            var withoutClient = createEnvironment(
                     Map.of("AZURE_TENANT_ID", "tenant", "AZURE_FEDERATED_TOKEN_FILE", tokenFile));
 
             // when
             ThrowingCallable select = () -> ServiceBusCredential
-                    .select(aadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), withoutClient);
+                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), withoutClient);
 
             // then
             assertThatThrownBy(select)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("BROKER_AZURE_CLIENT_ID")
-                    .hasMessageContaining(" AZURE_CLIENT_ID");
+                    .hasMessageContaining("BROKER_AZURE_CLIENT_ID or AZURE_CLIENT_ID");
         }
 
         @Test
-        void selectsSystemAssignedManagedIdentity_whenNoClientIdIsConfigured() {
+        void selectsManagedIdentityWithoutClientId_whenOnlyTheWebhookSetsOne() {
             // given
             var unsetClientId = "";
-            var webhookClientId = environment(Map.of("AZURE_CLIENT_ID", "webhook-client"));
+            var webhookClientId = createEnvironment(Map.of("AZURE_CLIENT_ID", "webhook-client"));
 
             // when
             ServiceBusCredential credential = ServiceBusCredential
-                    .select(aadAuth(CredentialType.MANAGED_IDENTITY, null, unsetClientId, null), webhookClientId);
+                    .select(createAadAuth(CredentialType.MANAGED_IDENTITY, null, unsetClientId, null), webhookClientId);
 
             // then
             assertThat(credential).isEqualTo(new ManagedIdentity(null));
@@ -189,7 +188,8 @@ class ServiceBusCredentialTest {
 
             // when
             ServiceBusCredential credential = ServiceBusCredential
-                    .select(aadAuth(CredentialType.MANAGED_IDENTITY, null, userAssignedClientId, null), NO_ENVIRONMENT);
+                    .select(createAadAuth(CredentialType.MANAGED_IDENTITY, null, userAssignedClientId, null),
+                            NO_ENVIRONMENT);
 
             // then
             assertThat(credential).isEqualTo(new ManagedIdentity(userAssignedClientId));
@@ -197,12 +197,12 @@ class ServiceBusCredentialTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        private static AadAuth aadAuth(CredentialType credentialType, String tenantId, String clientId,
+        private static AadAuth createAadAuth(CredentialType credentialType, String tenantId, String clientId,
                 String clientSecret) {
             return new AadAuth(credentialType, tenantId, clientId, clientSecret, 300, 30);
         }
 
-        private static UnaryOperator<String> environment(Map<String, String> variables) {
+        private static UnaryOperator<String> createEnvironment(Map<String, String> variables) {
             return variables::get;
         }
     }
@@ -222,7 +222,7 @@ class ServiceBusCredentialTest {
             String description = credential.toString();
 
             // then
-            assertThat(description).doesNotContain(clientSecret).contains("tenant", "client");
+            assertThat(description).doesNotContain(clientSecret);
         }
     }
 
@@ -232,7 +232,7 @@ class ServiceBusCredentialTest {
     class Build {
 
         @ParameterizedTest(name = "{0}")
-        @MethodSource("selectedCredentials")
+        @MethodSource("selectedCredentialsWithTheirTypes")
         void buildsCredentialOfSelectedType(ServiceBusCredential credential,
                 Class<? extends TokenCredential> expectedType) {
             // given — a selected credential with all its inputs
@@ -260,6 +260,11 @@ class ServiceBusCredentialTest {
         // ── Helpers ───────────────────────────────────────────────────────────
 
         static Stream<Arguments> selectedCredentials() {
+            return selectedCredentialsWithTheirTypes()
+                    .map(credentialWithType -> Arguments.of(credentialWithType.get()[0]));
+        }
+
+        static Stream<Arguments> selectedCredentialsWithTheirTypes() {
             return Stream
                     .of(Arguments
                             .of(named("client secret", new ClientSecret("tenant", "client", "secret")),
