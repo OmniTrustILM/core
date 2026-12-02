@@ -287,6 +287,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
         // Apply comparing function on value in object and value in condition, based on operator and field type, return
         // whether the condition is satisfied
         try {
+            requireListOperand(fieldType, operator, conditionValue);
             if (!(objectValue instanceof Collection<?> objectValues)) {
                 BiPredicate<Object, Object> comparison = comparisonFor(fieldType, operator, filterField.getLabel());
                 if (objectValue == null) {
@@ -322,6 +323,16 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             throw new RuleException(
                     "Condition on field '%s' is not set properly: value '%s' cannot be used with operator '%s'"
                             .formatted(filterField.getLabel(), conditionValue, operator.getLabel()));
+        }
+    }
+
+    // An absent value or an empty collection is decided without the comparator, so its operand check runs first.
+    private static void requireListOperand(FilterFieldType fieldType, FilterConditionOperator operator,
+            Object conditionValue) {
+        boolean listEquality = operator == FilterConditionOperator.EQUALS
+                || operator == FilterConditionOperator.NOT_EQUALS;
+        if (fieldType == FilterFieldType.LIST && listEquality && conditionValue == null) {
+            throw new IllegalArgumentException("A list condition needs a value to compare with.");
         }
     }
 

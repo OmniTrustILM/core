@@ -397,6 +397,43 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
     }
 
     @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAnAlternativeKeySizeCondition_whenItHoldsNoValueAndTheCertificateHasNone(
+            FilterConditionOperator operator) {
+        // given
+        certificate.setAltKeySize(null);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.ALT_KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAGroupCondition_whenItHoldsNoValueAndTheCertificateHasNoGroups(FilterConditionOperator operator) {
+        // given
+        certificate.setGroups(Set.of());
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.GROUP_NAME.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @ParameterizedTest
     @CsvSource({
             "EQUALS, SHA256withRSA, true",
             "EQUALS, SHA512withRSA, false",
