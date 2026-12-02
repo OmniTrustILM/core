@@ -190,10 +190,10 @@ public class TrustedCertificateWriter {
         }
         if (platformManaged && (row.get().isPlatform() || row.get().isPlatformRemovalPending())) {
             PendingRemoval locked = new PendingRemoval(row.get().isPlatform(), row.get().getPlatformUuid());
-            markRemovalPending(trustUuid);
+            pendRemoval(row.get());
             return Optional.of(locked);
         }
-        delete(trustUuid);
+        deleteRow(row.get());
         return Optional.empty();
     }
 
@@ -220,7 +220,10 @@ public class TrustedCertificateWriter {
 
     @Transactional
     public void markRemovalPending(UUID trustUuid) {
-        TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
+        pendRemoval(trustedCertificateRepository.findById(trustUuid).orElseThrow());
+    }
+
+    private void pendRemoval(TrustedCertificate row) {
         boolean hadValidation = row.isValidation();
         row.setValidation(false);
         row.setPlatform(false);
@@ -234,7 +237,10 @@ public class TrustedCertificateWriter {
 
     @Transactional
     public void delete(UUID trustUuid) {
-        TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
+        deleteRow(trustedCertificateRepository.findById(trustUuid).orElseThrow());
+    }
+
+    private void deleteRow(TrustedCertificate row) {
         boolean hadValidation = row.isValidation();
         UUID certificateUuid = row.getCertificateUuid();
         trustedCertificateRepository.delete(row);
@@ -264,8 +270,7 @@ public class TrustedCertificateWriter {
     @Transactional
     public void keepRemovalToRetry(UUID certificateUuid, String platformUuid, String message,
             OffsetDateTime checkedAt) {
-        keepPendingRemoval(certificateUuid, platformUuid, TrustedCertificatePlatformState.REMOVAL_FAILED, message,
-                checkedAt);
+        keepRemoval(certificateUuid, platformUuid, TrustedCertificatePlatformState.REMOVAL_FAILED, message, checkedAt);
     }
 
     /**
@@ -274,6 +279,11 @@ public class TrustedCertificateWriter {
      */
     @Transactional
     public void keepPendingRemoval(UUID certificateUuid, String platformUuid, TrustedCertificatePlatformState state,
+            String message, OffsetDateTime checkedAt) {
+        keepRemoval(certificateUuid, platformUuid, state, message, checkedAt);
+    }
+
+    private void keepRemoval(UUID certificateUuid, String platformUuid, TrustedCertificatePlatformState state,
             String message, OffsetDateTime checkedAt) {
         TrustedCertificate row = trustedCertificateRepository
                 .findByCertificateUuidForUpdate(certificateUuid)
