@@ -18,7 +18,9 @@ import com.otilm.api.clients.mq.TokenInstanceApiClient;
 import com.otilm.api.clients.mq.discovery.v2.DiscoveryMqTimeouts;
 import com.otilm.api.clients.mq.signing.SignatureFormattingApiClient;
 import com.otilm.api.clients.mq.signing.contentsigning.ContentSigningFormattingApiClient;
+import com.otilm.api.clients.mq.v2.InfoApiClient;
 import com.otilm.api.clients.mq.v2.KeyApiClient;
+import com.otilm.api.clients.mq.v2.MetricsApiClient;
 import com.otilm.api.clients.mq.v2.TokenApiClient;
 import com.otilm.api.model.connector.cryptography.v2.OperationResponseValidator;
 import jakarta.validation.Validator;
@@ -41,6 +43,21 @@ public class ProxyClientConfig {
     @Bean
     public HealthApiClient mqHealthApiClient(ProxyClient proxyClient) {
         return new HealthApiClient(proxyClient);
+    }
+
+    @Bean
+    public InfoApiClient mqInfoApiClientV2(ProxyClient proxyClient) {
+        return new InfoApiClient(proxyClient);
+    }
+
+    @Bean
+    public com.otilm.api.clients.mq.v2.HealthApiClient mqHealthApiClientV2(ProxyClient proxyClient) {
+        return new com.otilm.api.clients.mq.v2.HealthApiClient(proxyClient);
+    }
+
+    @Bean
+    public MetricsApiClient mqMetricsApiClientV2(ProxyClient proxyClient) {
+        return new MetricsApiClient(proxyClient);
     }
 
     /**
