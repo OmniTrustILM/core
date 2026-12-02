@@ -213,7 +213,7 @@ class ServiceBusCredentialTest {
     class Description {
 
         @Test
-        void omitsClientSecret() {
+        void omitsClientSecret_whenRenderingClientSecretCredential() {
             // given
             var clientSecret = "do-not-log-me";
             var credential = new ClientSecret("tenant", "client", clientSecret);
@@ -233,7 +233,7 @@ class ServiceBusCredentialTest {
 
         @ParameterizedTest(name = "{0}")
         @MethodSource("selectedCredentialsWithTheirTypes")
-        void buildsCredentialOfSelectedType(ServiceBusCredential credential,
+        void buildsCredentialOfSelectedType_whenAllInputsAreProvided(ServiceBusCredential credential,
                 Class<? extends TokenCredential> expectedType) {
             // given — a selected credential with all its inputs
 

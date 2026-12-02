@@ -73,6 +73,20 @@ class MessagingPropertiesTest {
     }
 
     @Test
+    void keepsSelectedType_whenLegacySecretIsStillConfigured() {
+        // given
+        var migratingToWorkloadIdentity = Map
+                .of("credential-type", "workload-identity", "tenant-id", "tenant", "client-id", "client",
+                        "client-secret", "secret");
+
+        // when
+        AadAuth aadAuth = bindAadAuth(migratingToWorkloadIdentity);
+
+        // then
+        assertThat(aadAuth.credentialType()).isEqualTo(CredentialType.WORKLOAD_IDENTITY);
+    }
+
+    @Test
     void rejectsServiceBusNamingCredentialType_whenNeitherSasNorEntraIdIsConfigured() {
         // given
         var noAuthentication = new AadAuth(null, null, null, null, 300, 30);
