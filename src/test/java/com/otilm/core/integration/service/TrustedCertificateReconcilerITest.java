@@ -31,7 +31,9 @@ import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.helpers.CertificateUploader;
 import com.otilm.core.logging.LoggingHelper;
 import com.otilm.core.service.impl.CertificateServiceImpl;
+import com.otilm.core.service.trust.PlatformRecord;
 import com.otilm.core.service.trust.ReconcileOutcome;
+import com.otilm.core.service.trust.TrustedCertificateImporter;
 import com.otilm.core.service.trust.TrustedCertificateReconciler;
 import com.otilm.core.service.v2.TrustedCertificateExternalService;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
@@ -51,10 +53,12 @@ import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.bouncycastle.asn1.DERUTF8String;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.X500NameBuilder;
@@ -98,6 +102,8 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
 
     @Autowired
     private TrustedCertificateReconciler reconciler;
+    @Autowired
+    private TrustedCertificateImporter importer;
     @Autowired
     private TrustedCertificateExternalService platformTrustService;
     @Autowired
@@ -154,7 +160,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
     }
 
     @Test
-    void recordsTheImport_withTheTrustRowInTheAuditLog() throws Exception {
+    void recordsTheImportInTheAuditLog_whenAPlatformCertificateIsImported() throws Exception {
         // given
         turnOnAuditLogs();
         stubList(generateRootCa(), PLATFORM_UUID, "applied");
@@ -546,7 +552,56 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         assertThat(answered).contains("4512").doesNotContain(platformErrorText);
     }
 
+    @Test
+    void keepsAConcurrentRemoval_whenTheImportOfTheSameCertificateWaitsForIt() throws Exception {
+        // given — a validation-only row; another request adds and then removes platform trust while the import runs
+        X509Certificate generated = generateRootCa();
+        Certificate ca = certificateUploader.upload(generated);
+        TrustedCertificate row = writer.insert(X509CertificateEntity.from(ca), true, false, null);
+        PlatformRecord onPlatform = new PlatformRecord(PLATFORM_UUID, null, generated.getEncoded(),
+                TrustedCertificatePlatformState.APPLIED, null);
+        var otherRequest = new TransactionTemplate(transactionManager);
+        ExecutorService imports = Executors.newSingleThreadExecutor();
+
+        try {
+            // when
+            otherRequest.executeWithoutResult(status -> {
+                writer.addPurposes(row.getUuid(), false, true);
+                writer.dropPurposes(row.getUuid(), false, true);
+                Future<Boolean> imported = imports
+                        .submit(() -> importer.importRecord(onPlatform, OffsetDateTime.now()));
+                giveTimeToFinish(imported);
+            });
+            imports.shutdown();
+            assertThat(imports.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            imports.shutdownNow();
+        }
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatform()).isFalse();
+        assertThat(reloaded.isPlatformRemovalPending()).isTrue();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /**
+     * Waits a moment for a concurrent write: one that takes no lock commits within it, one that waits for a lock does
+     * not.
+     */
+    private static void giveTimeToFinish(Future<?> write) {
+        try {
+            write.get(2, TimeUnit.SECONDS);
+        } catch (TimeoutException waitingForALock) {
+            // the write commits once the caller's transaction ends
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException(e.getCause());
+        }
+    }
 
     private TrustedCertificateLastApplyDto lastApply() {
         return platformTrustService.getPlatformTrust().getSync().getLastApply();

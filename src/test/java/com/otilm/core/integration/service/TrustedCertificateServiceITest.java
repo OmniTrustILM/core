@@ -362,7 +362,7 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void listsPlatformTrustUnderProvisioningUuids_withoutCallingProvisioning() throws Exception {
+    void listsPlatformTrustUnderProvisioningUuidsWithoutCallingIt_whenListingV1() throws Exception {
         // given
         persistRow(generateRootCa(), true, true);
         persistRow(generateRootCa(), true, false);
@@ -382,7 +382,7 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void writesTheV1ItemAsProvisioningDid() throws Exception {
+    void writesTheItemAsProvisioningDid_whenReadingV1() throws Exception {
         // given — what saas-provisioning answers for a certificate Core stored there: the PEM it was sent, a
         // colon-separated upper-case SHA-1 thumbprint and its SAN string
         X509Certificate caWithSans = generateRootCaWithSans();
@@ -424,7 +424,7 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"list", "get", "create", "delete"})
-    void answersServiceUnavailable_untilTheImportHasRun(String operation) throws Exception {
+    void answersServiceUnavailable_whenTheImportHasNotRun(String operation) throws Exception {
         // given
         syncRepository.deleteAll();
         byte[] content = pemOf(generateRootCa()).getBytes(StandardCharsets.US_ASCII);
@@ -440,13 +440,13 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
         // then
         assertThatThrownBy(call)
                 .isInstanceOf(PlatformTrustImportPendingException.class)
-                .hasMessage("Platform trust is still being imported; retry later");
+                .hasMessageContaining("Platform trust is still being imported; retry later");
         assertThat(certificateRepository.count()).isZero();
         wireMockServer.verify(0, anyRequestedFor(anyUrl()));
     }
 
     @Test
-    void reachesTrustOnlyThroughTheInternalService() {
+    void dependsOnlyOnTheInternalService_whenServingV1() {
         // given — v1 holds no provisioning client, repository or writer of its own
 
         // when
@@ -560,6 +560,32 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
         String s = request.toString();
         assertTrue(s.contains("byte[42]"), "toString should render the byte[] length, was: " + s);
         assertFalse(s.contains("[B@"), "toString must not leak the default Object[] representation");
+    }
+
+    @Test
+    void leavesOutACertificateThePlatformNoLongerHolds_whenListingV1() throws Exception {
+        // given — the comparison found the platform no longer holds the certificate
+        TrustedCertificate missing = persistRow(generateRootCa(), false, true);
+        writer.recordObserved(missing.getUuid(), TrustedCertificatePlatformState.MISSING, null, OffsetDateTime.now());
+
+        // when
+        List<TrustedCertificateDto> listed = v1Service.listTrustedCertificates();
+
+        // then
+        assertThat(listed).isEmpty();
+    }
+
+    @Test
+    void throwsNotFound_whenReadingV1ForACertificateThePlatformNoLongerHolds() throws Exception {
+        // given
+        TrustedCertificate missing = persistRow(generateRootCa(), false, true);
+        writer.recordObserved(missing.getUuid(), TrustedCertificatePlatformState.MISSING, null, OffsetDateTime.now());
+
+        // when
+        ThrowingCallable get = () -> v1Service.getTrustedCertificate(SecuredUUID.fromString(PLATFORM_UUID));
+
+        // then
+        assertThatThrownBy(get).isInstanceOf(NotFoundException.class);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

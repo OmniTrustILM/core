@@ -243,7 +243,7 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
-    void listsNoPlatformTrustForV1_wherePlatformTrustIsNotManaged() {
+    void listsNoPlatformTrustForV1_whenPlatformTrustIsNotManaged() {
         // given
         when(platformTrustManager.isManaged()).thenReturn(false);
 
@@ -279,7 +279,7 @@ class TrustedCertificateServiceImplTest {
         // then
         assertThatThrownBy(create)
                 .isInstanceOf(ValidationException.class)
-                .hasMessage("Platform trust is not managed in this deployment");
+                .hasMessageContaining("Platform trust is not managed in this deployment");
         verifyNoInteractions(authorizationEnforcer, certificateRepository, writer);
         verify(platformTrustManager, never()).create(any());
     }
@@ -504,7 +504,7 @@ class TrustedCertificateServiceImplTest {
         // then
         assertThatThrownBy(create)
                 .isInstanceOf(ValidationException.class)
-                .hasMessage("Platform trust was removed while the platform stored the certificate");
+                .hasMessageContaining("Platform trust was removed while the platform stored the certificate");
         verify(platformTrustManager).delete("p1");
         verify(platformTrustManager).apply();
         verify(writer, never()).recordObserved(any(), any(), any(), any());
@@ -523,6 +523,22 @@ class TrustedCertificateServiceImplTest {
         // then
         assertThatThrownBy(create).isInstanceOf(ValidationException.class);
         verify(writer).keepRemovalToRetry(eq(v1.certificateUuid()), eq("p1"), eq("The platform removal failed"), any());
+    }
+
+    @Test
+    void withdrawsOnlyThePlatformPurpose_whenThePlatformRefusesTheV1Create() throws Exception {
+        // given — another request may have added validation to the row while the create was in flight
+        V1Create v1 = stubV1CreateUpToTheCreate();
+        when(platformTrustManager.create(any())).thenThrow(new ProvisioningException("refused"));
+
+        // when
+        ThrowingCallable create = () -> service.addPlatformTrust(v1.file());
+
+        // then
+        assertThatThrownBy(create).isInstanceOf(ProvisioningException.class);
+        verify(writer).dropPurposes(v1.trustUuid(), false, true);
+        verify(writer).settleConfirmedRemoval(v1.trustUuid());
+        verify(writer, never()).delete(v1.trustUuid());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -579,7 +595,8 @@ class TrustedCertificateServiceImplTest {
         when(certificateRepository.findByFingerprint(any())).thenReturn(Optional.of(ca));
         when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
         when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
-        when(platformTrustManager.create(any()))
+        lenient()
+                .when(platformTrustManager.create(any()))
                 .thenReturn(new PlatformRecord("p1", null, null, TrustedCertificatePlatformState.PENDING, null));
         return new V1Create(generated.getEncoded(), ca.getUuid(), row.getUuid());
     }

@@ -346,7 +346,11 @@ public class TrustedCertificateServiceImpl
             return List.of();
         }
         requirePlatformTrustImported();
-        return trustedCertificateRepository.findPlatformTrusted().stream().map(this::toPlatformTrustEntry).toList();
+        return trustedCertificateRepository
+                .findPlatformTrusted(TrustedCertificatePlatformState.MISSING)
+                .stream()
+                .map(this::toPlatformTrustEntry)
+                .toList();
     }
 
     @Override
@@ -782,6 +786,7 @@ public class TrustedCertificateServiceImpl
         return trustedCertificateRepository
                 .findByPlatformUuid(platformUuid)
                 .filter(TrustedCertificate::isPlatform)
+                .filter(row -> row.getPlatformState() != TrustedCertificatePlatformState.MISSING)
                 .orElseThrow(() -> new NotFoundException("Trusted certificate", platformUuid));
     }
 
@@ -836,7 +841,11 @@ public class TrustedCertificateServiceImpl
                     .insert(X509CertificateEntity.from(certificate), false, true,
                             TrustedCertificatePlatformState.PENDING)
                     .getUuid();
-            return new PlatformIntent(trustUuid, () -> writer.delete(trustUuid));
+            // only this request's platform purpose: validation another request added meanwhile stays
+            return new PlatformIntent(trustUuid, () -> {
+                writer.dropPurposes(trustUuid, false, true);
+                writer.settleConfirmedRemoval(trustUuid);
+            });
         }
         UUID trustUuid = row.getUuid();
         writer.addPurposes(trustUuid, false, true);

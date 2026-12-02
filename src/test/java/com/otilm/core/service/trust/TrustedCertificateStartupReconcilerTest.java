@@ -1,5 +1,7 @@
 package com.otilm.core.service.trust;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,11 +24,17 @@ class TrustedCertificateStartupReconcilerTest {
     private TrustedCertificateStartupReconciler startupReconciler;
 
     @Test
-    void comparesAtStartup_byDefault() {
+    void comparesAtStartup_whenThePropertyIsAbsent() {
         // given — no reconcile-on-startup property
+        List<String> startupBeans = new ArrayList<>();
 
-        // when / then
-        startupContext().run(context -> assertThat(context).hasSingleBean(TrustedCertificateStartupReconciler.class));
+        // when
+        startupContext()
+                .run(context -> startupBeans
+                        .addAll(List.of(context.getBeanNamesForType(TrustedCertificateStartupReconciler.class))));
+
+        // then
+        assertThat(startupBeans).hasSize(1);
     }
 
     @Test
@@ -34,9 +42,15 @@ class TrustedCertificateStartupReconcilerTest {
         // given
         ApplicationContextRunner turnedOff = startupContext()
                 .withPropertyValues("provisioning.trusted-certificates.reconcile-on-startup=false");
+        List<String> startupBeans = new ArrayList<>();
 
-        // when / then
-        turnedOff.run(context -> assertThat(context).doesNotHaveBean(TrustedCertificateStartupReconciler.class));
+        // when
+        turnedOff
+                .run(context -> startupBeans
+                        .addAll(List.of(context.getBeanNamesForType(TrustedCertificateStartupReconciler.class))));
+
+        // then
+        assertThat(startupBeans).isEmpty();
     }
 
     @Test

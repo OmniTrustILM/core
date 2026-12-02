@@ -53,8 +53,9 @@ public class TrustedCertificateImporter {
             return false;
         }
 
+        // locked, so platform trust added and removed meanwhile is seen as it ends, not cancelled by this import
         Optional<TrustedCertificate> existing = trustedCertificateRepository
-                .findByCertificateUuid(certificate.getUuid());
+                .findByCertificateUuidForUpdate(certificate.getUuid());
         UUID trustUuid;
         boolean created = existing.isEmpty();
         if (created) {

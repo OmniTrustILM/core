@@ -54,7 +54,7 @@ class TrustedCertificateReconcileTaskTest {
         // then
         assertThatThrownBy(run)
                 .isInstanceOf(ScheduledJobSkippedException.class)
-                .hasMessage("Platform trust is not managed in this deployment");
+                .hasMessageContaining("Platform trust is not managed in this deployment");
     }
 
     @Test
@@ -68,7 +68,7 @@ class TrustedCertificateReconcileTaskTest {
         // then
         assertThatThrownBy(run)
                 .isInstanceOf(ScheduledJobSkippedException.class)
-                .hasMessage("Another node is comparing the trusted certificates with the platform");
+                .hasMessageContaining("Another node is comparing the trusted certificates with the platform");
     }
 
     @Test

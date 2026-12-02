@@ -49,7 +49,8 @@ class TrustedCertificateImporterTest {
         inventory.setUuid(UUID.randomUUID());
         when(certificateInternalService.createDiscoveredCertificateAtomic(any()))
                 .thenReturn(new DiscoveredCertificateImport(inventory));
-        when(trustedCertificateRepository.findByCertificateUuid(inventory.getUuid())).thenReturn(Optional.empty());
+        when(trustedCertificateRepository.findByCertificateUuidForUpdate(inventory.getUuid()))
+                .thenReturn(Optional.empty());
         TrustedCertificate inserted = new TrustedCertificate();
         inserted.setUuid(UUID.randomUUID());
         when(writer.insert(any(), eq(false), eq(true), eq(TrustedCertificatePlatformState.APPLIED)))

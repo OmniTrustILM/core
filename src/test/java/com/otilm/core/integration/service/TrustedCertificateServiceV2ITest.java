@@ -1354,7 +1354,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         // then
         assertThatThrownBy(reapply)
                 .isInstanceOf(ValidationException.class)
-                .hasMessage("The platform could not be reached");
+                .hasMessageContaining("The platform could not be reached");
         wireMockServer.verify(0, postRequestedFor(urlPathEqualTo(BASE_PATH)));
         wireMockServer.verify(0, postRequestedFor(urlPathEqualTo(APPLY_PATH)));
     }

@@ -56,13 +56,17 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
     @EntityGraph(attributePaths = {"certificate", "certificate.certificateContent"})
     Optional<TrustedCertificate> findByPlatformUuid(String platformUuid);
 
-    /** The rows the platform trusts under a uuid of its own: platform purpose, platform uuid, removal not pending. */
+    /**
+     * The rows the platform trusts under a uuid of its own: platform purpose, platform uuid, removal not pending, and
+     * not found missing on the platform.
+     */
     @Query("""
             SELECT t FROM TrustedCertificate t JOIN FETCH t.certificate c LEFT JOIN FETCH c.certificateContent
              WHERE t.platform = true AND t.platformUuid IS NOT NULL AND t.platformRemovalPending = false
+               AND (t.platformState IS NULL OR t.platformState <> :missing)
              ORDER BY t.createdAt
             """)
-    List<TrustedCertificate> findPlatformTrusted();
+    List<TrustedCertificate> findPlatformTrusted(@Param("missing") TrustedCertificatePlatformState missing);
 
     /** The rows of one list page, with what a list item shows; in no particular order. */
     @EntityGraph(attributePaths = {"certificate", "certificate.raProfile"})
