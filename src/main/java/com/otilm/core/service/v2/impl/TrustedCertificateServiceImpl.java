@@ -74,8 +74,12 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -94,6 +98,8 @@ import java.util.function.BiFunction;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.function.TriFunction;
+import org.bouncycastle.openssl.PEMParser;
+import org.bouncycastle.util.io.pem.PemObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -129,15 +135,9 @@ public class TrustedCertificateServiceImpl
     private static final String NOT_APPLIED = "The platform did not apply the change";
     private static final String NO_CONTENT = "Certificate has no content";
     private static final String NOT_CHANGED = "The trusted certificate could not be changed";
+    private static final String REMOVED_WHILE_STORED = "Platform trust was removed while the platform stored the "
+            + "certificate";
     private static final int DEFAULT_EXPIRING_THRESHOLD_DAYS = 30;
-    private static final List<FilterField> LIST_FIELDS = List
-            .of(FilterField.TRUSTED_CERTIFICATE_SUBJECT_DN, FilterField.TRUSTED_CERTIFICATE_ISSUER_DN,
-                    FilterField.TRUSTED_CERTIFICATE_SERIAL_NUMBER, FilterField.TRUSTED_CERTIFICATE_FINGERPRINT,
-                    FilterField.TRUSTED_CERTIFICATE_PURPOSE, FilterField.TRUSTED_CERTIFICATE_PLATFORM_STATE,
-                    FilterField.TRUSTED_CERTIFICATE_ARCHIVED, FilterField.TRUSTED_CERTIFICATE_EXPIRES);
-    private static final Set<FilterField> SORTABLE_FIELDS = EnumSet
-            .of(FilterField.TRUSTED_CERTIFICATE_SUBJECT_DN, FilterField.TRUSTED_CERTIFICATE_ISSUER_DN,
-                    FilterField.TRUSTED_CERTIFICATE_SERIAL_NUMBER, FilterField.TRUSTED_CERTIFICATE_EXPIRES);
     /** The repository's fallback order, which the list never reaches: every list request carries a sort. */
     private static final BiFunction<Root<TrustedCertificate>, CriteriaBuilder, Order> BY_ROW_UUID = (root, cb) -> cb
             .asc(root.get(UniquelyIdentified_.uuid.getName()));
@@ -168,7 +168,7 @@ public class TrustedCertificateServiceImpl
     @ExternalAuthorization(resource = Resource.TRUSTED_CERTIFICATE, action = ResourceAction.LIST)
     public List<SearchFieldDataByGroupDto> getSearchableFieldInformation() {
         List<SearchFieldDataDto> fields = new ArrayList<>(
-                LIST_FIELDS.stream().map(TrustedCertificateServiceImpl::searchFieldOf).toList());
+                ListFields.SEARCHABLE.stream().map(TrustedCertificateServiceImpl::searchFieldOf).toList());
         fields.sort(new SearchFieldDataComparator());
         return List.of(new SearchFieldDataByGroupDto(fields, FilterFieldSource.PROPERTY));
     }
@@ -379,7 +379,7 @@ public class TrustedCertificateServiceImpl
 
         Optional<Certificate> inInventory = certificateRepository.findByFingerprint(fingerprint);
         if (inInventory.isPresent()) {
-            prepare(item, inInventory.get(), requested, now);
+            perItem(item, () -> prepare(item, inInventory.get(), requested, now));
             return item;
         }
         CertificateTypeHandler handler = detected.handler();
@@ -400,11 +400,14 @@ public class TrustedCertificateServiceImpl
         Certificate uploaded = certificateRepository
                 .findByFingerprint(fingerprint)
                 .orElseThrow(() -> new IllegalStateException("Uploaded certificate " + fingerprint + " not found"));
-        prepare(item, uploaded, requested, now);
+        perItem(item, () -> prepare(item, uploaded, requested, now));
         return item;
     }
 
     private DetectedCertificate detectOneCertificate(byte[] content) {
+        if (holdsMoreThanOneCertificate(content)) {
+            throw new ValidationException(NOT_ONE_CERTIFICATE);
+        }
         DetectedCertificate detected = certificateTypeHandlerRegistry
                 .detectCertificate(content)
                 .filter(found -> found.handler().storesCertificates())
@@ -413,6 +416,43 @@ public class TrustedCertificateServiceImpl
             throw new ValidationException(NOT_ONE_CERTIFICATE);
         }
         return detected;
+    }
+
+    /**
+     * Whether the content holds more than one certificate: PEM certificates one after another, or a PKCS#7 bundle.
+     * Detection reads only the first, as the upload always has, so a chain file would trust its first certificate.
+     */
+    private static boolean holdsMoreThanOneCertificate(byte[] content) {
+        String text = new String(content, StandardCharsets.UTF_8);
+        if (!text.contains("-----BEGIN ")) {
+            return encodedCertificateCount(content) > 1;
+        }
+        int count = 0;
+        try (PEMParser pemParser = new PEMParser(new StringReader(text))) {
+            for (PemObject pemObject = pemParser.readPemObject(); pemObject != null; pemObject = pemParser
+                    .readPemObject()) {
+                count += switch (pemObject.getType()) {
+                    case PEMParser.TYPE_CERTIFICATE, PEMParser.TYPE_X509_CERTIFICATE -> 1;
+                    case PEMParser.TYPE_PKCS7 -> encodedCertificateCount(pemObject.getContent());
+                    default -> 0;
+                };
+            }
+        } catch (IOException e) {
+            // content the PEM reader cannot read is left to detection
+            return false;
+        }
+        return count > 1;
+    }
+
+    private static int encodedCertificateCount(byte[] encoded) {
+        try {
+            return CertificateFactory
+                    .getInstance("X.509")
+                    .generateCertificates(new ByteArrayInputStream(encoded))
+                    .size();
+        } catch (CertificateException e) {
+            return 0;
+        }
     }
 
     /**
@@ -619,6 +659,7 @@ public class TrustedCertificateServiceImpl
         private final List<BulkItem> onPlatform = new ArrayList<>();
         private final List<BulkItem> removing = new ArrayList<>();
         private List<PlatformRecord> platformRecords;
+        private boolean withdrawn;
 
         private PlatformBatch(OffsetDateTime now) {
             this.now = now;
@@ -627,13 +668,32 @@ public class TrustedCertificateServiceImpl
         private void store(BulkItem item) {
             try {
                 PlatformRecord platformRecord = platformTrustManager.create(item.pem);
-                writer.recordPlatformUuid(item.trustUuid, platformRecord.uuid());
+                if (!writer.recordPlatformUuidWhileTrustedForThePlatform(item.trustUuid, platformRecord.uuid())) {
+                    withdraw(item, platformRecord.uuid());
+                    return;
+                }
                 writer.recordObserved(item.trustUuid, platformRecord.state(), observedMessage(platformRecord), now);
                 onPlatform.add(item);
             } catch (ProvisioningException e) {
                 logger.warn("Platform did not store trusted certificate {}", item.trustUuid, e);
                 writer.recordObserved(item.trustUuid, TrustedCertificatePlatformState.FAILED, PLATFORM_REFUSED, now);
                 item.message = PLATFORM_REFUSED;
+            }
+        }
+
+        /**
+         * Deletes what the platform stored for a row that lost its platform purpose meanwhile: a Remove that ran while
+         * the create was in flight found nothing on the platform to remove, so the entry would stay trusted there.
+         */
+        private void withdraw(BulkItem item, String platformUuid) {
+            item.refuse(REMOVED_WHILE_STORED);
+            try {
+                platformTrustManager.delete(platformUuid);
+                withdrawn = true;
+            } catch (ProvisioningException e) {
+                logger
+                        .warn("Platform did not remove the certificate it stored for removed trust {}", item.reference,
+                                e);
             }
         }
 
@@ -694,7 +754,7 @@ public class TrustedCertificateServiceImpl
          * @return false when the platform could not be asked to apply
          */
         private boolean apply() {
-            if (onPlatform.isEmpty() && removing.isEmpty()) {
+            if (onPlatform.isEmpty() && removing.isEmpty() && !withdrawn) {
                 return true;
             }
             PlatformApplyResult result;
@@ -936,7 +996,7 @@ public class TrustedCertificateServiceImpl
                     SortDirection.ASC, Resource.TRUSTED_CERTIFICATE, null);
         }
         boolean sortable = sort.getFieldSource() == FilterFieldSource.PROPERTY
-                && SORTABLE_FIELDS.stream().anyMatch(field -> field.name().equals(sort.getFieldIdentifier()));
+                && ListFields.SORTABLE.stream().anyMatch(field -> field.name().equals(sort.getFieldIdentifier()));
         if (!sortable) {
             throw new ValidationException(
                     "Field %s cannot be used to order this listing.".formatted(sort.getFieldIdentifier()));
@@ -951,7 +1011,7 @@ public class TrustedCertificateServiceImpl
         SearchFieldDataDto searchField = field.getEnumClass() == null
                 ? SearchHelper.prepareSearch(field)
                 : SearchHelper.prepareSearch(field, field.getEnumValues());
-        searchField.setSortable(SORTABLE_FIELDS.contains(field));
+        searchField.setSortable(ListFields.SORTABLE.contains(field));
         return searchField;
     }
 
@@ -971,6 +1031,25 @@ public class TrustedCertificateServiceImpl
             }
             return new Purposes(purposes.contains(TrustedCertificatePurpose.VALIDATION),
                     purposes.contains(TrustedCertificatePurpose.PLATFORM));
+        }
+    }
+
+    /**
+     * The list's search and sort fields, held apart so that loading the service does not initialize
+     * {@link FilterField}: its metamodel references are set only once JPA has started.
+     */
+    private static final class ListFields {
+
+        private static final List<FilterField> SEARCHABLE = List
+                .of(FilterField.TRUSTED_CERTIFICATE_SUBJECT_DN, FilterField.TRUSTED_CERTIFICATE_ISSUER_DN,
+                        FilterField.TRUSTED_CERTIFICATE_SERIAL_NUMBER, FilterField.TRUSTED_CERTIFICATE_FINGERPRINT,
+                        FilterField.TRUSTED_CERTIFICATE_PURPOSE, FilterField.TRUSTED_CERTIFICATE_PLATFORM_STATE,
+                        FilterField.TRUSTED_CERTIFICATE_ARCHIVED, FilterField.TRUSTED_CERTIFICATE_EXPIRES);
+        private static final Set<FilterField> SORTABLE = EnumSet
+                .of(FilterField.TRUSTED_CERTIFICATE_SUBJECT_DN, FilterField.TRUSTED_CERTIFICATE_ISSUER_DN,
+                        FilterField.TRUSTED_CERTIFICATE_SERIAL_NUMBER, FilterField.TRUSTED_CERTIFICATE_EXPIRES);
+
+        private ListFields() {
         }
     }
 

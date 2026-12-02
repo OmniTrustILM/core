@@ -49,7 +49,7 @@ class TrustedCertificateControllerImplTest {
     private TrustedCertificateControllerImpl controller;
 
     @Test
-    void auditsEveryEndpoint() {
+    void auditsEachEndpoint_whenItIsPublic() {
         // given
         List<Method> endpoints = Arrays
                 .stream(TrustedCertificateControllerImpl.class.getDeclaredMethods())
@@ -70,7 +70,8 @@ class TrustedCertificateControllerImplTest {
 
     @ParameterizedTest
     @MethodSource("auditedOperations")
-    void recordsTheOperationOnTrustedCertificates(String endpoint, Operation expectedOperation) {
+    void recordsTheOperationOnTrustedCertificates_whenTheEndpointIsCalled(String endpoint,
+            Operation expectedOperation) {
         // given
         Method method = endpointNamed(endpoint);
 

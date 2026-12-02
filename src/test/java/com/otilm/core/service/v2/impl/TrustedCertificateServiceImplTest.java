@@ -16,6 +16,7 @@ import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateContentRepository;
@@ -24,12 +25,15 @@ import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.service.CertificateUploadService;
+import com.otilm.core.service.trust.PlatformApplyResult;
+import com.otilm.core.service.trust.PlatformRecord;
 import com.otilm.core.service.trust.PlatformTrustManager;
 import com.otilm.core.service.trust.PlatformTrustNotManagedException;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.settings.SettingsCache;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
@@ -54,7 +58,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** Paths where ILM does not manage platform trust; every Spring test context manages it, so they are covered here. */
+/**
+ * Paths a Spring test cannot reach: where ILM does not manage platform trust, which every Spring test context does, and
+ * a Remove landing while the platform stores a certificate, which the provisioning client's read timeout keeps out of
+ * reach there.
+ */
 @ExtendWith(MockitoExtension.class)
 class TrustedCertificateServiceImplTest {
 
@@ -208,6 +216,46 @@ class TrustedCertificateServiceImplTest {
         // then
         assertThatThrownBy(reapply).isInstanceOf(PlatformTrustNotManagedException.class);
         verifyNoInteractions(trustedCertificateRepository, writer);
+    }
+
+    @Test
+    void deletesWhatThePlatformStored_whenThePlatformPurposeIsRemovedWhileTheCreateIsInFlight() {
+        // given — a Remove lands between the create and its answer, so the row is no longer trusted for the platform
+        UUID certificateUuid = UUID.randomUUID();
+        X509CertificateEntity ca = aCertificate()
+                .withUuid(certificateUuid)
+                .withSubjectType(CertificateSubjectType.ROOT_CA)
+                .withNotAfter(new Date(System.currentTimeMillis() + 365L * 86_400_000L))
+                .withCertificateContentId(1L)
+                .build();
+        CertificateContent content = new CertificateContent();
+        content.setContent(Base64.getEncoder().encodeToString(new byte[]{0x30, 0x00}));
+        TrustedCertificate row = new TrustedCertificate();
+        row.setUuid(UUID.randomUUID());
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(certificateRepository.findByUuid(certificateUuid)).thenReturn(Optional.of(ca));
+        when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
+        when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
+        when(platformTrustManager.create(any()))
+                .thenReturn(new PlatformRecord("p1", null, null, TrustedCertificatePlatformState.PENDING, null));
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(row.getUuid(), "p1")).thenReturn(false);
+        when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
+        TrustedCertificateAddRequestDto request = new TrustedCertificateAddRequestDto();
+        request.setCertificateUuids(List.of(certificateUuid.toString()));
+        request.setPurposes(EnumSet.of(TrustedCertificatePurpose.PLATFORM));
+
+        // when
+        TrustedCertificateBulkResultDto result = service.addTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage())
+                    .isEqualTo("Platform trust was removed while the platform stored the certificate");
+        });
+        verify(platformTrustManager).delete("p1");
+        verify(platformTrustManager).apply();
+        verify(writer, never()).recordObserved(any(), any(), any(), any());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

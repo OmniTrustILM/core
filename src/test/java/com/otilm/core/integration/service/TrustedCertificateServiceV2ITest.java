@@ -388,6 +388,47 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void throwsValidation_whenAddingContentThatHoldsAChainOfCertificates() throws Exception {
+        // given — a chain file: PEM certificates one after another
+        String chain = pemOf(generateRootCa(Validity.TEN_YEARS)) + pemOf(generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificateAddRequestDto request = anAddRequest(
+                new UploadedFile(chain.getBytes(StandardCharsets.US_ASCII)),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
+        assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @Test
+    void failsTheItem_whenTheFileMatchesAnInventoryCertificateWithoutContent() throws Exception {
+        // given — a delete running meanwhile leaves the matched certificate without content
+        X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
+        certificateRepository
+                .saveAndFlush(aCertificate()
+                        .withFingerprint(CertificateUtil.getThumbprint(generated))
+                        .withSubjectType(CertificateSubjectType.ROOT_CA)
+                        .withNotAfter(Date.from(OffsetDateTime.now().plusYears(1).toInstant()))
+                        .build());
+        TrustedCertificateAddRequestDto request = anAddRequest(fileOf(generated),
+                EnumSet.of(TrustedCertificatePurpose.PLATFORM));
+
+        // when
+        TrustedCertificateBulkResultDto result = trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage()).isEqualTo("Certificate has no content");
+        });
+        assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @Test
     void restoresTheRow_whenAddingACertificateWhoseRemovalIsPending() throws Exception {
         // given
         stubCreate(PLATFORM_UUID);
@@ -1249,6 +1290,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
                 .isTrue();
     }
 
+    // ── PagedList ─────────────────────────────────────────────────────────────
     @Nested
     class PagedList {
 
@@ -1679,6 +1721,13 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         var leafKeyPair = CertificateGeneratorHelper.generateKeyPair(KeyAlgorithm.RSA, null);
         return CertificateGeneratorHelper
                 .generateEndEntityCertificate(caKeyPair, issuer, leafKeyPair, "CN=leaf.example.com", null);
+    }
+
+    private static String pemOf(X509Certificate certificate) throws Exception {
+        String body = Base64
+                .getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII))
+                .encodeToString(certificate.getEncoded());
+        return "-----BEGIN CERTIFICATE-----\n" + body + "\n-----END CERTIFICATE-----\n";
     }
 
     private static UploadedFile fileOf(X509Certificate certificate) throws Exception {

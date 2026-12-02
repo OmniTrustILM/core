@@ -80,6 +80,15 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE TrustedCertificate t
+               SET t.platformUuid = :platformUuid, t.updatedAt = CURRENT_TIMESTAMP
+             WHERE t.uuid = :uuid AND t.platform = true
+            """)
+    int updatePlatformUuidWhereTrustedForThePlatform(@Param("uuid") UUID uuid,
+            @Param("platformUuid") String platformUuid);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE TrustedCertificate t
                SET t.platformState = :state, t.platformStateMessage = :message, t.platformStateCheckedAt = :checkedAt,
                    t.updatedAt = CURRENT_TIMESTAMP
              WHERE t.uuid = :uuid

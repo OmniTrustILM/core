@@ -14,6 +14,7 @@ class CertificateExpiryTest {
 
     private static final Instant NOW = Instant.parse("2026-11-30T12:00:00Z");
 
+    // ── ExpiringThresholdDays ─────────────────────────────────────────────────
     @Nested
     class ExpiringThresholdDays {
 
@@ -65,6 +66,7 @@ class CertificateExpiryTest {
         }
     }
 
+    // ── IsExpiring ────────────────────────────────────────────────────────────
     @Nested
     class IsExpiring {
 
