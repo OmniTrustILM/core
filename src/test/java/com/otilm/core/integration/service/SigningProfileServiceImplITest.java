@@ -2687,16 +2687,16 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         @Test
         void updatesTheSource_whenItStaysUsable() throws Exception {
             // given
-            String rotatedDescription = "timestamping profile after a rotation";
+            String editedDescription = "timestamping profile after an edit";
             SigningProfileRequestDto keepingItUsable = aSigningProfileRequestFromExistingProfile(
-                    defaultTimestampingProfile).withDescription(rotatedDescription).build();
+                    defaultTimestampingProfile).withDescription(editedDescription).build();
 
             // when
             signingProfileService.updateSigningProfile(sourceUuid, keepingItUsable);
 
             // then
             SigningProfileDto updated = signingProfileService.getSigningProfile(sourceUuid, null);
-            assertThat(updated.getDescription()).isEqualTo(rotatedDescription);
+            assertThat(updated.getDescription()).isEqualTo(editedDescription);
         }
 
         @Test
@@ -3885,9 +3885,9 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                 assertThatThrownBy(deleteProfile)
                         .isInstanceOfSatisfying(ValidationException.class,
                                 thrown -> assertThat(firstErrorMessage(thrown))
-                                        .containsSubsequence("Repoint them, or set their level to SIGNED",
-                                                "live-reference-profile", "only in superseded version(s)",
-                                                "history-only-profile"));
+                                        .containsSubsequence("live-reference-profile",
+                                                "Repoint them, or set their level to SIGNED",
+                                                "only in superseded version(s)", "history-only-profile"));
             } finally {
                 formattingMock.stop();
             }

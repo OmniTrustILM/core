@@ -669,15 +669,15 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         }
         if (!supersededOnlyReferrers.isEmpty()) {
             blockers
-                    .add("it is named as the timestamp source only in superseded version(s) of the referencing Signing Profile(s). A superseded version cannot be edited, so the hold is released only by deleting the referencing profile. This first requires deleting its signing records: "
-                            + listableNames(supersededOnlyReferrers));
+                    .add("it is named as the timestamp source only in superseded version(s) of these Signing Profile(s): %s. A superseded version cannot be edited, so the hold is released only by deleting the referencing profile. This first requires deleting its signing records"
+                            .formatted(listableNames(supersededOnlyReferrers)));
         }
         return blockers;
     }
 
     private String namedAsTimestampSourceBy(List<SigningProfile> referencingProfiles) {
-        return "it is named as the timestamp source by Signing Profile(s). Repoint them, or set their level to SIGNED and drop their timestamp source: "
-                + listableNames(referencingProfiles);
+        return "it is named as the timestamp source by these Signing Profile(s): %s. Repoint them, or set their level to SIGNED and drop their timestamp source"
+                .formatted(listableNames(referencingProfiles));
     }
 
     /** A refusal names only the profiles its caller may list and counts the rest, so it reveals no other name. */
@@ -935,8 +935,8 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 return;
             }
             throw new ValidationException(
-                    "Cannot update Signing Profile '%s': Signing Profile(s) %s name it as their timestamp source and could no longer use it, because %s"
-                            .formatted(sourceName, listableNames(referencingProfiles), reason));
+                    "Cannot update Signing Profile '%s': %s, so the Signing Profile(s) naming it as their timestamp source could no longer use it: %s"
+                            .formatted(sourceName, reason, listableNames(referencingProfiles)));
         });
     }
 

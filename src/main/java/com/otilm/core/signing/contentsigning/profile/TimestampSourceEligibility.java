@@ -18,7 +18,7 @@ public final class TimestampSourceEligibility {
     }
 
     /**
-     * Returns a violation, if any.
+     * Checks the configuration only.
      *
      * @param version the profile's latest version
      * @return why the profile, as configured, cannot issue the timestamps, or empty when it can
