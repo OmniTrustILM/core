@@ -212,7 +212,7 @@ class SecretsUtilTest {
     private static String encryptAsEarlierReleases(String plaintext) throws Exception {
         byte[] salt = new byte[32];
         new SecureRandom().nextBytes(salt);
-        byte[] ciphertext = earlierReleaseCipher(Cipher.ENCRYPT_MODE, salt, 1000)
+        byte[] ciphertext = createEarlierReleaseCipher(Cipher.ENCRYPT_MODE, salt, 1000)
                 .doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
         Base64.Encoder encoder = Base64.getEncoder();
         return "v1|" + encoder.encodeToString(ciphertext) + "|" + encoder.encodeToString(salt) + "|1000";
@@ -223,11 +223,11 @@ class SecretsUtilTest {
         assertThat(parts).hasSize(4).startsWith("v1");
         byte[] ciphertext = Base64.getDecoder().decode(parts[1]);
         byte[] salt = Base64.getDecoder().decode(parts[2]);
-        Cipher cipher = earlierReleaseCipher(Cipher.DECRYPT_MODE, salt, Integer.parseInt(parts[3]));
+        Cipher cipher = createEarlierReleaseCipher(Cipher.DECRYPT_MODE, salt, Integer.parseInt(parts[3]));
         return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
     }
 
-    private static Cipher earlierReleaseCipher(int mode, byte[] salt, int iterations) throws Exception {
+    private static Cipher createEarlierReleaseCipher(int mode, byte[] salt, int iterations) throws Exception {
         var keySpec = new PBEKeySpec(ENCRYPTION_KEY.toCharArray(), salt, iterations);
         var key = SecretKeyFactory
                 .getInstance(EARLIER_RELEASE_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME)
