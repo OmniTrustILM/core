@@ -23,6 +23,7 @@ import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
+import com.otilm.core.provisioning.ProvisioningApplyResponseDTO;
 import com.otilm.core.provisioning.ProvisioningException;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.service.CertificateUploadService;
@@ -377,6 +378,44 @@ class TrustedCertificateServiceImplTest {
         // then
         verify(platformTrustManager).delete("p1");
         verify(platformTrustManager, never()).delete("p0");
+    }
+
+    @Test
+    void tracksTheWithdrawalAsARemoval_whenTheApplyStartsADeployment() {
+        // given — the delete undoing a create a Remove overtook is accepted, and the apply starts a deployment
+        PlatformAdd add = stubPlatformAddUpToTheCreate();
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(add.trustUuid(), "p1")).thenReturn(false);
+        when(platformTrustManager.apply())
+                .thenReturn(PlatformApplyResult.deploying(new ProvisioningApplyResponseDTO(4512, "v7")));
+
+        // when
+        service.addTrustedCertificates(add.request());
+
+        // then
+        verify(writer)
+                .keepPendingRemoval(eq(add.certificateUuid()), eq("p1"), eq(TrustedCertificatePlatformState.REMOVING),
+                        isNull(), any());
+    }
+
+    @Test
+    void endsTheRemovalUnderTheRowLock_whenThePlatformHoldsNothing() {
+        // given — the row has no platform uuid, so Remove lists the platform, which holds nothing for it
+        TrustedCertificate row = aTrustedRow(false, true);
+        row.setPlatformUuid(null);
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(trustedCertificateRepository.findWithCertificateByUuid(row.getUuid())).thenReturn(Optional.of(row));
+        when(writer.removeAllTrust(row.getUuid(), true))
+                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval(true, null)));
+        when(platformTrustManager.list()).thenReturn(List.of());
+        TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
+        request.setUuids(List.of(row.getUuid().toString()));
+
+        // when
+        service.removeTrustedCertificates(request);
+
+        // then
+        verify(writer).settleConfirmedRemoval(row.getUuid());
+        verify(writer, never()).delete(row.getUuid());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

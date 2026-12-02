@@ -571,7 +571,8 @@ public class TrustedCertificateServiceImpl
         Optional<String> platformUuid = batch.platformUuidOf(item, locked.platformUuid());
         if (platformUuid.isEmpty()) {
             if (item.message == null) {
-                writer.delete(item.row.getUuid());
+                // an Add that restored the row while the platform was read keeps it
+                writer.settleConfirmedRemoval(item.row.getUuid());
                 item.trustUuid = null;
             }
         } else if (locked.wasPlatform() || locked.platformUuid() == null) {
@@ -715,6 +716,19 @@ public class TrustedCertificateServiceImpl
             }
         }
 
+        /** Keeps a withdrawal the deployment carries as a pending removal, so a failed deployment is retried. */
+        private void trackWithdrawal(Withdrawal withdrawal) {
+            try {
+                writer
+                        .keepPendingRemoval(withdrawal.item().certificateUuid(), withdrawal.platformUuid(),
+                                TrustedCertificatePlatformState.REMOVING, null, now);
+            } catch (RuntimeException e) {
+                logger
+                        .error("Could not record the removal the platform deploys for trusted certificate {}",
+                                withdrawal.item().reference, e);
+            }
+        }
+
         /** A certificate the platform holds already takes part in the apply. */
         private void include(BulkItem item) {
             onPlatform.add(item);
@@ -796,10 +810,13 @@ public class TrustedCertificateServiceImpl
                 return false;
             }
             switch (result.outcome()) {
-                case DEPLOYING -> onPlatform
-                        .forEach(item -> writer
-                                .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
-                                        TrustedCertificatePlatformState.APPLYING, null, now));
+                case DEPLOYING -> {
+                    onPlatform
+                            .forEach(item -> writer
+                                    .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
+                                            TrustedCertificatePlatformState.APPLYING, null, now));
+                    withdrawals.forEach(this::trackWithdrawal);
+                }
                 case NOT_SUPPORTED -> onPlatform
                         .forEach(item -> writer
                                 .recordObservedIfIntentUnchanged(item.trustUuid, true, false,

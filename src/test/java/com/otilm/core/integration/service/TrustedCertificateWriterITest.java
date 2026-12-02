@@ -314,6 +314,23 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsTheRemovalRemoving_whenADeploymentCarriesIt() {
+        // given — a Remove deleted the row; the delete undoing the create is on its way to the platform
+        X509CertificateEntity ca = persistCa(false);
+
+        // when
+        writer
+                .keepPendingRemoval(ca.getUuid(), "p1", TrustedCertificatePlatformState.REMOVING, null,
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(ca.getUuid()).orElseThrow();
+        assertThat(row.isPlatformRemovalPending()).isTrue();
+        assertThat(row.getPlatformUuid()).isEqualTo("p1");
+        assertThat(row.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVING);
+    }
+
+    @Test
     void keepsTheKnownPlatformUuid_whenTheRetryHasNone() {
         // given — a create whose answer was lost names no uuid, but the row already knows one
         X509CertificateEntity ca = persistCa(false);

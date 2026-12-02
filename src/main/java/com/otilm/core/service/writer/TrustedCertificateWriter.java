@@ -264,6 +264,17 @@ public class TrustedCertificateWriter {
     @Transactional
     public void keepRemovalToRetry(UUID certificateUuid, String platformUuid, String message,
             OffsetDateTime checkedAt) {
+        keepPendingRemoval(certificateUuid, platformUuid, TrustedCertificatePlatformState.REMOVAL_FAILED, message,
+                checkedAt);
+    }
+
+    /**
+     * Keeps a pending removal for a certificate the platform may still hold after its row lost the platform purpose, in
+     * the given state: {@code REMOVING} while a deployment carries the delete, {@code REMOVAL_FAILED} for Re-apply.
+     */
+    @Transactional
+    public void keepPendingRemoval(UUID certificateUuid, String platformUuid, TrustedCertificatePlatformState state,
+            String message, OffsetDateTime checkedAt) {
         TrustedCertificate row = trustedCertificateRepository
                 .findByCertificateUuidForUpdate(certificateUuid)
                 .orElseGet(() -> newRow(certificateUuid, checkedAt));
@@ -274,7 +285,7 @@ public class TrustedCertificateWriter {
         if (platformUuid != null) {
             row.setPlatformUuid(platformUuid);
         }
-        row.setPlatformState(TrustedCertificatePlatformState.REMOVAL_FAILED);
+        row.setPlatformState(state);
         row.setPlatformStateMessage(message);
         row.setPlatformStateCheckedAt(checkedAt);
         row.setUpdatedAt(checkedAt);

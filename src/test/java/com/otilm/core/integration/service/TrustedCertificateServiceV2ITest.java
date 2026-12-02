@@ -1127,7 +1127,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void holdsNoConnection_whileTheCreateOfAnAddedFileIsInFlight() throws Exception {
+    void holdsNoConnection_whenTheCreateOfAnAddedFileIsInFlight() throws Exception {
         // given
         wireMockServer
                 .stubFor(post(urlPathEqualTo(BASE_PATH))
