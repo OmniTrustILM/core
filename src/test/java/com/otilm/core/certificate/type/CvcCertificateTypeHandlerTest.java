@@ -738,7 +738,8 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void refusesASuccessiveRequest_whenTheCurrentCertificateIsExpired() {
             // given
-            handler.setClock(Clock.fixed(Instant.parse("2027-01-29T00:00:00Z"), ZoneOffset.UTC));
+            Instant afterExpiration = Instant.parse("2027-01-29T00:00:00Z");
+            handler.setClock(Clock.fixed(afterExpiration, ZoneOffset.UTC));
             ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
             ParsedCertificate current = parseCertificate("terminal-00002.cvc-der");
 
@@ -752,7 +753,8 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void acceptsASuccessiveRequest_whenTheCurrentCertificateExpiresToday() {
             // given — the whole expiration day counts as valid
-            handler.setClock(Clock.fixed(Instant.parse("2027-01-28T23:59:59Z"), ZoneOffset.UTC));
+            Instant lateOnExpirationDate = Instant.parse("2027-01-28T23:59:59Z");
+            handler.setClock(Clock.fixed(lateOnExpirationDate, ZoneOffset.UTC));
             ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
             ParsedCertificate current = parseCertificate("terminal-00002.cvc-der");
 
@@ -767,7 +769,8 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void refusesASuccessiveRequest_whenTheCurrentCertificateIsNotValidYet() {
             // given
-            handler.setClock(Clock.fixed(Instant.parse("2026-10-29T00:00:00Z"), ZoneOffset.UTC));
+            Instant beforeEffectiveDate = Instant.parse("2026-10-29T00:00:00Z");
+            handler.setClock(Clock.fixed(beforeEffectiveDate, ZoneOffset.UTC));
             ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
             ParsedCertificate current = parseCertificate("terminal-00002.cvc-der");
 
