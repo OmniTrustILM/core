@@ -34,7 +34,6 @@ import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.serialization.AttributeContentJson;
 import com.otilm.core.service.handler.CertificateHandler;
 import com.otilm.core.util.BaseSpringBootTest;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import com.otilm.core.util.SqlCapture;
 import jakarta.persistence.EntityManagerFactory;
@@ -686,7 +685,7 @@ class AttributeContentItemUniquenessITest extends BaseSpringBootTest {
         }
         new JdbcTemplate(dataSource)
                 .update("UPDATE attribute_content_item SET encrypted_data = ?",
-                        SecretsUtil.encryptAndEncodeSecretString("not-json", SecretEncodingVersion.V1));
+                        SecretsUtil.encryptAndEncodeSecretString("not-json"));
         attribute.getProperties().setProtectionLevel(ProtectionLevel.NONE);
 
         Assertions

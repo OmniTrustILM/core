@@ -28,7 +28,6 @@ import com.otilm.api.model.common.attribute.v3.content.BaseAttributeContentV3;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContent;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.serialization.ObjectMapperFactory;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import java.io.Serializable;
 import java.time.LocalDate;
@@ -143,7 +142,7 @@ public class AttributeVersionHelper {
         Serializable decryptedDataObject;
         try {
             decryptedDataObject = (Serializable) getDataFromDecryptedString(
-                    SecretsUtil.decodeAndDecryptSecretString(encryptedData, SecretEncodingVersion.V1), contentType);
+                    SecretsUtil.decodeAndDecryptSecretString(encryptedData), contentType);
         } catch (JsonProcessingException e) {
             return content;
         }

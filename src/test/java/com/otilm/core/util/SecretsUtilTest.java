@@ -10,13 +10,34 @@ import com.otilm.api.model.connector.secrets.content.KeyStoreType;
 import com.otilm.api.model.connector.secrets.content.KeyValueSecretContent;
 import com.otilm.api.model.connector.secrets.content.PrivateKeySecretContent;
 import com.otilm.api.model.connector.secrets.content.SecretKeySecretContent;
+import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 class SecretsUtilTest {
+
+    private static final String ENCRYPTION_KEY = "test123";
+    private static final String LEGACY_V1_ALGORITHM = "PBEWithSHA256And256BitAES-CBC-BC";
+    private static final String PLAINTEXT = "correct horse battery staple ✓";
+
+    @BeforeAll
+    static void configureEncryption() {
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+        new SecretsUtil().setEncryptionKeyStatic(ENCRYPTION_KEY);
+    }
 
     @Test
     void testFingerprintCalculation() throws NoSuchAlgorithmException, JsonProcessingException {
@@ -81,5 +102,68 @@ class SecretsUtilTest {
                 .assertEquals(SecretsUtil.calculateSecretContentFingerprint(genericSecretContent),
                         SecretsUtil.calculateSecretContentFingerprint(genericSecretContent2));
 
+    }
+
+    @Test
+    void encryptedSecretRoundTripsInTheV2Encoding() {
+        String encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT);
+
+        Assertions.assertTrue(encoded.startsWith("v2|"), encoded);
+        Assertions.assertEquals(5, encoded.split("\\|").length);
+        Assertions.assertEquals(PLAINTEXT, SecretsUtil.decodeAndDecryptSecretString(encoded));
+    }
+
+    @Test
+    void encryptingTheSameSecretTwiceGivesDifferentCiphertexts() {
+        Assertions
+                .assertNotEquals(SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT),
+                        SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT));
+    }
+
+    @Test
+    void nullSecretEncryptsToNull() {
+        Assertions.assertNull(SecretsUtil.encryptAndEncodeSecretString(null));
+    }
+
+    @Test
+    void secretStoredInTheLegacyV1EncodingStillDecrypts() throws Exception {
+        Assertions.assertEquals(PLAINTEXT, SecretsUtil.decodeAndDecryptSecretString(encryptLegacyV1(PLAINTEXT)));
+    }
+
+    @Test
+    void tamperedV2CiphertextFailsAuthentication() {
+        String[] parts = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT).split("\\|");
+        byte[] ciphertext = Base64.getDecoder().decode(parts[2]);
+        ciphertext[0] ^= 1;
+        parts[2] = Base64.getEncoder().encodeToString(ciphertext);
+        String tampered = String.join("|", parts);
+
+        Assertions.assertThrows(IllegalStateException.class, () -> SecretsUtil.decodeAndDecryptSecretString(tampered));
+    }
+
+    @Test
+    void valueWithoutASupportedEncodingIsRejected() {
+        Assertions
+                .assertThrows(IllegalArgumentException.class,
+                        () -> SecretsUtil.decodeAndDecryptSecretString("plain-text-secret"));
+        Assertions
+                .assertThrows(IllegalArgumentException.class,
+                        () -> SecretsUtil.decodeAndDecryptSecretString("v3|a|b|c|1000"));
+    }
+
+    private static String encryptLegacyV1(String plaintext) throws Exception {
+        byte[] salt = new byte[32];
+        new SecureRandom().nextBytes(salt);
+        PBEKeySpec keySpec = new PBEKeySpec(ENCRYPTION_KEY.toCharArray(), salt, 1000);
+        Cipher cipher = Cipher.getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
+        cipher
+                .init(Cipher.ENCRYPT_MODE,
+                        SecretKeyFactory
+                                .getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME)
+                                .generateSecret(keySpec));
+        byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+        return String
+                .join("|", "v1", Base64.getEncoder().encodeToString(ciphertext),
+                        Base64.getEncoder().encodeToString(salt), "1000");
     }
 }

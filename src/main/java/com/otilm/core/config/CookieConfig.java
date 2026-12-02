@@ -15,6 +15,8 @@ public class CookieConfig {
         DefaultCookieSerializer serializer = new DefaultCookieSerializer();
         serializer.setCookieName(COOKIE_NAME);
         serializer.setCookiePath("/");
+        // CSRF tokens are disabled, so this keeps the session off cross-site writes; GET must stay side-effect free.
+        serializer.setSameSite("Lax");
         return serializer;
     }
 

@@ -130,7 +130,6 @@ import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.OperationAttributeResolver;
 import com.otilm.core.util.ExportEnvelopeFixtures;
 import com.otilm.core.util.PqcKeyFixtures;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import jakarta.validation.Validation;
 import java.security.KeyPair;
@@ -391,7 +390,7 @@ class KeyProviderV2AdapterTest {
     private static ObjectAttributeContent sealedRow(String name, String value) {
         Security.addProvider(new BouncyCastleProvider());
         new SecretsUtil().setEncryptionKeyStatic(TEST_APPLICATION_ENCRYPTION_KEY);
-        String sealed = SecretsUtil.encryptAndEncodeSecretString(value, SecretEncodingVersion.V1);
+        String sealed = SecretsUtil.encryptAndEncodeSecretString(value);
         return new ObjectAttributeContent(UUID.randomUUID(), name, name, AttributeType.DATA,
                 AttributeContentType.STRING, new StringAttributeContentV2(), 2, sealed);
     }
