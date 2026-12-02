@@ -505,7 +505,8 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
                         .build());
         denyResourceAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS);
         denyObjectAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS);
-        injectProfile(false, "[]");
+        denyObjectAccess(Resource.GROUP, ResourceAction.MEMBERS);
+        injectProfile(OWNER_USERNAME, false, "[]");
 
         // when
         List<NameAndUuidDto> objects = resourceService
@@ -994,14 +995,18 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     private static void injectProfile(boolean allowAllResources, String resourcesJson) {
+        injectProfile("lister", allowAllResources, resourcesJson);
+    }
+
+    private static void injectProfile(String username, boolean allowAllResources, String resourcesJson) {
         String userProfileData = """
                 {
-                    "user": {"uuid": "%s", "username": "lister", "groups": [], "enabled": true, "systemUser": false},
+                    "user": {"uuid": "%s", "username": "%s", "groups": [], "enabled": true, "systemUser": false},
                     "roles": [],
                     "permissions": {"allowAllResources": %s, "resources": %s}
                 }
-                """.formatted(USER_UUID, allowAllResources, resourcesJson);
-        AuthenticationInfo info = new AuthenticationInfo(AuthMethod.USER_PROXY, USER_UUID, "lister", List.of(),
+                """.formatted(USER_UUID, username, allowAllResources, resourcesJson);
+        AuthenticationInfo info = new AuthenticationInfo(AuthMethod.USER_PROXY, USER_UUID, username, List.of(),
                 userProfileData);
         SecurityContextHolder
                 .getContext()
