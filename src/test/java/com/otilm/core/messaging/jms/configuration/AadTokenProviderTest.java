@@ -19,6 +19,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.retry.backoff.Sleeper;
@@ -159,6 +161,63 @@ class AadTokenProviderTest {
 
         // then
         assertThat(token).isEqualTo("second");
+    }
+
+    @Test
+    void skipsEarlyRefresh_whenASlowRefreshFailedLessThanAMinuteAgo() {
+        // given
+        var entra = new FakeEntra(clock);
+        entra.willIssue(new AccessToken("first", clock.offsetNow().plusMinutes(60)));
+        var tokenProvider = createProviderFor(entra);
+        tokenProvider.getToken();
+        clock.advanceMinutes(31);
+        var slowFailure = Duration.ofSeconds(5);
+        entra.willFailAfter(slowFailure, new IllegalStateException("Entra unreachable"));
+        tokenProvider.getToken();
+        clock.advance(Duration.ofMinutes(1).minus(slowFailure));
+
+        // when
+        String token = tokenProvider.getToken();
+
+        // then
+        assertThat(token).isEqualTo("first");
+        assertThat(entra.requests()).isEqualTo(2);
+    }
+
+    @ParameterizedTest(name = "fetch timeout {0} s")
+    @CsvSource({"30, 5", "5, 5", "2, 2"})
+    void limitsEarlyRefreshToFiveSeconds_whenTheFetchTimeoutIsLonger(int tokenGettingTimeoutSeconds,
+            int expectedSeconds) {
+        // given — a configured token fetch timeout
+
+        // when
+        Duration earlyRefreshTimeout = AadTokenProvider.earlyRefreshTimeout(tokenGettingTimeoutSeconds);
+
+        // then
+        assertThat(earlyRefreshTimeout).isEqualTo(Duration.ofSeconds(expectedSeconds));
+    }
+
+    @Test
+    void stopsWithTheInterruptAsCause_whenInterruptedDuringBackOff() {
+        // given
+        var entra = new FakeEntra(clock);
+        var entraFailure = new IllegalStateException("Entra unreachable");
+        entra.willFail(entraFailure);
+        Sleeper interruptedSleep = backOffPeriod -> {
+            throw new InterruptedException("shutting down");
+        };
+        var tokenProvider = new AadTokenProvider(entra::newCredential, REFRESH_BUFFER_SECONDS, GETTING_TIMEOUT_SECONDS,
+                EARLY_REFRESH_TIMEOUT, clock, interruptedSleep);
+
+        // when
+        ThrowingCallable getToken = tokenProvider::getToken;
+
+        // then
+        assertThatThrownBy(getToken)
+                .hasCauseInstanceOf(InterruptedException.class)
+                .satisfies(stopped -> assertThat(stopped.getSuppressed()).containsExactly(entraFailure));
+        assertThat(entra.requests()).isEqualTo(1);
+        assertThat(Thread.interrupted()).isTrue();
     }
 
     @Test

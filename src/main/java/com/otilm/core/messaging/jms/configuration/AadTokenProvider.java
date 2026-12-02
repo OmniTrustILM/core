@@ -37,8 +37,9 @@ public class AadTokenProvider implements BiFunction<Connection, URI, Object> {
     private static final int MAX_ATTEMPTS = 3;
     private static final long INITIAL_BACK_OFF_MILLIS = 1000;
     /**
-     * azure-identity already retries a failing request for about six seconds, so a retry starts only while the token
-     * fetch can still end within Qpid's 15-second connect timeout.
+     * azure-identity already retries a failing request for about six seconds. The budget bounds when another attempt
+     * starts, not how long it waits: a fetch that outlasts Qpid's 15-second connect timeout fails that connect attempt,
+     * which failover retries, and a fetch that succeeded late has cached its token for the retry.
      */
     private static final Duration RETRY_BUDGET = Duration.ofSeconds(10);
     private static final int EARLY_REFRESH_TIMEOUT_SECONDS = 5;
@@ -57,8 +58,7 @@ public class AadTokenProvider implements BiFunction<Connection, URI, Object> {
     public AadTokenProvider(Supplier<TokenCredential> credentialFactory, int tokenRefreshBufferSeconds,
             int tokenGettingTimeoutSeconds) {
         this(credentialFactory, tokenRefreshBufferSeconds, tokenGettingTimeoutSeconds,
-                Duration.ofSeconds(Math.min(tokenGettingTimeoutSeconds, EARLY_REFRESH_TIMEOUT_SECONDS)),
-                Clock.systemUTC(), new ThreadWaitSleeper());
+                earlyRefreshTimeout(tokenGettingTimeoutSeconds), Clock.systemUTC(), new ThreadWaitSleeper());
     }
 
     AadTokenProvider(Supplier<TokenCredential> credentialFactory, int tokenRefreshBufferSeconds,
@@ -69,6 +69,10 @@ public class AadTokenProvider implements BiFunction<Connection, URI, Object> {
         this.earlyRefreshTimeout = earlyRefreshTimeout;
         this.clock = clock;
         this.sleeper = sleeper;
+    }
+
+    static Duration earlyRefreshTimeout(int tokenGettingTimeoutSeconds) {
+        return Duration.ofSeconds(Math.min(tokenGettingTimeoutSeconds, EARLY_REFRESH_TIMEOUT_SECONDS));
     }
 
     @Override
@@ -98,7 +102,7 @@ public class AadTokenProvider implements BiFunction<Connection, URI, Object> {
         try {
             store(acquire(earlyRefreshTimeout), now);
         } catch (RuntimeException e) {
-            refreshAfter = now.plus(EARLY_REFRESH_RETRY_DELAY);
+            refreshAfter = OffsetDateTime.now(clock).plus(EARLY_REFRESH_RETRY_DELAY);
             logger
                     .warn("Could not refresh the AAD token for ServiceBus; new connections use the current one, valid until {}",
                             tokenExpiry, e);
@@ -131,7 +135,10 @@ public class AadTokenProvider implements BiFunction<Connection, URI, Object> {
             sleeper.sleep(millis);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Failed to acquire AAD token for ServiceBus authentication", lastFailure);
+            RuntimeException stopped = new RuntimeException("Failed to acquire AAD token for ServiceBus authentication",
+                    interrupted);
+            stopped.addSuppressed(lastFailure);
+            throw stopped;
         }
     }
 
