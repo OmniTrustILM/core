@@ -250,6 +250,62 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void recreatesTheRowWithTheRemovalPending_whenTheRowIsGone() {
+        // given — a Remove deleted the row while the platform stored the certificate
+        X509CertificateEntity ca = persistCa(false);
+
+        // when
+        writer
+                .keepRemovalToRetry(ca.getUuid(), "p1", "The platform removal failed",
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(ca.getUuid()).orElseThrow();
+        assertThat(row.isPlatformRemovalPending()).isTrue();
+        assertThat(row.isPlatform()).isFalse();
+        assertThat(row.isValidation()).isFalse();
+        assertThat(row.getPlatformUuid()).isEqualTo("p1");
+        assertThat(row.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
+    }
+
+    @Test
+    void keepsTheValidationPurposeAndPendsTheRemoval_whenOnlyThePlatformPurposeWasDropped() {
+        // given — an update dropped the platform purpose while the platform stored the certificate
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, true, false, null);
+
+        // when
+        writer
+                .keepRemovalToRetry(ca.getUuid(), "p1", "The platform removal failed",
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isValidation()).isTrue();
+        assertThat(reloaded.isPlatformRemovalPending()).isTrue();
+        assertThat(reloaded.getPlatformUuid()).isEqualTo("p1");
+        assertThat(reloaded.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
+    }
+
+    @Test
+    void leavesTheRow_whenItIsTrustedForThePlatformAgain() {
+        // given — an Add restored the platform purpose before the failed delete was recorded
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLYING);
+
+        // when
+        writer
+                .keepRemovalToRetry(ca.getUuid(), "p1", "The platform removal failed",
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatformRemovalPending()).isFalse();
+        assertThat(reloaded.getPlatformUuid()).isNull();
+        assertThat(reloaded.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.APPLYING);
+    }
+
+    @Test
     void forgetsThePlatform_whenClearingAPendingRemoval() {
         // given
         X509CertificateEntity ca = persistCa(false);

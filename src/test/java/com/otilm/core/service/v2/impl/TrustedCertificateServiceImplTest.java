@@ -23,12 +23,14 @@ import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
+import com.otilm.core.provisioning.ProvisioningException;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.trust.PlatformApplyResult;
 import com.otilm.core.service.trust.PlatformRecord;
 import com.otilm.core.service.trust.PlatformTrustManager;
 import com.otilm.core.service.trust.PlatformTrustNotManagedException;
+import com.otilm.core.service.trust.ProvisioningPlatformTrust;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.settings.SettingsCache;
 import java.time.OffsetDateTime;
@@ -53,6 +55,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -221,6 +226,92 @@ class TrustedCertificateServiceImplTest {
     @Test
     void deletesWhatThePlatformStored_whenThePlatformPurposeIsRemovedWhileTheCreateIsInFlight() {
         // given — a Remove lands between the create and its answer, so the row is no longer trusted for the platform
+        PlatformAdd add = stubPlatformAddUpToTheCreate();
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(add.trustUuid(), "p1")).thenReturn(false);
+        when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
+
+        // when
+        TrustedCertificateBulkResultDto result = service.addTrustedCertificates(add.request());
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage())
+                    .isEqualTo("Platform trust was removed while the platform stored the certificate");
+        });
+        verify(platformTrustManager).delete("p1");
+        verify(platformTrustManager).apply();
+        verify(writer, never()).recordObserved(any(), any(), any(), any());
+        verify(writer, never()).keepRemovalToRetry(any(), any(), any(), any());
+    }
+
+    @Test
+    void keepsARemovalToRetry_whenTheDeleteOfWhatThePlatformStoredFails() {
+        // given — the platform refuses the delete that would undo a create a Remove overtook
+        PlatformAdd add = stubPlatformAddUpToTheCreate();
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(add.trustUuid(), "p1")).thenReturn(false);
+        doThrow(new ProvisioningException("unreachable")).when(platformTrustManager).delete("p1");
+
+        // when
+        TrustedCertificateBulkResultDto result = service.addTrustedCertificates(add.request());
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage())
+                    .isEqualTo("Platform trust was removed while the platform stored the "
+                            + "certificate, which the platform still holds until Re-apply removes it");
+        });
+        verify(writer)
+                .keepRemovalToRetry(eq(add.certificateUuid()), eq("p1"), eq("The platform removal failed"), any());
+    }
+
+    @Test
+    void keepsARemovalToRetry_whenTheApplyAfterTheDeleteOfWhatThePlatformStoredFails() {
+        // given — the delete is accepted, but the apply that would carry it out fails
+        PlatformAdd add = stubPlatformAddUpToTheCreate();
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(add.trustUuid(), "p1")).thenReturn(false);
+        when(platformTrustManager.apply()).thenThrow(new ProvisioningException("unreachable"));
+
+        // when
+        TrustedCertificateBulkResultDto result = service.addTrustedCertificates(add.request());
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage())
+                    .isEqualTo("Platform trust was removed while the platform stored the "
+                            + "certificate, which the platform still holds until Re-apply removes it");
+        });
+        verify(writer)
+                .keepRemovalToRetry(eq(add.certificateUuid()), eq("p1"), eq("The platform removal failed"), any());
+    }
+
+    @Test
+    void recordsWhatThePlatformStoredOnlyWhileTrustedForIt_whenTheCreateAndApplyAreAnswered() {
+        // given — a Remove may mark the removal failed between these writes, which must then leave it as it is
+        PlatformAdd add = stubPlatformAddUpToTheCreate();
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(add.trustUuid(), "p1")).thenReturn(true);
+        when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.notSupported());
+
+        // when
+        service.addTrustedCertificates(add.request());
+
+        // then
+        verify(writer)
+                .recordObservedIfIntentUnchanged(eq(add.trustUuid()), eq(true), eq(false),
+                        eq(TrustedCertificatePlatformState.PENDING), isNull(), any());
+        verify(writer)
+                .recordObservedIfIntentUnchanged(eq(add.trustUuid()), eq(true), eq(false),
+                        eq(TrustedCertificatePlatformState.UNKNOWN), eq(ProvisioningPlatformTrust.NO_STATE_MESSAGE),
+                        any());
+        verify(writer, never()).recordObserved(any(), any(), any(), any());
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** Stubs an Add for the platform of one inventory CA up to its create, which the platform answers with "p1". */
+    private PlatformAdd stubPlatformAddUpToTheCreate() {
         UUID certificateUuid = UUID.randomUUID();
         X509CertificateEntity ca = aCertificate()
                 .withUuid(certificateUuid)
@@ -232,33 +323,21 @@ class TrustedCertificateServiceImplTest {
         content.setContent(Base64.getEncoder().encodeToString(new byte[]{0x30, 0x00}));
         TrustedCertificate row = new TrustedCertificate();
         row.setUuid(UUID.randomUUID());
+        row.setCertificateUuid(certificateUuid);
         when(platformTrustManager.isManaged()).thenReturn(true);
         when(certificateRepository.findByUuid(certificateUuid)).thenReturn(Optional.of(ca));
         when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
         when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
         when(platformTrustManager.create(any()))
                 .thenReturn(new PlatformRecord("p1", null, null, TrustedCertificatePlatformState.PENDING, null));
-        when(writer.recordPlatformUuidWhileTrustedForThePlatform(row.getUuid(), "p1")).thenReturn(false);
-        when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
         TrustedCertificateAddRequestDto request = new TrustedCertificateAddRequestDto();
         request.setCertificateUuids(List.of(certificateUuid.toString()));
         request.setPurposes(EnumSet.of(TrustedCertificatePurpose.PLATFORM));
-
-        // when
-        TrustedCertificateBulkResultDto result = service.addTrustedCertificates(request);
-
-        // then
-        assertThat(result.getItems()).singleElement().satisfies(item -> {
-            assertThat(item.isSuccess()).isFalse();
-            assertThat(item.getMessage())
-                    .isEqualTo("Platform trust was removed while the platform stored the certificate");
-        });
-        verify(platformTrustManager).delete("p1");
-        verify(platformTrustManager).apply();
-        verify(writer, never()).recordObserved(any(), any(), any(), any());
+        return new PlatformAdd(request, certificateUuid, row.getUuid());
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
+    private record PlatformAdd(TrustedCertificateAddRequestDto request, UUID certificateUuid, UUID trustUuid) {
+    }
 
     private static TrustedCertificate aTrustedRow(boolean validation, boolean platform) {
         X509CertificateEntity certificate = aCertificate()

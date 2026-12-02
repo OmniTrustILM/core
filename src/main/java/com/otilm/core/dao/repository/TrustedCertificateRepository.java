@@ -53,6 +53,10 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
     @Query("SELECT t FROM TrustedCertificate t WHERE t.uuid = :uuid")
     Optional<TrustedCertificate> findByUuidForUpdate(@Param("uuid") UUID uuid);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM TrustedCertificate t WHERE t.certificateUuid = :certificateUuid")
+    Optional<TrustedCertificate> findByCertificateUuidForUpdate(@Param("certificateUuid") UUID certificateUuid);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE TrustedCertificate t

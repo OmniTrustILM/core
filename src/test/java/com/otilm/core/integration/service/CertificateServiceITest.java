@@ -710,8 +710,8 @@ class CertificateServiceITest extends BaseSpringBootTest {
             // then
             SearchFieldDataDto trustedFor = groups
                     .stream()
-                    .filter(group -> group.getFilterFieldSource() == FilterFieldSource.PROPERTY)
-                    .flatMap(group -> group.getSearchFieldData().stream())
+                    .filter(fieldGroup -> fieldGroup.getFilterFieldSource() == FilterFieldSource.PROPERTY)
+                    .flatMap(fieldGroup -> fieldGroup.getSearchFieldData().stream())
                     .filter(field -> FilterField.TRUSTED_FOR.name().equals(field.getFieldIdentifier()))
                     .findFirst()
                     .orElseThrow();

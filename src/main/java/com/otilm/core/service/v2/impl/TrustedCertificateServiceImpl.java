@@ -99,6 +99,7 @@ import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.function.TriFunction;
 import org.bouncycastle.openssl.PEMParser;
+import org.bouncycastle.util.encoders.DecoderException;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -137,6 +138,8 @@ public class TrustedCertificateServiceImpl
     private static final String NOT_CHANGED = "The trusted certificate could not be changed";
     private static final String REMOVED_WHILE_STORED = "Platform trust was removed while the platform stored the "
             + "certificate";
+    private static final String WITHDRAWAL_FAILED = REMOVED_WHILE_STORED
+            + ", which the platform still holds until Re-apply removes it";
     private static final int DEFAULT_EXPIRING_THRESHOLD_DAYS = 30;
     /** The repository's fallback order, which the list never reaches: every list request carries a sort. */
     private static final BiFunction<Root<TrustedCertificate>, CriteriaBuilder, Order> BY_ROW_UUID = (root, cb) -> cb
@@ -437,9 +440,9 @@ public class TrustedCertificateServiceImpl
                     default -> 0;
                 };
             }
-        } catch (IOException e) {
-            // content the PEM reader cannot read is left to detection
-            return false;
+        } catch (IOException | DecoderException e) {
+            // a corrupt block, or a last block cut off before its END line, is not one certificate either
+            throw new ValidationException(NOT_ONE_CERTIFICATE);
         }
         return count > 1;
     }
@@ -659,7 +662,7 @@ public class TrustedCertificateServiceImpl
         private final List<BulkItem> onPlatform = new ArrayList<>();
         private final List<BulkItem> removing = new ArrayList<>();
         private List<PlatformRecord> platformRecords;
-        private boolean withdrawn;
+        private final List<Withdrawal> withdrawals = new ArrayList<>();
 
         private PlatformBatch(OffsetDateTime now) {
             this.now = now;
@@ -672,7 +675,9 @@ public class TrustedCertificateServiceImpl
                     withdraw(item, platformRecord.uuid());
                     return;
                 }
-                writer.recordObserved(item.trustUuid, platformRecord.state(), observedMessage(platformRecord), now);
+                writer
+                        .recordObservedIfIntentUnchanged(item.trustUuid, true, false, platformRecord.state(),
+                                observedMessage(platformRecord), now);
                 onPlatform.add(item);
             } catch (ProvisioningException e) {
                 logger.warn("Platform did not store trusted certificate {}", item.trustUuid, e);
@@ -689,11 +694,24 @@ public class TrustedCertificateServiceImpl
             item.refuse(REMOVED_WHILE_STORED);
             try {
                 platformTrustManager.delete(platformUuid);
-                withdrawn = true;
+                withdrawals.add(new Withdrawal(item, platformUuid));
             } catch (ProvisioningException e) {
                 logger
                         .warn("Platform did not remove the certificate it stored for removed trust {}", item.reference,
                                 e);
+                keepRemovalToRetry(item, platformUuid);
+            }
+        }
+
+        /** Records the removal the platform still owes, so Re-apply sends it again. */
+        private void keepRemovalToRetry(BulkItem item, String platformUuid) {
+            item.refuse(WITHDRAWAL_FAILED);
+            try {
+                writer.keepRemovalToRetry(item.certificateUuid(), platformUuid, REMOVAL_FAILED, now);
+            } catch (RuntimeException e) {
+                logger
+                        .error("Could not record the removal the platform owes for trusted certificate {}",
+                                item.reference, e);
             }
         }
 
@@ -754,7 +772,7 @@ public class TrustedCertificateServiceImpl
          * @return false when the platform could not be asked to apply
          */
         private boolean apply() {
-            if (onPlatform.isEmpty() && removing.isEmpty() && !withdrawn) {
+            if (onPlatform.isEmpty() && removing.isEmpty() && withdrawals.isEmpty()) {
                 return true;
             }
             PlatformApplyResult result;
@@ -767,15 +785,18 @@ public class TrustedCertificateServiceImpl
                                 .recordObserved(item.trustUuid, TrustedCertificatePlatformState.REMOVAL_FAILED,
                                         REMOVAL_FAILED, now));
                 Stream.concat(onPlatform.stream(), removing.stream()).forEach(item -> item.message = NOT_APPLIED);
+                withdrawals.forEach(withdrawal -> keepRemovalToRetry(withdrawal.item(), withdrawal.platformUuid()));
                 return false;
             }
             switch (result.outcome()) {
                 case DEPLOYING -> onPlatform
                         .forEach(item -> writer
-                                .recordObserved(item.trustUuid, TrustedCertificatePlatformState.APPLYING, null, now));
+                                .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
+                                        TrustedCertificatePlatformState.APPLYING, null, now));
                 case NOT_SUPPORTED -> onPlatform
                         .forEach(item -> writer
-                                .recordObserved(item.trustUuid, TrustedCertificatePlatformState.UNKNOWN,
+                                .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
+                                        TrustedCertificatePlatformState.UNKNOWN,
                                         ProvisioningPlatformTrust.NO_STATE_MESSAGE, now));
                 case NOTHING_TO_APPLY -> logger.debug("Platform had nothing to apply");
             }
@@ -1053,6 +1074,10 @@ public class TrustedCertificateServiceImpl
         }
     }
 
+    /** A certificate the platform stored for trust removed meanwhile, and asked to delete again. */
+    private record Withdrawal(BulkItem item, String platformUuid) {
+    }
+
     /** One requested certificate of a bulk operation, carried through its steps. */
     private static final class BulkItem {
 
@@ -1077,6 +1102,10 @@ public class TrustedCertificateServiceImpl
 
         private boolean isAccepted() {
             return refusal == null;
+        }
+
+        private UUID certificateUuid() {
+            return certificate != null ? certificate.getUuid() : row.getCertificateUuid();
         }
 
         private void refuse(String reason) {

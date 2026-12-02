@@ -223,6 +223,36 @@ public class TrustedCertificateWriter {
         return trustedCertificateRepository.updatePlatformUuidWhereTrustedForThePlatform(trustUuid, platformUuid) == 1;
     }
 
+    /**
+     * Keeps the removal Re-apply retries for a certificate the platform still holds after its row lost the platform
+     * purpose: a create a Remove overtook could not be undone. A row gone meanwhile is recreated holding nothing but
+     * the pending removal; a row trusted for the platform again is left as it is.
+     */
+    @Transactional
+    public void keepRemovalToRetry(UUID certificateUuid, String platformUuid, String message,
+            OffsetDateTime checkedAt) {
+        TrustedCertificate row = trustedCertificateRepository
+                .findByCertificateUuidForUpdate(certificateUuid)
+                .orElseGet(() -> newRow(certificateUuid, checkedAt));
+        if (row.isPlatform()) {
+            return;
+        }
+        row.setPlatformRemovalPending(true);
+        row.setPlatformUuid(platformUuid);
+        row.setPlatformState(TrustedCertificatePlatformState.REMOVAL_FAILED);
+        row.setPlatformStateMessage(message);
+        row.setPlatformStateCheckedAt(checkedAt);
+        row.setUpdatedAt(checkedAt);
+        trustedCertificateRepository.saveAndFlush(row);
+    }
+
+    private static TrustedCertificate newRow(UUID certificateUuid, OffsetDateTime createdAt) {
+        TrustedCertificate row = new TrustedCertificate();
+        row.setCertificateUuid(certificateUuid);
+        row.setCreatedAt(createdAt);
+        return row;
+    }
+
     @Transactional
     public void recordPlatformUuid(UUID trustUuid, String platformUuid) {
         TrustedCertificate row = trustedCertificateRepository.findById(trustUuid).orElseThrow();
