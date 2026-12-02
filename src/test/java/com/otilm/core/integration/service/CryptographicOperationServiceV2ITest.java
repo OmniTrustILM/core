@@ -51,6 +51,12 @@ import com.otilm.core.attribute.RsaSignatureAttributes;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContent;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.certificate.type.cvc.CvcCrypto;
+import com.otilm.core.certificate.type.cvc.CvcPublicKey;
+import com.otilm.core.certificate.type.cvc.CvcRequest;
+import com.otilm.core.certificate.type.cvc.CvcRequestBuilder;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.entity.CryptographicKey;
@@ -81,6 +87,7 @@ import com.otilm.core.util.mocks.CryptographyProviderV2ConnectorMock;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -911,6 +918,86 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
                             .builder(resource, objectUuid)
                             .connector(connector.getUuid())
                             .build(), List.of(stringAttribute(attributeUuid, name, content)));
+        }
+    }
+
+    // ── CvcRequestSigning ─────────────────────────────────────────────────────
+
+    @Nested
+    class CvcRequestSigning {
+
+        @Test
+        void returnsHashOfSelectedAlgorithm_whenEcdsaWithSha384IsSelected() throws Exception {
+            // given
+            KeyPair keyPair = ecKeyPair("secp384r1");
+            persistEcdsaKeyItems(keyPair.getPublic());
+            var sha384 = SignatureAlgorithm.SHA384_WITH_ECDSA;
+            connectorMock.stubSignatureAlgorithmAttribute(sha384);
+
+            // when
+            CvcSigningKey signingKey = internalOperationService
+                    .resolveCvcSigningKey(key.getUuid(), profile.getUuid(),
+                            List.of(SignatureAlgorithmAttribute.request(sha384)));
+
+            // then
+            assertThat(signingKey.hash()).isEqualTo("SHA-384");
+            assertThat(signingKey.publicKeyInfo()).isEqualTo(keyPair.getPublic().getEncoded());
+            connectorMock.verifyNoOperationRequest("sign");
+        }
+
+        @Test
+        void refusesKey_whenTheSelectedAlgorithmIsRsa() throws Exception {
+            // given
+            persistPublicKeyItem(rsaKeyPair().getPublic());
+            connectorMock.stubOperationAttributes("sign", signSchema());
+            List<RequestAttribute> rsaAttributes = sha256WithRsa();
+
+            // when
+            ThrowingCallable resolve = () -> internalOperationService
+                    .resolveCvcSigningKey(key.getUuid(), profile.getUuid(), rsaAttributes);
+
+            // then
+            assertThatThrownBy(resolve).isInstanceOf(ValidationException.class).hasMessageContaining("ECDSA");
+            connectorMock.verifyNoOperationRequest("sign");
+        }
+
+        @Test
+        void returnsPlainSignatureTheRequestVerifiesWith_whenEcdsaKeySigns() throws Exception {
+            // given
+            KeyPair keyPair = ecKeyPair("secp256r1");
+            persistEcdsaKeyItems(keyPair.getPublic());
+            var sha256 = SignatureAlgorithm.SHA256_WITH_ECDSA;
+            connectorMock.stubSignatureAlgorithmAttribute(sha256).stubRealSigning(keyPair.getPrivate(), sha256);
+            List<RequestAttribute> attributes = List.of(SignatureAlgorithmAttribute.request(sha256));
+            CvcPublicKey cvcKey = CvcRequestBuilder.keyOf(keyPair.getPublic().getEncoded(), "SHA-256");
+            byte[] body = CvcRequestBuilder.body(cvcKey, "SEILMTERM00005", "SEILMDV00001");
+
+            // when
+            byte[] signature = internalOperationService
+                    .signCvcRequestBody(key.getUuid(), profile.getUuid(), attributes, body);
+
+            // then
+            CvcRequest request = CvcCodec.parseRequest(CvcRequestBuilder.request(body, signature));
+            assertThat(signature).hasSize(64);
+            assertThat(CvcCrypto.verifyInner(request)).isTrue();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static KeyPair ecKeyPair(String curve) throws Exception {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+            generator.initialize(new ECGenParameterSpec(curve));
+            return generator.generateKeyPair();
+        }
+
+        private void persistEcdsaKeyItems(PublicKey publicKey) {
+            privateKey.setKeyAlgorithm(KeyAlgorithm.ECDSA);
+            privateKey = cryptographicKeyItemRepository.save(privateKey);
+            CryptographicKeyItem publicItem = persistKeyItem(KeyType.PUBLIC_KEY, "hsm-key-17-pub");
+            publicItem.setKeyAlgorithm(KeyAlgorithm.ECDSA);
+            publicItem.setFormat(KeyFormat.SPKI);
+            publicItem.setKeyData(Base64.getEncoder().encodeToString(publicKey.getEncoded()));
+            cryptographicKeyItemRepository.save(publicItem);
         }
     }
 

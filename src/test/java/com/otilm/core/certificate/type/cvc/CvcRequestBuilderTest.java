@@ -1,13 +1,22 @@
 package com.otilm.core.certificate.type.cvc;
 
+import java.math.BigInteger;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Security;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
+import java.util.Arrays;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.asn1.ASN1Integer;
+import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.DERSequence;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.asn1.x9.X9ObjectIdentifiers;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -17,6 +26,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class CvcRequestBuilderTest {
@@ -118,6 +128,60 @@ class CvcRequestBuilderTest {
         assertThat(length).isEqualTo(expectedLength);
     }
 
+    @ParameterizedTest
+    @MethodSource("ecdsaAlgorithmsWithTheirHash")
+    void namesTheHash_whenTheSignerUsesEcdsaWithAShaTwoHash(AlgorithmIdentifier algorithm, String expectedHash) {
+        // given — an algorithm identifier of the kind a token signer reports
+
+        // when
+        String hash = CvcRequestBuilder.hashOf(algorithm);
+
+        // then
+        assertThat(hash).isEqualTo(expectedHash);
+    }
+
+    @ParameterizedTest
+    @MethodSource("algorithmsCvcCannotCarry")
+    void refusesTheAlgorithm_whenItIsNotEcdsaWithAShaTwoHash(AlgorithmIdentifier algorithm) {
+        // given — an algorithm the signature attributes of the key can select
+
+        // when
+        ThrowingCallable name = () -> CvcRequestBuilder.hashOf(algorithm);
+
+        // then
+        assertThatThrownBy(name).isInstanceOf(CvcFormatException.class).hasMessageContaining("ECDSA");
+    }
+
+    @Test
+    void padsRAndSOnTheLeft_whenTheSignerStrippedTheirLeadingZeros() throws Exception {
+        // given
+        CvcPublicKey key = CvcRequestBuilder.keyOf(generate("secp256r1").getPublic().getEncoded(), "SHA-256");
+        var shortR = BigInteger.valueOf(0x1234);
+        var fullS = BigInteger.ONE.shiftLeft(255).add(BigInteger.TEN);
+        byte[] der = new DERSequence(new ASN1Integer[]{new ASN1Integer(shortR), new ASN1Integer(fullS)}).getEncoded();
+
+        // when
+        byte[] plain = CvcRequestBuilder.plainSignature(der, key);
+
+        // then
+        assertThat(plain).hasSize(64);
+        assertThat(new BigInteger(1, Arrays.copyOfRange(plain, 0, 32))).isEqualTo(shortR);
+        assertThat(new BigInteger(1, Arrays.copyOfRange(plain, 32, 64))).isEqualTo(fullS);
+    }
+
+    @Test
+    void refusesTheSignature_whenItIsNotDer() throws Exception {
+        // given
+        CvcPublicKey key = CvcRequestBuilder.keyOf(generate("secp256r1").getPublic().getEncoded(), "SHA-256");
+        var notDer = new byte[]{1, 2, 3};
+
+        // when
+        ThrowingCallable convert = () -> CvcRequestBuilder.plainSignature(notDer, key);
+
+        // then
+        assertThatThrownBy(convert).isInstanceOf(CvcFormatException.class);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static Stream<Arguments> curvesWithTheirHash() {
@@ -133,6 +197,26 @@ class CvcRequestBuilderTest {
         return Stream
                 .of(arguments("secp256r1", 64), arguments("secp384r1", 96), arguments("brainpoolP512r1", 128),
                         arguments("secp521r1", 132));
+    }
+
+    private static Stream<Arguments> ecdsaAlgorithmsWithTheirHash() {
+        return Stream
+                .of(arguments(new AlgorithmIdentifier(X9ObjectIdentifiers.ecdsa_with_SHA224), "SHA-224"),
+                        arguments(new AlgorithmIdentifier(X9ObjectIdentifiers.ecdsa_with_SHA256), "SHA-256"),
+                        arguments(new AlgorithmIdentifier(X9ObjectIdentifiers.ecdsa_with_SHA384), "SHA-384"),
+                        arguments(new AlgorithmIdentifier(X9ObjectIdentifiers.ecdsa_with_SHA512), "SHA-512"));
+    }
+
+    private static Stream<Arguments> algorithmsCvcCannotCarry() {
+        return Stream
+                .of(cannotCarry("RSA PKCS#1", PKCSObjectIdentifiers.sha256WithRSAEncryption),
+                        cannotCarry("RSA PSS", PKCSObjectIdentifiers.id_RSASSA_PSS),
+                        cannotCarry("ECDSA with SHA-1", X9ObjectIdentifiers.ecdsa_with_SHA1),
+                        cannotCarry("ECDSA with SHA3-256", NISTObjectIdentifiers.id_ecdsa_with_sha3_256));
+    }
+
+    private static Arguments cannotCarry(String description, ASN1ObjectIdentifier algorithm) {
+        return arguments(named(description, new AlgorithmIdentifier(algorithm)));
     }
 
     private static KeyPair generate(String curve) throws GeneralSecurityException {

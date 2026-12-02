@@ -10,6 +10,7 @@ import com.otilm.api.model.client.cryptography.operations.SignDataResponseDto;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureInputMode;
 import com.otilm.api.model.core.logging.Sensitive;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.model.crypto.AttributesWithOwner;
 import com.otilm.core.model.crypto.CryptographicKeyItemOperationModel;
 import com.otilm.core.security.authz.SecuredParentUUID;
@@ -108,6 +109,24 @@ public interface CryptographicOperationInternalService {
             List<RequestAttribute> signatureAttributes, UUID altKeyUUid, UUID altTokenProfileUuid,
             List<RequestAttribute> altSignatureAttributes) throws NotFoundException, NoSuchAlgorithmException,
             InvalidKeySpecException, IOException, AttributeException;
+
+    /**
+     * The public key and the hash a key signs a CVC request with, under the signature attributes.
+     *
+     * @throws ValidationException when the key cannot sign a CVC request: it is no elliptic curve key, or the
+     * attributes select anything but ECDSA with SHA-224, SHA-256, SHA-384 or SHA-512
+     */
+    CvcSigningKey resolveCvcSigningKey(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes)
+            throws NotFoundException;
+
+    /**
+     * Signs the body of a CVC request with a key of a token profile, as {@link #generateCsr} signs a certificate
+     * request.
+     *
+     * @return the signature in the plain form of a CVC, r and s side by side
+     */
+    byte[] signCvcRequestBody(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes,
+            byte[] body) throws NotFoundException;
 
     /**
      * The signature algorithm the signing attributes select for the key.

@@ -6,13 +6,18 @@ import java.io.UncheckedIOException;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.ASN1Sequence;
 import org.bouncycastle.asn1.eac.EACObjectIdentifiers;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.asn1.x9.X9ObjectIdentifiers;
 import org.bouncycastle.crypto.params.AsymmetricKeyParameter;
 import org.bouncycastle.crypto.params.ECDomainParameters;
 import org.bouncycastle.crypto.params.ECPublicKeyParameters;
 import org.bouncycastle.crypto.util.PublicKeyFactory;
 import org.bouncycastle.math.ec.ECCurve;
+import org.bouncycastle.operator.DefaultAlgorithmNameFinder;
 
 /**
  * Encodes a plain card verifiable certificate request, BSI TR-03110 Part 3: the body, which the key of the request
@@ -45,7 +50,53 @@ public final class CvcRequestBuilder {
                     EACObjectIdentifiers.id_TA_ECDSA_SHA_384.getId(), "SHA-512",
                     EACObjectIdentifiers.id_TA_ECDSA_SHA_512.getId());
 
+    private static final Map<String, String> HASHES_OF_ECDSA = Map
+            .of(X9ObjectIdentifiers.ecdsa_with_SHA224.getId(), "SHA-224", X9ObjectIdentifiers.ecdsa_with_SHA256.getId(),
+                    "SHA-256", X9ObjectIdentifiers.ecdsa_with_SHA384.getId(), "SHA-384",
+                    X9ObjectIdentifiers.ecdsa_with_SHA512.getId(), "SHA-512");
+
     private CvcRequestBuilder() {
+    }
+
+    /**
+     * The hash of an ECDSA signature algorithm, the one a request is signed with.
+     *
+     * @throws CvcFormatException when the algorithm is not ECDSA with SHA-224, SHA-256, SHA-384 or SHA-512
+     */
+    public static String hashOf(AlgorithmIdentifier signatureAlgorithm) {
+        String hash = HASHES_OF_ECDSA.get(signatureAlgorithm.getAlgorithm().getId());
+        if (hash == null) {
+            throw new CvcFormatException("The signature algorithm "
+                    + new DefaultAlgorithmNameFinder().getAlgorithmName(signatureAlgorithm)
+                    + " cannot sign a CVC request, which takes ECDSA with SHA-224, SHA-256, SHA-384 or SHA-512");
+        }
+        return hash;
+    }
+
+    /**
+     * Converts a DER ECDSA signature to the plain form of a CVC, r and s side by side, each as long as the order of the
+     * curve of the key.
+     *
+     * @throws CvcFormatException when the signature is not a DER pair of integers that fit the curve
+     */
+    public static byte[] plainSignature(byte[] derSignature, CvcPublicKey key) {
+        int length = signatureLength(key) / 2;
+        BigInteger r;
+        BigInteger s;
+        try {
+            ASN1Sequence pair = ASN1Sequence.getInstance(derSignature);
+            if (pair.size() != 2) {
+                throw new CvcFormatException("The signature is not a pair of integers");
+            }
+            r = ASN1Integer.getInstance(pair.getObjectAt(0)).getPositiveValue();
+            s = ASN1Integer.getInstance(pair.getObjectAt(1)).getPositiveValue();
+        } catch (IllegalArgumentException | ClassCastException e) {
+            throw new CvcFormatException("The signature is not a DER encoded pair of integers");
+        }
+        if (byteLength(r) > length || byteLength(s) > length) {
+            throw new CvcFormatException("The signature does not fit the curve of the key");
+        }
+        return concat(unsigned(r, length), unsigned(s, length));
     }
 
     /**
