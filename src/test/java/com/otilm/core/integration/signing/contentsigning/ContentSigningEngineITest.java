@@ -17,7 +17,7 @@ import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.error.ErrorCode;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ContentSigningFormattingOperation;
+import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.connector.v2.ConnectorDetailDto;
 import com.otilm.api.model.core.cryptography.token.TokenInstanceDetailDto;
@@ -402,9 +402,9 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
 
             // then
             List<String> computed = contentSigningFormattingMock
-                    .signatureAlgorithmsReceivedBy(ContentSigningFormattingOperation.COMPUTE_DTBS);
+                    .signatureAlgorithmsReceivedBy(SignatureFormattingOperation.COMPUTE_DTBS);
             List<String> embedded = contentSigningFormattingMock
-                    .signatureAlgorithmsReceivedBy(ContentSigningFormattingOperation.EMBED_SIGNATURE_VALUE);
+                    .signatureAlgorithmsReceivedBy(SignatureFormattingOperation.EMBED_SIGNATURE_VALUE);
             assertThat(computed).containsExactly(SignatureAlgorithm.SHA256_WITH_RSA.getCode());
             assertThat(embedded).isEqualTo(computed);
         }
@@ -424,9 +424,9 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
 
             // then
             List<String> computed = contentSigningFormattingMock
-                    .signatureAlgorithmsReceivedBy(ContentSigningFormattingOperation.COMPUTE_DTBS);
+                    .signatureAlgorithmsReceivedBy(SignatureFormattingOperation.COMPUTE_DTBS);
             List<String> embedded = contentSigningFormattingMock
-                    .signatureAlgorithmsReceivedBy(ContentSigningFormattingOperation.EMBED_SIGNATURE_VALUE);
+                    .signatureAlgorithmsReceivedBy(SignatureFormattingOperation.EMBED_SIGNATURE_VALUE);
             assertThat(computed).containsExactly(postQuantumKey.signatureAlgorithm().getCode());
             assertThat(embedded).isEqualTo(computed);
         }
@@ -593,7 +593,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(contentSigningFormattingMock
-                    .formattingAttributesReceivedBy(ContentSigningFormattingOperation.COMPUTE_DTBS))
+                    .formattingAttributesReceivedBy(SignatureFormattingOperation.COMPUTE_DTBS))
                     .singleElement()
                     .satisfies(attributes -> {
                         assertThat(attributes.findValuesAsText("name")).containsExactly(LOCATION_ATTRIBUTE_NAME);
@@ -1001,7 +1001,8 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
             contentSigningFormattingMock
                     .stubDeclaration(aFamilyDeclaration(CONNECTOR_ONLY_FAMILY)
                             .withHighestLevel(SignatureLevel.SIGNED)
-                            .buildDeclaration());
+                            .buildDeclaration())
+                    .stubPerOperationFormattingAttributesServingOnly(CONNECTOR_ONLY_FAMILY);
             reconnectContentSigningFormatting();
             SigningProfileDto contentProfile = createContentSigningProfile("connector-only-family",
                     CONNECTOR_ONLY_FAMILY, SignatureLevel.SIGNED, null);

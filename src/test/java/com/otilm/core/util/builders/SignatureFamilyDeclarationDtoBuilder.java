@@ -3,9 +3,9 @@ package com.otilm.core.util.builders;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.ContentSigningDeclarationDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureLevelDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.core.util.SignatureFamilyFixtures;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -88,8 +88,8 @@ public final class SignatureFamilyDeclarationDtoBuilder {
                 .build();
     }
 
-    public ContentSigningDeclarationDto buildDeclaration() {
-        return new ContentSigningDeclarationDto(new ArrayList<>(List.of(build())));
+    public SignatureFormattingDeclarationDto buildDeclaration() {
+        return new SignatureFormattingDeclarationDto(new ArrayList<>(List.of(build())));
     }
 
     private Set<DocumentTransferMode> defaultTransferModes() {

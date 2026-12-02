@@ -56,9 +56,9 @@ import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.connector.cryptography.v2.operations.SignatureAlgorithmAttribute;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ContentSigningFormattingAttributesDto;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ContentSigningFormattingOperation;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
@@ -573,8 +573,10 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                         .withTimestamping(aTimestampingWorkflow()
                                 .withSignatureFormattingConnector(
                                         UUID.fromString(timestampingFormattingConnector.getUuid()))
+                                .withDefaultPolicyId("1.2.3.4.5")
                                 .build())
                         .build());
+        signingProfileService.enableSigningProfile(SecuredUUID.fromString(defaultTimestampingProfile.getUuid()));
 
         defaultRawSigningProfile = signingProfileService
                 .createSigningProfile(aSigningProfileRequest()
@@ -1255,6 +1257,32 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             assertThatThrownBy(create)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("Signature attributes must contain one or two attributes.");
+        }
+
+        @Test
+        void refusesTimestampingProfile_whenItsFormatterAdvertisesTimestampingOnlyOnV2() {
+            // given — a row stored before registration checked the version
+            var storedOnV2 = "v2";
+            UUID formatterUuid = UUID.fromString(timestampingFormattingConnector.getUuid());
+            connectorInterfaceRepository
+                    .findByConnectorUuidAndInterfaceCode(formatterUuid, ConnectorInterface.SIGNATURE_FORMATTING)
+                    .forEach(formatting -> {
+                        formatting.setVersion(storedOnV2);
+                        connectorInterfaceRepository.save(formatting);
+                    });
+            SigningProfileRequestDto request = aSigningProfileRequest()
+                    .withName("timestamping-on-v2")
+                    .withStaticKeyManagedSigning(defaultTimestampingCertificate.getUuid())
+                    .withTimestamping(formatterUuid)
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService.createSigningProfile(request);
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("requires the 'timestamping' feature on signatureFormatting v1");
         }
 
         @Test
@@ -2584,6 +2612,245 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
     }
 
+    // ── TimestampSourceInUse ──────────────────────────────────────────────────
+
+    @Nested
+    class TimestampSourceInUse {
+
+        private static final String REFERENCING_PROFILE_NAME = "referencing-content-signing-profile";
+
+        private ContentSigningFormattingMock formattingMock;
+        private ConnectorDetailDto connector;
+        private SigningProfileDto referencing;
+        private SecuredUUID sourceUuid;
+
+        @BeforeEach
+        void nameTheTimestampingProfileAsATimestampSource() throws Exception {
+            sourceUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+            formattingMock = connectorMockFactory.startContentSigningFormatting();
+            connector = registerTimestampedRungConnector(formattingMock, "content-signing-formatting-source-in-use");
+            referencing = createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME, connector,
+                    sourceUuid.getValue());
+        }
+
+        @AfterEach
+        void stopFormattingConnector() {
+            if (formattingMock != null) {
+                formattingMock.stop();
+            }
+        }
+
+        @Test
+        void refusesUpdate_whenTheSourceWouldLoseItsDefaultPolicyId() throws Exception {
+            // given
+            SigningProfileRequestDto withoutDefaultPolicyId = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile)
+                    .withTimestamping(aTimestampingWorkflow()
+                            .withSignatureFormattingConnector(
+                                    UUID.fromString(timestampingFormattingConnector.getUuid()))
+                            .build())
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, withoutDefaultPolicyId);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(REFERENCING_PROFILE_NAME)
+                    .hasMessageContaining("default policy ID");
+            assertThat(timestampingWorkflowOf(sourceUuid).getDefaultPolicyId()).isEqualTo("1.2.3.4.5");
+        }
+
+        @Test
+        void refusesUpdate_whenTheSourceWouldStopRecording() throws Exception {
+            // given
+            SigningProfileRequestDto withoutRecording = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile)
+                    .withRecordPolicy(aSigningRecordPolicyRequest().withRecordingEnabled(false).build())
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, withoutRecording);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(REFERENCING_PROFILE_NAME)
+                    .hasMessageContaining("signing-record floor");
+            assertThat(signingProfileService.getSigningProfile(sourceUuid, null).getRecordPolicy().isRecordingEnabled())
+                    .isTrue();
+        }
+
+        @Test
+        void updatesTheSource_whenItStaysUsable() throws Exception {
+            // given
+            String editedDescription = "timestamping profile after an edit";
+            SigningProfileRequestDto keepingItUsable = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile).withDescription(editedDescription).build();
+
+            // when
+            signingProfileService.updateSigningProfile(sourceUuid, keepingItUsable);
+
+            // then
+            SigningProfileDto updated = signingProfileService.getSigningProfile(sourceUuid, null);
+            assertThat(updated.getDescription()).isEqualTo(editedDescription);
+        }
+
+        @Test
+        void updatesTheSource_whenItWasDisabledBeforeDisableWasGuarded() throws Exception {
+            // given: a named source disabled before Core guarded disable
+            SigningProfile legacySource = signingProfileRepository
+                    .findByName(defaultTimestampingProfile.getName())
+                    .orElseThrow();
+            legacySource.setEnabled(false);
+            signingProfileRepository.save(legacySource);
+            String repairDescription = "description edited while disabled";
+
+            // when
+            signingProfileService
+                    .updateSigningProfile(sourceUuid,
+                            aSigningProfileRequestFromExistingProfile(defaultTimestampingProfile)
+                                    .withDescription(repairDescription)
+                                    .build());
+
+            // then
+            assertThat(signingProfileService.getSigningProfile(sourceUuid, null).getDescription())
+                    .isEqualTo(repairDescription);
+        }
+
+        @Test
+        void updatesTheSource_whenTheUpdateRestoresItsDefaultPolicyId() throws Exception {
+            // given: a named source saved without a default policy ID before Core refused one
+            SigningProfileVersion legacyVersion = signingProfileVersionRepository
+                    .findLatestByProfileUuid(sourceUuid.getValue())
+                    .orElseThrow();
+            legacyVersion.setDefaultPolicyId(null);
+            signingProfileVersionRepository.save(legacyVersion);
+            String restoredPolicyId = "1.2.3.4.5";
+
+            // when
+            signingProfileService
+                    .updateSigningProfile(sourceUuid,
+                            aSigningProfileRequestFromExistingProfile(defaultTimestampingProfile).build());
+
+            // then
+            assertThat(timestampingWorkflowOf(sourceUuid).getDefaultPolicyId()).isEqualTo(restoredPolicyId);
+        }
+
+        @Test
+        void countsHiddenReferrersInTheDisableRefusal_whenTheCallerCannotListThem() {
+            // given
+            forbidObjectAccess(Resource.SIGNING_PROFILE, ResourceAction.LIST,
+                    List.of(UUID.fromString(referencing.getUuid())));
+
+            // when
+            ThrowableAssert.ThrowingCallable disable = () -> signingProfileService.disableSigningProfile(sourceUuid);
+
+            // then
+            assertThatThrownBy(disable)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageNotContaining(REFERENCING_PROFILE_NAME)
+                    .hasMessageContaining("1 you lack permission to list");
+        }
+
+        @Test
+        void countsHiddenReferrersInTheUpdateRefusal_whenTheCallerCannotListThem() {
+            // given
+            forbidObjectAccess(Resource.SIGNING_PROFILE, ResourceAction.LIST,
+                    List.of(UUID.fromString(referencing.getUuid())));
+            SigningProfileRequestDto withoutRecording = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile)
+                    .withRecordPolicy(aSigningRecordPolicyRequest().withRecordingEnabled(false).build())
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, withoutRecording);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageNotContaining(REFERENCING_PROFILE_NAME)
+                    .hasMessageContaining("1 you lack permission to list");
+        }
+
+        @Test
+        void refusesDisable_whenADisabledProfileNamesIt() throws Exception {
+            // given — the referencing profile stays disabled, as created, and can be enabled at any time
+
+            // when
+            ThrowableAssert.ThrowingCallable disable = () -> signingProfileService.disableSigningProfile(sourceUuid);
+
+            // then
+            assertThatThrownBy(disable)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(REFERENCING_PROFILE_NAME);
+            assertThat(signingProfileService.getSigningProfile(sourceUuid, null).isEnabled()).isTrue();
+        }
+
+        @Test
+        void reportsBulkDisableFailure_whenAProfileNamesIt() throws Exception {
+            // given — the source named by the referencing profile
+
+            // when
+            List<BulkActionMessageDto> messages = signingProfileService.bulkDisableSigningProfiles(List.of(sourceUuid));
+
+            // then
+            assertThat(messages)
+                    .singleElement()
+                    .satisfies(message -> assertThat(message.getMessage()).contains(REFERENCING_PROFILE_NAME));
+            assertThat(signingProfileService.getSigningProfile(sourceUuid, null).isEnabled()).isTrue();
+        }
+
+        @Test
+        void disablesTheSource_whenOnlyASupersededVersionNamesIt() throws Exception {
+            // given: the referencing profile drops the source in a new version, since signing uses the latest one
+            createSigningRecordFor(referencing);
+            signingProfileService
+                    .updateSigningProfile(SecuredUUID.fromString(referencing.getUuid()),
+                            aSigningProfileRequest()
+                                    .withName(referencing.getName())
+                                    .withStaticKeyManagedSigning(defaultSigningCertificate.getUuid())
+                                    .withContentSigning(aContentSigningWorkflow()
+                                            .withSignatureFormattingConnector(UUID.fromString(connector.getUuid()))
+                                            .withFamily(SignatureFamilyFixtures.PADES)
+                                            .withLevel(SignatureLevel.SIGNED)
+                                            .build())
+                                    .build());
+
+            // when
+            signingProfileService.disableSigningProfile(sourceUuid);
+
+            // then
+            assertThat(signingProfileService.getSigningProfile(sourceUuid, null).isEnabled()).isFalse();
+        }
+
+        @Test
+        void refusesNamingASource_whenItIsDisabled() throws Exception {
+            // given
+            SigningProfileDto disabledSource = signingProfileService
+                    .createSigningProfile(aSigningProfileRequestFromExistingProfile(defaultTimestampingProfile)
+                            .withName("disabled-timestamping-profile")
+                            .build());
+
+            // when
+            ThrowableAssert.ThrowingCallable nameIt = () -> createProfileNamingTimestampSource(
+                    "names-a-disabled-source", connector, UUID.fromString(disabledSource.getUuid()));
+
+            // then
+            assertThatThrownBy(nameIt).isInstanceOf(ValidationException.class).hasMessageContaining("disabled");
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private TimestampingWorkflowDto timestampingWorkflowOf(SecuredUUID profileUuid) throws NotFoundException {
+            return (TimestampingWorkflowDto) signingProfileService.getSigningProfile(profileUuid, null).getWorkflow();
+        }
+    }
+
     // ── ConnectorProfileValidation ────────────────────────────────────────────
 
     @Nested
@@ -3527,7 +3794,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                         .isInstanceOfSatisfying(ValidationException.class,
                                 thrown -> assertThat(firstErrorMessage(thrown))
                                         .contains("expected-content-signing-name", "timestamp source")
-                                        .contains("repoint them, or set their level to SIGNED")
+                                        .contains("Repoint them, or set their level to SIGNED")
                                         .doesNotContain("superseded version(s)"));
             } finally {
                 formattingMock.stop();
@@ -3574,7 +3841,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                                         .contains("only in superseded version(s)")
                                         .contains("deleting the referencing profile")
                                         .contains("deleting its signing records")
-                                        .doesNotContain("repoint them"));
+                                        .doesNotContain("Repoint them"));
             } finally {
                 formattingMock.stop();
             }
@@ -3618,9 +3885,9 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                 assertThatThrownBy(deleteProfile)
                         .isInstanceOfSatisfying(ValidationException.class,
                                 thrown -> assertThat(firstErrorMessage(thrown))
-                                        .containsSubsequence("repoint them, or set their level to SIGNED",
-                                                "live-reference-profile", "only in superseded version(s)",
-                                                "history-only-profile"));
+                                        .containsSubsequence("live-reference-profile",
+                                                "Repoint them, or set their level to SIGNED",
+                                                "only in superseded version(s)", "history-only-profile"));
             } finally {
                 formattingMock.stop();
             }
@@ -3798,23 +4065,23 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             }
 
             @Test
-            void bulkEnable_multipleProfiles() throws NotFoundException {
-                // given: defaultDelegatedSigningProfile from setUp plus two additional profiles (all disabled)
+            void enablesEveryListedProfile_whenBulkEnabling() throws Exception {
+                // given: three profiles from setUp that it leaves disabled
                 SecuredUUID firstUuid = SecuredUUID.fromString(defaultDelegatedSigningProfile.getUuid());
-                SecuredUUID secondUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+                SecuredUUID secondUuid = SecuredUUID.fromString(defaultRawSigningProfile.getUuid());
                 SecuredUUID thirdUuid = SecuredUUID.fromString(defaultManagedStaticKeySigningProfile.getUuid());
 
-                assertFalse(defaultDelegatedSigningProfile.isEnabled());
-                assertFalse(defaultTimestampingProfile.isEnabled());
-                assertFalse(defaultManagedStaticKeySigningProfile.isEnabled());
+                assertThat(signingProfileService.getSigningProfile(firstUuid, null).isEnabled()).isFalse();
+                assertThat(signingProfileService.getSigningProfile(secondUuid, null).isEnabled()).isFalse();
+                assertThat(signingProfileService.getSigningProfile(thirdUuid, null).isEnabled()).isFalse();
 
                 // when
                 signingProfileService.bulkEnableSigningProfiles(List.of(firstUuid, secondUuid, thirdUuid));
 
                 // then
-                assertTrue(signingProfileService.getSigningProfile(firstUuid, null).isEnabled());
-                assertTrue(signingProfileService.getSigningProfile(secondUuid, null).isEnabled());
-                assertTrue(signingProfileService.getSigningProfile(thirdUuid, null).isEnabled());
+                assertThat(signingProfileService.getSigningProfile(firstUuid, null).isEnabled()).isTrue();
+                assertThat(signingProfileService.getSigningProfile(secondUuid, null).isEnabled()).isTrue();
+                assertThat(signingProfileService.getSigningProfile(thirdUuid, null).isEnabled()).isTrue();
             }
 
             @Test
@@ -4920,8 +5187,8 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             contentSigningFormattingMock.stubPerOperationFormattingAttributeDefinition(attrUuid, attrName);
 
             // when: a create-time form asks what it may configure, naming no profile of its own yet
-            ContentSigningFormattingAttributesDto discovered = signingProfileService
-                    .listContentSigningFormattingConnectorAttributes(
+            SignatureFormattingAttributesDto discovered = signingProfileService
+                    .listSignatureFormattingConnectorContentSigningAttributes(
                             UUID.fromString(contentSigningFormattingConnector.getUuid()), SignatureFamilyFixtures.PADES,
                             SignatureLevel.SIGNED, SecuredUUID.fromUUID(null));
 
@@ -4962,8 +5229,8 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                             requestAttributeName);
 
             // when
-            ContentSigningFormattingAttributesDto discovered = signingProfileService
-                    .listContentSigningFormattingConnectorAttributes(
+            SignatureFormattingAttributesDto discovered = signingProfileService
+                    .listSignatureFormattingConnectorContentSigningAttributes(
                             UUID.fromString(contentSigningFormattingConnector.getUuid()), SignatureFamilyFixtures.PADES,
                             SignatureLevel.SIGNED, SecuredUUID.fromUUID(null));
 
@@ -4975,12 +5242,66 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
+        void sendsTheFamily_whenListingAttributesOfEachOperation() throws Exception {
+            // given
+            var requestedFamily = SignatureFamilyFixtures.PADES;
+            contentSigningFormattingMock.stubPerOperationFormattingAttributes();
+
+            // when
+            signingProfileService
+                    .listSignatureFormattingConnectorContentSigningAttributes(
+                            UUID.fromString(contentSigningFormattingConnector.getUuid()), requestedFamily,
+                            SignatureLevel.SIGNED, SecuredUUID.fromUUID(null));
+
+            // then
+            assertThat(contentSigningFormattingMock.familiesRequestedBy(SignatureFormattingOperation.COMPUTE_DTBS))
+                    .containsExactly(requestedFamily);
+            assertThat(contentSigningFormattingMock
+                    .familiesRequestedBy(SignatureFormattingOperation.EMBED_SIGNATURE_VALUE))
+                    .containsExactly(requestedFamily);
+        }
+
+        @Test
+        void refusesInCoresOwnForm_whenTheProviderWithdrewTheFamilySinceItsLastReconnect() {
+            // given — Core's stored declaration still lists PAdES
+            var withdrawnFamily = SignatureFamilyFixtures.PADES;
+            contentSigningFormattingMock.stubPerOperationFormattingAttributesServingOnly("xades");
+
+            // when
+            ThrowableAssert.ThrowingCallable discover = () -> signingProfileService
+                    .listSignatureFormattingConnectorContentSigningAttributes(
+                            UUID.fromString(contentSigningFormattingConnector.getUuid()), withdrawnFamily,
+                            SignatureLevel.SIGNED, SecuredUUID.fromUUID(null));
+
+            // then
+            assertThatThrownBy(discover)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("no longer serves the %s family".formatted(withdrawnFamily));
+        }
+
+        @Test
+        void refusesAsSaveWould_whenTheProviderServesOnlyTimestamping() {
+            // given — the timestamping provider advertises signatureFormatting v1 with the timestamping feature
+
+            // when
+            ThrowableAssert.ThrowingCallable discover = () -> signingProfileService
+                    .listSignatureFormattingConnectorContentSigningAttributes(
+                            UUID.fromString(timestampingFormattingConnector.getUuid()), SignatureFamilyFixtures.PADES,
+                            SignatureLevel.SIGNED, SecuredUUID.fromUUID(null));
+
+            // then
+            assertThatThrownBy(discover)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("requires the 'contentSigning' feature on signatureFormatting v2");
+        }
+
+        @Test
         void refusesAsSaveWould_whenTheProviderDoesNotReachTheLevel() {
             // given — the registered provider declares the AdES families up to SIGNED only
 
             // when: the form asks for the descriptors of a TIMESTAMPED level
             ThrowableAssert.ThrowingCallable discover = () -> signingProfileService
-                    .listContentSigningFormattingConnectorAttributes(
+                    .listSignatureFormattingConnectorContentSigningAttributes(
                             UUID.fromString(contentSigningFormattingConnector.getUuid()), SignatureFamilyFixtures.PADES,
                             SignatureLevel.TIMESTAMPED, SecuredUUID.fromUUID(null));
 
@@ -5003,14 +5324,14 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                         .stubPerOperationFormattingAttributeDefinition(
                                 UUID.fromString("0000eeee-1111-2222-3333-555555555555"), baselineAttr);
                 timestampedMock
-                        .stubFormattingAttributeDefinitionFor(
-                                ContentSigningFormattingOperation.EMBED_SIGNATURE_TIMESTAMP,
+                        .stubFormattingAttributeDefinitionFor(SignatureFormattingOperation.EMBED_SIGNATURE_TIMESTAMP,
                                 UUID.fromString("0000eeee-1111-2222-3333-666666666666"), timestampOnlyAttr);
 
                 // when
-                ContentSigningFormattingAttributesDto discovered = signingProfileService
-                        .listContentSigningFormattingConnectorAttributes(UUID.fromString(timestamped.getUuid()),
-                                SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, SecuredUUID.fromUUID(null));
+                SignatureFormattingAttributesDto discovered = signingProfileService
+                        .listSignatureFormattingConnectorContentSigningAttributes(
+                                UUID.fromString(timestamped.getUuid()), SignatureFamilyFixtures.PADES,
+                                SignatureLevel.TIMESTAMPED, SecuredUUID.fromUUID(null));
 
                 // then: the aggregate carries the name only a timestamp operation declares
                 assertThat(discovered.getProfileAttributes())
@@ -5035,7 +5356,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
                 // when
                 ThrowableAssert.ThrowingCallable discover = () -> signingProfileService
-                        .listContentSigningFormattingConnectorAttributes(UUID.fromString(xadesOnly.getUuid()),
+                        .listSignatureFormattingConnectorContentSigningAttributes(UUID.fromString(xadesOnly.getUuid()),
                                 SignatureFamilyFixtures.PADES, SignatureLevel.SIGNED, SecuredUUID.fromUUID(null));
 
                 // then: refused with save's own message, before the provider is asked for any schema

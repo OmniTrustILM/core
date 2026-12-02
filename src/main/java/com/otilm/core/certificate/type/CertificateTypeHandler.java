@@ -212,6 +212,30 @@ public interface CertificateTypeHandler {
     }
 
     /**
+     * Refuses a request that replaces the current certificate unless it is authenticated as the type requires, for a
+     * type whose requests for a successor must prove that the applicant holds the current certificate. By default
+     * nothing is refused; a refusal is a validation exception.
+     */
+    default void checkSuccessiveRequest(ParsedRequest request, ParsedCertificate current) {
+    }
+
+    /**
+     * Whether a renewal that carries no request may reuse the stored request of the certificate. By default it may; a
+     * type whose renewal needs a request authenticated with the current certificate says no.
+     */
+    default boolean reusesStoredRequest() {
+        return true;
+    }
+
+    /**
+     * Whether requests of the type are checked against the certificate chain of the authority, which then is asked of
+     * the authority before a request is sent. By default they are not, and the authority is not asked.
+     */
+    default boolean needsIssuerChain() {
+        return false;
+    }
+
+    /**
      * Refuses a request that the issuers of the authority cannot honour, for a type whose requests depend on them. By
      * default nothing is refused.
      *

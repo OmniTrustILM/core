@@ -87,7 +87,7 @@ public class FormattingAttributeDefinitions {
         DefinitionsKey key = DefinitionsKey.of(formatter, workflow);
         return definitionsCache.getOrLoad(key, () -> {
             ContentSigningFormattingDefinitions published = fetched(key.connectorUuid(),
-                    () -> contentSigningFormattingAttributes.aggregate(formatter, workflow.level()));
+                    () -> contentSigningFormattingAttributes.aggregate(formatter, workflow.family(), workflow.level()));
             store(key.connectorUuid(), published.all());
             return published;
         });

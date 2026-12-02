@@ -1,7 +1,7 @@
 package com.otilm.core.signing.contentsigning.declaration;
 
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import java.util.Optional;
 import java.util.Set;
 
