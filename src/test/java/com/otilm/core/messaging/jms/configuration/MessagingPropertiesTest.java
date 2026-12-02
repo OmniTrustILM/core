@@ -49,7 +49,7 @@ class MessagingPropertiesTest {
             "client-secret, CLIENT_SECRET",
             "workload-identity, WORKLOAD_IDENTITY",
             "managed-identity, MANAGED_IDENTITY"})
-    void bindsCredentialType_fromKebabCaseValue(String configuredValue, CredentialType expectedType) {
+    void bindsCredentialType_whenValueIsKebabCase(String configuredValue, CredentialType expectedType) {
         // given
         var withType = Map.of("credential-type", configuredValue);
 

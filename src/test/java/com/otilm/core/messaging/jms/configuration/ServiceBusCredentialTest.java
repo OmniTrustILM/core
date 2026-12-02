@@ -246,7 +246,7 @@ class ServiceBusCredentialTest {
 
         @ParameterizedTest(name = "{0}")
         @MethodSource("selectedCredentials")
-        void buildsNewCredential_onEveryCall(ServiceBusCredential credential) {
+        void buildsNewCredential_whenCalledAgain(ServiceBusCredential credential) {
             // given
             TokenCredential first = credential.build();
 
