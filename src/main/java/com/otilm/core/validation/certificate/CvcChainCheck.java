@@ -45,8 +45,21 @@ final class CvcChainCheck {
      *
      * @param issuer the certificate that issued it, null when the chain holds none
      * @param issuerStatus the validation status of the issuer
+     * @param chainComplete whether the chain given reaches a self-signed CVCA, so that a certificate whose issuer is in
+     * the chain still reports a gap above it
      */
     static CertificateValidationCheckDto chain(CvcCertificate subject, CvcCertificate issuer,
+            CertificateValidationStatus issuerStatus, boolean chainComplete) {
+        CertificateValidationCheckDto result = chainOf(subject, issuer, issuerStatus);
+        if (issuer == null || chainComplete || result.getStatus() != CertificateValidationStatus.VALID) {
+            return result;
+        }
+        return chainResult(CertificateValidationStatus.NOT_CHECKED,
+                "The chain is incomplete: a certificate above the issuer is not in the inventory. "
+                        + result.getMessage());
+    }
+
+    private static CertificateValidationCheckDto chainOf(CvcCertificate subject, CvcCertificate issuer,
             CertificateValidationStatus issuerStatus) {
         if (issuer == null) {
             if (!isSelfSigned(subject)) {

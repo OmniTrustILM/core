@@ -3,6 +3,8 @@ package com.otilm.core.validation.certificate;
 import com.otilm.api.model.core.certificate.CertificateValidationCheckDto;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.certificate.type.cvc.CvcCertificate;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.util.CvcMutatedFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -22,7 +24,7 @@ class CvcChainCheckTest {
 
         // when
         CertificateValidationCheckDto check = CvcChainCheck
-                .chain(certificate, issuingCertificate, CertificateValidationStatus.VALID);
+                .chain(certificate, issuingCertificate, CertificateValidationStatus.VALID, true);
 
         // then
         assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.VALID);
@@ -37,7 +39,7 @@ class CvcChainCheckTest {
 
         // when
         CertificateValidationCheckDto check = CvcChainCheck
-                .chain(certificate, issuingCertificate, CertificateValidationStatus.VALID);
+                .chain(certificate, issuingCertificate, CertificateValidationStatus.VALID, true);
 
         // then
         assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.INVALID);
@@ -50,9 +52,24 @@ class CvcChainCheckTest {
         CvcCertificate cvca = certificate("cvca.cvc-der");
 
         // when
-        CertificateValidationCheckDto check = CvcChainCheck.chain(cvca, null, CertificateValidationStatus.NOT_CHECKED);
+        CertificateValidationCheckDto check = CvcChainCheck
+                .chain(cvca, null, CertificateValidationStatus.NOT_CHECKED, true);
 
         // then
         assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
+    void refusesTheChain_whenTheSelfSignedCertificateIsNotACvca() {
+        // given
+        CvcCertificate selfSignedDv = CvcCodec.parseCertificate(CvcMutatedFixtures.selfSignedDocumentVerifier());
+
+        // when
+        CertificateValidationCheckDto check = CvcChainCheck
+                .chain(selfSignedDv, null, CertificateValidationStatus.NOT_CHECKED, true);
+
+        // then
+        assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.INVALID);
+        assertThat(check.getMessage()).contains("cannot be the root of a chain");
     }
 }

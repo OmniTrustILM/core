@@ -304,6 +304,70 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
+    void isInvalid_whenTheDvThatIssuedTheTerminalHasADamagedSignature() throws Exception {
+        // given
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity damagedDv = createStoredCvc(
+                CvcMutatedFixtures.certificateWithDamagedSignature("dv.cvc-der"), FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, damagedDv, cvca), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.INVALID);
+    }
+
+    @Test
+    void reportsTheChainIncomplete_whenTheCvcaAboveTheDvOfTheTerminalIsNotInTheInventory() throws Exception {
+        // given
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        verify(validationWriter)
+                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.VALID), any(),
+                        contains("incomplete"));
+    }
+
+    @Test
+    void keepsTheStatusOfTheDates_whenTheOnlyCertificateWithTheAuthorityReferenceIsARequestWithoutContent()
+            throws Exception {
+        // given
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
+        CvcCertificateEntity pendingIssuer = new CvcCertificateEntity();
+        pendingIssuer.setUuid(UUID.randomUUID());
+        pendingIssuer.setHolderReference(terminal.getAuthorityReference());
+        when(cvcCertificateRepository.findByHolderReference(terminal.getAuthorityReference()))
+                .thenReturn(List.of(pendingIssuer));
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
+    void keepsTheStatusOfTheDates_whenAnIssuerThatVerifiesTheSignatureWasStoredAfterTheChainWasBuilt()
+            throws Exception {
+        // given
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
+        when(cvcCertificateRepository.findByHolderReference(terminal.getAuthorityReference())).thenReturn(List.of(dv));
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
     void isInvalid_whenTheDvThatIssuedTheTerminalHasExpired() throws Exception {
         // given
         CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
@@ -376,7 +440,7 @@ class CvcCertificateValidatorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"Pacific/Kiritimati", "America/Los_Angeles", "Pacific/Pago_Pago", "UTC"})
-    void isValidOnTheExpirationDate_inAnyTimeZone(String zone) throws Exception {
+    void isValid_whenTheDayIsTheExpirationDateInAnyTimeZone(String zone) throws Exception {
         // given
         TimeZone.setDefault(TimeZone.getTimeZone(zone));
         CvcCertificateEntity expiresToday = createStoredCvc("cvca.cvc-der", FAR_PAST, 0);
@@ -391,7 +455,7 @@ class CvcCertificateValidatorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"Pacific/Kiritimati", "America/Los_Angeles", "Pacific/Pago_Pago", "UTC"})
-    void isExpiredTheDayAfterTheExpirationDate_inAnyTimeZone(String zone) throws Exception {
+    void isExpired_whenTheDayIsTheDayAfterTheExpirationDateInAnyTimeZone(String zone) throws Exception {
         // given
         TimeZone.setDefault(TimeZone.getTimeZone(zone));
         CvcCertificateEntity expiredYesterday = createStoredCvc("cvca.cvc-der", FAR_PAST, -1);
