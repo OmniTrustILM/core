@@ -43,6 +43,7 @@ import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesU
 import com.otilm.api.model.core.raprofile.RaProfileCertificateValidationSettingsUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileDto;
 import com.otilm.api.model.core.raprofile.ValueSourceBindingDto;
+import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.dao.entity.ApprovalProfile;
 import com.otilm.core.dao.entity.ApprovalProfileRelation;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
@@ -105,6 +106,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.concurrent.DelegatingSecurityContextCallable;
@@ -119,6 +122,8 @@ class RaProfileServiceITest extends ApprovalProfileData {
 
     private static final String RA_PROFILE_NAME = "testRaProfile1";
 
+    @Autowired
+    private CacheManager cacheManager;
     @Autowired
     private RaProfileExternalService raProfileService;
 
@@ -372,6 +377,33 @@ class RaProfileServiceITest extends ApprovalProfileData {
                 .editRaProfile(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(), request);
         Assertions.assertNotNull(dto);
         Assertions.assertEquals(request.getDescription(), dto.getDescription());
+    }
+
+    @Test
+    void evictsTheCachedIssuerChain_whenTheRaProfileIsEdited() throws Exception {
+        // given
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/authorityProvider/authorities/[^/]+/raProfile/attributes"))
+                        .willReturn(WireMock.okJson("[]")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock
+                                .urlPathMatching(
+                                        "/v1/authorityProvider/authorities/[^/]+/raProfile/attributes/validate"))
+                        .willReturn(WireMock.aResponse().withStatus(200)));
+        Cache issuerChains = cacheManager.getCache(CacheConfig.ISSUER_CHAIN_CACHE);
+        issuerChains.get(raProfile.getUuid(), () -> List.of());
+        Assertions.assertNotNull(issuerChains.get(raProfile.getUuid()));
+        EditRaProfileRequestDto request = new EditRaProfileRequestDto();
+        request.setAttributes(List.of());
+
+        // when
+        raProfileService
+                .editRaProfile(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(), request);
+
+        // then
+        Assertions.assertNull(issuerChains.get(raProfile.getUuid()));
     }
 
     @Test

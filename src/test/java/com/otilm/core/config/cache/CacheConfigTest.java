@@ -22,8 +22,9 @@ class CacheConfigTest {
         var manager = new CacheConfig()
                 .cacheManager(AUTHENTICATION_TTL_5, new AuthorizationCacheProperties(true, 5, 10, 10),
                         new CertificateChainCacheProperties(5, 10), new ConnectorApiClientCacheProperties(5, 10),
-                        new CryptographicKeyItemCacheProperties(5, 10), new SigningCertificateCacheProperties(5, 10),
-                        new SigningProfileCacheProperties(5, 10), new TimeQualityConfigurationCacheProperties(5, 10),
+                        new CryptographicKeyItemCacheProperties(5, 10), new IssuerChainCacheProperties(5, 10),
+                        new SigningCertificateCacheProperties(5, 10), new SigningProfileCacheProperties(5, 10),
+                        new TimeQualityConfigurationCacheProperties(5, 10),
                         new com.otilm.core.security.authn.client.TokenJtiIndex(), new TspProfileCacheProperties(5, 10),
                         new com.otilm.core.security.authn.client.UserCertificateIndex(),
                         new AttributeSearchFieldsCacheProperties(5, 10));

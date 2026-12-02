@@ -38,6 +38,8 @@ import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.config.cache.CacheConfig;
+import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.dao.entity.ApprovalProfileRelation;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
@@ -276,6 +278,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         updateRaProfile(raProfile, authorityInstanceRef, request);
         raProfileRepository.save(raProfile);
         requireAuthorityLeftUnchanged(raProfile.getUuid(), authorityLeftUuid);
+        cacheEvictor.evict(CacheConfig.ISSUER_CHAIN_CACHE, raProfile.getUuid());
 
         RaProfileDto raProfileDto = toDto(raProfile);
         raProfileDto
@@ -1270,6 +1273,12 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     private ConnectorCapabilityService connectorCapabilityService;
     private RenewalWindowWriter renewalWindowWriter;
     private RenewalInfoEnrolment renewalInfoEnrolment;
+    private CacheEvictor cacheEvictor;
+
+    @Autowired
+    public void setCacheEvictor(CacheEvictor cacheEvictor) {
+        this.cacheEvictor = cacheEvictor;
+    }
 
     @Autowired
     public void setRenewalInfoEnrolment(RenewalInfoEnrolment renewalInfoEnrolment) {

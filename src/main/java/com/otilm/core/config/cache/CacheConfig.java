@@ -25,6 +25,7 @@ import org.springframework.core.Ordered;
         ConnectorApiClientCacheProperties.class,
         CertificateChainCacheProperties.class,
         CryptographicKeyItemCacheProperties.class,
+        IssuerChainCacheProperties.class,
         SigningCertificateCacheProperties.class,
         SigningProfileCacheProperties.class,
         TimeQualityConfigurationCacheProperties.class,
@@ -40,6 +41,7 @@ public class CacheConfig {
     public static final String CONTENT_SIGNING_DECLARATION_CACHE = "contentSigningDeclaration";
     public static final String CRYPTOGRAPHIC_KEY_ITEM_CACHE = "cryptographicKeyItem";
     public static final String FORMATTING_ATTRIBUTE_DEFINITIONS_CACHE = "formattingAttributeDefinitions";
+    public static final String ISSUER_CHAIN_CACHE = "issuerChain";
     public static final String OBJECT_AUTHZ_CACHE = "objectAuthz";
     public static final String RESOURCE_AUTHZ_CACHE = "resourceAuthz";
     public static final String SIGNING_CERTIFICATE_CACHE = "signingCertificate";
@@ -58,6 +60,7 @@ public class CacheConfig {
             CertificateChainCacheProperties certChainProperties,
             ConnectorApiClientCacheProperties connectorCacheProperties,
             CryptographicKeyItemCacheProperties cryptographicKeyItemCacheProperties,
+            IssuerChainCacheProperties issuerChainCacheProperties,
             SigningCertificateCacheProperties signingCertificateCacheProperties,
             SigningProfileCacheProperties signingProfileCacheProperties,
             TimeQualityConfigurationCacheProperties tqcCacheProperties, TokenJtiIndex tokenJtiIndex,
@@ -95,6 +98,9 @@ public class CacheConfig {
         caches
                 .add(readThrough(FORMATTING_ATTRIBUTE_DEFINITIONS_CACHE, boundedWithStats(
                         signingProfileCacheProperties.ttlMinutes(), signingProfileCacheProperties.maxSize())));
+        caches
+                .add(readThrough(ISSUER_CHAIN_CACHE, boundedWithStats(issuerChainCacheProperties.ttlMinutes(),
+                        issuerChainCacheProperties.maxSize())));
         caches
                 .add(readThrough(OBJECT_AUTHZ_CACHE,
                         boundedWithStats(authzTtl, authorizationCacheProperties.objectMaxSize())));
