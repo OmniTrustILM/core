@@ -43,6 +43,11 @@ sealed interface ServiceBusCredential {
         }
 
         @Override
+        public String toString() {
+            return "ClientSecret[tenantId=" + tenantId + ", clientId=" + clientId + "]";
+        }
+
+        @Override
         public TokenCredential build() {
             return new ClientSecretCredentialBuilder()
                     .tenantId(tenantId)

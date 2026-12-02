@@ -207,6 +207,25 @@ class ServiceBusCredentialTest {
         }
     }
 
+    // ── Description ───────────────────────────────────────────────────────────
+
+    @Nested
+    class Description {
+
+        @Test
+        void omitsClientSecret() {
+            // given
+            var clientSecret = "do-not-log-me";
+            var credential = new ClientSecret("tenant", "client", clientSecret);
+
+            // when
+            String description = credential.toString();
+
+            // then
+            assertThat(description).doesNotContain(clientSecret).contains("tenant", "client");
+        }
+    }
+
     // ── Build ─────────────────────────────────────────────────────────────────
 
     @Nested
