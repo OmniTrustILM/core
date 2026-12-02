@@ -218,7 +218,8 @@ public class X509CertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public String generateRequest(List<DataAttributeV3> definitions, List<RequestAttribute> requestAttributes,
-            CertificateRequestFormat format, RequestSigning signing) throws NotFoundException, CertificateException {
+            CertificateRequestFormat format, RequestSigning signing, List<ParsedCertificate> issuerChain)
+            throws NotFoundException, CertificateException {
         if (format == CertificateRequestFormat.CRMF) {
             throw new CertificateException("CRMF format is not supported for CSR generation");
         }

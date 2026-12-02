@@ -79,11 +79,14 @@ public interface CertificateTypeHandler {
      * Builds the request for a new certificate from its request attributes and signs it.
      *
      * @param definitions the definitions of the request attributes of the RA profile
+     * @param issuerChain the issuing certificate of the authority first, for a type whose requests name their issuer
+     * (see {@link #needsIssuerChain()}); empty for any other
      * @return the request in Base64
      * @throws CertificateException when no request of the format can be built from the attributes
      */
     String generateRequest(List<DataAttributeV3> definitions, List<RequestAttribute> requestAttributes,
-            CertificateRequestFormat format, RequestSigning signing) throws NotFoundException, CertificateException;
+            CertificateRequestFormat format, RequestSigning signing, List<ParsedCertificate> issuerChain)
+            throws NotFoundException, CertificateException;
 
     /**
      * Builds the request that asks for the current certificate again for another key and signs it.

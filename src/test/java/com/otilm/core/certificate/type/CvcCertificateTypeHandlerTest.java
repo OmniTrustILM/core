@@ -374,7 +374,7 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable generating = () -> handler
-                    .generateRequest(List.of(), List.of(), CertificateRequestFormat.CVC, null);
+                    .generateRequest(List.of(), List.of(), CertificateRequestFormat.CVC, null, List.of());
 
             // then
             assertThatThrownBy(generating)
