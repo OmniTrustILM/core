@@ -86,10 +86,10 @@ class TrustedCertificateMigrationITest extends BaseMigrationTest {
         insertTrustRow(jdbc, removalPending, false, false, true);
 
         // then
-        assertThat(purposesOf(jdbc, validationOnly)).isEqualTo("VALIDATION");
-        assertThat(purposesOf(jdbc, platformOnly)).isEqualTo("PLATFORM");
-        assertThat(purposesOf(jdbc, validationAndPlatform)).isEqualTo("VALIDATION,PLATFORM");
-        assertThat(purposesOf(jdbc, removalPending)).isEmpty();
+        assertThat(readPurposes(jdbc, validationOnly)).isEqualTo("VALIDATION");
+        assertThat(readPurposes(jdbc, platformOnly)).isEqualTo("PLATFORM");
+        assertThat(readPurposes(jdbc, validationAndPlatform)).isEqualTo("VALIDATION,PLATFORM");
+        assertThat(readPurposes(jdbc, removalPending)).isEmpty();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -111,7 +111,7 @@ class TrustedCertificateMigrationITest extends BaseMigrationTest {
                         UUID.randomUUID(), certificateUuid, validation, platform, removalPending);
     }
 
-    private static String purposesOf(JdbcTemplate jdbc, UUID certificateUuid) {
+    private static String readPurposes(JdbcTemplate jdbc, UUID certificateUuid) {
         return jdbc
                 .queryForObject("SELECT array_to_string(purposes, ',') FROM trusted_certificate "
                         + "WHERE certificate_uuid = ?", String.class, certificateUuid);
