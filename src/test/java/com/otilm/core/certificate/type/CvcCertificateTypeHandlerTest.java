@@ -15,9 +15,11 @@ import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
 import com.otilm.core.util.CvcMutatedFixtures;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Month;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.EnumSet;
@@ -694,6 +696,119 @@ class CvcCertificateTypeHandlerTest {
 
             // then
             assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining(otherHolder);
+        }
+
+        @Test
+        void doesNotReuseTheStoredRequest_whenACertificateIsRenewed() {
+            // given — the CVC handler, with nothing else to set up
+
+            // when
+            boolean reuses = handler.reusesStoredRequest();
+
+            // then
+            assertThat(reuses).isFalse();
+        }
+
+        @Test
+        void asksForTheChainOfTheAuthority_whenRequestsAreCheckedAgainstIt() {
+            // given — the CVC handler, with nothing else to set up
+
+            // when
+            boolean needsChain = handler.needsIssuerChain();
+
+            // then
+            assertThat(needsChain).isTrue();
+        }
+
+        @Test
+        void acceptsASuccessiveRequest_whenItIsAuthenticatedByTheCurrentCertificate() {
+            // given
+            handler.setClock(Clock.fixed(Instant.parse("2026-12-15T10:00:00Z"), ZoneOffset.UTC));
+            ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate current = parseCertificate("terminal-00002.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
+            Throwable thrown = catchThrowable(checking);
+
+            // then
+            assertThat(thrown).isNull();
+        }
+
+        @Test
+        void refusesASuccessiveRequest_whenTheCurrentCertificateIsExpired() {
+            // given
+            Instant afterExpiration = Instant.parse("2027-01-29T00:00:00Z");
+            handler.setClock(Clock.fixed(afterExpiration, ZoneOffset.UTC));
+            ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate current = parseCertificate("terminal-00002.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
+
+            // then
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining("is expired");
+        }
+
+        @Test
+        void acceptsASuccessiveRequest_whenTheCurrentCertificateExpiresToday() {
+            // given — the whole expiration day counts as valid
+            Instant lateOnExpirationDate = Instant.parse("2027-01-28T23:59:59Z");
+            handler.setClock(Clock.fixed(lateOnExpirationDate, ZoneOffset.UTC));
+            ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate current = parseCertificate("terminal-00002.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
+            Throwable thrown = catchThrowable(checking);
+
+            // then
+            assertThat(thrown).isNull();
+        }
+
+        @Test
+        void refusesASuccessiveRequest_whenTheCurrentCertificateIsNotValidYet() {
+            // given
+            Instant beforeEffectiveDate = Instant.parse("2026-10-29T00:00:00Z");
+            handler.setClock(Clock.fixed(beforeEffectiveDate, ZoneOffset.UTC));
+            ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate current = parseCertificate("terminal-00002.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
+
+            // then
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining("not valid yet");
+        }
+
+        @Test
+        void refusesASuccessiveRequest_whenItCarriesNoOuterSignature() {
+            // given
+            handler.setClock(Clock.fixed(Instant.parse("2026-12-15T10:00:00Z"), ZoneOffset.UTC));
+            ParsedRequest request = parseRequest("request-00001.cvreq");
+            ParsedCertificate current = parseCertificate("terminal-00001.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, current);
+
+            // then
+            assertThatThrownBy(checking)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("outer signature");
+        }
+
+        @Test
+        void refusesASuccessiveRequest_whenTheOuterSignatureDoesNotMatchTheCurrentCertificate() {
+            // given
+            handler.setClock(Clock.fixed(Instant.parse("2026-12-15T10:00:00Z"), ZoneOffset.UTC));
+            ParsedRequest request = parseRequest("request-authenticated-00004.cvreq");
+            ParsedCertificate another = parseCertificate("terminal-00001.cvc-der");
+
+            // when
+            ThrowingCallable checking = () -> handler.checkSuccessiveRequest(request, another);
+
+            // then
+            assertThatThrownBy(checking).isInstanceOf(ValidationException.class).hasMessageContaining("do not match");
         }
 
         @Test
