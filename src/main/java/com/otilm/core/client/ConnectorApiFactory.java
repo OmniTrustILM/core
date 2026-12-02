@@ -16,8 +16,10 @@ import com.otilm.api.clients.NotificationInstanceApiClient;
 import com.otilm.api.clients.cryptography.CryptographicOperationsApiClient;
 import com.otilm.api.clients.cryptography.KeyManagementApiClient;
 import com.otilm.api.clients.cryptography.TokenInstanceApiClient;
+import com.otilm.api.clients.mq.ProxyClient;
 import com.otilm.api.clients.signing.SignatureFormattingApiClient;
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.NotSupportedException;
 import com.otilm.api.interfaces.client.v1.AttributeSyncApiClient;
 import com.otilm.api.interfaces.client.v1.AuthorityInstanceSyncApiClient;
 import com.otilm.api.interfaces.client.v1.ConnectorSyncApiClient;
@@ -51,14 +53,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
+import org.springframework.util.ClassUtils;
 
 /**
  * Factory that returns appropriate API client (REST or MQ) based on connector configuration.
  *
  * <p>
- * This factory centralizes the logic for choosing between REST and MQ-based communication with connectors. When a
- * connector has a proxyId set and the corresponding MQ client is available, the MQ client is returned. Otherwise, the
- * REST client is used.
+ * This factory centralizes the logic for choosing between REST and MQ-based communication with connectors. A connector
+ * without a proxy gets the REST client, and a proxied one gets the MQ client. When Core has no MQ client for a proxied
+ * connector's call, the call is refused while proxy messaging is enabled and goes to the connector directly while it is
+ * disabled.
  * </p>
  *
  * <p>
@@ -104,6 +108,9 @@ public class ConnectorApiFactory {
     private final com.otilm.api.clients.cryptography.v2.TokenApiClient restTokenInstanceApiClientV2;
     private final com.otilm.api.clients.cryptography.v2.KeyApiClient restKeyManagementApiClientV2;
     private final com.otilm.api.clients.discovery.v2.DiscoveryApiClient restDiscoveryApiClientV2;
+
+    // Present only when proxy messaging is enabled
+    private final Optional<ProxyClient> proxyClient;
 
     // MQ clients (optional - Spring injects Optional.empty() if bean is missing)
     private final Optional<com.otilm.api.clients.mq.AttributeApiClient> mqAttributeApiClient;
@@ -175,23 +182,37 @@ public class ConnectorApiFactory {
     }
 
     /**
-     * Selects between REST and MQ client based on proxy configuration.
-     */
-    private <T> T getClient(ProxyDto proxy, String connectorName, T restClient, Optional<? extends T> mqClient) {
-        if (shouldUseMq(proxy) && mqClient.isPresent()) {
-            log.debug("Using MQ client for connector {} via proxy {}", connectorName, proxy.getCode());
-            return mqClient.get();
-        }
-        return restClient;
-    }
-
-    /**
      * Shared within {@code com.otilm.core.client} so version-specific client holders such as
      * {@link CryptographyV2ApiClients} reuse the proxy selection rule instead of duplicating it.
      */
     <T> T getClient(ApiClientConnectorInfo connector, T restClient, Optional<? extends T> mqClient) {
         Objects.requireNonNull(connector, "connector must not be null");
-        return getClient(connector.getProxy(), connector.getName(), restClient, mqClient);
+        return selectClient(connector, proxyClient.isPresent(), restClient, mqClient);
+    }
+
+    /**
+     * A proxied connector is often reachable only through its proxy, so with proxy messaging enabled a missing MQ
+     * client is refused rather than replaced by a direct call. With proxy messaging disabled no call can go through a
+     * proxy, and the connector is called directly.
+     */
+    static <T> T selectClient(ApiClientConnectorInfo connector, boolean proxyMessagingEnabled, T restClient,
+            Optional<? extends T> mqClient) {
+        ProxyDto proxy = connector.getProxy();
+        if (!isProxied(proxy)) {
+            return restClient;
+        }
+        if (mqClient.isPresent()) {
+            log.debug("Using MQ client for connector {} via proxy {}", connector.getName(), proxy.getCode());
+            return mqClient.get();
+        }
+        if (proxyMessagingEnabled) {
+            log
+                    .error("Core has no proxy client for {}, so it refuses to call proxied connector {} directly",
+                            ClassUtils.getUserClass(restClient).getName(), connector.getName());
+            throw new NotSupportedException("Connector " + connector.getName() + " is reached through proxy "
+                    + proxy.getCode() + ", but Core cannot send this request through a proxy.");
+        }
+        return restClient;
     }
 
     public AttributeSyncApiClient getAttributeApiClient(ApiClientConnectorInfo connector) {
@@ -316,9 +337,8 @@ public class ConnectorApiFactory {
     }
 
     public com.otilm.api.clients.secret.SecretApiClient getSecretApiClient(ApiClientConnectorInfo connector) {
-        // REST-only — no MQ implementation exists yet
-        Objects.requireNonNull(connector, "connector must not be null");
-        return restSecretApiClient;
+        // Interfaces has no MQ secret client
+        return getClient(connector, restSecretApiClient, Optional.empty());
     }
 
     public com.otilm.api.interfaces.client.v3.CertificateSyncApiClient getCertificateApiClientV3(
@@ -335,13 +355,7 @@ public class ConnectorApiFactory {
         return getClient(connector, restDiscoveryApiClientV2, mqDiscoveryApiClientV2);
     }
 
-    /**
-     * Check if MQ-based communication should be used based on proxy configuration.
-     *
-     * @param proxy Proxy configuration, may be null
-     * @return true if proxy has a non-empty code set
-     */
-    private boolean shouldUseMq(ProxyDto proxy) {
+    private static boolean isProxied(ProxyDto proxy) {
         return proxy != null && proxy.getCode() != null && !proxy.getCode().isBlank();
     }
 
