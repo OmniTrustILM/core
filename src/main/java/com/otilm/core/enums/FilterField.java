@@ -57,6 +57,7 @@ import com.otilm.core.dao.entity.ConnectorInterfaceEntity_;
 import com.otilm.core.dao.entity.Connector_;
 import com.otilm.core.dao.entity.CryptographicKeyItem_;
 import com.otilm.core.dao.entity.CryptographicKey_;
+import com.otilm.core.dao.entity.CvcCertificateEntity_;
 import com.otilm.core.dao.entity.Discovery_;
 import com.otilm.core.dao.entity.EntityInstanceReference_;
 import com.otilm.core.dao.entity.FunctionGroup_;
@@ -138,6 +139,13 @@ public enum FilterField {
             SearchFieldTypeEnum.LIST),
     KEY_USAGE(Resource.CERTIFICATE, null, null, X509CertificateEntity_.keyUsage, Constants.KEY_USAGE,
             SearchFieldTypeEnum.LIST, CertificateKeyUsage.class),
+    HOLDER_REFERENCE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.holderReference, "Holder Reference",
+            SearchFieldTypeEnum.STRING),
+    AUTHORITY_REFERENCE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.authorityReference,
+            "Authority Reference", SearchFieldTypeEnum.STRING),
+    CVC_ROLE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.role, "CVC Role", SearchFieldTypeEnum.LIST),
+    CVC_TERMINAL_TYPE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.terminalType, "CVC Terminal Type",
+            SearchFieldTypeEnum.STRING),
     SUBJECT_TYPE(Resource.CERTIFICATE, null, null, Certificate_.subjectType, "Subject Type", SearchFieldTypeEnum.LIST,
             CertificateSubjectType.class),
     SUBJECT_ALTERNATIVE_NAMES(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectAlternativeNames,
