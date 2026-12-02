@@ -11,6 +11,7 @@ import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.core.dao.entity.Connector;
+import com.otilm.core.dao.entity.signing.SigningProfile;
 import com.otilm.core.dao.entity.signing.SigningProfileVersion;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
@@ -23,6 +24,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -398,6 +402,46 @@ class ContentSigningWorkflowValidatorTest {
         }
 
         @Test
+        void refuses_whenTheReferencedProfileIsDisabled() {
+            // given
+            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
+            UUID referenced = UUID.randomUUID();
+            SigningProfileVersion version = timestampingVersion(SigningRecordPersistenceMode.IMMEDIATE, true);
+            version.getSigningProfile().setEnabled(false);
+            when(versionRepository.findLatestByProfileUuid(referenced)).thenReturn(Optional.of(version));
+
+            // when
+            ThrowingCallable validate = () -> validator
+                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, referenced), connector,
+                            SIGNATURE_ALGORITHM, null);
+
+            // then
+            assertThatThrownBy(validate).isInstanceOf(ValidationException.class).hasMessageContaining("disabled");
+        }
+
+        @ParameterizedTest
+        @NullSource
+        @ValueSource(strings = {" "})
+        void refuses_whenTheReferencedProfileHasNoDefaultPolicyId(String missingDefaultPolicyId) {
+            // given: content signing names no policy in its timestamp request, so only the default can apply
+            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
+            UUID referenced = UUID.randomUUID();
+            SigningProfileVersion version = timestampingVersion(SigningRecordPersistenceMode.IMMEDIATE, true);
+            version.setDefaultPolicyId(missingDefaultPolicyId);
+            when(versionRepository.findLatestByProfileUuid(referenced)).thenReturn(Optional.of(version));
+
+            // when
+            ThrowingCallable validate = () -> validator
+                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, referenced), connector,
+                            SIGNATURE_ALGORITHM, null);
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("default policy ID");
+        }
+
+        @Test
         void refuses_whenTheProfileNamesItselfAsItsTimestampSource() {
             // given: an edit that repoints the profile's timestamp source at the profile being written
             Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
@@ -460,7 +504,11 @@ class ContentSigningWorkflowValidatorTest {
     }
 
     private static SigningProfileVersion timestampingVersion(SigningRecordPersistenceMode mode, boolean recording) {
+        SigningProfile profile = new SigningProfile();
+        profile.setEnabled(true);
         SigningProfileVersion version = new SigningProfileVersion();
+        version.setSigningProfile(profile);
+        version.setDefaultPolicyId("1.2.3.4.1");
         version.setWorkflowType(SigningWorkflowType.TIMESTAMPING);
         version.setSigningScheme(SigningScheme.MANAGED);
         version.setManagedSigningType(ManagedSigningType.STATIC_KEY);

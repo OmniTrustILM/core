@@ -113,6 +113,7 @@ import com.otilm.core.signing.contentsigning.formatting.ContentSigningFormatting
 import com.otilm.core.signing.contentsigning.formatting.RequestAttributesCheck;
 import com.otilm.core.signing.contentsigning.profile.ConnectorProfileValidation;
 import com.otilm.core.signing.contentsigning.profile.ContentSigningWorkflowValidator;
+import com.otilm.core.signing.contentsigning.profile.TimestampSourceEligibility;
 import com.otilm.core.signing.contentsigning.profile.TimestampSourceRequests;
 import com.otilm.core.signing.engine.error.SigningEngineException;
 import com.otilm.core.signing.engine.resolver.ManagedSchemeResolver;
@@ -120,6 +121,7 @@ import com.otilm.core.signing.engine.signer.SignerFactory;
 import com.otilm.core.signing.formatting.FormattingAttributeDefinitions;
 import com.otilm.core.signing.formatting.FormattingAttributesCheck;
 import com.otilm.core.signing.rawsigning.RawSigningProfileRules;
+import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.CertificateEligibilityUtil;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.RequestValidatorHelper;
@@ -165,6 +167,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                     EnumSet.of(SigningProtocol.ILM_NATIVE));
 
     private SigningProfileServiceImpl self;
+    private AuthHelper authHelper;
     private CryptographicOperationInternalService cryptographicOperationService;
     private ManagedSchemeResolver managedSchemeResolver;
     private SignerFactory signerFactory;
@@ -581,6 +584,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         applyScheme(profile, version, request.getSigningScheme());
         dropProtocolsTheConfigurationCannotCarry(profile);
         applyRecordPolicyToVersion(version, request.getRecordPolicy());
+        refuseLeavingTimestampSourceUnusable(uuid.getValue(), oldName, version);
         profile = signingProfileRepository.save(profile);
         signingProfileVersionRepository.save(version);
 
@@ -641,24 +645,47 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
      * referencing profile.
      */
     private List<String> timestampSourceBlockers(UUID timestampSourceProfileUuid) {
-        List<String> latestVersionNames = signingProfileVersionRepository
-                .findSigningProfileNamesUsingTimestampSourceProfileInLatestVersion(timestampSourceProfileUuid);
-        List<String> supersededOnlyNames = new ArrayList<>(signingProfileVersionRepository
-                .findSigningProfileNamesUsingTimestampSourceProfile(timestampSourceProfileUuid));
-        supersededOnlyNames.removeAll(latestVersionNames);
+        List<SigningProfile> latestVersionReferrers = signingProfileVersionRepository
+                .findSigningProfilesUsingTimestampSourceProfileInLatestVersion(timestampSourceProfileUuid);
+        Set<UUID> latestVersionReferrerUuids = latestVersionReferrers
+                .stream()
+                .map(SigningProfile::getUuid)
+                .collect(Collectors.toSet());
+        List<SigningProfile> supersededOnlyReferrers = signingProfileVersionRepository
+                .findSigningProfilesUsingTimestampSourceProfile(timestampSourceProfileUuid)
+                .stream()
+                .filter(referrer -> !latestVersionReferrerUuids.contains(referrer.getUuid()))
+                .toList();
 
         List<String> blockers = new ArrayList<>();
-        if (!latestVersionNames.isEmpty()) {
-            blockers
-                    .add("it is named as the timestamp source by Signing Profile(s) (repoint them, or set their level to SIGNED and drop their timestamp source, to release it): "
-                            + String.join(", ", latestVersionNames));
+        if (!latestVersionReferrers.isEmpty()) {
+            blockers.add(namedAsTimestampSourceBy(latestVersionReferrers));
         }
-        if (!supersededOnlyNames.isEmpty()) {
+        if (!supersededOnlyReferrers.isEmpty()) {
             blockers
-                    .add("it is named as the timestamp source only in superseded version(s) of the referencing Signing Profile(s), and a superseded version cannot be edited, so the hold is released only by deleting the referencing profile, which first requires deleting its signing records: "
-                            + String.join(", ", supersededOnlyNames));
+                    .add("it is named as the timestamp source only in superseded version(s) of the referencing Signing Profile(s). A superseded version cannot be edited, so the hold is released only by deleting the referencing profile. This first requires deleting its signing records: "
+                            + listableNames(supersededOnlyReferrers));
         }
         return blockers;
+    }
+
+    private String namedAsTimestampSourceBy(List<SigningProfile> referencingProfiles) {
+        return "it is named as the timestamp source by Signing Profile(s). Repoint them, or set their level to SIGNED and drop their timestamp source: "
+                + listableNames(referencingProfiles);
+    }
+
+    /** A refusal names only the profiles its caller may list and counts the rest, so it reveals no other name. */
+    private String listableNames(List<SigningProfile> profiles) {
+        SecurityFilter listFilter = SecurityFilter.create();
+        listFilter.setResourceFilter(authHelper.loadObjectPermissions(Resource.SIGNING_PROFILE, ResourceAction.LIST));
+        SecuredList<SigningProfile> securedProfiles = SecuredList.fromFilter(listFilter, profiles);
+        List<String> names = new ArrayList<>(
+                securedProfiles.getAllowed().stream().map(SigningProfile::getName).toList());
+        int hiddenCount = securedProfiles.getForbidden().size();
+        if (hiddenCount > 0) {
+            names.add("%d you lack permission to list".formatted(hiddenCount));
+        }
+        return String.join(", ", names);
     }
 
     private void deleteSigningProfile(SigningProfile signingProfile) throws ValidationException {
@@ -782,6 +809,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     }
 
     private void disableSigningProfile(SigningProfile p) {
+        refuseDisablingTimestampSourceInUse(p);
         p.setEnabled(false);
         signingProfileRepository.save(p);
         tspProfileService.evictAllCachedModels();
@@ -886,6 +914,37 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
      */
     private void lockProfile(SecuredUUID uuid) {
         clusterSynchronizer.lock("signing-profile:" + uuid.getValue());
+    }
+
+    /**
+     * Content-signing profiles read the latest version of their timestamp source signing profile on every request. An
+     * update that leaves the source signing profile unusable fails their next signing request.
+     */
+    private void refuseLeavingTimestampSourceUnusable(UUID sourceUuid, String sourceName,
+            SigningProfileVersion version) {
+        TimestampSourceEligibility.violation(version).ifPresent(reason -> {
+            List<SigningProfile> referencingProfiles = signingProfileVersionRepository
+                    .findSigningProfilesUsingTimestampSourceProfileInLatestVersion(sourceUuid);
+            if (referencingProfiles.isEmpty()) {
+                return;
+            }
+            throw new ValidationException(
+                    "Cannot update Signing Profile '%s': Signing Profile(s) %s name it as their timestamp source and could no longer use it, because %s"
+                            .formatted(sourceName, listableNames(referencingProfiles), reason));
+        });
+    }
+
+    /**
+     * Signing refuses a disabled timestamp source. A disabled referencing profile counts too, because it can be enabled
+     * at any time, and only its latest version counts, because signing uses that one.
+     */
+    private void refuseDisablingTimestampSourceInUse(SigningProfile profile) {
+        List<SigningProfile> referencingProfiles = signingProfileVersionRepository
+                .findSigningProfilesUsingTimestampSourceProfileInLatestVersion(profile.getUuid());
+        if (!referencingProfiles.isEmpty()) {
+            throw new ValidationException("Cannot disable Signing Profile '%s': %s"
+                    .formatted(profile.getName(), namedAsTimestampSourceBy(referencingProfiles)));
+        }
     }
 
     private static boolean supportsProtocol(SigningWorkflowType workflowType, SigningProtocol protocol) {
@@ -1685,6 +1744,11 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     @Autowired
     public void setCommentService(CommentInternalService commentService) {
         this.commentService = commentService;
+    }
+
+    @Autowired
+    public void setAuthHelper(AuthHelper authHelper) {
+        this.authHelper = authHelper;
     }
 
     @Lazy

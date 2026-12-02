@@ -1,10 +1,7 @@
 package com.otilm.core.signing.contentsigning.profile;
 
 import com.otilm.api.exception.ValidationException;
-import com.otilm.api.model.client.signing.profile.scheme.ManagedSigningType;
-import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
-import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
@@ -15,7 +12,6 @@ import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import com.otilm.core.signing.contentsigning.declaration.FamilyAlgorithms;
 import com.otilm.core.signing.contentsigning.state.ContentSigningTransitions;
-import com.otilm.core.signing.record.SigningRecordFloor;
 import jakarta.annotation.Nullable;
 import java.util.Optional;
 import java.util.Set;
@@ -144,7 +140,7 @@ public class ContentSigningWorkflowValidator {
             throw new ValidationException("A timestamp source is required at level %s".formatted(level.name()));
         }
         requireDistinctTimestampSource(referenced, targetProfileUuid);
-        requireUsableTimestampingProfile(referenced);
+        requireUsableTimestampSource(referenced);
     }
 
     /**
@@ -159,34 +155,20 @@ public class ContentSigningWorkflowValidator {
     }
 
     /**
-     * Only an ILM-managed TIMESTAMPING profile can issue these timestamps, and it must record what it issues --
-     * otherwise a signature's timestamp traces to nothing.
+     * @throws ValidationException if the profile does not exist or cannot issue the timestamps a signature embeds
      */
-    private void requireUsableTimestampingProfile(UUID referenced) {
+    private void requireUsableTimestampSource(UUID referenced) {
         SigningProfileVersion version = versionRepository
                 .findLatestByProfileUuid(referenced)
                 .orElseThrow(() -> new ValidationException(
                         "The Signing Profile named as the timestamp source does not exist: " + referenced));
-        if (version.getWorkflowType() != SigningWorkflowType.TIMESTAMPING) {
+        TimestampSourceEligibility.violation(version).or(() -> disabledReason(version)).ifPresent(reason -> {
             throw new ValidationException(
-                    "The Signing Profile named as the timestamp source uses the %s workflow; a TIMESTAMPING profile is required"
-                            .formatted(version.getWorkflowType()));
-        }
-        if (version.getSigningScheme() != SigningScheme.MANAGED) {
-            throw new ValidationException(
-                    "The Signing Profile named as the timestamp source is not ILM-managed, so ILM cannot issue its timestamps");
-        }
-        if (version.getManagedSigningType() != ManagedSigningType.STATIC_KEY) {
-            throw new ValidationException(
-                    "The Signing Profile named as the timestamp source uses managed signing type %s; only %s can be resolved for issuance"
-                            .formatted(version.getManagedSigningType(), ManagedSigningType.STATIC_KEY));
-        }
-        Optional<String> violation = SigningRecordFloor
-                .violation(version.isRecordingEnabled(), version.getPersistenceMode());
-        if (violation.isPresent()) {
-            throw new ValidationException(
-                    "The Signing Profile named as the timestamp source does not meet the signing-record floor: "
-                            + violation.get());
-        }
+                    "The Signing Profile named as the timestamp source cannot issue timestamps: " + reason);
+        });
+    }
+
+    private static Optional<String> disabledReason(SigningProfileVersion version) {
+        return version.getSigningProfile().isEnabled() ? Optional.empty() : Optional.of("it is disabled");
     }
 }
