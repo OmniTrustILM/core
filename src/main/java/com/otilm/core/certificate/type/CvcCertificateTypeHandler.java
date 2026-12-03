@@ -35,10 +35,13 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -275,9 +278,38 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     @Override
     public List<Certificate> issuerCandidates(Certificate certificate) {
         String authorityReference = CvcCertificateEntity.from(certificate).getAuthorityReference();
-        return authorityReference == null
-                ? List.of()
-                : List.copyOf(cvcCertificateRepository.findByHolderReference(authorityReference));
+        if (authorityReference == null) {
+            return List.of();
+        }
+        List<CvcCertificateEntity> candidates = cvcCertificateRepository.findByHolderReference(authorityReference);
+        Set<UUID> roots = candidates
+                .stream()
+                .filter(CvcCertificateTypeHandler::isSelfSignedCvca)
+                .map(Certificate::getUuid)
+                .collect(Collectors.toSet());
+        return candidates
+                .stream()
+                .sorted(Comparator
+                        .comparing((CvcCertificateEntity candidate) -> !roots.contains(candidate.getUuid()))
+                        .thenComparing(Certificate::getNotAfter, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(Certificate::getUuid))
+                .map(Certificate.class::cast)
+                .toList();
+    }
+
+    private static boolean isSelfSignedCvca(CvcCertificateEntity candidate) {
+        if (candidate.getCertificateContent() == null) {
+            return false;
+        }
+        try {
+            CvcCertificate certificate = CvcCodec
+                    .parseCertificate(Base64.getDecoder().decode(candidate.getCertificateContent().getContent()));
+            return ROLE_CVCA.equals(certificate.body().authorization().role())
+                    && certificate.body().holderReference().equals(certificate.body().authorityReference())
+                    && CvcCrypto.verify(certificate, certificate.body().publicKey());
+        } catch (IllegalArgumentException | CvcFormatException e) {
+            return false;
+        }
     }
 
     @Override

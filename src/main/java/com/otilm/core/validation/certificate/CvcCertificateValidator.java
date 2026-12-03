@@ -33,12 +33,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * Sets the validation status of a CVC from its dates. A CVC has no chain of issuer names to validate and is not
- * revoked, so the status says whether the certificate is valid, not yet valid, expiring or expired, counting the whole
- * expiration date as valid. A terminal certificate that exceeds the access rights or the validity of its Document
- * Verifier is invalid, and a CVCA link certificate is never expiring or expired, because chips accept it after it
- * expired. Without this validator the status stays "not checked", and a CVC is never reported as expiring or expired,
- * and gets no expiry notification.
+ * Sets the validation status of a CVC from its dates, its signature and its chain. A CVC is not revoked, so the status
+ * says whether the certificate is valid, not yet valid, expiring or expired, counting the whole expiration date as
+ * valid, unless its signature does not verify or its chain is refused, which makes it invalid. A terminal certificate
+ * that exceeds the access rights or the validity of its Document Verifier is invalid, and one that has expired stays
+ * expired when its Document Verifier has expired as well. A CVCA link certificate is never expiring or expired, because
+ * chips accept it after it expired. Without this validator the status stays "not checked", and a CVC is never reported
+ * as expiring or expired, and gets no expiry notification.
  */
 @Service("CVC")
 public class CvcCertificateValidator implements ICertificateValidator {
@@ -107,7 +108,8 @@ public class CvcCertificateValidator implements ICertificateValidator {
                 || validity.getStatus() == CertificateValidationStatus.EXPIRING;
         if (signature.getStatus() == CertificateValidationStatus.INVALID) {
             check = signature;
-        } else if (chain.getStatus() == CertificateValidationStatus.INVALID) {
+        } else if (chain.getStatus() == CertificateValidationStatus.INVALID && (validityLeavesRoom
+                || !CvcChainCheck.isRefusedForTheDatesOfTheIssuerOnly(parsed, parsedIssuer, issuerStatus))) {
             check = chain;
         } else if (authorization != null && authorization.getStatus() == CertificateValidationStatus.INVALID
                 && validityLeavesRoom) {

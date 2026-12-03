@@ -98,5 +98,6 @@ class CvcAuthorizationCheckTest {
 
         // then
         assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(check.getMessage()).contains("access rights were not compared");
     }
 }

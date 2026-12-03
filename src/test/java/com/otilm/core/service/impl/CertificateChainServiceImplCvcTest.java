@@ -12,8 +12,12 @@ import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.CertificateChainWriter;
+import com.otilm.core.util.CvcMutatedFixtures;
+import java.nio.charset.StandardCharsets;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,6 +43,8 @@ import static org.mockito.Mockito.when;
 /** How the chain of a certificate of a type other than X.509 is linked, through the handler of the type. */
 @ExtendWith(MockitoExtension.class)
 class CertificateChainServiceImplCvcTest {
+
+    private static final int AUTHORITY_REFERENCE_TAG = 0x42;
 
     @Mock
     private CertificateRepository certificateRepository;
@@ -129,15 +135,53 @@ class CertificateChainServiceImplCvcTest {
     void linksNothing_whenNoCandidateHasTheKeyThatSigned() throws Exception {
         // given
         CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
-        CvcCertificateEntity unrelated = createStoredCvc("link-same-reference.cvc-der");
-        stubTheIssuersOf("SEILMCVCA00001", unrelated);
+        byte[] anotherKey = CvcMutatedFixtures.keyOf("rollover-old-cvca.cvc-der");
+        CvcCertificateEntity cvcaOfAnotherKey = createStoredCvc(
+                CvcMutatedFixtures.certificateWithKey("cvca.cvc-der", anotherKey));
+        stubTheIssuersOf("SEILMCVCA00001", cvcaOfAnotherKey);
 
         // when
         service.updateCertificateChain(dv);
 
         // then
-        verify(chainWriter, never()).applyIssuerReference(dv.getUuid(), unrelated.getUuid());
+        verify(chainWriter, never()).applyIssuerReference(dv.getUuid(), cvcaOfAnotherKey.getUuid());
         assertThat(dv.getIssuerCertificateUuid()).isNull();
+    }
+
+    @Test
+    void linksTheDvThatExpiresLast_whenARenewalKeptTheKeyAndTheReference() throws Exception {
+        // given
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der");
+        CvcCertificateEntity oldDv = createStoredCvc("dv.cvc-der");
+        CvcCertificateEntity renewedDv = createStoredCvc("dv.cvc-der");
+        renewedDv.setNotAfter(Date.from(oldDv.getNotAfter().toInstant().plus(90, ChronoUnit.DAYS)));
+        stubTheIssuersOf("SEILMDV00001", oldDv, renewedDv);
+
+        // when
+        service.updateCertificateChain(terminal);
+
+        // then
+        verify(chainWriter).applyIssuerReference(terminal.getUuid(), renewedDv.getUuid());
+        verify(chainWriter, never()).applyIssuerReference(terminal.getUuid(), oldDv.getUuid());
+    }
+
+    @Test
+    void linksTheSelfSignedCvca_whenALinkCertificateHasItsKeyAndReferenceAndExpiresLater() throws Exception {
+        // given
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
+        CvcCertificateEntity root = createStoredCvc("cvca.cvc-der");
+        byte[] referenceOfThePreviousCvca = "SEILMCVCA00000".getBytes(StandardCharsets.ISO_8859_1);
+        CvcCertificateEntity link = createStoredCvc(CvcMutatedFixtures
+                .certificateWithFieldValue("cvca.cvc-der", AUTHORITY_REFERENCE_TAG, referenceOfThePreviousCvca));
+        link.setNotAfter(Date.from(root.getNotAfter().toInstant().plus(90, ChronoUnit.DAYS)));
+        stubTheIssuersOf("SEILMCVCA00001", link, root);
+
+        // when
+        service.updateCertificateChain(dv);
+
+        // then
+        verify(chainWriter).applyIssuerReference(dv.getUuid(), root.getUuid());
+        verify(chainWriter, never()).applyIssuerReference(dv.getUuid(), link.getUuid());
     }
 
     @Test
@@ -274,12 +318,16 @@ class CertificateChainServiceImplCvcTest {
     }
 
     private CvcCertificateEntity createStoredCvc(String sample) {
+        return createStoredCvc(read(sample));
+    }
+
+    private CvcCertificateEntity createStoredCvc(byte[] encoded) {
         CvcCertificateEntity entity = (CvcCertificateEntity) handler
-                .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(read(sample)).orElseThrow());
+                .stampIssued(new CvcCertificateEntity(), handler.parseCertificate(encoded).orElseThrow());
         entity.setUuid(UUID.randomUUID());
         entity
                 .setCertificateContent(
-                        aCertificateContent().withContent(Base64.getEncoder().encodeToString(read(sample))).build());
+                        aCertificateContent().withContent(Base64.getEncoder().encodeToString(encoded)).build());
         return entity;
     }
 }

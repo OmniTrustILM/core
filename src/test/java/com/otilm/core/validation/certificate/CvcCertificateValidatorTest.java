@@ -148,6 +148,18 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
+    void isValid_whenAnExpiredLinkCertificateIsValidatedWithoutTheCvcaItFollows() throws Exception {
+        // given — the link names another authority than itself, and the inventory holds no certificate of that one
+        CvcCertificateEntity link = createStoredCvc("rollover-link.cvc-der", 400, -1);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(link), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
     void isExpired_whenARootCvcaHasExpired() throws Exception {
         // given
         CvcCertificateEntity root = createStoredCvc("cvca.cvc-der", 400, -1);
@@ -379,6 +391,21 @@ class CvcCertificateValidatorTest {
 
         // then
         assertThat(status).isEqualTo(CertificateValidationStatus.INVALID);
+    }
+
+    @Test
+    void isExpired_whenTheTerminalAndItsDvExpiredOnTheSameDay() throws Exception {
+        // given
+        int expiredYesterday = -1;
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", 400, expiredYesterday);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, expiredYesterday);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv, cvca), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.EXPIRED);
     }
 
     @Test

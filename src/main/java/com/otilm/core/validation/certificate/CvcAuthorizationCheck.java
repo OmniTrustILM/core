@@ -27,7 +27,12 @@ final class CvcAuthorizationCheck {
                     "The certificate expires after the certificate of its Document Verifier.");
         }
         // the bits of the rights mean something else for another terminal type, so they are compared for the same one
-        if (subjectTerminalType.equals(issuerTerminalType) && !isWithin(subjectRights, issuerRights)) {
+        if (!subjectTerminalType.equals(issuerTerminalType)) {
+            return result(CertificateValidationStatus.VALID,
+                    "The certificate stays within the validity of its Document Verifier. The access rights were not "
+                            + "compared, because the Document Verifier is of another terminal type.");
+        }
+        if (!isWithin(subjectRights, issuerRights)) {
             return result(CertificateValidationStatus.INVALID,
                     "The certificate has access rights that its Document Verifier does not have.");
         }

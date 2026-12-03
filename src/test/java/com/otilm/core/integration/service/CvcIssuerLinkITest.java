@@ -6,9 +6,11 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.service.CertificateChainService;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.util.BaseSpringBootTest;
+import jakarta.persistence.EntityManager;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import org.hibernate.Hibernate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +29,8 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
     private CertificateChainService chainService;
     @Autowired
     private CvcCertificateTypeHandler handler;
+    @Autowired
+    private EntityManager entityManager;
 
     @Test
     void linksTheTerminalToItsDvAndTheDvToItsCvca_whenTheChainIsInTheInventory() throws Exception {
@@ -34,6 +38,7 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
         Certificate cvca = uploadSample("cvca.cvc-der");
         Certificate dv = uploadSample("dv.cvc-der");
         Certificate terminal = uploadSample("terminal-00001.cvc-der");
+        detachFromThePersistenceContext();
 
         // when
         List<Certificate> chain = new ArrayList<>(List.of(terminal));
@@ -55,6 +60,7 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
     void reportsTheChainIncomplete_whenTheIssuerIsNotInTheInventory() throws Exception {
         // given
         Certificate terminal = uploadSample("terminal-00001.cvc-der");
+        detachFromThePersistenceContext();
 
         // when
         boolean complete = chainService.completeCertificateChain(terminal, new ArrayList<>(List.of(terminal)));
@@ -67,9 +73,18 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
+    /** The certificate as validation gets it: with its content loaded, since nothing loads it once detached. */
     private Certificate uploadSample(String sample) throws Exception {
         uploadService.upload(Base64.getEncoder().encodeToString(read(sample)), List.of(), true);
         String fingerprint = handler.parseCertificate(read(sample)).orElseThrow().properties().fingerprint();
-        return certificateRepository.findByFingerprint(fingerprint).orElseThrow();
+        Certificate certificate = certificateRepository.findByFingerprint(fingerprint).orElseThrow();
+        Hibernate.initialize(certificate.getCertificateContent());
+        return certificate;
+    }
+
+    /** Leaves the link to be stored by the update of the service alone, not by a flush of the changed entities. */
+    private void detachFromThePersistenceContext() {
+        entityManager.flush();
+        entityManager.clear();
     }
 }

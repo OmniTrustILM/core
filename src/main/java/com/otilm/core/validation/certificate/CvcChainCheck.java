@@ -7,6 +7,7 @@ import com.otilm.core.certificate.type.cvc.CvcCertificate;
 import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.certificate.type.cvc.CvcFormatException;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -79,13 +80,13 @@ final class CvcChainCheck {
         }
         if (usesAnotherCurve(subject, issuer)) {
             return chainResult(CertificateValidationStatus.INVALID,
-                    "The public key does not use the domain parameters of the issuing CVCA: every certificate of a "
-                            + "chain uses them.");
+                    "The public key does not use the domain parameters of its issuer: every certificate of a chain "
+                            + "uses those of its CVCA.");
         }
         if (issuerStatus == CertificateValidationStatus.INVALID
                 || isDocumentVerifierThatCannotIssue(issuer, issuerStatus)) {
             return chainResult(CertificateValidationStatus.INVALID,
-                    "The issuer certificate is " + issuerStatus.getLabel().toLowerCase() + ".");
+                    "The issuer certificate is " + issuerStatus.getLabel().toLowerCase(Locale.ROOT) + ".");
         }
         if (keptTheReferenceOfAnotherKey(subject, issuer)) {
             return chainResult(CertificateValidationStatus.VALID,
@@ -96,6 +97,16 @@ final class CvcChainCheck {
         }
         return chainResult(CertificateValidationStatus.VALID,
                 "The certificate is issued by the next one of the chain.");
+    }
+
+    /**
+     * Whether the chain is refused for the dates of the Document Verifier and nothing else, which leaves a certificate
+     * that has expired itself expired.
+     */
+    static boolean isRefusedForTheDatesOfTheIssuerOnly(CvcCertificate subject, CvcCertificate issuer,
+            CertificateValidationStatus issuerStatus) {
+        return issuer != null && mayIssue(issuer.body().authorization().role(), subject.body().authorization().role())
+                && !usesAnotherCurve(subject, issuer) && isDocumentVerifierThatCannotIssue(issuer, issuerStatus);
     }
 
     /** A CVCA issues CVCAs and Document Verifiers, a Document Verifier issues terminals, a terminal issues nothing. */

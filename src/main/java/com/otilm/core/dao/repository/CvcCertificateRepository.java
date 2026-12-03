@@ -9,7 +9,10 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface CvcCertificateRepository extends CertificateBaseRepository<CvcCertificateEntity> {
 
-    /** The certificates with the holder reference: more than one when a rollover kept the reference of a CVCA. */
+    /**
+     * The certificates with the holder reference, in no order. There is more than one when a rollover or a renewal kept
+     * the reference, and a request that is still pending carries it too, without content.
+     */
     @EntityGraph(attributePaths = {"certificateContent"})
     List<CvcCertificateEntity> findByHolderReference(String holderReference);
 }

@@ -228,8 +228,9 @@ public interface CertificateTypeHandler {
     }
 
     /**
-     * The certificates of the inventory that may have issued the certificate, which the caller checks with
-     * {@link #isIssuedBy}. By default there are none, for a type whose issuer is found another way.
+     * The certificates of the inventory that may have issued the certificate, in the order of preference: the caller
+     * links the first one that {@link #isIssuedBy} confirms. By default there are none, for a type whose issuer is
+     * found another way.
      */
     default List<Certificate> issuerCandidates(Certificate certificate) {
         return List.of();
