@@ -2,7 +2,9 @@ package com.otilm.core.util.builders;
 
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
+import com.otilm.api.model.common.attribute.common.content.data.CodeBlockAttributeContentData;
 import com.otilm.api.model.common.attribute.v3.content.BaseAttributeContentV3;
+import com.otilm.api.model.common.attribute.v3.content.CodeBlockAttributeContentV3;
 import com.otilm.api.model.common.attribute.v3.content.IntegerAttributeContentV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 
@@ -45,9 +47,15 @@ public class RequestAttributeV3Builder {
         return this;
     }
 
-    public RequestAttributeV3Builder withIntegerContent(int value) {
+    public RequestAttributeV3Builder withIntegerContent(Integer value) {
         this.contentType = AttributeContentType.INTEGER;
         this.content = new IntegerAttributeContentV3(value);
+        return this;
+    }
+
+    public RequestAttributeV3Builder withCodeBlockContent(CodeBlockAttributeContentData value) {
+        this.contentType = AttributeContentType.CODEBLOCK;
+        this.content = new CodeBlockAttributeContentV3(null, value);
         return this;
     }
 

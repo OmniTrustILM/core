@@ -169,6 +169,7 @@ import static com.otilm.core.util.builders.ListKeysResponseV2DtoBuilder.aKeyList
 import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.aListedKeyPair;
 import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.anUnusableKey;
 import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.keyPairMetaOf;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static com.otilm.core.util.builders.ResolveKeysResponseV2DtoBuilder.aKeyResolutionResponse;
 import static com.otilm.core.util.builders.ResolveKeysResponseV2DtoBuilder.answered;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1392,13 +1393,11 @@ class KeyProviderV2AdapterTest {
         }
 
         @Test
-        void carriesTheCreateFormValuesOfAFoundKeyPair() throws Exception {
+        void carriesTheCreateFormValues_whenAKeyPairIsFound() throws Exception {
             // given
             ListedKeyEntryV2Dto signer = aListedKeyPair().build();
             ResolveKeysResponseV2Dto response = aKeyResolutionResponse().withAnswers(signer).build();
-            List<RequestAttribute> values = List
-                    .of(new RequestAttributeV3(UUID.randomUUID(), "rsaKeySize", AttributeContentType.INTEGER,
-                            List.of(new IntegerAttributeContentV3(8192))));
+            List<RequestAttribute> values = createRsaKeySizeValues(8192);
             response.getResults().getFirst().setCreateKeyAttributes(values);
             when(client.resolveKeys(any(), any())).thenReturn(response);
 
@@ -1418,8 +1417,8 @@ class KeyProviderV2AdapterTest {
                     .withAnswers(smaller, larger)
                     .build()
                     .getResults();
-            List<RequestAttribute> smallerSize = rsaKeySize(2048);
-            List<RequestAttribute> largerSize = rsaKeySize(4096);
+            List<RequestAttribute> smallerSize = createRsaKeySizeValues(2048);
+            List<RequestAttribute> largerSize = createRsaKeySizeValues(4096);
             inOrder.getFirst().setCreateKeyAttributes(smallerSize);
             inOrder.getLast().setCreateKeyAttributes(largerSize);
             when(client.resolveKeys(any(), any())).thenReturn(new ResolveKeysResponseV2Dto(inOrder.reversed()));
@@ -1556,10 +1555,13 @@ class KeyProviderV2AdapterTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        private static List<RequestAttribute> rsaKeySize(int bits) {
-            return List
-                    .of(new RequestAttributeV3(UUID.randomUUID(), "rsaKeySize", AttributeContentType.INTEGER,
-                            List.of(new IntegerAttributeContentV3(bits))));
+        private static List<RequestAttribute> createRsaKeySizeValues(int bits) {
+            RequestAttribute keySize = aDataAttributeValue()
+                    .withUuid(UUID.randomUUID())
+                    .withName("rsaKeySize")
+                    .withIntegerContent(bits)
+                    .build();
+            return List.of(keySize);
         }
     }
 

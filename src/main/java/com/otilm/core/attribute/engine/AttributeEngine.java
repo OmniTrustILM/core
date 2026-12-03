@@ -898,7 +898,7 @@ public class AttributeEngine {
         String connectorUuidStr = definition.getConnectorUuid() == null
                 ? null
                 : definition.getConnectorUuid().toString();
-        if (value.getVersion() != null && value.getVersion().getVersion() != definition.getVersion()) {
+        if (value.getVersion() == null || value.getVersion().getVersion() != definition.getVersion()) {
             throw new AttributeException("Attribute content is in another version than its definition",
                     definition.getUuid().toString(), definition.getName(), definition.getType(), connectorUuidStr);
         }

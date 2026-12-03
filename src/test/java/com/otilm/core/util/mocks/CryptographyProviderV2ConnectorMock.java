@@ -698,7 +698,9 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
                         .withRequestBody(WireMock.equalToJson(expectedRequestJson, true, true)));
     }
 
-    /** The connector's attribute registry publishes the definitions. */
+    /**
+     * The connector's attribute registry publishes the definitions. Onboarding reads it for a definition Core lacks.
+     */
     public CryptographyProviderV2ConnectorMock stubAttributeRegistry(BaseAttribute... definitions)
             throws JsonProcessingException {
         AttributeDefinitionsDto published = new AttributeDefinitionsDto();
@@ -717,6 +719,24 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
                 .stubFor(WireMock
                         .post(WireMock.urlPathEqualTo(RESOLVE_KEYS))
                         .willReturn(WireMock.okJson(ObjectMapperFactory.wire().writeValueAsString(answer))));
+        return this;
+    }
+
+    /** The connector's attribute registry cannot be reached. Onboarding reads it for a definition Core lacks. */
+    public CryptographyProviderV2ConnectorMock failAttributeRegistry() {
+        server
+                .stubFor(WireMock
+                        .get(WireMock.urlPathEqualTo(ATTRIBUTE_REGISTRY))
+                        .willReturn(WireMock.aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+        return this;
+    }
+
+    /** Answers every key resolution with the JSON as written, for an answer such as an explicit null that DTOs omit. */
+    public CryptographyProviderV2ConnectorMock stubKeyResolution(JsonNode answer) {
+        server
+                .stubFor(WireMock
+                        .post(WireMock.urlPathEqualTo(RESOLVE_KEYS))
+                        .willReturn(WireMock.okJson(answer.toString())));
         return this;
     }
 
