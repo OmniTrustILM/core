@@ -119,6 +119,7 @@ import com.otilm.core.dao.repository.DiscoveryCertificateRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
+import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
@@ -147,7 +148,7 @@ import com.otilm.core.security.authn.client.AuthenticationCache;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.ExternalAuthorizationProgrammatic;
-import com.otilm.core.security.authz.ListingAccess;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
@@ -169,6 +170,7 @@ import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.handler.KeystoreAvailability;
+import com.otilm.core.service.handler.SubtreeRevalidation;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.lifecycle.CertificateStateMachine;
@@ -180,6 +182,7 @@ import com.otilm.core.service.writer.CertificateValidationWriter;
 import com.otilm.core.service.writer.ComplianceProfileAssociationWriter;
 import com.otilm.core.service.writer.DiscoveryCertificateContentWriter;
 import com.otilm.core.service.writer.PendingNotificationWriter;
+import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.service.writer.est.EstProfileWriter;
 import com.otilm.core.service.writer.registration.CertificateRegistrationAuthorizationWriter;
 import com.otilm.core.settings.SettingsCache;
@@ -266,6 +269,8 @@ public class CertificateServiceImpl
     private static final String UNDEFINED_CERTIFICATE_OBJECT_NAME = CertificateEventHistoryInternalService.UNDEFINED_OBJECT_NAME;
 
     private static final String NOT_ISSUED_SUFFIX = " (Not Issued)";
+    private static final String TRUSTED_CERTIFICATE_REFUSAL = "Certificate is trusted. Remove trust first.";
+    private static final String DELETE_REFUSAL_TITLE = "Unable to delete certificate ";
 
     // The serial number, or "{commonName} (Not Issued)" for a certificate that has none yet
     private static final BiFunction<Root<Certificate>, CriteriaBuilder, Expression<String>> RESOURCE_OBJECT_NAME = (
@@ -330,6 +335,9 @@ public class CertificateServiceImpl
     private ResourceObjectAssociationService objectAssociationService;
     private CertificateProtocolAssociationRepository certificateProtocolAssociationRepository;
     private ApplicationEventPublisher applicationEventPublisher;
+    private SubtreeRevalidation subtreeRevalidation;
+    private TrustedCertificateRepository trustedCertificateRepository;
+    private TrustedCertificateWriter trustedCertificateWriter;
     private ValidationProducer validationProducer;
     private AuthenticationCache authenticationCache;
     private CertificateUploadService certificateUploadService;
@@ -617,6 +625,21 @@ public class CertificateServiceImpl
     @Autowired
     public void setApplicationEventPublisher(ApplicationEventPublisher applicationEventPublisher) {
         this.applicationEventPublisher = applicationEventPublisher;
+    }
+
+    @Autowired
+    public void setSubtreeRevalidation(SubtreeRevalidation subtreeRevalidation) {
+        this.subtreeRevalidation = subtreeRevalidation;
+    }
+
+    @Autowired
+    public void setTrustedCertificateRepository(TrustedCertificateRepository trustedCertificateRepository) {
+        this.trustedCertificateRepository = trustedCertificateRepository;
+    }
+
+    @Autowired
+    public void setTrustedCertificateWriter(TrustedCertificateWriter trustedCertificateWriter) {
+        this.trustedCertificateWriter = trustedCertificateWriter;
     }
 
     @Autowired
@@ -921,6 +944,15 @@ public class CertificateServiceImpl
                     "Could not delete certificate %s with UUID %s: Certificate is used by some user."
                             .formatted(certificate.getCommonName(), certificate.getUuid().toString()));
         }
+        // Checked before the location removals below, which reach connectors and cannot be rolled back.
+        if (trustedCertificateRepository.existsByCertificateUuid(certificate.getUuid())) {
+            certificateEventHistoryService
+                    .addEventHistorySurvivingRollback(certificate.getUuid(), CertificateEvent.DELETE,
+                            CertificateEventStatus.FAILED, TRUSTED_CERTIFICATE_REFUSAL, null);
+            throw new ValidationException("Could not delete certificate %s with UUID %s: %s"
+                    .formatted(certificate.getCommonName(), certificate.getUuid().toString(),
+                            TRUSTED_CERTIFICATE_REFUSAL));
+        }
         refuseDeleteWhileSigningProfilesHold(certificate);
 
         locationInternalService.removeCertificatesFromLocationsOnDelete(List.of(uuid));
@@ -1026,48 +1058,8 @@ public class CertificateServiceImpl
             return;
         }
         x509Certificate.setTrustedCa(trustedCa);
-        triggerSubtreeRevalidation(certificate);
-    }
-
-    private void triggerSubtreeRevalidation(Certificate ca) {
-        boolean platformEnabled = SettingsCache
-                .<PlatformSettingsDto>getSettings(SettingsSection.PLATFORM)
-                .getCertificates()
-                .getValidation()
-                .getEnabled();
-        List<UUID> toRevalidate = new ArrayList<>();
-        if (isEligibleForRevalidation(ca, platformEnabled)) {
-            toRevalidate.add(ca.getUuid());
-        }
-        toRevalidate
-                .addAll(certificateRepository
-                        .findAllDescendantCertificatesEligibleForValidation(ca.getUuid(), platformEnabled,
-                                certificateChainMaxDepth));
-        if (!toRevalidate.isEmpty()) {
-            log
-                    .debug("Publishing certificate validation event for CA subtree revalidation. caUuid={}, certificateCount={}",
-                            ca.getUuid(), toRevalidate.size());
-            applicationEventPublisher.publishEvent(new CertificateValidationEvent(toRevalidate));
-        }
-    }
-
-    /**
-     * Applies the same four eligibility rules to the CA node itself that
-     * {@link CertificateRepository#findAllDescendantCertificatesEligibleForValidation} applies to its descendants in
-     * SQL: not archived, certificate content present, validation status not REVOKED/EXPIRED, and RA-profile validation
-     * flag (falling back to the platform flag when unset). Keep both in sync.
-     */
-    private boolean isEligibleForRevalidation(Certificate certificate, boolean platformEnabled) {
-        if (certificate.isArchived() || certificate.getCertificateContent() == null) {
-            return false;
-        }
-        CertificateValidationStatus status = certificate.getValidationStatus();
-        if (status == CertificateValidationStatus.REVOKED || status == CertificateValidationStatus.EXPIRED) {
-            return false;
-        }
-        RaProfile raProfile = certificate.getRaProfile();
-        Boolean rpEnabled = raProfile != null ? raProfile.getValidationEnabled() : null;
-        return rpEnabled == null ? platformEnabled : rpEnabled;
+        subtreeRevalidation.publishFor(certificate);
+        trustedCertificateWriter.syncValidationPurpose(certificate.getUuid(), trustedCa);
     }
 
     @Async
@@ -1202,9 +1194,13 @@ public class CertificateServiceImpl
             notificationProducer
                     .produceInternalNotificationMessage(Resource.CERTIFICATE, nonPermitted,
                             NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid),
-                            "Unable to delete certificate " + nonPermitted,
+                            DELETE_REFUSAL_TITLE + nonPermitted,
                             "The certificate cannot be found or cannot be authorized for deletion.");
         }
+
+        List<UUID> trustedUuids = trustedCertificateRepository.findCertificateUuidsByCertificateUuidIn(permittedUuids);
+        refuseTrustedCertificates(trustedUuids, loggedUserUuid);
+        permittedUuids = permittedUuids.stream().filter(uuid -> !trustedUuids.contains(uuid)).toList();
 
         if (permittedUuids.isEmpty()) {
             return 0;
@@ -1263,6 +1259,31 @@ public class CertificateServiceImpl
     }
 
     /**
+     * Records the refused delete in the history of each trusted certificate the batch skipped and tells the requester.
+     * Only permitted certificates reach this, so the notification may name them, as the single delete does. It is sent
+     * once the batch commits, so a notification that cannot be sent never stops the deletion.
+     */
+    private void refuseTrustedCertificates(List<UUID> trustedUuids, UUID loggedUserUuid) {
+        if (trustedUuids.isEmpty()) {
+            return;
+        }
+        for (Certificate trusted : certificateRepository.findAllById(trustedUuids)) {
+            log.info("Unable to delete certificate {}. The certificate is trusted.", trusted.getUuid());
+            certificateEventHistoryService
+                    .addEventHistory(trusted.getUuid(), CertificateEvent.DELETE, CertificateEventStatus.FAILED,
+                            TRUSTED_CERTIFICATE_REFUSAL, (String) null);
+            String refusal = "Could not delete certificate %s with UUID %s: %s"
+                    .formatted(CertificateUtil.formatCommonName(trusted.getCommonName()), trusted.getUuid(),
+                            TRUSTED_CERTIFICATE_REFUSAL);
+            InternalNotificationEventData notification = new InternalNotificationEventData(
+                    DELETE_REFUSAL_TITLE + trusted.getUuid(), refusal);
+            applicationEventPublisher
+                    .publishEvent(new NotificationMessage(null, Resource.CERTIFICATE, trusted.getUuid(), null,
+                            NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid), notification));
+        }
+    }
+
+    /**
      * Records the refused delete in the history of each certificate a Signing Profile version holds and tells the
      * requester. Both belong to the batch's transaction: the history is kept and the notification sent only once the
      * batch commits, and a notification that cannot be sent is logged without stopping the remaining batches.
@@ -1282,7 +1303,7 @@ public class CertificateServiceImpl
                     .deleteRefusal(CertificateUtil.formatCommonName(certificate.getCommonName()),
                             certificate.getUuid());
             InternalNotificationEventData notification = new InternalNotificationEventData(
-                    "Unable to delete certificate " + certificate.getUuid(), refusal);
+                    DELETE_REFUSAL_TITLE + certificate.getUuid(), refusal);
             applicationEventPublisher
                     .publishEvent(new NotificationMessage(null, Resource.CERTIFICATE, certificate.getUuid(), null,
                             NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid), notification));
@@ -1301,8 +1322,8 @@ public class CertificateServiceImpl
     @Override
     @ExternalAuthorizationProgrammatic(resource = Resource.CERTIFICATE, action = ResourceAction.LIST)
     public List<SearchFieldDataByGroupDto> getSearchableFieldInformationByGroup() {
-        boolean storedValuesVisible = authorizationEnforcer
-                .enforceListing(Resource.CERTIFICATE) == ListingAccess.RESOURCE_WIDE;
+        authorizationEnforcer.enforceListing(Resource.CERTIFICATE);
+        boolean storedValuesVisible = resourceService.listsEveryObject(Resource.CERTIFICATE);
         final List<SearchFieldDataByGroupDto> searchFieldDataByGroupDtos = attributeEngine
                 .getResourceSearchableFields(Resource.CERTIFICATE, false);
 
@@ -2403,6 +2424,13 @@ public class CertificateServiceImpl
     public void bulkClearKeyAssociations(List<UUID> keyUuids) {
         certificateRepository.clearKeyAssociationsIn(keyUuids);
         certificateRepository.clearAltKeyAssociationsIn(keyUuids);
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional
+                .of(new ListingParent(Resource.RA_PROFILE, ResourceAction.MEMBERS,
+                        Certificate_.raProfileUuid.getName()));
     }
 
     @Override

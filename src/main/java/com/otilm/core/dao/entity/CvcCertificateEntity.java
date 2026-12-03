@@ -96,6 +96,11 @@ public class CvcCertificateEntity extends Certificate {
     }
 
     @Override
+    public String identityLabel() {
+        return holderReference;
+    }
+
+    @Override
     public String toStringShort() {
         return String
                 .format("Certificate(UUID=%s, holderReference=%s, authorityReference=%s, fingerprint=%s)", getUuid(),
