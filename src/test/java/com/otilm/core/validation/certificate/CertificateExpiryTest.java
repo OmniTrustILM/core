@@ -4,7 +4,6 @@ import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.core.dao.entity.RaProfile;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Date;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -73,7 +72,7 @@ class CertificateExpiryTest {
         @Test
         void isExpiring_whenTheCertificateExpiresWithinTheThreshold() {
             // given
-            Date inTenDays = Date.from(NOW.plus(Duration.ofDays(10)));
+            Instant inTenDays = NOW.plus(Duration.ofDays(10));
 
             // when
             boolean expiring = CertificateExpiry.isExpiring(inTenDays, NOW, 30);
@@ -85,7 +84,7 @@ class CertificateExpiryTest {
         @Test
         void isNotExpiring_whenTheCertificateExpiresAfterTheThreshold() {
             // given
-            Date inNinetyDays = Date.from(NOW.plus(Duration.ofDays(90)));
+            Instant inNinetyDays = NOW.plus(Duration.ofDays(90));
 
             // when
             boolean expiring = CertificateExpiry.isExpiring(inNinetyDays, NOW, 30);
@@ -97,7 +96,7 @@ class CertificateExpiryTest {
         @Test
         void isNotExpiring_whenTheCertificateHasAlreadyExpired() {
             // given
-            Date yesterday = Date.from(NOW.minus(Duration.ofDays(1)));
+            Instant yesterday = NOW.minus(Duration.ofDays(1));
 
             // when
             boolean expiring = CertificateExpiry.isExpiring(yesterday, NOW, 30);

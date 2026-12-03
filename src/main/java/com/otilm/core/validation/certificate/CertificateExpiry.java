@@ -7,7 +7,6 @@ import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.settings.SettingsCache;
 import java.time.Instant;
-import java.util.Date;
 import java.util.concurrent.TimeUnit;
 
 /** When certificate validation calls a certificate expiring, for every place that shows it. */
@@ -38,9 +37,8 @@ public final class CertificateExpiry {
     }
 
     /** Whether a certificate expires within the threshold. One that has already expired is expired, never expiring. */
-    public static boolean isExpiring(Date notAfter, Instant now, int thresholdDays) {
-        Instant expiry = notAfter.toInstant();
-        return !now.isAfter(expiry)
-                && expiry.toEpochMilli() - now.toEpochMilli() < TimeUnit.DAYS.toMillis(thresholdDays);
+    public static boolean isExpiring(Instant notAfter, Instant now, int thresholdDays) {
+        return !now.isAfter(notAfter)
+                && notAfter.toEpochMilli() - now.toEpochMilli() < TimeUnit.DAYS.toMillis(thresholdDays);
     }
 }

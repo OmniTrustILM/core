@@ -98,7 +98,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Date;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -465,7 +464,7 @@ public class TrustedCertificateServiceImpl
         // a bundle entry is no inventory certificate, so it belongs to no RA profile
         bundle
                 .forEach(certificate -> certificate
-                        .setExpiring(expiry.isExpiring(Date.from(certificate.getNotAfter().toInstant()), null)));
+                        .setExpiring(expiry.isExpiring(certificate.getNotAfter().toInstant(), null)));
 
         TrustedCertificatePlatformDto dto = new TrustedCertificatePlatformDto();
         dto.setManaged(platformTrustManager.isManaged());
@@ -803,7 +802,7 @@ public class TrustedCertificateServiceImpl
                         () -> new IllegalStateException("Trusted certificate " + row.getUuid() + " has no content"));
         return new PlatformTrustEntry(row.getPlatformUuid(), PlatformTrustEntry.pem(der), certificate.getIssuerDn(),
                 certificate.getSubjectDn(), certificate.getSerialNumber(), PlatformTrustEntry.provisioningSans(parsed),
-                atUtcLocal(certificate.getNotBefore()), atUtcLocal(certificate.getNotAfter()));
+                atUtcLocal(certificate.getNotBefore().toInstant()), atUtcLocal(certificate.getNotAfter().toInstant()));
     }
 
     /**
@@ -884,8 +883,8 @@ public class TrustedCertificateServiceImpl
         }
     }
 
-    private static LocalDateTime atUtcLocal(Date date) {
-        return date == null ? null : LocalDateTime.ofInstant(date.toInstant(), ZoneOffset.UTC);
+    private static LocalDateTime atUtcLocal(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
     // ── Certificate update ──────────────────────────────────────────────────────
@@ -1216,15 +1215,15 @@ public class TrustedCertificateServiceImpl
         dto.setSerialNumber(certificate.getSerialNumber());
         dto.setSubject(certificate.getSubjectDn());
         dto.setThumbprint(certificate.getFingerprint());
-        dto.setNotBefore(atUtc(certificate.getNotBefore()));
-        dto.setNotAfter(atUtc(certificate.getNotAfter()));
+        dto.setNotBefore(atUtc(certificate.getNotBefore().toInstant()));
+        dto.setNotAfter(atUtc(certificate.getNotAfter().toInstant()));
         dto.setPurposes(purposesOf(row));
         if (managed && (row.isPlatform() || row.isPlatformRemovalPending())) {
             dto.setPlatformState(row.getPlatformState());
             dto.setPlatformStateMessage(row.getPlatformStateMessage());
             dto.setPlatformStateCheckedAt(row.getPlatformStateCheckedAt());
         }
-        dto.setExpiring(expiry.isExpiring(certificate.getNotAfter(), certificate.getRaProfile()));
+        dto.setExpiring(expiry.isExpiring(certificate.getNotAfter().toInstant(), certificate.getRaProfile()));
         dto.setArchived(certificate.isArchived());
         return dto;
     }
@@ -1302,8 +1301,8 @@ public class TrustedCertificateServiceImpl
         return new String(PlatformTrustEntry.pem(der), StandardCharsets.US_ASCII);
     }
 
-    private static OffsetDateTime atUtc(Date date) {
-        return date == null ? null : date.toInstant().atOffset(ZoneOffset.UTC);
+    private static OffsetDateTime atUtc(Instant instant) {
+        return instant.atOffset(ZoneOffset.UTC);
     }
 
     /**
@@ -1317,7 +1316,7 @@ public class TrustedCertificateServiceImpl
             return new ExpiryRule(CertificateExpiry.platformValidationSettings(), Instant.now());
         }
 
-        boolean isExpiring(Date notAfter, RaProfile raProfile) {
+        boolean isExpiring(Instant notAfter, RaProfile raProfile) {
             Integer threshold = CertificateExpiry.expiringThresholdDays(raProfile, platformValidation);
             int thresholdDays = threshold == null ? DEFAULT_EXPIRING_THRESHOLD_DAYS : threshold;
             return CertificateExpiry.isExpiring(notAfter, now, thresholdDays);
