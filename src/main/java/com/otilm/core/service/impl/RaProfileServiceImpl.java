@@ -64,6 +64,7 @@ import com.otilm.core.mapper.est.EstProfileMapper;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
@@ -115,6 +116,8 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
     private static final Logger logger = LoggerFactory.getLogger(RaProfileServiceImpl.class);
 
+    private static final String AUTHORITY_REF_PROPERTY = "authorityInstanceReferenceUuid";
+
     private RaProfileRepository raProfileRepository;
     private AuthorityInstanceReferenceRepository authorityInstanceReferenceRepository;
     private CertificateRepository certificateRepository;
@@ -140,7 +143,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.LIST,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.LIST)
     public List<RaProfileDto> listRaProfiles(SecurityFilter filter, Optional<Boolean> enabled) {
-        filter.setParentRefProperty("authorityInstanceReferenceUuid");
+        filter.setParentRefProperty(AUTHORITY_REF_PROPERTY);
         return enabled
                 .map(isEnabled -> raProfileRepository
                         .findUsingSecurityFilter(filter, isEnabled)
@@ -824,7 +827,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.LIST,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.LIST)
     public Long statisticsRaProfilesCount(SecurityFilter filter) {
-        filter.setParentRefProperty("authorityInstanceReferenceUuid");
+        filter.setParentRefProperty(AUTHORITY_REF_PROPERTY);
         return raProfileRepository.countUsingSecurityFilter(filter, null);
     }
 
@@ -869,6 +872,11 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         RaProfile raProfile = getRaProfileEntity(raProfileUuid);
         requireUnderAuthority(raProfile, authorityInstanceUuid, raProfileUuid);
         return raProfile.mapToScepDto();
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional.of(new ListingParent(Resource.AUTHORITY, ResourceAction.LIST, AUTHORITY_REF_PROPERTY));
     }
 
     @Override
