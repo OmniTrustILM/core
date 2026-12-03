@@ -148,7 +148,7 @@ import com.otilm.core.security.authn.client.AuthenticationCache;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.ExternalAuthorizationProgrammatic;
-import com.otilm.core.security.authz.ListingAccess;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
@@ -1333,8 +1333,8 @@ public class CertificateServiceImpl
     @Override
     @ExternalAuthorizationProgrammatic(resource = Resource.CERTIFICATE, action = ResourceAction.LIST)
     public List<SearchFieldDataByGroupDto> getSearchableFieldInformationByGroup() {
-        boolean storedValuesVisible = authorizationEnforcer
-                .enforceListing(Resource.CERTIFICATE) == ListingAccess.RESOURCE_WIDE;
+        authorizationEnforcer.enforceListing(Resource.CERTIFICATE);
+        boolean storedValuesVisible = resourceService.listsEveryObject(Resource.CERTIFICATE);
         final List<SearchFieldDataByGroupDto> searchFieldDataByGroupDtos = attributeEngine
                 .getResourceSearchableFields(Resource.CERTIFICATE, false);
 
@@ -2436,6 +2436,13 @@ public class CertificateServiceImpl
     public void bulkClearKeyAssociations(List<UUID> keyUuids) {
         certificateRepository.clearKeyAssociationsIn(keyUuids);
         certificateRepository.clearAltKeyAssociationsIn(keyUuids);
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional
+                .of(new ListingParent(Resource.RA_PROFILE, ResourceAction.MEMBERS,
+                        Certificate_.raProfileUuid.getName()));
     }
 
     @Override

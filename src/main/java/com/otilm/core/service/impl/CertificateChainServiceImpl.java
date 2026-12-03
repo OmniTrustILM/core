@@ -1,6 +1,10 @@
 package com.otilm.core.service.impl;
 
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.core.certificate.type.CertificateTypeHandler;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
@@ -25,8 +29,12 @@ import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
@@ -54,20 +62,27 @@ public class CertificateChainServiceImpl implements CertificateChainService {
     private final X509CertificateRepository x509CertificateRepository;
     private final CertificateChainWriter chainWriter;
     private final CertificateInternalService certificateService;
+    private final CertificateTypeHandlerRegistry typeHandlerRegistry;
 
     @Autowired
     public CertificateChainServiceImpl(CertificateRepository certificateRepository,
             X509CertificateRepository x509CertificateRepository, CertificateChainWriter chainWriter,
-            @Lazy CertificateInternalService certificateService) {
+            @Lazy CertificateInternalService certificateService,
+            @Lazy CertificateTypeHandlerRegistry typeHandlerRegistry) {
         this.certificateRepository = certificateRepository;
         this.x509CertificateRepository = x509CertificateRepository;
         this.chainWriter = chainWriter;
         this.certificateService = certificateService;
+        this.typeHandlerRegistry = typeHandlerRegistry;
     }
 
     @Override
     public void updateCertificateChain(Certificate certificate) throws CertificateException {
         if (certificate.getCertificateContent() == null) {
+            return;
+        }
+        if (certificate.getCertificateType() != CertificateType.X509) {
+            linkIssuerThroughHandler(certificate, new HashSet<>());
             return;
         }
         X509Certificate subCert;
@@ -142,6 +157,9 @@ public class CertificateChainServiceImpl implements CertificateChainService {
 
     @Override
     public boolean completeCertificateChain(Certificate lastCertificate, List<Certificate> certificateChain) {
+        if (lastCertificate.getCertificateType() != CertificateType.X509) {
+            return completeChainThroughHandler(lastCertificate, certificateChain);
+        }
         try {
             X509Certificate x509 = CertificateUtil
                     .parseCertificate(lastCertificate.getCertificateContent().getContent());
@@ -190,12 +208,79 @@ public class CertificateChainServiceImpl implements CertificateChainService {
             } else {
                 // Dangling FK — clear the references and return an incomplete chain.
                 lastCertificate.setIssuerCertificateUuid(null);
-                X509CertificateEntity.from(lastCertificate).setIssuerSerialNumber(null);
-                chainWriter.clearIssuerReference(lastCertificate.getUuid());
+                X509CertificateEntity x509 = X509CertificateEntity.fromOrNull(lastCertificate);
+                if (x509 != null) {
+                    x509.setIssuerSerialNumber(null);
+                    chainWriter.clearIssuerReference(lastCertificate.getUuid());
+                } else {
+                    chainWriter.applyIssuerReference(lastCertificate.getUuid(), null);
+                }
                 break;
             }
         }
         return lastCertificate;
+    }
+
+    /**
+     * Finds the issuer of a certificate of a type other than X.509 among the candidates its handler names and links it,
+     * then does the same for the issuer, unless it is linked already. A candidate counts as the issuer only when its
+     * key verifies the certificate, which also tells apart certificates that share a reference.
+     */
+    private void linkIssuerThroughHandler(Certificate certificate, Set<UUID> visited) {
+        if (!visited.add(certificate.getUuid()) || certificate.getCertificateContent() == null) {
+            return;
+        }
+        Optional<CertificateTypeHandler> handler = typeHandlerRegistry.find(certificate.getCertificateType().getCode());
+        Optional<ParsedCertificate> parsed = handler.flatMap(h -> parsedOrEmpty(h, certificate));
+        if (parsed.isEmpty() || handler.get().isIssuedBy(parsed.get(), parsed.get())) {
+            return;
+        }
+        for (Certificate candidate : handler.get().issuerCandidates(certificate)) {
+            Optional<ParsedCertificate> issuer = parsedOrEmpty(handler.get(), candidate);
+            if (issuer.isPresent() && handler.get().isIssuedBy(parsed.get(), issuer.get())) {
+                certificate.setIssuerCertificateUuid(candidate.getUuid());
+                chainWriter.applyIssuerReference(certificate.getUuid(), candidate.getUuid());
+                if (candidate.getIssuerCertificateUuid() == null) {
+                    linkIssuerThroughHandler(candidate, visited);
+                }
+                return;
+            }
+        }
+    }
+
+    private boolean completeChainThroughHandler(Certificate lastCertificate, List<Certificate> certificateChain) {
+        return completeChainThroughHandler(lastCertificate, certificateChain, new HashSet<>());
+    }
+
+    private boolean completeChainThroughHandler(Certificate lastCertificate, List<Certificate> certificateChain,
+            Set<UUID> reached) {
+        Optional<CertificateTypeHandler> handler = typeHandlerRegistry
+                .find(lastCertificate.getCertificateType().getCode());
+        if (handler.isEmpty() || lastCertificate.getCertificateContent() == null
+                || !reached.add(lastCertificate.getUuid())) {
+            return false;
+        }
+        Optional<ParsedCertificate> parsed = parsedOrEmpty(handler.get(), lastCertificate);
+        if (parsed.isPresent() && handler.get().isIssuedBy(parsed.get(), parsed.get())) {
+            return true;
+        }
+        linkIssuerThroughHandler(lastCertificate, new HashSet<>());
+        UUID issuerUuid = lastCertificate.getIssuerCertificateUuid();
+        if (issuerUuid == null || reached.contains(issuerUuid)
+                || certificateChain.stream().anyMatch(c -> issuerUuid.equals(c.getUuid()))) {
+            return false;
+        }
+        return completeChainThroughHandler(constructCertificateChainFromInventory(lastCertificate, certificateChain),
+                certificateChain, reached);
+    }
+
+    private static Optional<ParsedCertificate> parsedOrEmpty(CertificateTypeHandler handler, Certificate certificate) {
+        try {
+            return handler
+                    .parseCertificate(Base64.getDecoder().decode(certificate.getCertificateContent().getContent()));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     private boolean isSelfSigned(Certificate certificate) throws CertificateException {
