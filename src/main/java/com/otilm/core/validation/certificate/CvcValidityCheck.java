@@ -34,6 +34,19 @@ final class CvcValidityCheck {
         return result(CertificateValidationStatus.VALID, "Certificate is valid.");
     }
 
+    /**
+     * The validity check of a CVCA link certificate. A chip accepts a link certificate after it expired (TR-03110 Part
+     * 3, 2.5), so one past its expiration date, or near it, is valid and never expiring or expired, and it raises no
+     * expiry notification.
+     */
+    static CertificateValidationCheckDto checkLinkCertificate(Instant notBefore, Instant now) {
+        if (now.isBefore(notBefore)) {
+            return result(CertificateValidationStatus.INACTIVE, "Certificate is inactive (not valid yet).");
+        }
+        return result(CertificateValidationStatus.VALID,
+                "Link certificate: chips accept it after its expiration date, so its expiry is not reported.");
+    }
+
     private static CertificateValidationCheckDto result(CertificateValidationStatus status, String message) {
         return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_VALIDITY, status, message);
     }
