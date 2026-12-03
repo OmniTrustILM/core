@@ -27,14 +27,16 @@ public class PendingNotificationWriter {
         this.pendingNotificationRepository = pendingNotificationRepository;
     }
 
+    /**
+     * Records a send at {@code sentAt}, the application-clock instant the listener decided to send. The next frequency
+     * check compares against that instant, so the time the delivery itself took does not delay the next send.
+     */
     @Transactional
     public void recordSent(UUID notificationProfileUuid, Resource resource, UUID objectUuid, ResourceEvent event,
-            int pinnedVersion) {
-        // Application clock, matching the frequency-eligibility comparison in the listener --
-        // one clock source for both the write and the read keeps suppression windows skew-free.
+            int pinnedVersion, OffsetDateTime sentAt) {
         pendingNotificationRepository
                 .upsertSent(UUID.randomUUID(), notificationProfileUuid, resource.name(), objectUuid, event.name(),
-                        pinnedVersion, OffsetDateTime.now());
+                        pinnedVersion, sentAt);
     }
 
     @Transactional
