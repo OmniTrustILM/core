@@ -40,6 +40,8 @@
 - | CrmfKurMessageHandler.handle(PKIMessage, ConfigurationContext) | checks [ClientOperationInternalService.rekeyCertificateThroughProtocol raProfiles:detail under authorities:detail] | reads [Resource.CERTIFICATE]
 - | CrmfMessageHandler.handle(PKIMessage, ConfigurationContext) | checks [CertificateInternalService.getCertificateChain certificates:detail] | reads []
 - | CryptographicOperationServiceImpl.generateCsr(UUID, UUID, X500Principal, Extensions, List, UUID, UUID, List) | checks [enforcer.enforce] | reads [Resource.TOKEN_PROFILE, ResourceAction.DETAIL]
+- | CryptographicOperationServiceImpl.resolveCvcSigningKey(UUID, UUID, List) | checks [enforcer.enforce] | reads [Resource.TOKEN_PROFILE, ResourceAction.DETAIL]
+- | CryptographicOperationServiceImpl.signCvcRequestBody(UUID, UUID, List, byte[]) | checks [enforcer.enforce] | reads [Resource.TOKEN_PROFILE, ResourceAction.DETAIL]
 - | CryptographicOperationServiceSigner.signAll(List, SignatureInputMode) | checks [CryptographicOperationInternalService.signDataWithoutEventHistory keys:sign under tokens:detail] | reads []
 - | DiscoveryProcessTickWorker.tick(DiscoveryWorkTick) | checks [KeyDiscoveredHandler.importBatch programmatic keys:create] | reads [Resource.CRYPTOGRAPHIC_KEY]
 - | DiscoveryProviderV1Adapter.start(UUID, ScheduledJobInfo) | checks [CredentialInternalService.loadFullCredentialData credentials:detail] | reads [Resource.CERTIFICATE, Resource.DISCOVERY]
