@@ -42,6 +42,38 @@ class CertificateDetailDtoMapperCvcTest {
     }
 
     @Test
+    void mapsTheNamesOfTheTerminalTypeAndTheAccessRights_whenTheTerminalTypeIsDefined() {
+        // given
+        CvcCertificateEntity certificate = createCvcCertificate();
+        certificate.setTerminalType("0.4.0.127.0.7.3.1.2.1");
+        certificate.setAccessRights("03");
+
+        // when
+        CvcCertificateDetail cvc = (CvcCertificateDetail) CertificateDetailDtoMapper.toDetailDto(certificate);
+
+        // then
+        assertThat(cvc.getTerminalTypeName()).isEqualTo("Inspection system");
+        assertThat(cvc.getAccessRightNames()).containsExactly("Read DG3 (fingerprint)", "Read DG4 (iris)");
+        assertThat(cvc.getTerminalType()).isEqualTo("0.4.0.127.0.7.3.1.2.1");
+        assertThat(cvc.getAccessRights()).isEqualTo("03");
+    }
+
+    @Test
+    void mapsNoNames_whenTheTerminalTypeIsNotDefined() {
+        // given
+        CvcCertificateEntity certificate = createCvcCertificate();
+        certificate.setTerminalType("0.4.0.127.0.7.3.1.2.9");
+
+        // when
+        CvcCertificateDetail cvc = (CvcCertificateDetail) CertificateDetailDtoMapper.toDetailDto(certificate);
+
+        // then
+        assertThat(cvc.getTerminalTypeName()).isNull();
+        assertThat(cvc.getAccessRightNames()).isNull();
+        assertThat(cvc.getTerminalType()).isEqualTo("0.4.0.127.0.7.3.1.2.9");
+    }
+
+    @Test
     void mapsTheCvcRequestFields_whenTheCertificateWasIssuedFromACvcRequest() throws Exception {
         // given
         CvcCertificateEntity certificate = createCvcCertificate();
