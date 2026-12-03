@@ -1985,6 +1985,27 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
     }
 
     @Test
+    void testAuditLogResourceNameFilter_matchesQuotesAndBackslashesLiterally() {
+        String quotedName = "ca \"test\" \\ path";
+        AuditLog quoted = createAuditLog(List.of(new ResourceObjectIdentity(quotedName, UUID.randomUUID())));
+        createAuditLog(List
+                .of(new ResourceObjectIdentity("ca-a", UUID.randomUUID()),
+                        new ResourceObjectIdentity("ca-b", UUID.randomUUID())));
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+
+        searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, quotedName)));
+        Assertions
+                .assertEquals(Set.of(quoted.getId()),
+                        extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
+
+        searchRequestDto
+                .setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, "ca-a\", \"ca-b")));
+        Assertions
+                .assertEquals(Set.of(),
+                        extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
+    }
+
+    @Test
     void testGroupNameNotEqualsFilter_matchesResourcesOutsideTheNamedGroup() {
         Group excludedGroup = new Group();
         excludedGroup.setName("excluded group");
