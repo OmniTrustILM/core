@@ -60,6 +60,12 @@ public interface ResourceInternalService {
      */
     SearchFieldDataDto prepareFieldResourceSearch(FilterField filterField);
 
+    /**
+     * Whether the caller's regular listing of {@code resource}, parent restriction included, hides none of its objects,
+     * so values read across every row may be shown.
+     */
+    boolean listsEveryObject(Resource resource);
+
     void loadResourceObjectContentData(AttributeCallback callback, RequestAttributeCallback requestAttributeCallback,
             Map<String, AttributeResource> resources) throws NotFoundException, AttributeException, ConnectorException;
 

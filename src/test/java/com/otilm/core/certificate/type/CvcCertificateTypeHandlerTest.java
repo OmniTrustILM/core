@@ -46,15 +46,16 @@ class CvcCertificateTypeHandlerTest {
 
     @Test
     void declaresValidationRenewalAndRekey_whenAskedForTheSupportedOperations() {
-        // given — a handler for a type that is validated, renewed and rekeyed with a request of the client, not revoked
+        // given — a handler for a type that is validated with its chain, renewed and rekeyed with a request of the
+        // client, not revoked
 
         // when
         Set<CertificateOperation> operations = handler.supportedOperations();
 
         // then
         assertThat(operations)
-                .containsExactlyInAnyOrder(CertificateOperation.VALIDATE, CertificateOperation.RENEW,
-                        CertificateOperation.REKEY);
+                .containsExactlyInAnyOrder(CertificateOperation.VALIDATE, CertificateOperation.VALIDATE_CHAIN,
+                        CertificateOperation.RENEW, CertificateOperation.REKEY);
     }
 
     @Test
@@ -707,6 +708,32 @@ class CvcCertificateTypeHandlerTest {
 
             // then
             assertThat(reuses).isFalse();
+        }
+
+        @Test
+        void takesACvcaForItsOwnIssuer_whenItIsSignedWithItsOwnKey() {
+            // given
+            ParsedCertificate cvca = parseCertificate("cvca.cvc-der");
+
+            // when
+            boolean issuedByItself = handler.isIssuedBy(cvca, cvca);
+
+            // then
+            assertThat(issuedByItself).isTrue();
+        }
+
+        @Test
+        void doesNotTakeADocumentVerifierForItsOwnIssuer_whenItIsSignedWithItsOwnKey() {
+            // given
+            ParsedCertificate dv = handler
+                    .parseCertificate(CvcMutatedFixtures.selfSignedDocumentVerifier())
+                    .orElseThrow();
+
+            // when
+            boolean issuedByItself = handler.isIssuedBy(dv, dv);
+
+            // then
+            assertThat(issuedByItself).isFalse();
         }
 
         @Test

@@ -59,16 +59,22 @@ public class AuthorizationEnforcerImpl implements AuthorizationEnforcer {
     }
 
     @Override
-    public ListingAccess enforceListing(Resource resource) {
-        if (isAuthorized(resource, ResourceAction.LIST)) {
-            return ListingAccess.RESOURCE_WIDE;
-        }
-        if (isListedInProfile(resource)) {
-            return ListingAccess.RESTRICTED;
+    public void enforceListing(Resource resource) {
+        if (isAuthorized(resource, ResourceAction.LIST) || isListedInProfile(resource)) {
+            return;
         }
         AuthHelper.setDeniedPermissionResourceAction(resource.getCode(), ResourceAction.LIST.getCode());
         throw new AccessDeniedException(
                 "Access denied to %s:%s".formatted(resource.getCode(), ResourceAction.LIST.getCode()));
+    }
+
+    @Override
+    public void enforceListing(Resource resource, Resource parentResource, ResourceAction parentAction) {
+        if (!decide(AuthorizationRequest.forListing(resource, ResourceAction.LIST, parentResource, parentAction))) {
+            throw new AccessDeniedException("Access denied to %s:%s under %s:%s"
+                    .formatted(resource.getCode(), ResourceAction.LIST.getCode(), parentResource.getCode(),
+                            parentAction.getCode()));
+        }
     }
 
     private boolean isListedInProfile(Resource resource) {
