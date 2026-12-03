@@ -409,6 +409,21 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
+    void isInvalid_whenTheTerminalIsNotEffectiveYetAndItsDvHasExpired() throws Exception {
+        // given
+        int effectiveInTenDays = -10;
+        CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", 400, -1);
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", effectiveInTenDays, 300);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv, cvca), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.INVALID);
+    }
+
+    @Test
     void isValid_whenTheCvcaThatIssuedTheDvHasExpired() throws Exception {
         // given
         CvcCertificateEntity cvca = createStoredCvc("cvca.cvc-der", 400, -1);

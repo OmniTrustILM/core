@@ -282,6 +282,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
             return List.of();
         }
         List<CvcCertificateEntity> candidates = cvcCertificateRepository.findByHolderReference(authorityReference);
+        Instant now = clock.instant();
         Set<UUID> roots = candidates
                 .stream()
                 .filter(CvcCertificateTypeHandler::isSelfSignedCvca)
@@ -291,10 +292,15 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
                 .stream()
                 .sorted(Comparator
                         .comparing((CvcCertificateEntity candidate) -> !roots.contains(candidate.getUuid()))
+                        .thenComparing(candidate -> isNotEffectiveYet(candidate, now))
                         .thenComparing(Certificate::getNotAfter, Comparator.nullsLast(Comparator.reverseOrder()))
                         .thenComparing(Certificate::getUuid))
                 .map(Certificate.class::cast)
                 .toList();
+    }
+
+    private static boolean isNotEffectiveYet(CvcCertificateEntity candidate, Instant now) {
+        return candidate.getNotBefore() != null && candidate.getNotBefore().toInstant().isAfter(now);
     }
 
     private static boolean isSelfSignedCvca(CvcCertificateEntity candidate) {

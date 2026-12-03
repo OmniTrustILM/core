@@ -47,6 +47,22 @@ class CvcChainCheckTest {
     }
 
     @Test
+    void acceptsTheChain_whenACvcaLinkCertificateSwitchesTheDomainParameters() {
+        // given
+        byte[] keyOnAnotherCurve = CvcMutatedFixtures.keyOf("terminal-p384-00005.cvc-der");
+        CvcCertificate link = CvcCodec
+                .parseCertificate(CvcMutatedFixtures.certificateWithKey("rollover-link.cvc-der", keyOnAnotherCurve));
+        CvcCertificate oldCvca = certificate("rollover-old-cvca.cvc-der");
+
+        // when
+        CertificateValidationCheckDto check = CvcChainCheck
+                .chain(link, oldCvca, CertificateValidationStatus.VALID, true);
+
+        // then
+        assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
     void completesTheChain_whenTheCertificateIsASelfSignedCvca() {
         // given
         CvcCertificate cvca = certificate("cvca.cvc-der");

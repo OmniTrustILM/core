@@ -14,6 +14,7 @@ import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.CertificateChainWriter;
 import com.otilm.core.util.CvcMutatedFixtures;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -163,6 +164,25 @@ class CertificateChainServiceImplCvcTest {
         // then
         verify(chainWriter).applyIssuerReference(terminal.getUuid(), renewedDv.getUuid());
         verify(chainWriter, never()).applyIssuerReference(terminal.getUuid(), oldDv.getUuid());
+    }
+
+    @Test
+    void linksTheDvThatIsEffective_whenARenewalThatExpiresLaterIsNotEffectiveYet() throws Exception {
+        // given
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der");
+        CvcCertificateEntity currentDv = createStoredCvc("dv.cvc-der");
+        currentDv.setNotBefore(Date.from(Instant.now().minus(30, ChronoUnit.DAYS)));
+        CvcCertificateEntity futureDv = createStoredCvc("dv.cvc-der");
+        futureDv.setNotBefore(Date.from(Instant.now().plus(30, ChronoUnit.DAYS)));
+        futureDv.setNotAfter(Date.from(currentDv.getNotAfter().toInstant().plus(90, ChronoUnit.DAYS)));
+        stubTheIssuersOf("SEILMDV00001", futureDv, currentDv);
+
+        // when
+        service.updateCertificateChain(terminal);
+
+        // then
+        verify(chainWriter).applyIssuerReference(terminal.getUuid(), currentDv.getUuid());
+        verify(chainWriter, never()).applyIssuerReference(terminal.getUuid(), futureDv.getUuid());
     }
 
     @Test

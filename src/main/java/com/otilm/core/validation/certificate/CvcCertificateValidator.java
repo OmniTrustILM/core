@@ -108,8 +108,9 @@ public class CvcCertificateValidator implements ICertificateValidator {
                 || validity.getStatus() == CertificateValidationStatus.EXPIRING;
         if (signature.getStatus() == CertificateValidationStatus.INVALID) {
             check = signature;
-        } else if (chain.getStatus() == CertificateValidationStatus.INVALID && (validityLeavesRoom
-                || !CvcChainCheck.isRefusedForTheDatesOfTheIssuerOnly(parsed, parsedIssuer, issuerStatus))) {
+        } else if (chain.getStatus() == CertificateValidationStatus.INVALID
+                && (validity.getStatus() != CertificateValidationStatus.EXPIRED
+                        || !CvcChainCheck.isRefusedForTheDatesOfTheIssuerOnly(parsed, parsedIssuer, issuerStatus))) {
             check = chain;
         } else if (authorization != null && authorization.getStatus() == CertificateValidationStatus.INVALID
                 && validityLeavesRoom) {
