@@ -8,6 +8,7 @@ import com.otilm.api.model.client.connector.v2.attribute.AttributeDefinitionsDto
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.v2.DataAttributeV2;
+import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.client.ConnectorApiFactory;
 import java.util.List;
@@ -21,6 +22,7 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -130,10 +132,7 @@ class AttributeDefinitionResolverTest {
     void throwsValidation_whenTheCommitFailsAndCompletesTheTransaction() throws Exception {
         // given
         Mockito.when(attributeEngine.getDataAttributeDefinitionStrict(any(), any(), any())).thenReturn(null);
-        DataAttributeV2 fetched = new DataAttributeV2();
-        fetched.setUuid(UUID.randomUUID().toString());
-        fetched.setName("ngAttr");
-        fetched.setContentType(AttributeContentType.STRING);
+        DataAttributeV3 fetched = aDataAttribute().withName("ngAttr").build();
         AttributeDefinitionsDto dto = new AttributeDefinitionsDto();
         dto.setDefinitions(List.of(fetched));
         Mockito.when(client.listDefinitions(any(), any())).thenReturn(dto);

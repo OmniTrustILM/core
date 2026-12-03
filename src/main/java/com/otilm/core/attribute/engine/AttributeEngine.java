@@ -932,6 +932,7 @@ public class AttributeEngine {
      * Stores the values a connector reports about an object it holds, in place of the object's data attribute content.
      * They are stored as reported, so they must come from {@link #wellFormedDataAttributes}.
      */
+    @Transactional(rollbackFor = AttributeException.class)
     public void updateObjectReportedDataAttributesContent(ObjectAttributeContentInfo info,
             List<RequestAttribute> values) throws AttributeException {
         deleteOperationObjectAttributesContent(AttributeType.DATA, info);

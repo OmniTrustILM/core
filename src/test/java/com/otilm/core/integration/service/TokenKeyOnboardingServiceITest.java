@@ -3109,7 +3109,7 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
         definition
                 .setContent(Arrays
                         .stream(options)
-                        .<BaseAttributeContentV3<?>>mapToObj(option -> new IntegerAttributeContentV3(option))
+                        .<BaseAttributeContentV3<?>>mapToObj(IntegerAttributeContentV3::new)
                         .toList());
         attributeEngine
                 .updateDataAttributeDefinitions(profileModel().tokenInstance().connectorUuid(), null,
