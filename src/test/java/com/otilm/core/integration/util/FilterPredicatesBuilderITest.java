@@ -1956,6 +1956,21 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
                 .assertEquals(Set.of(auditLog1.getId(), auditLog2.getId()),
                         extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
 
+        searchRequestDto
+                .setFilters(List
+                        .of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME,
+                                (Serializable) List.of(name2, "name3"))));
+        Assertions
+                .assertEquals(Set.of(auditLog2.getId(), auditLog5.getId()),
+                        extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
+
+        searchRequestDto
+                .setFilters(List
+                        .of(aPropertyNotEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME,
+                                (Serializable) List.of(name2, "name3"))));
+        Assertions
+                .assertEquals(Set.of(auditLog1.getId(), auditLog3.getId(), auditLog4.getId()),
+                        extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
     }
 
     @Test
