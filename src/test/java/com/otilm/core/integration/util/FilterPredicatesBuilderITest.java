@@ -1956,21 +1956,42 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
                 .assertEquals(Set.of(auditLog1.getId(), auditLog2.getId()),
                         extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
 
-        searchRequestDto
-                .setFilters(List
-                        .of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME,
-                                (Serializable) List.of(name2, "name3"))));
-        Assertions
-                .assertEquals(Set.of(auditLog2.getId(), auditLog5.getId()),
-                        extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
+    }
 
+    @Test
+    void matchesRecordsContainingAnyValue_whenResourceNameEqualsSeveralValues() {
+        // given
+        AuditLog first = createAuditLog(List.of(new ResourceObjectIdentity("ca-a", UUID.randomUUID())));
+        AuditLog second = createAuditLog(List.of(new ResourceObjectIdentity("ca-b", UUID.randomUUID())));
+        createAuditLog(List.of(new ResourceObjectIdentity("ca-c", UUID.randomUUID())));
+        var severalNames = (Serializable) List.of("ca-a", "ca-b");
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+        searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, severalNames)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).containsExactlyInAnyOrder(first.getId(), second.getId());
+    }
+
+    @Test
+    void excludesRecordsContainingAnyValue_whenResourceNameNotEqualsSeveralValues() {
+        // given
+        createAuditLog(List.of(new ResourceObjectIdentity("ca-a", UUID.randomUUID())));
+        createAuditLog(List.of(new ResourceObjectIdentity("ca-b", UUID.randomUUID())));
+        AuditLog other = createAuditLog(List.of(new ResourceObjectIdentity("ca-c", UUID.randomUUID())));
+        AuditLog withoutResources = createAuditLog(List.of());
+        var severalNames = (Serializable) List.of("ca-a", "ca-b");
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
         searchRequestDto
-                .setFilters(List
-                        .of(aPropertyNotEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME,
-                                (Serializable) List.of(name2, "name3"))));
-        Assertions
-                .assertEquals(Set.of(auditLog1.getId(), auditLog3.getId(), auditLog4.getId()),
-                        extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
+                .setFilters(List.of(aPropertyNotEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, severalNames)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).containsExactlyInAnyOrder(other.getId(), withoutResources.getId());
     }
 
     @Test
