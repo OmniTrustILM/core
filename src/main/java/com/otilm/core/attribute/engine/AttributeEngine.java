@@ -871,8 +871,7 @@ public class AttributeEngine {
     }
 
     /**
-     * Keeps each value that matches its stored definition's version, content type and shape, and logs each one it
-     * drops. The values describe an object the connector already holds, so they may fall outside the form's options.
+     * Keeps each value that matches its stored definition's version, content type and shape. Logs each one it drops.
      */
     public List<RequestAttribute> wellFormedDataAttributes(UUID connectorUuid, List<RequestAttribute> values) {
         List<RequestAttribute> wellFormed = new ArrayList<>();

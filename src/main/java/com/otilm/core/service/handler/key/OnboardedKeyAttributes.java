@@ -35,8 +35,8 @@ public class OnboardedKeyAttributes {
     }
 
     /**
-     * Callers invoke it outside any transaction, because a definition Core lacks is fetched from the connector's
-     * registry over HTTP.
+     * Callers invoke it outside any transaction, because a missing definition is fetched from the connector's registry
+     * over HTTP.
      *
      * @param reported the values the connector reported, or null for none
      * @return the values to store, possibly empty
@@ -60,7 +60,7 @@ public class OnboardedKeyAttributes {
         return attributeEngine.wellFormedDataAttributes(connectorUuid, defined);
     }
 
-    /** The onboarding write reads the definition from Core, so one Core lacks is fetched from the registry first. */
+    /** The onboarding write reads the definition from Core, so a missing one is fetched from the registry first. */
     private boolean definitionResolvedAndStored(ApiClientConnectorInfo connector, RequestAttribute value) {
         if (value.getUuid() == null) {
             logger.warn("The onboarded key leaves out Key Attribute {}: it names no definition UUID", value.getName());
