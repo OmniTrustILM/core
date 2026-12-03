@@ -103,9 +103,10 @@ sealed interface ServiceBusCredential {
                         + "that opts in to workload identity");
             }
             Path tokenFile = Path.of(tokenFilePath);
+            // The value stays out of the message: set by mistake to the token itself, it would end up in the log
             if (!Files.isRegularFile(tokenFile) || !Files.isReadable(tokenFile)) {
                 throw new IllegalArgumentException("The ServiceBus workload-identity credential cannot read "
-                        + "the token file " + tokenFilePath + " that " + TOKEN_FILE_VARIABLE + " names");
+                        + "the token file that " + TOKEN_FILE_VARIABLE + " names");
             }
             return tokenFilePath;
         }

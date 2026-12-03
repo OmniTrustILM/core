@@ -11,7 +11,9 @@ import com.otilm.core.messaging.jms.configuration.ServiceBusCredential.ManagedId
 import com.otilm.core.messaging.jms.configuration.ServiceBusCredential.WorkloadIdentity;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -25,6 +27,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Named.named;
 
 class ServiceBusCredentialTest {
@@ -119,20 +123,60 @@ class ServiceBusCredentialTest {
                     .hasMessageContaining("AZURE_FEDERATED_TOKEN_FILE");
         }
 
-        @Test
-        void throwsNamingTokenFile_whenTokenFileIsMissing() {
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("tokenFilesThatAreNotFiles")
+        void throwsNamingTokenFileVariable_whenTokenFileIsNotAFile(Function<Path, Path> tokenFileIn) {
             // given
-            var notProjected = tempDir.resolve("not-projected").toString();
-            var pointingNowhere = createEnvironment(Map
-                    .of("AZURE_TENANT_ID", "tenant", "AZURE_CLIENT_ID", "client", "AZURE_FEDERATED_TOKEN_FILE",
-                            notProjected));
+            var pointingAtNoFile = createWebhookEnvironment(tokenFileIn.apply(tempDir).toString());
 
             // when
             ThrowingCallable select = () -> ServiceBusCredential
-                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), pointingNowhere);
+                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), pointingAtNoFile);
 
             // then
-            assertThatThrownBy(select).isInstanceOf(IllegalArgumentException.class).hasMessageContaining(notProjected);
+            assertThatThrownBy(select)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("cannot read")
+                    .hasMessageContaining("AZURE_FEDERATED_TOKEN_FILE");
+        }
+
+        @Test
+        void throwsNamingTokenFileVariable_whenTokenFileIsNotReadable() throws Exception {
+            // given
+            Path unreadable = Path.of(tokenFile);
+            assumeTrue(unreadable.getFileSystem().supportedFileAttributeViews().contains("posix"),
+                    "needs POSIX file permissions");
+            Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("-w-------"));
+            assumeFalse(Files.isReadable(unreadable), "the user reads past file permissions, as root does");
+            var pointingAtUnreadableFile = createWebhookEnvironment(tokenFile);
+
+            // when
+            ThrowingCallable select = () -> ServiceBusCredential
+                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null),
+                            pointingAtUnreadableFile);
+
+            // then
+            assertThatThrownBy(select)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("cannot read")
+                    .hasMessageContaining("AZURE_FEDERATED_TOKEN_FILE");
+        }
+
+        @Test
+        void leavesTheValueOutOfTheMessage_whenTheTokenFileVariableHoldsATokenInsteadOfAPath() {
+            // given
+            var pastedToken = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6aWxtIn0.c2lnbmF0dXJl";
+            var holdingAToken = createWebhookEnvironment(pastedToken);
+
+            // when
+            ThrowingCallable select = () -> ServiceBusCredential
+                    .select(createAadAuth(CredentialType.WORKLOAD_IDENTITY, null, null, null), holdingAToken);
+
+            // then
+            assertThatThrownBy(select)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("AZURE_FEDERATED_TOKEN_FILE")
+                    .hasMessageNotContaining(pastedToken);
         }
 
         @Test
@@ -204,6 +248,18 @@ class ServiceBusCredentialTest {
 
         private static UnaryOperator<String> createEnvironment(Map<String, String> variables) {
             return variables::get;
+        }
+
+        private static UnaryOperator<String> createWebhookEnvironment(String tokenFile) {
+            return createEnvironment(Map
+                    .of("AZURE_TENANT_ID", "tenant", "AZURE_CLIENT_ID", "client", "AZURE_FEDERATED_TOKEN_FILE",
+                            tokenFile));
+        }
+
+        static Stream<Arguments> tokenFilesThatAreNotFiles() {
+            return Stream
+                    .of(Arguments.of(named("missing", (Function<Path, Path>) dir -> dir.resolve("not-projected"))),
+                            Arguments.of(named("directory", (Function<Path, Path>) dir -> dir)));
         }
     }
 
