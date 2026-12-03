@@ -240,6 +240,10 @@ public class CertificateChainServiceImpl implements CertificateChainService {
             if (issuer.isPresent() && handler.get().isIssuedBy(parsed.get(), issuer.get())) {
                 certificate.setIssuerCertificateUuid(candidate.getUuid());
                 chainWriter.applyIssuerReference(certificate.getUuid(), candidate.getUuid());
+                handler.get().signatureAlgorithmOf(issuer.get()).ifPresent(algorithm -> {
+                    certificate.setSignatureAlgorithm(algorithm);
+                    chainWriter.applySignatureAlgorithm(certificate.getUuid(), algorithm);
+                });
                 if (candidate.getIssuerCertificateUuid() == null) {
                     linkIssuerThroughHandler(candidate, visited);
                 }

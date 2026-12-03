@@ -99,6 +99,14 @@ public interface CertificateTypeHandler {
      */
     boolean verifySignature(ParsedRequest request, ParsedCertificate current);
 
+    /**
+     * The signature algorithm a certificate signed by the key of the issuer has; empty for a type that does not tell
+     * it.
+     */
+    default Optional<String> signatureAlgorithmOf(ParsedCertificate issuer) {
+        return Optional.empty();
+    }
+
     /** Whether the issuer issued the certificate; false for a type that links no issuer. */
     boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer);
 

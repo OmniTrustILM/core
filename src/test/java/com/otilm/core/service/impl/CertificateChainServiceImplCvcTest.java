@@ -5,6 +5,8 @@ import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.certificate.type.ParsedCertificate;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
@@ -85,6 +87,23 @@ class CertificateChainServiceImplCvcTest {
         // then
         verify(chainWriter).applyIssuerReference(terminal.getUuid(), dv.getUuid());
         assertThat(terminal.getIssuerCertificateUuid()).isEqualTo(dv.getUuid());
+    }
+
+    @Test
+    void setsTheSignatureAlgorithmOfTheIssuer_whenTheTerminalIsLinked() throws Exception {
+        // given
+        CvcCertificateEntity terminal = createStoredCvc("terminal-p384-00005.cvc-der");
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
+        stubTheIssuersOf("SEILMDV00001", dv);
+
+        // when
+        service.updateCertificateChain(terminal);
+
+        // then
+        String algorithmOfTheDvKey = CvcCrypto
+                .signatureAlgorithmOf(CvcCodec.parseCertificate(read("dv.cvc-der")).body().publicKey());
+        verify(chainWriter).applySignatureAlgorithm(terminal.getUuid(), algorithmOfTheDvKey);
+        assertThat(terminal.getSignatureAlgorithm()).isEqualTo(algorithmOfTheDvKey);
     }
 
     @Test
