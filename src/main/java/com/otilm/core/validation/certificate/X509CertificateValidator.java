@@ -258,7 +258,8 @@ public class X509CertificateValidator implements ICertificateValidator {
         } else if (currentUtcDate.after(notAfterDate)) {
             return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_VALIDITY,
                     CertificateValidationStatus.EXPIRED, "Certificate is expired.");
-        } else if (CertificateExpiry.isExpiring(notAfterDate, currentUtcDate.toInstant(), expiringThresholdDays)) {
+        } else if (CertificateExpiry
+                .isExpiring(notAfterDate.toInstant(), currentUtcDate.toInstant(), expiringThresholdDays)) {
             return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_VALIDITY,
                     CertificateValidationStatus.EXPIRING, "Certificate will expire in "
                             + convertMillisecondsToTimeString(notAfterDate.getTime() - currentUtcDate.getTime()));
