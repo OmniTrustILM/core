@@ -80,17 +80,21 @@ Application supports two types of message brokers:
 - **RabbitMQ** – uses JmsPoolConnectionFactory with configurable connection pool settings
 - **Azure Service Bus** - uses JmsConnectionFactory with two authentication options:
   - **SAS (Shared Access Signature)** - uses connection string with policy name and key
-  - **AAD (Azure Active Directory / Entra ID)** - uses OAuth2 with Service Principal credentials
+  - **AAD (Azure Active Directory / Entra ID)** - uses OAuth2 tokens from a client secret, AKS workload identity or a managed identity
 
 Core connects to Azure Service Bus through Qpid failover, so a connection that Service Bus closes when its token expires reconnects with a new token. Unless `BROKER_URL` sets them, Core adds the Qpid options `failover.maxReconnectAttempts`, `failover.startupMaxReconnectAttempts`, `failover.maxReconnectDelay`, `jms.sendTimeout` and `jms.requestTimeout`. They allow 20 reconnect attempts at most 10 seconds apart, one attempt for a connection that has never connected, and 15 seconds for a send or request waiting for a reconnect, which Qpid checks every few seconds. When connection attempts are slow, recovery and a waiting send take longer than these values.
 
 ### Authentication configuration
 
-| Broker              | Authentication    | Required variables                                                               |
-|---------------------|-------------------|----------------------------------------------------------------------------------|
-| RabbitMQ            | Username/Password | `BROKER_USERNAME`, `BROKER_PASSWORD`                                             |
-| Azure Service Bus   | SAS               | `BROKER_USERNAME`, `BROKER_PASSWORD`                                             |
-| Azure Service Bus   | AAD               | `BROKER_AZURE_TENANT_ID`, `BROKER_AZURE_CLIENT_ID`, `BROKER_AZURE_CLIENT_SECRET` |
+| Broker            | Authentication         | Required variables                                                                                                                                                  |
+|-------------------|------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| RabbitMQ          | Username/Password      | `BROKER_USERNAME`, `BROKER_PASSWORD`                                                                                                                                |
+| Azure Service Bus | SAS                    | `BROKER_USERNAME`, `BROKER_PASSWORD`                                                                                                                                |
+| Azure Service Bus | AAD, client secret     | `BROKER_AZURE_TENANT_ID`, `BROKER_AZURE_CLIENT_ID`, `BROKER_AZURE_CLIENT_SECRET`                                                                                    |
+| Azure Service Bus | AAD, workload identity | `BROKER_AZURE_CREDENTIAL_TYPE=workload-identity`, plus `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE` from the AKS workload identity webhook |
+| Azure Service Bus | AAD, managed identity  | `BROKER_AZURE_CREDENTIAL_TYPE=managed-identity`                                                                                                                     |
+
+Without `BROKER_AZURE_CREDENTIAL_TYPE`, Core uses the client secret when `BROKER_AZURE_TENANT_ID`, `BROKER_AZURE_CLIENT_ID` and `BROKER_AZURE_CLIENT_SECRET` are all set, and SAS otherwise. With `workload-identity`, Core reads the tenant ID, client ID and federated token file that the AKS workload identity webhook injects into the pod; `BROKER_AZURE_TENANT_ID` and `BROKER_AZURE_CLIENT_ID` override the injected IDs. With `managed-identity`, Core uses the managed identity its Azure host picks by default (the system-assigned identity, or a single user-assigned one), or the user-assigned identity whose client ID `BROKER_AZURE_CLIENT_ID` sets; in a pod the AKS workload identity webhook injects into, azure-identity uses the pod's federated identity instead, so select `workload-identity` there. Core does not start when the selected credential type misses an input, such as a federated token file it cannot read.
 
 ## Docker container
 
@@ -117,10 +121,11 @@ Core connects to Azure Service Bus through Qpid failover, so a connection that S
 | `BROKER_URL`                          | Message broker url (include protocol, e.g. `amqp://localhost:5672` for RabbitMQ, `amqps://namespace.servicebus.windows.net:5671` for ServiceBus) | ![](https://img.shields.io/badge/-YES-success.svg)        | `N/A`               |
 | `BROKER_USERNAME`                     | Message broker username (required for RabbitMQ and ServiceBus+SAS)                                                                               | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
 | `BROKER_PASSWORD`                     | Message broker password (required for RabbitMQ and ServiceBus+SAS)                                                                               | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
-| `BROKER_AZURE_TENANT_ID`              | Azure AD tenant ID (required for ServiceBus+AAD authentication)                                                                                  | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
-| `BROKER_AZURE_CLIENT_ID`              | Azure AD application (client) ID (required for ServiceBus+AAD)                                                                                   | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
-| `BROKER_AZURE_CLIENT_SECRET`          | Azure AD client secret (required for ServiceBus+AAD authentication)                                                                              | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
-| `BROKER_AZURE_TOKEN_REFRESH_INTERVAL` | Seconds before expiry from which a cached Azure AD token is no longer used for a new connection; not a periodic refresh                          | ![](https://img.shields.io/badge/-NO-red.svg)             | `300`               |
+| `BROKER_AZURE_CREDENTIAL_TYPE`        | Azure AD credential for ServiceBus+AAD: `client-secret`, `workload-identity` or `managed-identity` (required for workload or managed identity)   | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
+| `BROKER_AZURE_TENANT_ID`              | Azure AD tenant ID (required for ServiceBus+AAD with a client secret; overrides `AZURE_TENANT_ID` with workload identity)                        | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
+| `BROKER_AZURE_CLIENT_ID`              | Azure AD client ID (required with a client secret; overrides `AZURE_CLIENT_ID` with workload identity; user-assigned managed identity)           | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
+| `BROKER_AZURE_CLIENT_SECRET`          | Azure AD client secret (required for ServiceBus+AAD with the `client-secret` credential type)                                                    | ![](https://img.shields.io/badge/-CONDITIONAL-yellow.svg) | `N/A`               |
+| `BROKER_AZURE_TOKEN_REFRESH_INTERVAL` | Seconds before expiry from which Core requests a new Azure AD token for a new connection; not a periodic refresh                                 | ![](https://img.shields.io/badge/-NO-red.svg)             | `300`               |
 | `BROKER_AZURE_TOKEN_GETTING_TIMEOUT`  | Azure AD token getting timeout in seconds (required for ServiceBus+AAD authentication)                                                           | ![](https://img.shields.io/badge/-NO-red.svg)             | `30`                |
 | `BROKER_EXCHANGE`                     | Message broker exchange/topic name                                                                                                               | ![](https://img.shields.io/badge/-NO-red.svg)             | `ilm`               |
 | `BROKER_VHOST`                        | Message broker vhost (for RabbitMQ only)                                                                                                         | ![](https://img.shields.io/badge/-NO-red.svg)             | `N/A`               |
