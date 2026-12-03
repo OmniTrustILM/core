@@ -193,6 +193,7 @@ import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.KeySizeUtil;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.NotificationFrequency;
 import com.otilm.core.util.RequestValidatorHelper;
 import com.otilm.core.util.SearchHelper;
 import com.otilm.core.util.SortOrderBuilder;
@@ -3046,7 +3047,8 @@ public class CertificateServiceImpl
 
     @Override
     public int handleNonCompliantCertificatesReminders() {
-        List<UUID> certificates = certificateRepository.findNonCompliantCertificatesWithReminders(OffsetDateTime.now());
+        List<UUID> certificates = certificateRepository
+                .findNonCompliantCertificatesWithReminders(NotificationFrequency.dueBefore(OffsetDateTime.now()));
         for (UUID uuid : certificates) {
             eventProducer.produceMessage(CertificateNotCompliantEventHandler.constructReminderEventMessage(uuid));
         }

@@ -413,7 +413,7 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                AND (c.validation_status IS NULL OR c.validation_status <> 'EXPIRED')
                AND (v.frequency IS NOT NULL OR v.repetitions IS NOT NULL)
                AND (v.repetitions IS NULL OR p.repetitions < v.repetitions)
-               AND (v.frequency IS NULL OR p.last_sent_at + v.frequency < :now)
+               AND (v.frequency IS NULL OR p.last_sent_at + v.frequency <= :dueBefore)
                AND NOT EXISTS (
                      SELECT 1
                        FROM {h-schema}certificate_relation cr
@@ -422,7 +422,7 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                         AND sc.state = 'ISSUED'
                    )
             """, nativeQuery = true)
-    List<UUID> findNonCompliantCertificatesWithReminders(@Param("now") OffsetDateTime now);
+    List<UUID> findNonCompliantCertificatesWithReminders(@Param("dueBefore") OffsetDateTime dueBefore);
 
     @Query(value = """
                 UPDATE {h-schema}certificate
