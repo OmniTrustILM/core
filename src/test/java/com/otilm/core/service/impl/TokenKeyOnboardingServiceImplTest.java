@@ -71,6 +71,8 @@ class TokenKeyOnboardingServiceImplTest {
     private AttributeEngine attributeEngine;
     @Mock
     private OnboardedKeyAttributes onboardedKeyAttributes;
+    @Mock
+    private OnboardedKeyAttributes.Selection keyAttributeSelection;
 
     @InjectMocks
     private TokenKeyOnboardingServiceImpl service;
@@ -225,6 +227,7 @@ class TokenKeyOnboardingServiceImplTest {
             var available = new ProviderKeyEntry(KeyEntryStatus.AVAILABLE, null, "signer", pair, null, null);
             when(keyProviderAdapter.resolveKeyPairs(profile, List.of(pair.keyPairMeta())))
                     .thenReturn(List.of(available));
+            when(onboardedKeyAttributes.forProfile(profile)).thenReturn(keyAttributeSelection);
         }
 
         private TokenKeyOnboardingResultDto onboard(ProviderKeyPair pair) throws Exception {

@@ -731,6 +731,10 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
         return this;
     }
 
+    public void verifyAttributeRegistryRequests(int count) {
+        server.verify(count, WireMock.getRequestedFor(WireMock.urlPathEqualTo(ATTRIBUTE_REGISTRY)));
+    }
+
     /** Answers every key resolution with the JSON as written, for an answer such as an explicit null that DTOs omit. */
     public CryptographyProviderV2ConnectorMock stubKeyResolution(JsonNode answer) {
         server

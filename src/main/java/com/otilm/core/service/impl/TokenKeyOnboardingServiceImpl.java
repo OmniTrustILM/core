@@ -179,7 +179,8 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
                 .resolveKeyPairs(profile, handles);
         Onboarding onboarding = new Onboarding(profile,
                 inventoryOf(profile.tokenInstanceReferenceUuid(), resolutions, importingBeforeResolution),
-                customAttributes, customAttributePermissions, new ArrayList<>());
+                onboardedKeyAttributes.forProfile(profile), customAttributes, customAttributePermissions,
+                new ArrayList<>());
         OnboardTokenKeysResponseDto response = new OnboardTokenKeysResponseDto();
         try {
             for (int index = 0; index < selections.size(); index++) {
@@ -540,8 +541,7 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
             return nameTaken(result, CryptographicKeyWriter.NAME_TAKEN.formatted(name));
         }
         TokenProfileFullModel profile = onboarding.profile();
-        List<RequestAttribute> keyAttributes = onboardedKeyAttributes
-                .storable(profile, resolution.createKeyAttributes());
+        List<RequestAttribute> keyAttributes = onboarding.keyAttributes().storable(resolution.createKeyAttributes());
         Optional<CryptographicKeyBasicModel> onboarded;
         try {
             onboarded = cryptographicKeyWriter
@@ -615,8 +615,7 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
         ProviderKeyPair pair = resolution.keyPair();
         PublicKeyHolderSummary publicKeyRecord = standing.holder();
         TokenProfileFullModel profile = onboarding.profile();
-        List<RequestAttribute> keyAttributes = onboardedKeyAttributes
-                .storable(profile, resolution.createKeyAttributes());
+        List<RequestAttribute> keyAttributes = onboarding.keyAttributes().storable(resolution.createKeyAttributes());
         Optional<CryptographicKeyBasicModel> onboarded;
         try {
             onboarded = cryptographicKeyWriter
@@ -800,13 +799,14 @@ public class TokenKeyOnboardingServiceImpl implements TokenKeyOnboardingExternal
      * One onboarding request after the token resolved its selections.
      *
      * @param inventory what the inventory holds of the key pairs the token resolved
+     * @param keyAttributes selects the Key Attributes of each key
      * @param customAttributes the custom attributes every key of its own takes, or {@code null} for none
      * @param customAttributePermissions permissions applied to the custom attributes
      * @param onboardedKeys the keys the key pairs were registered in so far
      */
     private record Onboarding(TokenProfileFullModel profile, Inventory inventory,
-            List<RequestAttribute> customAttributes, SecurityResourceFilter customAttributePermissions,
-            List<OnboardedKey> onboardedKeys) {
+            OnboardedKeyAttributes.Selection keyAttributes, List<RequestAttribute> customAttributes,
+            SecurityResourceFilter customAttributePermissions, List<OnboardedKey> onboardedKeys) {
 
         void registered(ProviderKeyPair pair, HandleHolderSummary holder, boolean intoExistingKey) {
             inventory.add(pair, holder);

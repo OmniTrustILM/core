@@ -870,27 +870,71 @@ public class AttributeEngine {
         validateDataAttributesContent(connectorUuid, operation, attributes, requestAttributes);
     }
 
+    /** Checks the values a connector reports about the objects it holds. */
+    public ReportedValuesChecker reportedValuesChecker(UUID connectorUuid) {
+        return new ReportedValuesChecker(connectorUuid);
+    }
+
     /**
-     * Keeps each value that matches its stored definition's version, content type and shape. Logs each one it drops.
+     * Keeps the first reported value of each definition when the stored definition accepts it, and reads each
+     * definition once.
      */
-    public List<RequestAttribute> wellFormedDataAttributes(UUID connectorUuid, List<RequestAttribute> values) {
-        List<RequestAttribute> wellFormed = new ArrayList<>();
-        for (RequestAttribute value : values) {
-            Optional<AttributeDefinition> definition = findDataAttributeDefinition(connectorUuid, value);
-            if (definition.isEmpty()) {
-                logger
-                        .warn("Reported value of attribute {} is dropped: it identifies no stored definition",
-                                value.getName());
-                continue;
+    public final class ReportedValuesChecker {
+
+        private final UUID connectorUuid;
+        private final Map<DefinitionReference, Optional<AttributeDefinition>> definitions = new HashMap<>();
+
+        private ReportedValuesChecker(UUID connectorUuid) {
+            this.connectorUuid = connectorUuid;
+        }
+
+        public List<RequestAttribute> wellFormed(List<RequestAttribute> values) {
+            List<RequestAttribute> wellFormed = new ArrayList<>();
+            Set<UUID> definitionsWithAValue = new HashSet<>();
+            for (RequestAttribute value : values) {
+                Optional<AttributeDefinition> definition = definitions
+                        .computeIfAbsent(DefinitionReference.of(value),
+                                reference -> findDataAttributeDefinition(connectorUuid, value));
+                if (definition.isEmpty()) {
+                    logger
+                            .warn("Reported value of attribute {} is dropped: it identifies no stored definition",
+                                    value.getName());
+                } else if (isWellFormed(definition.get(), value)
+                        && firstOfItsDefinition(definitionsWithAValue, definition.get(), value)) {
+                    wellFormed.add(value);
+                }
             }
+            return wellFormed;
+        }
+
+        private static boolean isWellFormed(AttributeDefinition definition, RequestAttribute value) {
             try {
-                requireWellFormed(definition.get(), value);
-                wellFormed.add(value);
+                requireWellFormed(definition, value);
+                return true;
             } catch (AttributeException e) {
                 logger.warn("Reported value of attribute {} is dropped: {}", value.getName(), e.getMessage());
+                return false;
             }
         }
-        return wellFormed;
+
+        /** A later value of the same definition would show on the object as a second value. */
+        private static boolean firstOfItsDefinition(Set<UUID> definitionsWithAValue, AttributeDefinition definition,
+                RequestAttribute value) {
+            if (definitionsWithAValue.add(definition.getUuid())) {
+                return true;
+            }
+            logger
+                    .warn("Reported value of attribute {} is dropped: an earlier value of its definition is kept",
+                            value.getName());
+            return false;
+        }
+    }
+
+    private record DefinitionReference(UUID uuid, String name) {
+
+        static DefinitionReference of(RequestAttribute value) {
+            return new DefinitionReference(value.getUuid(), value.getName());
+        }
     }
 
     private static void requireWellFormed(AttributeDefinition definition, RequestAttribute value)
@@ -930,15 +974,31 @@ public class AttributeEngine {
 
     /**
      * Stores the values a connector reports about an object it holds, in place of the object's data attribute content.
-     * They are stored as reported, so they must come from {@link #wellFormedDataAttributes}.
+     * They are stored as reported, so they must come from a {@link ReportedValuesChecker}.
      */
     @Transactional(rollbackFor = AttributeException.class)
     public void updateObjectReportedDataAttributesContent(ObjectAttributeContentInfo info,
             List<RequestAttribute> values) throws AttributeException {
         deleteOperationObjectAttributesContent(AttributeType.DATA, info);
-        for (var write : inDefinitionOrder(contentWrites(info, values))) {
+        for (var write : inDefinitionOrder(reportedContentWrites(info, values))) {
             storeUnvalidatedObjectAttributeContent(write.definition(), info, write.content());
         }
+    }
+
+    /** Skips a value whose definition was removed after the check, so the object is stored without it. */
+    private List<ContentWrite> reportedContentWrites(ObjectAttributeContentInfo info, List<RequestAttribute> values) {
+        List<ContentWrite> writes = new ArrayList<>();
+        for (RequestAttribute value : values) {
+            Optional<AttributeDefinition> definition = findDataAttributeDefinition(info.connectorUuid(), value);
+            if (definition.isPresent()) {
+                writes.add(new ContentWrite(definition.get(), value.getContent()));
+            } else {
+                logger
+                        .warn("Reported value of attribute {} is dropped: its definition was removed meanwhile",
+                                value.getName());
+            }
+        }
+        return writes;
     }
 
     private void validateDataAttributesContent(UUID connectorUuid, String operation,
