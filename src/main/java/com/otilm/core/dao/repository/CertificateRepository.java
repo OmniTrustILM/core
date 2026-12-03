@@ -641,4 +641,10 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("UPDATE #{#entityName} c SET c.issuerCertificateUuid = :issuerUuid, c.updated = CURRENT_TIMESTAMP "
             + "WHERE c.uuid = :uuid")
     void updateIssuerCertificate(@Param("uuid") UUID uuid, @Param("issuerUuid") UUID issuerUuid);
+
+    /** Sets the signature algorithm of a certificate of any type. */
+    @Modifying
+    @Query("UPDATE #{#entityName} c SET c.signatureAlgorithm = :signatureAlgorithm, c.updated = CURRENT_TIMESTAMP "
+            + "WHERE c.uuid = :uuid")
+    void updateSignatureAlgorithm(@Param("uuid") UUID uuid, @Param("signatureAlgorithm") String signatureAlgorithm);
 }

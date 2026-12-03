@@ -54,6 +54,8 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
         assertThat(certificateRepository.findByUuid(dv.getUuid()).orElseThrow().getIssuerCertificateUuid())
                 .isEqualTo(cvca.getUuid());
         assertThat(certificateRepository.findByUuid(cvca.getUuid()).orElseThrow().getIssuerCertificateUuid()).isNull();
+        assertThat(certificateRepository.findByUuid(terminal.getUuid()).orElseThrow().getSignatureAlgorithm())
+                .isEqualTo("SHA256withECDSA");
     }
 
     @Test
