@@ -523,24 +523,25 @@ public class TrustedCertificateServiceImpl
             return;
         }
         item.pem = addsPlatform ? pemOf(row.getCertificate()) : null;
-        writer.setPurposes(row.getUuid(), requested.validation(), requested.platform());
+        Optional<PendingRemoval> started = writer
+                .setPurposes(row.getUuid(), requested.validation(), requested.platform());
         if (addsPlatform) {
             batch.store(item);
-        } else if (dropsPlatform) {
-            dropFromPlatform(item, managed, batch);
+        } else {
+            started.ifPresent(removal -> dropFromPlatform(item, removal, managed, batch));
         }
     }
 
     /**
-     * Asks the platform to remove a certificate whose platform purpose was dropped. Where ILM no longer manages
-     * platform trust, or the platform holds nothing for it, the removal ends at once.
+     * Asks the platform to remove a certificate whose platform purpose was dropped, by the platform uuid the locked row
+     * held. Where ILM no longer manages platform trust, or the platform holds nothing for it, the removal ends at once.
      */
-    private void dropFromPlatform(BulkItem item, boolean managed, PlatformBatch batch) {
+    private void dropFromPlatform(BulkItem item, PendingRemoval removal, boolean managed, PlatformBatch batch) {
         if (!managed) {
             writer.clearRemovalPending(item.row.getUuid());
             return;
         }
-        Optional<String> platformUuid = batch.platformUuidOf(item);
+        Optional<String> platformUuid = batch.platformUuidOf(item, removal.platformUuid());
         if (platformUuid.isPresent()) {
             batch.remove(item, platformUuid.get());
         } else if (item.message == null) {

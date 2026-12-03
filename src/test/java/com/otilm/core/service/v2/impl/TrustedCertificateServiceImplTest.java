@@ -179,6 +179,8 @@ class TrustedCertificateServiceImplTest {
         TrustedCertificate bothPurposes = aTrustedRow(true, true);
         when(trustedCertificateRepository.findWithCertificateByUuid(bothPurposes.getUuid()))
                 .thenReturn(Optional.of(bothPurposes));
+        when(writer.setPurposes(bothPurposes.getUuid(), true, false))
+                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval("p1")));
         TrustedCertificateUpdateRequestDto request = new TrustedCertificateUpdateRequestDto();
         request.setUuids(List.of(bothPurposes.getUuid().toString()));
         request.setPurposes(EnumSet.of(TrustedCertificatePurpose.VALIDATION));
@@ -192,6 +194,30 @@ class TrustedCertificateServiceImplTest {
         verify(writer).clearRemovalPending(bothPurposes.getUuid());
         verify(platformTrustManager, never()).delete(any());
         verify(platformTrustManager, never()).apply();
+    }
+
+    @Test
+    void deletesTheLockedRowsEntry_whenAnAddRestoredThePlatformPurposeAfterTheUpdateReadTheRow() {
+        // given — Update read the row with no purpose and its removal of p0 pending; an Add then restored the platform
+        // purpose and stored the certificate as p1 before the Update's write dropped it again
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        TrustedCertificate stale = aTrustedRow(false, false);
+        stale.setPlatformRemovalPending(true);
+        stale.setPlatformUuid("p0");
+        when(trustedCertificateRepository.findWithCertificateByUuid(stale.getUuid())).thenReturn(Optional.of(stale));
+        when(writer.setPurposes(stale.getUuid(), true, false))
+                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval("p1")));
+        when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
+        TrustedCertificateUpdateRequestDto request = new TrustedCertificateUpdateRequestDto();
+        request.setUuids(List.of(stale.getUuid().toString()));
+        request.setPurposes(EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        service.updateTrustedCertificates(request);
+
+        // then
+        verify(platformTrustManager).delete("p1");
+        verify(platformTrustManager, never()).delete("p0");
     }
 
     @Test
