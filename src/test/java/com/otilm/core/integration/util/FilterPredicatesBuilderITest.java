@@ -1985,24 +1985,40 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testAuditLogResourceNameFilter_matchesQuotesAndBackslashesLiterally() {
-        String quotedName = "ca \"test\" \\ path";
-        AuditLog quoted = createAuditLog(List.of(new ResourceObjectIdentity(quotedName, UUID.randomUUID())));
+    void matchesNameLiterally_whenResourceNameContainsQuotesAndBackslash() {
+        // given
+        var nameWithJsonSpecialCharacters = "ca \"test\" \\ path";
+        AuditLog matching = createAuditLog(
+                List.of(new ResourceObjectIdentity(nameWithJsonSpecialCharacters, UUID.randomUUID())));
+        createAuditLog(List.of(new ResourceObjectIdentity("ca test path", UUID.randomUUID())));
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+        searchRequestDto
+                .setFilters(List
+                        .of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, nameWithJsonSpecialCharacters)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).containsExactly(matching.getId());
+    }
+
+    @Test
+    void matchesNothing_whenResourceNameIsShapedLikeTwoArrayElements() {
+        // given
         createAuditLog(List
                 .of(new ResourceObjectIdentity("ca-a", UUID.randomUUID()),
                         new ResourceObjectIdentity("ca-b", UUID.randomUUID())));
+        var arrayShapedName = "ca-a\", \"ca-b";
         SearchRequestDto searchRequestDto = new SearchRequestDto();
-
-        searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, quotedName)));
-        Assertions
-                .assertEquals(Set.of(quoted.getId()),
-                        extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
-
         searchRequestDto
-                .setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, "ca-a\", \"ca-b")));
-        Assertions
-                .assertEquals(Set.of(),
-                        extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
+                .setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, arrayShapedName)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).isEmpty();
     }
 
     @Test
