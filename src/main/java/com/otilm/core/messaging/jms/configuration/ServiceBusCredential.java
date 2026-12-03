@@ -1,6 +1,8 @@
 package com.otilm.core.messaging.jms.configuration;
 
 import com.azure.core.credential.TokenCredential;
+import com.azure.core.http.policy.HttpLogDetailLevel;
+import com.azure.core.http.policy.HttpLogOptions;
 import com.azure.identity.ClientSecretCredentialBuilder;
 import com.azure.identity.ManagedIdentityCredentialBuilder;
 import com.azure.identity.WorkloadIdentityCredentialBuilder;
@@ -33,6 +35,14 @@ sealed interface ServiceBusCredential {
         };
     }
 
+    /**
+     * {@code AZURE_HTTP_LOG_DETAIL_LEVEL} would otherwise log token request and response bodies: the client secret, the
+     * projected service account token and the access tokens.
+     */
+    private static HttpLogOptions withoutHttpLogging() {
+        return new HttpLogOptions().setLogLevel(HttpLogDetailLevel.NONE);
+    }
+
     record ClientSecret(String tenantId, String clientId, String clientSecret) implements ServiceBusCredential {
 
         private static ClientSecret of(MessagingProperties.AadAuth aadAuth) {
@@ -51,6 +61,7 @@ sealed interface ServiceBusCredential {
         @Override
         public TokenCredential build() {
             return new ClientSecretCredentialBuilder()
+                    .httpLogOptions(withoutHttpLogging())
                     .tenantId(tenantId)
                     .clientId(clientId)
                     .clientSecret(clientSecret)
@@ -102,6 +113,7 @@ sealed interface ServiceBusCredential {
         @Override
         public TokenCredential build() {
             return new WorkloadIdentityCredentialBuilder()
+                    .httpLogOptions(withoutHttpLogging())
                     .tenantId(tenantId)
                     .clientId(clientId)
                     .tokenFilePath(tokenFilePath)
@@ -116,13 +128,17 @@ sealed interface ServiceBusCredential {
      * in one cache for all credentials, so a new credential gets the cached token until MSAL renews it: after half its
      * lifetime when that exceeds two hours, and otherwise shortly before expiry.
      *
-     * @param clientId the client ID of a user-assigned identity, or {@code null} for the system-assigned one
+     * @param clientId the client ID of a user-assigned identity, or {@code null} for the host's default managed
+     * identity
      */
     record ManagedIdentity(String clientId) implements ServiceBusCredential {
 
         @Override
         public TokenCredential build() {
-            return new ManagedIdentityCredentialBuilder().clientId(clientId).build();
+            return new ManagedIdentityCredentialBuilder()
+                    .httpLogOptions(withoutHttpLogging())
+                    .clientId(clientId)
+                    .build();
         }
     }
 }

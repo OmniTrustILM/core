@@ -257,6 +257,20 @@ class ServiceBusCredentialTest {
             assertThat(second).isNotSameAs(first);
         }
 
+        @Test
+        void passesClientIdToCredential_whenManagedIdentityIsUserAssigned() {
+            // given
+            var userAssignedClientId = "user-assigned-client";
+
+            // when
+            TokenCredential built = new ManagedIdentity(userAssignedClientId).build();
+
+            // then
+            assertThat(built)
+                    .isInstanceOfSatisfying(ManagedIdentityCredential.class,
+                            credential -> assertThat(credential.getClientId()).isEqualTo(userAssignedClientId));
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
 
         static Stream<Arguments> selectedCredentials() {
