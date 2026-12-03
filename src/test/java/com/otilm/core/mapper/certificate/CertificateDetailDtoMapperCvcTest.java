@@ -44,9 +44,11 @@ class CertificateDetailDtoMapperCvcTest {
     @Test
     void mapsTheNamesOfTheTerminalTypeAndTheAccessRights_whenTheTerminalTypeIsDefined() {
         // given
+        String inspectionSystemOid = "0.4.0.127.0.7.3.1.2.1";
+        String bothFingerprintAndIris = "03";
         CvcCertificateEntity certificate = createCvcCertificate();
-        certificate.setTerminalType("0.4.0.127.0.7.3.1.2.1");
-        certificate.setAccessRights("03");
+        certificate.setTerminalType(inspectionSystemOid);
+        certificate.setAccessRights(bothFingerprintAndIris);
 
         // when
         CvcCertificateDetail cvc = (CvcCertificateDetail) CertificateDetailDtoMapper.toDetailDto(certificate);
@@ -54,15 +56,16 @@ class CertificateDetailDtoMapperCvcTest {
         // then
         assertThat(cvc.getTerminalTypeName()).isEqualTo("Inspection system");
         assertThat(cvc.getAccessRightNames()).containsExactly("Read DG3 (fingerprint)", "Read DG4 (iris)");
-        assertThat(cvc.getTerminalType()).isEqualTo("0.4.0.127.0.7.3.1.2.1");
-        assertThat(cvc.getAccessRights()).isEqualTo("03");
+        assertThat(cvc.getTerminalType()).isEqualTo(inspectionSystemOid);
+        assertThat(cvc.getAccessRights()).isEqualTo(bothFingerprintAndIris);
     }
 
     @Test
     void mapsNoNames_whenTheTerminalTypeIsNotDefined() {
         // given
+        String unknownTerminalTypeOid = "0.4.0.127.0.7.3.1.2.9";
         CvcCertificateEntity certificate = createCvcCertificate();
-        certificate.setTerminalType("0.4.0.127.0.7.3.1.2.9");
+        certificate.setTerminalType(unknownTerminalTypeOid);
 
         // when
         CvcCertificateDetail cvc = (CvcCertificateDetail) CertificateDetailDtoMapper.toDetailDto(certificate);
@@ -70,7 +73,22 @@ class CertificateDetailDtoMapperCvcTest {
         // then
         assertThat(cvc.getTerminalTypeName()).isNull();
         assertThat(cvc.getAccessRightNames()).isNull();
-        assertThat(cvc.getTerminalType()).isEqualTo("0.4.0.127.0.7.3.1.2.9");
+        assertThat(cvc.getTerminalType()).isEqualTo(unknownTerminalTypeOid);
+    }
+
+    @Test
+    void mapsNoNames_whenTheCertificateIsRequestedAndHasNoTerminalTypeYet() {
+        // given
+        CvcCertificateEntity certificate = createCvcCertificate();
+        certificate.setTerminalType(null);
+        certificate.setAccessRights(null);
+
+        // when
+        CvcCertificateDetail cvc = (CvcCertificateDetail) CertificateDetailDtoMapper.toDetailDto(certificate);
+
+        // then
+        assertThat(cvc.getTerminalTypeName()).isNull();
+        assertThat(cvc.getAccessRightNames()).isNull();
     }
 
     @Test

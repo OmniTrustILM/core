@@ -40,9 +40,9 @@ public final class CvcAccessRights {
     private CvcAccessRights() {
     }
 
-    /** The name of a terminal type, empty when the object identifier is none the specification defines. */
+    /** The name of a terminal type, empty when the object identifier is none the specification defines, or absent. */
     public static Optional<String> terminalTypeName(String terminalType) {
-        return Optional.ofNullable(TERMINAL_TYPE_NAMES.get(terminalType));
+        return terminalType == null ? Optional.empty() : Optional.ofNullable(TERMINAL_TYPE_NAMES.get(terminalType));
     }
 
     /**
@@ -52,7 +52,7 @@ public final class CvcAccessRights {
      * @param accessRights the relative authorization in hexadecimal, without the two bits that carry the role
      */
     public static Optional<List<String>> rightNames(String terminalType, String accessRights) {
-        List<Right> rights = RIGHTS.get(terminalType);
+        List<Right> rights = terminalType == null ? null : RIGHTS.get(terminalType);
         if (rights == null || accessRights == null || accessRights.length() != 2 * widthOf(terminalType)
                 || !accessRights.matches("[0-9a-fA-F]+")) {
             return Optional.empty();
