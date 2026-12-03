@@ -33,6 +33,7 @@ import com.otilm.core.model.crypto.TokenProfileFullModel;
 import com.otilm.core.model.crypto.TokenProfileListModel;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
@@ -265,6 +266,11 @@ public class TokenProfileServiceImpl implements TokenProfileExternalService, Tok
     public void updateKeyUsages(SecuredParentUUID tokenInstanceUuid, SecuredUUID tokenProfileUuid,
             List<KeyUsage> usages) throws NotFoundException {
         tokenProfileWriter.setUsagesScoped(tokenInstanceUuid.getValue(), tokenProfileUuid.getValue(), usages);
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional.of(new ListingParent(Resource.TOKEN, ResourceAction.LIST, "tokenInstanceReferenceUuid"));
     }
 
     @Override

@@ -8,6 +8,7 @@ import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.v3.content.data.ResourceObjectContentData;
 import com.otilm.api.model.core.scheduler.PaginationRequestDto;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 
@@ -40,6 +41,14 @@ public interface ResourceExtensionService {
      */
     List<NameAndUuidDto> listResourceObjects(SecurityFilter filter, List<SearchFilterRequestDto> filters,
             PaginationRequestDto pagination);
+
+    /**
+     * The parent the resource's regular listing narrows its objects by, which any other listing of its objects or of
+     * values read from them must apply as well.
+     */
+    default Optional<ListingParent> listingParent() {
+        return Optional.empty();
+    }
 
     /**
      * Function to evaluate the permission for the objects and its parents based on the UUID

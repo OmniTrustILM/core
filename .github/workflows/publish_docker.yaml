@@ -27,3 +27,4 @@ jobs:
       pre-build: maven
       build-args: |
         VERSION=${{ github.ref_name }}
+        APK_UPGRADE_RUN=${{ github.run_id }}-${{ github.run_attempt }}

@@ -50,6 +50,7 @@ import com.otilm.core.util.FilterPredicatesBuilder;
 import jakarta.persistence.metamodel.Attribute;
 import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -286,6 +287,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
         // Apply comparing function on value in object and value in condition, based on operator and field type, return
         // whether the condition is satisfied
         try {
+            requireListOperand(fieldType, operator, conditionValue);
             if (!(objectValue instanceof Collection<?> objectValues)) {
                 BiPredicate<Object, Object> comparison = comparisonFor(fieldType, operator, filterField.getLabel());
                 if (objectValue == null) {
@@ -321,6 +323,16 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             throw new RuleException(
                     "Condition on field '%s' is not set properly: value '%s' cannot be used with operator '%s'"
                             .formatted(filterField.getLabel(), conditionValue, operator.getLabel()));
+        }
+    }
+
+    // An absent value or an empty collection is decided without the comparator, so its operand check runs first.
+    private static void requireListOperand(FilterFieldType fieldType, FilterConditionOperator operator,
+            Object conditionValue) {
+        boolean listEquality = operator == FilterConditionOperator.EQUALS
+                || operator == FilterConditionOperator.NOT_EQUALS;
+        if (fieldType == FilterFieldType.LIST && listEquality && conditionValue == null) {
+            throw new IllegalArgumentException("A list condition needs a value to compare with.");
         }
     }
 
@@ -865,12 +877,34 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
 
         listOperatorFunctionMap = new EnumMap<>(FilterConditionOperator.class);
         listOperatorFunctionMap.putAll(commonOperatorFunctionMap);
-        listOperatorFunctionMap.put(FilterConditionOperator.EQUALS, (o, c) -> ((Collection<?>) c).contains(o));
-        listOperatorFunctionMap.put(FilterConditionOperator.NOT_EQUALS, (o, c) -> !((Collection<?>) c).contains(o));
+        listOperatorFunctionMap.put(FilterConditionOperator.EQUALS, TriggerEvaluator::isListedValue);
+        listOperatorFunctionMap.put(FilterConditionOperator.NOT_EQUALS, (o, c) -> !isListedValue(o, c));
         fieldTypeToOperatorActionMap.put(FilterFieldType.LIST, listOperatorFunctionMap);
 
         fieldTypeToOperatorActionMap.put(FilterFieldType.BOOLEAN, commonOperatorFunctionMap);
 
+    }
+
+    // A list field whose stored values the caller may not see is offered as one typed value, so a condition saved
+    // from it holds a scalar, as text or as a number. An integral one is parsed as the listing filter parses it, in
+    // plain integer notation, but at any magnitude, so a value outside the field's range matches nothing.
+    private static boolean isListedValue(Object objectValue, Object conditionValue) {
+        if (conditionValue instanceof Collection<?> values) {
+            return values.contains(objectValue);
+        }
+        if (conditionValue == null) {
+            throw new IllegalArgumentException("A list condition needs a value to compare with.");
+        }
+        String typedValue = conditionValue.toString();
+        return switch (objectValue) {
+            case Integer integer -> isSameIntegral(integer, typedValue);
+            case Long longValue -> isSameIntegral(longValue, typedValue);
+            default -> typedValue.equals(objectValue.toString());
+        };
+    }
+
+    private static boolean isSameIntegral(long objectValue, String typedValue) {
+        return BigInteger.valueOf(objectValue).equals(new BigInteger(typedValue));
     }
 
     // Entity date attributes arrive as java.util.Date from the legacy columns and as OffsetDateTime or Instant from
