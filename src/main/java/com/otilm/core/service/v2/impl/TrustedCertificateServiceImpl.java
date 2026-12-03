@@ -80,7 +80,6 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.CertificateException;
-import java.security.cert.CertificateFactory;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -98,6 +97,7 @@ import java.util.function.BiFunction;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.function.TriFunction;
+import org.bouncycastle.jcajce.provider.asymmetric.x509.CertificateFactory;
 import org.bouncycastle.openssl.PEMParser;
 import org.bouncycastle.util.encoders.DecoderException;
 import org.bouncycastle.util.io.pem.PemObject;
@@ -234,10 +234,7 @@ public class TrustedCertificateServiceImpl
         List<BulkItem> items = byContent
                 ? List.of(resolveContent(request.getCertificateContent().content(), requested, now))
                 : resolveUuids(request.getCertificateUuids(), requested, now);
-        items
-                .stream()
-                .filter(BulkItem::isAccepted)
-                .forEach(item -> perItem(item, () -> recordIntent(item, requested, now)));
+        items.stream().filter(BulkItem::isAccepted).forEach(item -> perItem(item, () -> recordIntent(item, requested)));
         if (requested.platform()) {
             PlatformBatch batch = new PlatformBatch(now);
             items.stream().filter(BulkItem::isAccepted).forEach(item -> perItem(item, () -> batch.store(item)));
@@ -311,12 +308,12 @@ public class TrustedCertificateServiceImpl
         List<BulkItem> items = uuids == null ? rowsToReapply() : resolveRows(requireUuids(uuids));
         PlatformBatch batch = new PlatformBatch(now);
         items.stream().filter(BulkItem::isAccepted).forEach(item -> perItem(item, () -> reapply(item, batch, now)));
-        boolean applied = batch.apply();
+        batch.apply();
         items
                 .stream()
                 .filter(BulkItem::isAccepted)
-                .filter(item -> item.message != null || !applied)
-                .forEach(item -> item.refuse(item.message != null ? item.message : NOT_APPLIED));
+                .filter(item -> item.message != null)
+                .forEach(item -> item.refuse(item.message));
         return toBulkResult(items);
     }
 
@@ -442,14 +439,13 @@ public class TrustedCertificateServiceImpl
         return count > 1;
     }
 
+    /** Counts with the parser the inventory reads the certificate with, so both agree on what the content holds. */
     private static int encodedCertificateCount(byte[] encoded) {
         try {
-            return CertificateFactory
-                    .getInstance("X.509")
-                    .generateCertificates(new ByteArrayInputStream(encoded))
-                    .size();
+            return new CertificateFactory().engineGenerateCertificates(new ByteArrayInputStream(encoded)).size();
         } catch (CertificateException e) {
-            return 0;
+            // a bundle cut off or damaged after its first certificate is not one certificate either
+            throw new ValidationException(NOT_ONE_CERTIFICATE);
         }
     }
 
@@ -471,7 +467,7 @@ public class TrustedCertificateServiceImpl
         item.pem = requested.platform() ? pemOf(item.certificate) : null;
     }
 
-    private void recordIntent(BulkItem item, Purposes requested, OffsetDateTime now) {
+    private void recordIntent(BulkItem item, Purposes requested) {
         try {
             if (item.row == null) {
                 TrustedCertificatePlatformState state = requested.platform()
@@ -484,9 +480,6 @@ public class TrustedCertificateServiceImpl
             }
             TrustedCertificate row = item.row;
             writer.setPurposes(row.getUuid(), row.isValidation() || requested.validation(), requested.platform());
-            if (requested.platform()) {
-                writer.recordObserved(row.getUuid(), TrustedCertificatePlatformState.PENDING, null, now);
-            }
             item.trustUuid = row.getUuid();
         } catch (DataIntegrityViolationException e) {
             logger.debug("Certificate {} was trusted concurrently", item.certificate.getUuid());
@@ -532,7 +525,6 @@ public class TrustedCertificateServiceImpl
         item.pem = addsPlatform ? pemOf(row.getCertificate()) : null;
         writer.setPurposes(row.getUuid(), requested.validation(), requested.platform());
         if (addsPlatform) {
-            writer.recordObserved(row.getUuid(), TrustedCertificatePlatformState.PENDING, null, now);
             batch.store(item);
         } else if (dropsPlatform) {
             dropFromPlatform(item, managed, batch);
@@ -558,7 +550,8 @@ public class TrustedCertificateServiceImpl
 
     /**
      * Removes all trust from a row. A row the platform holds stays, with the removal pending, until the platform
-     * confirms it; any other row is deleted at once.
+     * confirms it; any other row is deleted at once. A removal already pending sends its delete again, since an earlier
+     * Remove may have stopped before its delete went out and the platform answers a repeated delete as done.
      */
     private void removeTrust(BulkItem item, boolean managed, PlatformBatch batch) {
         Optional<PendingRemoval> pending = writer.removeAllTrust(item.row.getUuid(), managed);
@@ -566,16 +559,13 @@ public class TrustedCertificateServiceImpl
             item.trustUuid = null;
             return;
         }
-        PendingRemoval locked = pending.get();
-        Optional<String> platformUuid = batch.platformUuidOf(item, locked.platformUuid());
-        if (platformUuid.isEmpty()) {
-            if (item.message == null) {
-                // an Add that restored the row while the platform was read keeps it
-                writer.settleConfirmedRemoval(item.row.getUuid());
-                item.trustUuid = null;
-            }
-        } else if (locked.wasPlatform() || locked.platformUuid() == null) {
+        Optional<String> platformUuid = batch.platformUuidOf(item, pending.get().platformUuid());
+        if (platformUuid.isPresent()) {
             batch.remove(item, platformUuid.get());
+        } else if (item.message == null) {
+            // an Add that restored the row while the platform was read keeps it
+            writer.settleConfirmedRemoval(item.row.getUuid());
+            item.trustUuid = null;
         }
     }
 
@@ -784,14 +774,12 @@ public class TrustedCertificateServiceImpl
 
         /**
          * Applies the stored changes once and records the outcome on the rows still trusted for the platform. When the
-         * platform cannot be asked, stored rows stay pending, and removals and withdrawals are kept failed for
-         * Re-apply.
-         *
-         * @return false when the platform could not be asked to apply
+         * platform cannot be asked, the items the batch carried are marked not applied: stored rows stay pending, and
+         * removals and withdrawals are kept failed for Re-apply.
          */
-        private boolean apply() {
+        private void apply() {
             if (onPlatform.isEmpty() && removing.isEmpty() && withdrawals.isEmpty()) {
-                return true;
+                return;
             }
             PlatformApplyResult result;
             try {
@@ -806,7 +794,7 @@ public class TrustedCertificateServiceImpl
                 withdrawals
                         .forEach(withdrawal -> keepRemovalToRetry(withdrawal.item(), withdrawal.platformUuid(),
                                 WITHDRAWAL_FAILED));
-                return false;
+                return;
             }
             switch (result.outcome()) {
                 case DEPLOYING -> {
@@ -823,7 +811,6 @@ public class TrustedCertificateServiceImpl
                                         ProvisioningPlatformTrust.NO_STATE_MESSAGE, now));
                 case NOTHING_TO_APPLY -> logger.debug("Platform had nothing to apply");
             }
-            return true;
         }
     }
 
@@ -1023,6 +1010,9 @@ public class TrustedCertificateServiceImpl
                 .filter(searchFilter -> searchFilter.getFieldSource() != FilterFieldSource.PROPERTY)
                 .findFirst()
                 .ifPresent(searchFilter -> {
+                    if (searchFilter.getFieldSource() == null) {
+                        throw new ValidationException("A filter must name the source of its field");
+                    }
                     throw new ValidationException(
                             "Trusted certificates are filtered by their own properties only, not by %s fields"
                                     .formatted(searchFilter.getFieldSource().getLabel()));

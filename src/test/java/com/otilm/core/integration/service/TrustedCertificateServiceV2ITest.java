@@ -46,6 +46,7 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
+import com.otilm.core.enums.FilterField;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.helpers.CertificateUploader;
 import com.otilm.core.messaging.jms.producers.ValidationProducer;
@@ -65,12 +66,14 @@ import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.EnumSet;
@@ -406,12 +409,67 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         assertThat(trustedCertificateRepository.count()).isZero();
     }
 
+    @Test
+    void throwsValidation_whenAddingAPkcs7BundleOfTwoCertificates() throws Exception {
+        // given
+        byte[] bundle = pkcs7Of(generateRootCa(Validity.TEN_YEARS), generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificateAddRequestDto request = anAddRequest(new UploadedFile(bundle),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
+        assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @Test
+    void throwsValidation_whenAddingAPemPkcs7BlockOfTwoCertificates() throws Exception {
+        // given
+        byte[] bundle = pkcs7Of(generateRootCa(Validity.TEN_YEARS), generateRootCa(Validity.TEN_YEARS));
+        String pemBundle = "-----BEGIN PKCS7-----\n" + Base64.getMimeEncoder().encodeToString(bundle)
+                + "\n-----END PKCS7-----\n";
+        TrustedCertificateAddRequestDto request = anAddRequest(
+                new UploadedFile(pemBundle.getBytes(StandardCharsets.US_ASCII)),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
+        assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @Test
+    void throwsValidation_whenABinaryFileEndsInATruncatedCertificate() throws Exception {
+        // given — a DER certificate followed by the first half of another
+        byte[] first = generateRootCa(Validity.TEN_YEARS).getEncoded();
+        byte[] second = generateRootCa(Validity.TEN_YEARS).getEncoded();
+        byte[] truncatedChain = Arrays.copyOf(first, first.length + second.length / 2);
+        System.arraycopy(second, 0, truncatedChain, first.length, second.length / 2);
+        TrustedCertificateAddRequestDto request = anAddRequest(new UploadedFile(truncatedChain),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "-----BEGIN CERTIFICATE-----\n@@@@\n-----END CERTIFICATE-----\n",
-            "-----BEGIN CERTIFICATE-----\nMIIB\n"})
+            "-----BEGIN CERTIFICATE-----\nMIIB\n",
+            "-----BEGIN PKCS7-----\nMIIB\n-----END PKCS7-----\n"})
     void throwsValidation_whenABlockAfterTheFirstCertificateCannotBeRead(String unreadableBlock) throws Exception {
-        // given — a damaged chain file: a corrupt body, or a last block cut off before its END line
+        // given — a damaged chain file: a corrupt body, a last block cut off before its END line, or a bundle whose
+        // contents are cut off
         String damagedChain = pemOf(generateRootCa(Validity.TEN_YEARS)) + unreadableBlock;
         TrustedCertificateAddRequestDto request = anAddRequest(
                 new UploadedFile(damagedChain.getBytes(StandardCharsets.US_ASCII)),
@@ -1046,6 +1104,34 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void reportsALocallySettledRemovalAsDone_whenTheApplyOfAnotherItemFails() throws Exception {
+        // given — a failed removal the platform no longer lists, and a stored row whose apply then fails
+        Certificate removedCa = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificate settledLocally = writer
+                .insert(X509CertificateEntity.from(removedCa), false, true, TrustedCertificatePlatformState.FAILED);
+        writer.markRemovalPending(settledLocally.getUuid());
+        writer
+                .recordObserved(settledLocally.getUuid(), TrustedCertificatePlatformState.REMOVAL_FAILED,
+                        "The platform removal failed", OffsetDateTime.now());
+        TrustedCertificate stored = persistPlatformRow(certificateUploader.upload(generateRootCa(Validity.TEN_YEARS)),
+                TrustedCertificatePlatformState.FAILED);
+        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[]")));
+        stubApply(500);
+        TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
+        request.setUuids(List.of(settledLocally.getUuid().toString(), stored.getUuid().toString()));
+
+        // when
+        TrustedCertificateBulkResultDto result = trustedCertificateService.applyTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems())
+                .extracting(TrustedCertificateBulkItemDto::getReference, TrustedCertificateBulkItemDto::isSuccess)
+                .containsExactly(tuple(settledLocally.getUuid().toString(), true),
+                        tuple(stored.getUuid().toString(), false));
+        assertThat(trustedCertificateRepository.findById(settledLocally.getUuid())).isEmpty();
+    }
+
+    @Test
     void reportsTheChangeAsNotApplied_whenTheApplyOfAnAddFails() throws Exception {
         // given
         stubCreate(PLATFORM_UUID);
@@ -1179,6 +1265,27 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         assertThat(removal.isPlatformRemovalPending()).isTrue();
         assertThat(removal.getPlatformUuid()).isEqualTo(PLATFORM_UUID);
         assertThat(removal.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVING);
+    }
+
+    @Test
+    void keepsTheRemovalToRetry_whenThePlatformCannotBeReadForACertificateWhoseCreateAnswerWasLost() throws Exception {
+        // given
+        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificate createAnswerLost = writer
+                .insert(X509CertificateEntity.from(ca), false, true, TrustedCertificatePlatformState.FAILED);
+        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(aResponse().withStatus(500)));
+
+        // when
+        TrustedCertificateBulkResultDto result = trustedCertificateService
+                .removeTrustedCertificates(aRemoveRequest(createAnswerLost));
+
+        // then
+        assertThat(result.getItems())
+                .singleElement()
+                .satisfies(item -> assertThat(item.getMessage()).isEqualTo("The platform removal failed"));
+        TrustedCertificate removal = trustedCertificateRepository.findById(createAnswerLost.getUuid()).orElseThrow();
+        assertThat(removal.isPlatformRemovalPending()).isTrue();
+        assertThat(removal.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
     }
 
     @Test
@@ -1389,6 +1496,23 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
 
             // when
             ThrowingCallable listing = () -> list(byFingerprint);
+
+            // then
+            assertThatThrownBy(listing).isInstanceOf(ValidationException.class);
+        }
+
+        @Test
+        void refusesTheFilter_whenItNamesNoFieldSource() throws Exception {
+            // given
+            persistValidationRow(generateRootCa(Validity.TEN_YEARS));
+            SearchRequestDto withoutSource = SearchRequestDtoBuilder.all();
+            withoutSource
+                    .setFilters(List
+                            .of(new SearchFilterRequestDto(null, FilterField.TRUSTED_CERTIFICATE_SUBJECT_DN.name(),
+                                    FilterConditionOperator.EQUALS, "CN=Root")));
+
+            // when
+            ThrowingCallable listing = () -> list(withoutSource);
 
             // then
             assertThatThrownBy(listing).isInstanceOf(ValidationException.class);
@@ -1749,6 +1873,10 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
                 .getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII))
                 .encodeToString(certificate.getEncoded());
         return "-----BEGIN CERTIFICATE-----\n" + body + "\n-----END CERTIFICATE-----\n";
+    }
+
+    private static byte[] pkcs7Of(X509Certificate... certificates) throws Exception {
+        return CertificateFactory.getInstance("X.509").generateCertPath(List.of(certificates)).getEncoded("PKCS7");
     }
 
     private static UploadedFile fileOf(X509Certificate certificate) throws Exception {

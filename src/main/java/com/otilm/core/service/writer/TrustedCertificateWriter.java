@@ -91,9 +91,10 @@ public class TrustedCertificateWriter {
     }
 
     /**
-     * Replaces the purposes of a trust row. Dropping the platform purpose keeps the row with its removal pending until
-     * the platform confirms it, and adding it back cancels that removal. Call it to drop the platform purpose only
-     * where platform trust is managed; elsewhere delete the row.
+     * Replaces the purposes of a trust row. Adding the platform purpose records the row as pending on the platform in
+     * the same transaction, so it is never trusted for the platform without a state. Dropping the platform purpose
+     * keeps the row with its removal pending until the platform confirms it, and adding it back cancels that removal.
+     * Call it to drop the platform purpose only where platform trust is managed; elsewhere delete the row.
      *
      * @throws IllegalArgumentException when no purpose would be left and no platform removal is pending; dropping the
      * last purpose is a removal
@@ -105,11 +106,17 @@ public class TrustedCertificateWriter {
         if (!validation && !platform && !removalPending) {
             throw new IllegalArgumentException("Trusted certificate %s would keep no purpose".formatted(trustUuid));
         }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        if (platform && !row.isPlatform()) {
+            row.setPlatformState(TrustedCertificatePlatformState.PENDING);
+            row.setPlatformStateMessage(null);
+            row.setPlatformStateCheckedAt(now);
+        }
         boolean validationChanged = row.isValidation() != validation;
         row.setValidation(validation);
         row.setPlatform(platform);
         row.setPlatformRemovalPending(removalPending);
-        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        row.setUpdatedAt(now);
         trustedCertificateRepository.saveAndFlush(row);
         if (validationChanged) {
             writeTrustedCa(row.getCertificateUuid(), validation);
@@ -189,7 +196,7 @@ public class TrustedCertificateWriter {
             return Optional.empty();
         }
         if (platformManaged && (row.get().isPlatform() || row.get().isPlatformRemovalPending())) {
-            PendingRemoval locked = new PendingRemoval(row.get().isPlatform(), row.get().getPlatformUuid());
+            PendingRemoval locked = new PendingRemoval(row.get().getPlatformUuid());
             pendRemoval(row.get());
             return Optional.of(locked);
         }
@@ -200,10 +207,9 @@ public class TrustedCertificateWriter {
     /**
      * A row whose platform removal is now pending, as it stood under its lock.
      *
-     * @param wasPlatform whether the row was trusted for the platform
      * @param platformUuid the platform's identifier of its certificate; {@code null} when none was recorded
      */
-    public record PendingRemoval(boolean wasPlatform, String platformUuid) {
+    public record PendingRemoval(String platformUuid) {
     }
 
     /**

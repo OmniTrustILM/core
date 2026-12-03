@@ -52,6 +52,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
@@ -367,7 +368,7 @@ class TrustedCertificateServiceImplTest {
         when(platformTrustManager.isManaged()).thenReturn(true);
         when(trustedCertificateRepository.findWithCertificateByUuid(stale.getUuid())).thenReturn(Optional.of(stale));
         when(writer.removeAllTrust(stale.getUuid(), true))
-                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval(true, "p1")));
+                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval("p1")));
         when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
         TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
         request.setUuids(List.of(stale.getUuid().toString()));
@@ -378,6 +379,29 @@ class TrustedCertificateServiceImplTest {
         // then
         verify(platformTrustManager).delete("p1");
         verify(platformTrustManager, never()).delete("p0");
+    }
+
+    @Test
+    void resendsTheDelete_whenRemovingARowWhoseRemovalIsAlreadyPending() {
+        // given — an earlier Remove committed the removal under p0 but stopped before its delete went out
+        TrustedCertificate pending = aTrustedRow(false, true);
+        pending.setPlatform(false);
+        pending.setPlatformRemovalPending(true);
+        pending.setPlatformUuid("p0");
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(trustedCertificateRepository.findWithCertificateByUuid(pending.getUuid()))
+                .thenReturn(Optional.of(pending));
+        when(writer.removeAllTrust(pending.getUuid(), true))
+                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval("p0")));
+        when(platformTrustManager.apply()).thenReturn(PlatformApplyResult.nothingToApply());
+        TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
+        request.setUuids(List.of(pending.getUuid().toString()));
+
+        // when
+        service.removeTrustedCertificates(request);
+
+        // then
+        verify(platformTrustManager).delete("p0");
     }
 
     @Test
@@ -405,7 +429,7 @@ class TrustedCertificateServiceImplTest {
         when(platformTrustManager.isManaged()).thenReturn(true);
         when(trustedCertificateRepository.findWithCertificateByUuid(row.getUuid())).thenReturn(Optional.of(row));
         when(writer.removeAllTrust(row.getUuid(), true))
-                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval(true, null)));
+                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval(null)));
         when(platformTrustManager.list()).thenReturn(List.of());
         TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
         request.setUuids(List.of(row.getUuid().toString()));
@@ -429,8 +453,9 @@ class TrustedCertificateServiceImplTest {
                 .withNotAfter(new Date(System.currentTimeMillis() + 365L * 86_400_000L))
                 .withCertificateContentId(1L)
                 .build();
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(new byte[]{0x30, 0x00}));
+        CertificateContent content = aCertificateContent()
+                .withContent(Base64.getEncoder().encodeToString(new byte[]{0x30, 0x00}))
+                .build();
         TrustedCertificate row = new TrustedCertificate();
         row.setUuid(UUID.randomUUID());
         row.setCertificateUuid(certificateUuid);
