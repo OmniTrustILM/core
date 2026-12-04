@@ -18,6 +18,7 @@ class CvcAccessRightsTest {
     private static final String AUTHENTICATION_TERMINAL = "0.4.0.127.0.7.3.1.2.2";
     private static final String SIGNATURE_TERMINAL = "0.4.0.127.0.7.3.1.2.3";
 
+    // ── TerminalTypeName ─────────────────────────────────────────────────────
     @Nested
     class TerminalTypeName {
 
@@ -57,6 +58,7 @@ class CvcAccessRightsTest {
             assertThat(name).isEmpty();
         }
 
+        // ── Helpers ──────────────────────────────────────────────────────────
         private static Stream<Arguments> terminalTypesWithTheirNames() {
             return Stream
                     .of(arguments(INSPECTION_SYSTEM, "Inspection system"),
@@ -65,6 +67,7 @@ class CvcAccessRightsTest {
         }
     }
 
+    // ── RightNames ───────────────────────────────────────────────────────────
     @Nested
     class RightNames {
 
@@ -183,6 +186,7 @@ class CvcAccessRightsTest {
             assertThat(names).isEmpty();
         }
 
+        // ── Helpers ──────────────────────────────────────────────────────────
         private static Stream<Arguments> inspectionSystemRights() {
             return Stream
                     .of(arguments("01", List.of("Read DG3 (fingerprint)")), arguments("02", List.of("Read DG4 (iris)")),
