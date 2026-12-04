@@ -137,6 +137,7 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
+import com.otilm.core.exception.CertificateNotUploadedException;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.jms.producers.NotificationProducer;
 import com.otilm.core.messaging.model.NotificationMessage;
@@ -1109,7 +1110,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
             // when / then
             assertThatThrownBy(() -> certificateService.uploadSync(request))
-                    .isInstanceOf(CertificateException.class)
+                    .isInstanceOf(CertificateNotUploadedException.class)
                     .hasMessage(
                             "Certificate was not uploaded. See Certificate Uploaded Event History for more details.");
         }
