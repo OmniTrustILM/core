@@ -925,7 +925,7 @@ public class FilterPredicatesBuilder {
             Expression expression, String filterValue) {
         return criteriaBuilder
                 .function(PostgresFunctionContributor.JSONB_CONTAINS, Boolean.class, expression,
-                        criteriaBuilder.literal("[\"%s\"]".formatted(filterValue)));
+                        criteriaBuilder.literal(SerializationUtil.serialize(List.of(filterValue))));
     }
 
     private static Predicate getNativeArrayEqualsExpression(CriteriaBuilder criteriaBuilder, List<Object> filterValues,
