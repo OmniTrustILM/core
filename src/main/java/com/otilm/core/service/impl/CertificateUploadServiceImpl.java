@@ -12,6 +12,7 @@ import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.events.handlers.CertificateUploadedEventHandler;
+import com.otilm.core.exception.CertificateNotUploadedException;
 import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.messaging.model.CertificateUploadEventMessageData;
 import com.otilm.core.messaging.model.EventMessage;
@@ -85,7 +86,7 @@ public class CertificateUploadServiceImpl implements CertificateUploadService {
                 throw new CertificateException("Failed to produce certificate upload event: " + e.getMessage());
             }
             if (certificateRepository.findByFingerprint(fingerprint).isEmpty()) {
-                throw new CertificateException(
+                throw new CertificateNotUploadedException(
                         "Certificate was not uploaded. See Certificate Uploaded Event History for more details.");
             }
         } else {
