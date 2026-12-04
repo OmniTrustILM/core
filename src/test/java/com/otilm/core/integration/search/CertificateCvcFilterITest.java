@@ -31,6 +31,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class CertificateCvcFilterITest extends BaseSpringBootTest {
 
+    /** A terminal type other than the one of the terminal sample: authentication terminal. */
+    private static final String OTHER_TERMINAL_TYPE = "0.4.0.127.0.7.3.1.2.2";
+
     @Autowired
     private CertificateServiceImpl certificateService;
 
@@ -59,9 +62,10 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     @Test
     void selectsTheCvcs_whenFilteringByTheTypeCvc() {
         // given — an X.509 certificate, a CVCA, a DV and a terminal stored by the setup
+        var cvcType = "CVC";
 
         // when
-        Set<String> found = search(FilterField.CERTIFICATE_TYPE, "CVC");
+        Set<String> found = search(FilterField.CERTIFICATE_TYPE, cvcType);
 
         // then
         assertThat(found).containsExactlyInAnyOrder(readUuid(cvca), readUuid(dv), readUuid(terminal));
@@ -70,9 +74,10 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     @Test
     void selectsTheX509Certificate_whenFilteringByTheTypeX509() {
         // given — an X.509 certificate, a CVCA, a DV and a terminal stored by the setup
+        var x509Type = "X.509";
 
         // when
-        Set<String> found = search(FilterField.CERTIFICATE_TYPE, "X.509");
+        Set<String> found = search(FilterField.CERTIFICATE_TYPE, x509Type);
 
         // then
         assertThat(found).containsExactly(readUuid(x509));
@@ -103,9 +108,10 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     @Test
     void selectsTheCertificatesOfTheRole_whenFilteringByTheRole() {
         // given — an X.509 certificate, a CVCA, a DV and a terminal stored by the setup
+        var domesticDvRole = "dv-domestic";
 
         // when
-        Set<String> found = search(FilterField.CVC_ROLE, "dv-domestic");
+        Set<String> found = search(FilterField.CVC_ROLE, domesticDvRole);
 
         // then
         assertThat(found).containsExactly(readUuid(dv));
@@ -113,13 +119,16 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
 
     @Test
     void selectsTheCertificatesOfTheTerminalType_whenFilteringByIt() {
-        // given — an X.509 certificate, a CVCA, a DV and a terminal stored by the setup
+        // given — the DV is of another terminal type than the CVCA and the terminal
+        var requestedTerminalType = terminal.getTerminalType();
+        dv.setTerminalType(OTHER_TERMINAL_TYPE);
+        certificateRepository.save(dv);
 
         // when
-        Set<String> found = search(FilterField.CVC_TERMINAL_TYPE, terminal.getTerminalType());
+        Set<String> found = search(FilterField.CVC_TERMINAL_TYPE, requestedTerminalType);
 
         // then
-        assertThat(found).contains(readUuid(terminal)).doesNotContain(readUuid(x509));
+        assertThat(found).containsExactlyInAnyOrder(readUuid(cvca), readUuid(terminal));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
