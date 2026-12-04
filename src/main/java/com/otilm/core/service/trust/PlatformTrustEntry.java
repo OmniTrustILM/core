@@ -20,6 +20,7 @@ import java.util.Objects;
 import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1String;
+import org.bouncycastle.asn1.x500.AttributeTypeAndValue;
 import org.bouncycastle.asn1.x500.RDN;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.style.BCStyle;
@@ -68,16 +69,23 @@ public record PlatformTrustEntry(String platformUuid, byte[] certificateContent,
     }
 
     /**
-     * A subject or issuer as provisioning names it: the common name, the last one where a name carries several, and the
-     * RFC 2253 name where it carries none.
+     * A subject or issuer as provisioning names it: the common name, the last one where a name carries several, as its
+     * parser reads every attribute of every RDN, and the RFC 2253 name where it carries none or an empty one.
      */
     public static String provisioningName(X500Principal principal) {
-        RDN[] commonNames = X500Name.getInstance(principal.getEncoded()).getRDNs(BCStyle.CN);
-        if (commonNames.length == 0) {
-            return principal.getName(X500Principal.RFC2253);
+        String commonName = null;
+        for (RDN rdn : X500Name.getInstance(principal.getEncoded()).getRDNs()) {
+            for (AttributeTypeAndValue attribute : rdn.getTypesAndValues()) {
+                if (BCStyle.CN.equals(attribute.getType())) {
+                    commonName = textOf(attribute.getValue());
+                }
+            }
         }
-        ASN1Encodable commonName = commonNames[commonNames.length - 1].getFirst().getValue();
-        return commonName instanceof ASN1String text ? text.getString() : commonName.toString();
+        return commonName == null || commonName.isEmpty() ? principal.getName(X500Principal.RFC2253) : commonName;
+    }
+
+    private static String textOf(ASN1Encodable value) {
+        return value instanceof ASN1String text ? text.getString() : value.toString();
     }
 
     /** The serial number as provisioning writes it: upper-case hex without leading zeros. */

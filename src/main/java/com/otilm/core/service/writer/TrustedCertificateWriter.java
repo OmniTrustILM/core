@@ -434,11 +434,6 @@ public class TrustedCertificateWriter {
     }
 
     /**
-     * Sets {@code trusted_ca} on a CA or self-signed certificate and, when the flag changes, queues the revalidation of
-     * its subtree. The certificate is read again after the update, which clears the persistence context, so the
-     * revalidation sees it attached to this transaction.
-     */
-    /**
      * The trust row under its lock, read again: a copy the caller's transaction loaded before the lock would keep the
      * purposes another transaction changed since, and the lock would protect nothing.
      */
@@ -448,6 +443,11 @@ public class TrustedCertificateWriter {
         return row;
     }
 
+    /**
+     * Sets {@code trusted_ca} on a CA or self-signed certificate and, when the flag changes, queues the revalidation of
+     * its subtree. The certificate is read again after the update, which clears the persistence context, so the
+     * revalidation sees it attached to this transaction.
+     */
     private void writeTrustedCa(UUID certificateUuid, boolean trusted) {
         // a certificate the caller's transaction loaded earlier may carry a flag another transaction changed since
         Boolean current = x509CertificateRepository.findTrustedCaByUuid(certificateUuid);
