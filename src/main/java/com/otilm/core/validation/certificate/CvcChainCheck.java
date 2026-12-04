@@ -6,7 +6,6 @@ import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.certificate.type.cvc.CvcCertificate;
 import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.certificate.type.cvc.CvcFormatException;
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -125,7 +124,7 @@ final class CvcChainCheck {
     /** A rollover that kept the holder reference: the issuer and the certificate share it but not their keys. */
     private static boolean keptTheReferenceOfAnotherKey(CvcCertificate subject, CvcCertificate issuer) {
         return subject.body().holderReference().equals(issuer.body().holderReference())
-                && !Arrays.equals(subject.body().publicKey().point(), issuer.body().publicKey().point());
+                && !subject.body().publicKey().sameKeyAs(issuer.body().publicKey());
     }
 
     /** A certificate that is signed with its own key, whatever its role. */
@@ -140,7 +139,7 @@ final class CvcChainCheck {
             return false;
         }
         try {
-            return !CvcCrypto.curveOf(subject.body().publicKey()).equals(CvcCrypto.curveOf(issuer.body().publicKey()));
+            return !CvcCrypto.usesSameDomain(subject.body().publicKey(), issuer.body().publicKey());
         } catch (CvcFormatException e) {
             return true;
         }

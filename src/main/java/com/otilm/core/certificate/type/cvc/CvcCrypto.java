@@ -5,6 +5,7 @@ import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.security.spec.RSAPublicKeySpec;
 import java.util.Arrays;
 import java.util.List;
 import org.bouncycastle.crypto.params.ECDomainParameters;
@@ -16,12 +17,15 @@ import org.bouncycastle.math.ec.ECCurve;
 import org.bouncycastle.math.ec.ECPoint;
 
 /**
- * The curves and signatures of card verifiable certificates: ECDSA with the plain signature encoding of BSI TR-03110
- * Part 3, appendix A.
+ * The keys and signatures of card verifiable certificates: ECDSA with the plain signature encoding of BSI TR-03110 Part
+ * 3, appendix A, and RSA with PKCS#1 v1.5 or PSS.
  */
 public final class CvcCrypto {
 
     private static final BouncyCastleProvider PROVIDER = new BouncyCastleProvider();
+
+    private static final int MIN_RSA_BITS = 1024;
+    private static final int MAX_RSA_BITS = 8192;
 
     /** The domain parameters TR-03110 standardizes, which BouncyCastle has no table of. */
     private static final List<String> CURVES = List
@@ -38,6 +42,9 @@ public final class CvcCrypto {
      * @throws CvcFormatException when the key is on none of the supported curves
      */
     public static String curveOf(CvcPublicKey key) {
+        if (key.isRsa()) {
+            throw new CvcFormatException("An RSA key has no curve");
+        }
         return key.parameters() != null ? namedCurveOf(key.parameters()) : curveOfPoint(key.point());
     }
 
@@ -64,7 +71,37 @@ public final class CvcCrypto {
         throw new CvcFormatException("The domain parameters are not those of a supported curve");
     }
 
+    /**
+     * Refuses an RSA key whose modulus is too short or too long, or even, or whose exponent is even or not below the
+     * modulus, so that nothing is built from a key the platform would refuse.
+     *
+     * @throws CvcFormatException when the key is unusable
+     */
+    static void requireUsableRsaKey(BigInteger modulus, BigInteger exponent) {
+        if (modulus.bitLength() < MIN_RSA_BITS || modulus.bitLength() > MAX_RSA_BITS || !modulus.testBit(0)) {
+            throw new CvcFormatException(
+                    "The RSA modulus must be odd and between " + MIN_RSA_BITS + " and " + MAX_RSA_BITS + " bits long");
+        }
+        if (exponent.compareTo(BigInteger.valueOf(3)) < 0 || !exponent.testBit(0) || exponent.compareTo(modulus) >= 0) {
+            throw new CvcFormatException("The RSA public exponent must be odd, at least 3 and below the modulus");
+        }
+    }
+
+    /**
+     * Whether both keys are of one kind and, for elliptic curves, on one curve: every certificate of a chain uses the
+     * algorithm family and the parameters of its CVCA.
+     */
+    public static boolean usesSameDomain(CvcPublicKey first, CvcPublicKey second) {
+        if (first.isRsa() || second.isRsa()) {
+            return first.isRsa() && second.isRsa();
+        }
+        return curveOf(first).equals(curveOf(second));
+    }
+
     public static PublicKey publicKeyOf(CvcPublicKey key) {
+        if (key.isRsa()) {
+            return rsaPublicKeyOf(key);
+        }
         ECNamedCurveParameterSpec spec = ECNamedCurveTable.getParameterSpec(curveOf(key));
         try {
             ECPoint point = spec.getCurve().decodePoint(key.point());
@@ -74,8 +111,22 @@ public final class CvcCrypto {
         }
     }
 
-    /** The size in bits of the field of the curve the key is on. */
+    private static PublicKey rsaPublicKeyOf(CvcPublicKey key) {
+        try {
+            return KeyFactory
+                    .getInstance("RSA", PROVIDER)
+                    .generatePublic(
+                            new RSAPublicKeySpec(new BigInteger(1, key.modulus()), new BigInteger(1, key.exponent())));
+        } catch (GeneralSecurityException e) {
+            throw new CvcFormatException("The public key cannot be used");
+        }
+    }
+
+    /** The size in bits of the modulus of an RSA key, or of the field of the curve the key is on. */
     public static int keySize(CvcPublicKey key) {
+        if (key.isRsa()) {
+            return new BigInteger(1, key.modulus()).bitLength();
+        }
         return ECNamedCurveTable.getParameterSpec(curveOf(key)).getCurve().getFieldSize();
     }
 

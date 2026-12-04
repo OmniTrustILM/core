@@ -12,6 +12,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECPoint;
 import java.util.Arrays;
@@ -190,6 +191,78 @@ public final class CvcMutatedFixtures {
         } catch (GeneralSecurityException | IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** The key object of an RSA key pair of 2048 bits, as it stands in a certificate or request. */
+    public static byte[] rsaKeyObject(String oid, KeyPair pair) {
+        try {
+            RSAPublicKey key = (RSAPublicKey) pair.getPublic();
+            return tlv(0x7F49, new ASN1ObjectIdentifier(oid).getEncoded(), tlv(0x81, unsignedBytes(key.getModulus())),
+                    tlv(0x82, unsignedBytes(key.getPublicExponent())));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The key object of an RSA key pair with the given exponent in place of its own. */
+    public static byte[] rsaKeyObjectWithExponent(String oid, KeyPair pair, byte[] exponent) {
+        try {
+            RSAPublicKey key = (RSAPublicKey) pair.getPublic();
+            return tlv(0x7F49, new ASN1ObjectIdentifier(oid).getEncoded(), tlv(0x81, unsignedBytes(key.getModulus())),
+                    tlv(0x82, exponent));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static KeyPair newRsaKeyPair(int bits) {
+        try {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA", new BouncyCastleProvider());
+            generator.initialize(bits);
+            return generator.generateKeyPair();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A CVCA certificate of an RSA key that signs itself with the given signature algorithm of BouncyCastle. */
+    public static byte[] selfSignedRsaCvca(String keyOid, String signatureAlgorithm, KeyPair pair) {
+        try {
+            byte[] reference = "SEXXXRSA00001".getBytes(StandardCharsets.ISO_8859_1);
+            byte[] terminalType = new ASN1ObjectIdentifier("0.4.0.127.0.7.3.1.2.1").getEncoded();
+            byte[] body = tlv(0x7F4E, tlv(0x5F29, new byte[]{0}), tlv(0x42, reference), rsaKeyObject(keyOid, pair),
+                    tlv(0x5F20, reference), tlv(0x7F4C, terminalType, tlv(0x53, new byte[]{(byte) 0xC3})),
+                    tlv(0x5F25, new byte[]{2, 6, 1, 0, 3, 0}), tlv(0x5F24, new byte[]{3, 6, 1, 0, 2, 7}));
+            return tlv(0x7F21, body, tlv(0x5F37, signRsa(signatureAlgorithm, pair, body)));
+        } catch (GeneralSecurityException | IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A request that has the body fields of the sample request, with the RSA key, signed with it. */
+    public static byte[] rsaRequest(String sample, String keyOid, String signatureAlgorithm, KeyPair pair) {
+        try {
+            ByteArrayOutputStream body = new ByteArrayOutputStream();
+            for (BerTlv field : BerTlv.readSingle(CvcFixtures.request(sample).body().encoded()).children()) {
+                body.writeBytes(field.tag() == 0x7F49 ? rsaKeyObject(keyOid, pair) : field.encoded());
+            }
+            byte[] bodyObject = tlv(0x7F4E, body.toByteArray());
+            return tlv(0x7F21, bodyObject, tlv(0x5F37, signRsa(signatureAlgorithm, pair, bodyObject)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static byte[] signRsa(String algorithm, KeyPair pair, byte[] data) throws GeneralSecurityException {
+        Signature signer = Signature.getInstance(algorithm, new BouncyCastleProvider());
+        signer.initSign(pair.getPrivate());
+        signer.update(data);
+        return signer.sign();
+    }
+
+    private static byte[] unsignedBytes(BigInteger value) {
+        byte[] bytes = value.toByteArray();
+        return bytes[0] == 0 ? Arrays.copyOfRange(bytes, 1, bytes.length) : bytes;
     }
 
     private static void copyUnsigned(BigInteger value, byte[] target, int offset) {

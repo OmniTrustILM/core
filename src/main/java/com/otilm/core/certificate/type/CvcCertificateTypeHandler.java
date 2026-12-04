@@ -33,7 +33,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -63,7 +62,8 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     private static final int SEQUENCE_LENGTH = 5;
     private static final String ROLE_CVCA = "cvca";
     private static final String ROLE_TERMINAL = "terminal";
-    private static final String PUBLIC_KEY_ALGORITHM = "ECDSA";
+    private static final String EC_PUBLIC_KEY_ALGORITHM = "ECDSA";
+    private static final String RSA_PUBLIC_KEY_ALGORITHM = "RSA";
     private static final String NOT_GENERATED = "The platform does not build CVC requests: a CV request carries the key "
             + "and the signatures of its applicant, so the client sends it";
 
@@ -169,7 +169,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public void requireSameKey(ParsedRequest request, ParsedCertificate current) {
-        if (!Arrays.equals(pointOf(request), pointOf(current))) {
+        if (!keyOf(request).sameKeyAs(keyOf(current))) {
             throw new ValidationException("Public key of certificate and request does not match");
         }
         String requested = CvcCodec.parseRequest(request.encoded()).body().holderReference();
@@ -182,7 +182,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public void checkRekeyRequest(ParsedRequest request, ParsedCertificate current) {
-        if (Arrays.equals(pointOf(request), pointOf(current))) {
+        if (keyOf(request).sameKeyAs(keyOf(current))) {
             throw new ValidationException("Public key of certificate and request are same");
         }
         String requested = CvcCodec.parseRequest(request.encoded()).body().holderReference();
@@ -267,7 +267,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     /** Only a CVCA issues itself; a Document Verifier or a terminal that signs itself has no issuer. */
     private static boolean isSignedWithOwnKey(CvcCertificate subject, CvcBody signer) {
         return subject.body().holderReference().equals(signer.holderReference())
-                && Arrays.equals(subject.body().publicKey().point(), signer.publicKey().point());
+                && subject.body().publicKey().sameKeyAs(signer.publicKey());
     }
 
     @Override
@@ -328,9 +328,9 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         if (issuerChain.isEmpty()) {
             return;
         }
-        String requested = CvcCrypto.curveOf(CvcCodec.parseRequest(request.encoded()).body().publicKey());
+        CvcPublicKey requested = CvcCodec.parseRequest(request.encoded()).body().publicKey();
         CvcCertificate cvca = currentCvca(issuerChain);
-        if (!requested.equals(CvcCrypto.curveOf(cvca.body().publicKey()))) {
+        if (!CvcCrypto.usesSameDomain(requested, cvca.body().publicKey())) {
             throw new ValidationException("The public key of the request does not use the domain parameters of the "
                     + "issuing CVCA: every certificate of a chain uses the parameters of its CVCA");
         }
@@ -384,7 +384,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         // the holder reference is what names a CVC, as the common name names an X.509 certificate
         entity.setCommonName(body.holderReference());
         entity.setPublicKeyFingerprint(thumbprintOf(request.publicKey()));
-        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
+        entity.setPublicKeyAlgorithm(publicKeyAlgorithmOf(body.publicKey()));
         entity.setKeySize(CvcCrypto.keySize(body.publicKey()));
         return entity;
     }
@@ -397,7 +397,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         entity.setCommonName(parsed.body().holderReference());
         entity.setAuthorityReference(parsed.body().authorityReference());
         entity.setAuthenticatedBy(parsed.outerAuthorityReference());
-        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
+        entity.setPublicKeyAlgorithm(publicKeyAlgorithmOf(parsed.body().publicKey()));
         entity.setSignatureAlgorithm(CvcCrypto.signatureAlgorithmOf(parsed.body().publicKey()));
         entity.setCertificateRequestFormat(request.format());
         return entity;
@@ -411,7 +411,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         entity.setValidationStatus(CertificateValidationStatus.NOT_CHECKED);
         entity.applyValidity(issued.properties().validity());
         entity.setPublicKeyFingerprint(thumbprintOf(issued.properties().publicKey()));
-        entity.setPublicKeyAlgorithm(PUBLIC_KEY_ALGORITHM);
+        entity.setPublicKeyAlgorithm(publicKeyAlgorithmOf(body.publicKey()));
         entity.setKeySize(CvcCrypto.keySize(body.publicKey()));
         entity.setHolderReference(body.holderReference());
         entity.setAuthorityReference(body.authorityReference());
@@ -454,7 +454,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     private static ParsedRequest parsedRequestOf(CvcRequest request, byte[] content) {
-        if (request.body().publicKey().parameters() == null) {
+        if (!request.body().publicKey().isRsa() && request.body().publicKey().parameters() == null) {
             throw new CertificateTypeHandlerException(
                     "A CVC request carries the domain parameters of its key, this one carries none");
         }
@@ -476,6 +476,9 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
      */
     private static void requireDomainParametersWhereAllowed(CvcCertificate certificate) {
         CvcBody body = certificate.body();
+        if (body.publicKey().isRsa()) {
+            return;
+        }
         boolean hasParameters = body.publicKey().parameters() != null;
         String role = body.authorization().role();
         if (!ROLE_CVCA.equals(role) && hasParameters) {
@@ -516,12 +519,16 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
                         .equals(held.substring(COUNTRY_LENGTH, held.length() - SEQUENCE_LENGTH));
     }
 
-    private static byte[] pointOf(ParsedRequest request) {
-        return CvcCodec.parseRequest(request.encoded()).body().publicKey().point();
+    private static CvcPublicKey keyOf(ParsedRequest request) {
+        return CvcCodec.parseRequest(request.encoded()).body().publicKey();
     }
 
-    private static byte[] pointOf(ParsedCertificate certificate) {
-        return CvcCodec.parseCertificate(certificate.encoded()).body().publicKey().point();
+    private static CvcPublicKey keyOf(ParsedCertificate certificate) {
+        return CvcCodec.parseCertificate(certificate.encoded()).body().publicKey();
+    }
+
+    private static String publicKeyAlgorithmOf(CvcPublicKey key) {
+        return key.isRsa() ? RSA_PUBLIC_KEY_ALGORITHM : EC_PUBLIC_KEY_ALGORITHM;
     }
 
     private static Instant startOf(LocalDate date) {

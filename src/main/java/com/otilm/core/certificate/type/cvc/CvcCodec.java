@@ -51,6 +51,8 @@ public final class CvcCodec {
     /** An extensions object holds a template per extension, and a template an identifier and its values. */
     private static final int MAX_EXTENSION_OBJECTS = 64;
     private static final int TAG_DISCRETIONARY_DATA = 0x73;
+    private static final int TAG_RSA_MODULUS = 0x81;
+    private static final int TAG_RSA_EXPONENT = 0x82;
     private static final int TAG_PRIME_MODULUS = 0x81;
     private static final int TAG_FIRST_COEFFICIENT = 0x82;
     private static final int TAG_SECOND_COEFFICIENT = 0x83;
@@ -207,11 +209,11 @@ public final class CvcCodec {
             throw new CvcFormatException("The public key lacks its object identifier");
         }
         String oid = objectIdentifier(fields.getFirst());
-        if (CvcAlgorithms.isRsaKey(oid)) {
-            throw new CvcFormatException("RSA public keys are not supported, only elliptic curve keys are");
-        }
         if (CvcAlgorithms.of(oid).isEmpty()) {
             throw new CvcFormatException("The public key algorithm " + oid + " is not supported");
+        }
+        if (CvcAlgorithms.isRsaKey(oid)) {
+            return parseRsaKey(oid, fields);
         }
         // the objects follow in the order of Table 31: the domain parameters, if any, the public point, the cofactor
         int index = 1;
@@ -244,6 +246,19 @@ public final class CvcCodec {
             throw new CvcFormatException("The public key holds an unexpected object");
         }
         return new CvcPublicKey(oid, point, parameters);
+    }
+
+    /**
+     * The objects of an RSA key follow its identifier in the order of Table 30: the composite modulus, the exponent.
+     */
+    private static CvcPublicKey parseRsaKey(String oid, List<BerTlv> fields) {
+        if (fields.size() != 3 || fields.get(1).tag() != TAG_RSA_MODULUS || fields.get(2).tag() != TAG_RSA_EXPONENT) {
+            throw new CvcFormatException("An RSA public key holds its identifier, its modulus and its exponent");
+        }
+        byte[] modulus = fields.get(1).value();
+        byte[] exponent = fields.get(2).value();
+        CvcCrypto.requireUsableRsaKey(unsigned(modulus), unsigned(exponent));
+        return CvcPublicKey.rsa(oid, modulus, exponent);
     }
 
     private static byte[] parameterField(List<BerTlv> fields, int index, int tag) {
