@@ -1080,16 +1080,17 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void tellsTheSignatureAlgorithmOfTheKeyOfTheIssuer_whenAskedForACertificateItSigned() {
             // given — a DV whose key names SHA-384
+            String sha384KeyOid = "0.4.0.127.0.7.2.2.2.2.4";
+            String expectedAlgorithm = "SHA384withECDSA";
             byte[] dvWithSha384 = CvcMutatedFixtures
-                    .certificateWithKey("dv.cvc-der",
-                            CvcMutatedFixtures.keyWithOid("dv.cvc-der", "0.4.0.127.0.7.2.2.2.2.4"));
+                    .certificateWithKey("dv.cvc-der", CvcMutatedFixtures.keyWithOid("dv.cvc-der", sha384KeyOid));
             ParsedCertificate issuer = handler.parseCertificate(dvWithSha384).orElseThrow();
 
             // when
             Optional<String> algorithm = handler.signatureAlgorithmOf(issuer);
 
             // then
-            assertThat(algorithm).contains("SHA384withECDSA");
+            assertThat(algorithm).contains(expectedAlgorithm);
         }
 
         @Test
