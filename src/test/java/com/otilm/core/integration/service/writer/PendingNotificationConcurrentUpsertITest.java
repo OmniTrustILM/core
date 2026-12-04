@@ -11,7 +11,6 @@ import com.otilm.core.dao.repository.notifications.NotificationProfileVersionRep
 import com.otilm.core.dao.repository.notifications.PendingNotificationRepository;
 import com.otilm.core.service.writer.PendingNotificationWriter;
 import com.otilm.core.util.BaseSpringBootTest;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -100,7 +99,7 @@ class PendingNotificationConcurrentUpsertITest extends BaseSpringBootTest {
         Assertions.assertNotNull(row.getLastSentAt());
 
         // A later send updates in place and never touches the pinned version.
-        pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 7, OffsetDateTime.now());
+        pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 7);
         PendingNotification updated = pendingNotificationRepository
                 .findByNotificationProfileUuidAndResourceAndObjectUuidAndEvent(profileUuid, RESOURCE, objectUuid,
                         EVENT);
@@ -116,7 +115,7 @@ class PendingNotificationConcurrentUpsertITest extends BaseSpringBootTest {
             try {
                 ready.countDown();
                 fire.await(10, TimeUnit.SECONDS);
-                pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1, OffsetDateTime.now());
+                pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1);
             } catch (Throwable t) {
                 failure.compareAndSet(null, t);
             } finally {

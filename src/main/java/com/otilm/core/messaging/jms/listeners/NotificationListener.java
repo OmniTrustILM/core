@@ -68,7 +68,7 @@ import com.otilm.core.service.notifications.NotificationObjectDataService;
 import com.otilm.core.service.notifications.NotificationSubjectResolver;
 import com.otilm.core.service.v2.ConnectorInternalService;
 import com.otilm.core.service.writer.PendingNotificationWriter;
-import com.otilm.core.util.NotificationFrequency;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -194,8 +194,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
             return;
         }
 
-        OffsetDateTime decidedAt = OffsetDateTime.now();
-        if (!proceedWithNotifying(message.getEvent(), notificationProfileVersion, pendingNotification, decidedAt)) {
+        if (!proceedWithNotifying(message.getEvent(), notificationProfileVersion, pendingNotification)) {
             logger
                     .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Notification sent last time at {} and was repeated {} times.",
                             pendingNotification.getResource().getLabel(), pendingNotification.getObjectUuid(),
@@ -236,7 +235,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         // only as often and as many times as the profile allows.
         if (pendingNotification != null
                 && (notificationSent || message.getEvent().isSingleNotificationWithoutReminders())) {
-            recordSuppressionState(notificationProfileUuid, message, pendingNotification.getVersion(), decidedAt);
+            recordSuppressionState(notificationProfileUuid, message, pendingNotification.getVersion());
         }
     }
 
@@ -258,18 +257,16 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
     }
 
     /**
-     * Records the successful delivery in the suppression row, timed at {@code decidedAt}, the instant the frequency
-     * check let the send through, so the time the delivery took does not delay the next send. A write failure is logged
-     * and swallowed: the notification was already delivered -- to the connector, internally, or both -- so suppression
-     * state stays as-is and the next occurrence may send one extra notification. Rolling anything back or reporting a
-     * delivery failure would put local state behind a delivery that already happened.
+     * Records the successful delivery in the suppression row. A write failure is logged and swallowed: the notification
+     * was already delivered -- to the connector, internally, or both -- so suppression state stays as-is and the next
+     * occurrence may send one extra notification. Rolling anything back or reporting a delivery failure would put local
+     * state behind a delivery that already happened.
      */
-    private void recordSuppressionState(UUID notificationProfileUuid, NotificationMessage message, int pinnedVersion,
-            OffsetDateTime decidedAt) {
+    private void recordSuppressionState(UUID notificationProfileUuid, NotificationMessage message, int pinnedVersion) {
         try {
             pendingNotificationWriter
                     .recordSent(notificationProfileUuid, message.getResource(), message.getObjectUuid(),
-                            message.getEvent(), pinnedVersion, decidedAt);
+                            message.getEvent(), pinnedVersion);
         } catch (RuntimeException e) {
             logger
                     .error("Notification for profile {} event {} on {} {} was sent but recording suppression state failed",
@@ -440,7 +437,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
     }
 
     private boolean proceedWithNotifying(ResourceEvent event, NotificationProfileVersion notificationProfileVersion,
-            PendingNotification pendingNotification, OffsetDateTime now) {
+            PendingNotification pendingNotification) {
         if (pendingNotification == null) {
             return true;
         }
@@ -450,8 +447,11 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
             return pendingNotification.getRepetitions() < 1;
         }
 
-        return NotificationFrequency
-                .isDue(pendingNotification.getLastSentAt(), now, notificationProfileVersion.getFrequency())
+        OffsetDateTime now = OffsetDateTime.now();
+        return (notificationProfileVersion.getFrequency() == null || pendingNotification.getLastSentAt() == null
+                || Duration
+                        .between(pendingNotification.getLastSentAt(), now)
+                        .compareTo(notificationProfileVersion.getFrequency()) > 0)
                 && (notificationProfileVersion.getRepetitions() == null
                         || pendingNotification.getRepetitions() < notificationProfileVersion.getRepetitions());
     }

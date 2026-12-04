@@ -47,7 +47,6 @@ import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -70,7 +69,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -242,7 +240,7 @@ class NotificationListenerTest {
         PendingNotificationWriter failingWriter = mock(PendingNotificationWriter.class);
         doThrow(new RuntimeException("suppression store unavailable"))
                 .when(failingWriter)
-                .recordSent(any(), any(), any(), any(), anyInt(), any());
+                .recordSent(any(), any(), any(), any(), anyInt());
         TriggerInternalService triggerService = mock(TriggerInternalService.class);
 
         NotificationListener listener = new NotificationListener(JsonMapper.builder().findAndAddModules().build(),
@@ -263,7 +261,7 @@ class NotificationListenerTest {
         verify(apiClient).sendNotification(any(), any(), any());
         verify(failingWriter)
                 .recordSent(eq(profileUuid), eq(Resource.CERTIFICATE), any(), eq(ResourceEvent.CERTIFICATE_EXPIRING),
-                        eq(1), any());
+                        eq(1));
         // The failed suppression write is not a delivery failure: trigger history stays untouched.
         verifyNoInteractions(triggerService);
     }
@@ -525,7 +523,7 @@ class NotificationListenerTest {
             verify(apiClient).sendNotification(any(), any(), any());
             verify(writer)
                     .recordSent(eq(version.getNotificationProfileUuid()), eq(Resource.CERTIFICATE), any(),
-                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1), any());
+                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1));
         }
 
         @Test
@@ -601,63 +599,6 @@ class NotificationListenerTest {
         }
 
         @Test
-        void sendsReminder_whenNextHourlyRunFallsJustShortOfFrequency() throws Exception {
-            // given
-            NotificationProfileVersion version = createVersion(Duration.ofHours(1), null);
-            var sentByPreviousRun = OffsetDateTime.now().minusMinutes(59);
-            stubExistingRow(version, createPendingNotification(version, 1, sentByPreviousRun));
-            stubSendingConnector(version);
-            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_EXPIRING, version);
-
-            // when
-            listener.processMessage(message);
-
-            // then
-            verify(apiClient).sendNotification(any(), any(), any());
-        }
-
-        @Test
-        void suppressesReminder_whenFrequencyIsMoreThanToleranceAway() {
-            // given
-            NotificationProfileVersion version = createVersion(Duration.ofHours(1), null);
-            var sentWellWithinFrequency = OffsetDateTime.now().minusMinutes(20);
-            stubExistingRow(version, createPendingNotification(version, 1, sentWellWithinFrequency));
-            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_EXPIRING, version);
-
-            // when
-            listener.processMessage(message);
-
-            // then
-            verifyNoInteractions(instanceRefRepository, apiClient, writer);
-        }
-
-        @Test
-        void recordsTheDecisionTime_whenDeliveryTakesTime() throws Exception {
-            // given
-            NotificationProfileVersion version = createVersion(Duration.ofHours(1), null);
-            stubExistingRow(version, createPendingNotification(version, 1, OffsetDateTime.now().minusHours(1)));
-            stubSendingConnector(version);
-            var slowDelivery = Duration.ofMillis(20);
-            var deliveryFinishedAt = new AtomicReference<OffsetDateTime>();
-            doAnswer(invocation -> {
-                Thread.sleep(slowDelivery.toMillis());
-                deliveryFinishedAt.set(OffsetDateTime.now());
-                return null;
-            }).when(apiClient).sendNotification(any(), any(), any());
-            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_EXPIRING, version);
-
-            // when
-            listener.processMessage(message);
-
-            // then
-            var recordedSentAt = ArgumentCaptor.forClass(OffsetDateTime.class);
-            verify(writer)
-                    .recordSent(eq(version.getNotificationProfileUuid()), eq(Resource.CERTIFICATE), any(),
-                            eq(ResourceEvent.CERTIFICATE_EXPIRING), eq(1), recordedSentAt.capture());
-            assertThat(recordedSentAt.getValue()).isBefore(deliveryFinishedAt.get());
-        }
-
-        @Test
         void sendsOnEveryRaise_whenExpiringProfileSetsNoReminders() throws Exception {
             // given
             NotificationProfileVersion version = createVersion(null, null);
@@ -670,7 +611,7 @@ class NotificationListenerTest {
 
             // then
             verify(apiClient, times(2)).sendNotification(any(), any(), any());
-            verify(writer, never()).recordSent(any(), any(), any(), any(), anyInt(), any());
+            verify(writer, never()).recordSent(any(), any(), any(), any(), anyInt());
         }
 
         @Test
@@ -687,7 +628,7 @@ class NotificationListenerTest {
             // then
             verify(writer)
                     .recordSent(eq(version.getNotificationProfileUuid()), eq(Resource.CERTIFICATE), any(),
-                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1), any());
+                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1));
         }
 
         @Test
@@ -716,7 +657,7 @@ class NotificationListenerTest {
             listener.processMessage(message);
 
             // then
-            verify(writer, never()).recordSent(any(), any(), any(), any(), anyInt(), any());
+            verify(writer, never()).recordSent(any(), any(), any(), any(), anyInt());
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────

@@ -19,7 +19,6 @@ import com.otilm.core.dao.repository.notifications.NotificationProfileVersionRep
 import com.otilm.core.dao.repository.notifications.PendingNotificationRepository;
 import com.otilm.core.service.writer.PendingNotificationWriter;
 import com.otilm.core.util.BaseSpringBootTest;
-import com.otilm.core.util.NotificationFrequency;
 import com.otilm.core.util.builders.CertificateBuilder;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -94,27 +93,13 @@ class NonCompliantReminderSweepITest extends BaseSpringBootTest {
         Certificate elapsed = createCertificate(aCertificate().withComplianceStatus(ComplianceStatus.NOK));
         Certificate notElapsed = createCertificate(aCertificate().withComplianceStatus(ComplianceStatus.NOK));
         recordSendAt(profile, elapsed, 1, OffsetDateTime.now().minusHours(2));
-        recordSendAt(profile, notElapsed, 1, OffsetDateTime.now().minusMinutes(20));
+        recordSendAt(profile, notElapsed, 1, OffsetDateTime.now().minusMinutes(30));
 
         // when
         List<UUID> due = findDueCertificates(elapsed, notElapsed);
 
         // then
         assertThat(due).containsExactly(elapsed.getUuid());
-    }
-
-    @Test
-    void selectsCertificate_whenNextHourlyRunFallsJustShortOfFrequency() {
-        // given
-        UUID profile = createReminderProfile(Duration.ofHours(1), null);
-        Certificate sentByPreviousRun = createCertificate(aCertificate().withComplianceStatus(ComplianceStatus.NOK));
-        recordSendAt(profile, sentByPreviousRun, 1, OffsetDateTime.now().minusMinutes(59));
-
-        // when
-        List<UUID> due = findDueCertificates(sentByPreviousRun);
-
-        // then
-        assertThat(due).containsExactly(sentByPreviousRun.getUuid());
     }
 
     @Test
@@ -233,7 +218,7 @@ class NonCompliantReminderSweepITest extends BaseSpringBootTest {
     private List<UUID> findDueCertificates(Certificate... candidates) {
         List<UUID> candidateUuids = Arrays.stream(candidates).map(Certificate::getUuid).toList();
         return certificateRepository
-                .findNonCompliantCertificatesWithReminders(NotificationFrequency.dueBefore(OffsetDateTime.now()))
+                .findNonCompliantCertificatesWithReminders(OffsetDateTime.now())
                 .stream()
                 .filter(candidateUuids::contains)
                 .toList();
@@ -284,8 +269,7 @@ class NonCompliantReminderSweepITest extends BaseSpringBootTest {
     }
 
     private void recordSend(UUID profileUuid, Certificate certificate, ResourceEvent event) {
-        pendingNotificationWriter
-                .recordSent(profileUuid, Resource.CERTIFICATE, certificate.getUuid(), event, 1, OffsetDateTime.now());
+        pendingNotificationWriter.recordSent(profileUuid, Resource.CERTIFICATE, certificate.getUuid(), event, 1);
     }
 
     private void recordRowsForEveryEvent(UUID profileUuid, Certificate... certificates) {
