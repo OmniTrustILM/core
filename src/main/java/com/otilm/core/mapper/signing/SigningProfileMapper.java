@@ -338,7 +338,7 @@ public class SigningProfileMapper {
                 version.getValidateTokenSignature());
     }
 
-    private static List<DigestAlgorithm> timestampingDigestAlgorithms(SigningProfileVersion version) {
+    public static List<DigestAlgorithm> timestampingDigestAlgorithms(SigningProfileVersion version) {
         return version.getAllowedDigestAlgorithms() != null
                 ? version.getAllowedDigestAlgorithms().stream().map(DigestAlgorithm::findByCode).toList()
                 : List.of();
@@ -348,7 +348,7 @@ public class SigningProfileMapper {
     // Model-layer scheme builder (read UUID columns only)
     // ──────────────────────────────────────────────────────────────────────────
 
-    private static ManagedSigning buildManagedSchemeModel(SigningProfileVersion version,
+    public static ManagedSigning buildManagedSchemeModel(SigningProfileVersion version,
             List<RequestAttribute> signingOperationAttributes) {
         if (version.getManagedSigningType() == null) {
             throw new IllegalStateException("MANAGED signing profile version has no managedSigningType");
