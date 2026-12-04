@@ -15,7 +15,6 @@ import com.otilm.core.service.cmp.CmpConstants;
 import com.otilm.core.service.model.Securable;
 import com.otilm.core.util.DtoMapper;
 import com.otilm.core.util.ObjectAccessControlMapper;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -93,7 +92,7 @@ public class CmpProfile extends UniquelyIdentifiedAndAudited
     @Enumerated(EnumType.STRING)
     private ProtectionMethod responseProtectionMethod;
 
-    @Column(name = "shared_secret")
+    @Column(name = "shared_secret", length = Integer.MAX_VALUE)
     private String sharedSecret;
 
     @Setter
@@ -180,14 +179,14 @@ public class CmpProfile extends UniquelyIdentifiedAndAudited
 
     public String getSharedSecret() {
         if (sharedSecret != null) {
-            return SecretsUtil.decodeAndDecryptSecretString(sharedSecret, SecretEncodingVersion.V1);
+            return SecretsUtil.decodeAndDecryptSecretString(sharedSecret);
         }
         return null;
     }
 
     public void setSharedSecret(String sharedSecret) {
         if (sharedSecret != null) {
-            this.sharedSecret = SecretsUtil.encryptAndEncodeSecretString(sharedSecret, SecretEncodingVersion.V1);
+            this.sharedSecret = SecretsUtil.encryptAndEncodeSecretString(sharedSecret);
         } else {
             this.sharedSecret = null;
         }

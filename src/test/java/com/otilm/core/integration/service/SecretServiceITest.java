@@ -81,7 +81,6 @@ import com.otilm.core.service.SecretInternalService;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import com.otilm.core.util.WireMockPorts;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
@@ -826,15 +825,13 @@ class SecretServiceITest extends BaseSpringBootTest {
     void keepsTheSecretDisabled_whenADisableCommitsWhileAnUpdateTalksToTheVault() throws Exception {
         // given
         var newContent = new BasicAuthSecretContent("rotatedUsername", "rotatedPassword");
-        var update = secretAction(ResourceAction.UPDATE,
-                SecretActionData
-                        .builder()
-                        .originalState(SecretState.ACTIVE)
-                        .attributes(List.of())
-                        .encryptedContent(SecretsUtil
-                                .encryptAndEncodeSecretString(new ObjectMapper().writeValueAsString(newContent),
-                                        SecretEncodingVersion.V1))
-                        .build());
+        var update = secretAction(ResourceAction.UPDATE, SecretActionData
+                .builder()
+                .originalState(SecretState.ACTIVE)
+                .attributes(List.of())
+                .encryptedContent(
+                        SecretsUtil.encryptAndEncodeSecretString(new ObjectMapper().writeValueAsString(newContent)))
+                .build());
         var separately = new TransactionTemplate(transactionManager);
         separately.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
@@ -1372,7 +1369,6 @@ class SecretServiceITest extends BaseSpringBootTest {
 
     private static String encryptEmptyBasicAuthContent() throws JsonProcessingException {
         return SecretsUtil
-                .encryptAndEncodeSecretString(new ObjectMapper().writeValueAsString(new BasicAuthSecretContent()),
-                        SecretEncodingVersion.V1);
+                .encryptAndEncodeSecretString(new ObjectMapper().writeValueAsString(new BasicAuthSecretContent()));
     }
 }

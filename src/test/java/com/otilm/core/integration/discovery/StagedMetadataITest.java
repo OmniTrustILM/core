@@ -38,7 +38,6 @@ import com.otilm.core.service.handler.discovery.StagedMetadata;
 import com.otilm.core.service.writer.discovery.DiscoveryItemWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -170,7 +169,7 @@ class StagedMetadataITest extends BaseSpringBootTest {
     @Test
     void aProtectedValueThatDoesNotParseStaysOutOfTheLog() {
         String plaintext = "protectedvaluenotjson";
-        String sealed = SecretsUtil.encryptAndEncodeSecretString(plaintext, SecretEncodingVersion.V1);
+        String sealed = SecretsUtil.encryptAndEncodeSecretString(plaintext);
         List<MetadataAttribute> visible = List.of(attribute("host", "web-1", ProtectionLevel.NONE));
         ListAppender<ILoggingEvent> logged = new ListAppender<>();
         logged.start();

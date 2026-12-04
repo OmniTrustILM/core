@@ -3,7 +3,6 @@ package com.otilm.core.service.handler.discovery;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.common.attribute.common.content.data.ProtectionLevel;
 import com.otilm.core.util.AttributeDefinitionUtils;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,9 +53,7 @@ public final class StagedMetadata {
             return new Sealed(meta, null);
         }
         return new Sealed(visible,
-                SecretsUtil
-                        .encryptAndEncodeSecretString(AttributeDefinitionUtils.serialize(protectedAttributes),
-                                SecretEncodingVersion.V1));
+                SecretsUtil.encryptAndEncodeSecretString(AttributeDefinitionUtils.serialize(protectedAttributes)));
     }
 
     /**
@@ -70,8 +67,7 @@ public final class StagedMetadata {
         List<MetadataAttribute> protectedAttributes;
         try {
             protectedAttributes = AttributeDefinitionUtils
-                    .deserialize(SecretsUtil.decodeAndDecryptSecretString(protectedMeta, SecretEncodingVersion.V1),
-                            MetadataAttribute.class);
+                    .deserialize(SecretsUtil.decodeAndDecryptSecretString(protectedMeta), MetadataAttribute.class);
         } catch (IllegalArgumentException | IllegalStateException e) {
             // Named by type only: a parser's message quotes what it rejected, which here is the decrypted value.
             logger

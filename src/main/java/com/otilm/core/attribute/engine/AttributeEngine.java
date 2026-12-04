@@ -81,7 +81,6 @@ import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.ConstraintSchemas;
 import com.otilm.core.util.SearchHelper;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import com.otilm.core.util.StructuredExtensionCodec;
 import jakarta.persistence.EntityManager;
@@ -1292,7 +1291,7 @@ public class AttributeEngine {
         List<String> plaintexts = new ArrayList<>();
         for (String ciphertext : encryptedData) {
             try {
-                plaintexts.add(SecretsUtil.decodeAndDecryptSecretString(ciphertext, SecretEncodingVersion.V1));
+                plaintexts.add(SecretsUtil.decodeAndDecryptSecretString(ciphertext));
             } catch (IllegalArgumentException | IllegalStateException e) {
                 logger
                         .debug("Default content of attribute definition {} does not decrypt; writing the definition",
@@ -3109,7 +3108,7 @@ public class AttributeEngine {
     public static String encryptAttributeContent(AttributeDefinition attributeDefinition,
             AttributeContent attributeContentItem) throws AttributeException {
         String plaintext = plaintextOf(attributeDefinition, attributeContentItem);
-        return SecretsUtil.encryptAndEncodeSecretString(plaintext, SecretEncodingVersion.V1);
+        return SecretsUtil.encryptAndEncodeSecretString(plaintext);
     }
 
     private static String plaintextOf(AttributeDefinition attributeDefinition, AttributeContent attributeContentItem)

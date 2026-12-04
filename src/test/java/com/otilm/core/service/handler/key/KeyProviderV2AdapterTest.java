@@ -130,7 +130,6 @@ import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.OperationAttributeResolver;
 import com.otilm.core.util.ExportEnvelopeFixtures;
 import com.otilm.core.util.PqcKeyFixtures;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import jakarta.validation.Validation;
 import java.security.KeyPair;
@@ -388,10 +387,10 @@ class KeyProviderV2AdapterTest {
     }
 
     /** A row as the attribute engine stores a protected value, sealed under the test application's key. */
-    private static ObjectAttributeContent sealedRow(String name, String value) {
+    private static ObjectAttributeContent createSealedRow(String name, String value) {
         Security.addProvider(new BouncyCastleProvider());
         new SecretsUtil().setEncryptionKeyStatic(TEST_APPLICATION_ENCRYPTION_KEY);
-        String sealed = SecretsUtil.encryptAndEncodeSecretString(value, SecretEncodingVersion.V1);
+        String sealed = SecretsUtil.encryptAndEncodeSecretString(value);
         return new ObjectAttributeContent(UUID.randomUUID(), name, name, AttributeType.DATA,
                 AttributeContentType.STRING, new StringAttributeContentV2(), 2, sealed);
     }
@@ -1192,7 +1191,7 @@ class KeyProviderV2AdapterTest {
         void withholdsTheConnectorsDiagnostic_whenItQuotesATokenSecretStoredEncrypted() throws Exception {
             // given
             var pin = "4711-0815";
-            var pinRow = sealedRow("token-pin", pin);
+            var pinRow = createSealedRow("token-pin", pin);
             stubAttributes(Resource.TOKEN, profile.tokenInstanceReferenceUuid(), List.of(pinRow),
                     List.of(resolvedFrom(pinRow, new StringAttributeContentV2(pin))));
             var quotingThePin = "C_Login failed with the PIN " + pin + ".";
@@ -1211,7 +1210,7 @@ class KeyProviderV2AdapterTest {
         void rejectsAPageEchoingATokenSecretStoredEncrypted() throws Exception {
             // given
             var pin = "4711-0815";
-            var pinRow = sealedRow("token-pin", pin);
+            var pinRow = createSealedRow("token-pin", pin);
             stubAttributes(Resource.TOKEN, profile.tokenInstanceReferenceUuid(), List.of(pinRow),
                     List.of(resolvedFrom(pinRow, new StringAttributeContentV2(pin))));
             when(client.listKeys(any(), any()))
@@ -1497,7 +1496,7 @@ class KeyProviderV2AdapterTest {
         void withholdsTheConnectorsDiagnostic_whenItQuotesATokenProfileSecretStoredEncrypted() throws Exception {
             // given
             var password = "slot-password-7";
-            var passwordRow = sealedRow("slot-password", password);
+            var passwordRow = createSealedRow("slot-password", password);
             stubAttributes(Resource.TOKEN_PROFILE, profile.uuid(), List.of(passwordRow),
                     List.of(resolvedFrom(passwordRow, new StringAttributeContentV2(password))));
             var gone = answered(KeyEntryStatus.NOT_FOUND);
@@ -2746,7 +2745,7 @@ class KeyProviderV2AdapterTest {
         void refusesSignDefinitions_echoingATokenValueStoredEncrypted() throws Exception {
             // given
             var tokenPin = "4815162342";
-            var pinRow = sealedRow("token-pin", tokenPin);
+            var pinRow = createSealedRow("token-pin", tokenPin);
             stubAttributes(Resource.TOKEN, profile.tokenInstanceReferenceUuid(), List.of(pinRow),
                     List.of(resolvedFrom(pinRow, new StringAttributeContentV2(tokenPin))));
             when(operationsClient.listSignAttributes(any(), any())).thenReturn(definitionsWithDefault(tokenPin));
@@ -2765,7 +2764,7 @@ class KeyProviderV2AdapterTest {
             // given
             var tokenPassword = "correct-horse-battery-staple";
             stubAttributes(Resource.TOKEN, profile.tokenInstanceReferenceUuid(),
-                    List.of(sealedRow("token-password", tokenPassword)),
+                    List.of(createSealedRow("token-password", tokenPassword)),
                     List.of(decryptedSecretAttribute("token-password", tokenPassword)));
             when(operationsClient.listSignAttributes(any(), any())).thenReturn(definitionsWithDefault(tokenPassword));
             CryptographicKeyItemOperationModel keyItem = v2KeyItem(metadata("handle"));
@@ -2782,7 +2781,7 @@ class KeyProviderV2AdapterTest {
         void refusesSignDefinitions_echoingATokenFileStoredEncrypted() throws Exception {
             // given
             var keystoreBody = "MIIKPAIBAzCCCfYGCSqGSIb3DQEHAaCC";
-            var keystoreRow = sealedRow("token-keystore", keystoreBody);
+            var keystoreRow = createSealedRow("token-keystore", keystoreBody);
             stubAttributes(Resource.TOKEN, profile.tokenInstanceReferenceUuid(), List.of(keystoreRow),
                     List.of(resolvedFrom(keystoreRow, keystoreFile(keystoreBody))));
             when(operationsClient.listSignAttributes(any(), any())).thenReturn(definitionsWithDefault(keystoreBody));
