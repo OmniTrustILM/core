@@ -23,6 +23,9 @@ import com.otilm.core.dao.entity.GroupAssociation;
 import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.OwnerAssociation;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.entity.TokenProfile;
+import com.otilm.core.dao.entity.VaultProfile;
+import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
@@ -35,16 +38,20 @@ import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authn.PlatformAuthenticationToken;
 import com.otilm.core.security.authn.PlatformUserDetails;
 import com.otilm.core.security.authn.client.AuthenticationInfo;
+import com.otilm.core.security.authz.SecuredResource;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.security.authz.opa.dto.OpaObjectAccessResult;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.ResourceExternalService;
 import com.otilm.core.service.SecretExternalService;
+import com.otilm.core.service.VaultProfileExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.WireMockPorts;
+import com.otilm.core.util.seeders.AcmeAccountSeeder;
 import com.otilm.core.util.seeders.EstRouteSeeder;
 import com.otilm.core.util.seeders.SecretSeeder;
+import com.otilm.core.util.seeders.TokenProfileSeeder;
 import java.util.List;
 import java.util.UUID;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -130,6 +137,15 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     @Autowired
     private EstRouteSeeder estRouteSeeder;
+
+    @Autowired
+    private TokenProfileSeeder tokenProfileSeeder;
+
+    @Autowired
+    private AcmeAccountSeeder acmeAccountSeeder;
+
+    @Autowired
+    private VaultProfileExternalService vaultProfileService;
 
     private WireMockServer authServiceMock;
 
@@ -294,6 +310,246 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
         // then
         assertStoredValuesWithheld(fields, resource);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Resource.class, names = {"CERTIFICATE", "CRYPTOGRAPHIC_KEY"})
+    void withholdsStoredValueLists_whenTheListVotePassesButTheObjectFilterAllowsOnlySomeObjects(Resource resource) {
+        // given
+        injectProfile(false, "[]");
+        restrictObjectAccess(resource, ResourceAction.LIST);
+        seedStoredValues();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = searchableFields(resource);
+
+        // then
+        assertStoredValuesWithheld(fields, resource);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Resource.class, names = {"CERTIFICATE", "CRYPTOGRAPHIC_KEY"})
+    void withholdsStoredValueLists_whenTheObjectFilterDeniesOneObject(Resource resource) {
+        // given
+        injectProfile(false, "[]");
+        forbidObjectAccess(resource, ResourceAction.LIST, List.of(UUID.randomUUID()));
+        seedStoredValues();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = searchableFields(resource);
+
+        // then
+        assertStoredValuesWithheld(fields, resource);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CERTIFICATE, RA_PROFILE", "CRYPTOGRAPHIC_KEY, TOKEN"})
+    void withholdsStoredValueLists_whenTheListingParentIsRestricted(Resource resource, Resource parent) {
+        // given
+        injectProfile(false, "[]");
+        restrictObjectAccess(parent, ResourceAction.MEMBERS);
+        seedStoredValues();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = searchableFields(resource);
+
+        // then
+        assertStoredValuesWithheld(fields, resource);
+    }
+
+    @Test
+    void offersRuleFieldStoredValuesAsInput_whenTheUserMayListOnlySomeCertificates() throws Exception {
+        // given
+        seedOwnedCertificate();
+        restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST);
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        SearchFieldDataDto keySize = field(fields, FilterField.KEY_SIZE);
+        assertThat(keySize.getValue()).isNull();
+        assertThat(keySize.getType()).isEqualTo(FilterFieldType.NUMBER);
+    }
+
+    @Test
+    void listsRuleFieldStoredValues_whenTheUserMayListEveryCertificate() throws Exception {
+        // given
+        seedOwnedCertificate();
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.KEY_SIZE))).containsExactly(2048);
+    }
+
+    @Test
+    void listsOnlyCatalogueRaProfilesUnderPermittedAuthorities_whenTheUserMayListSomeAuthorities() throws Exception {
+        // given
+        restrictRaProfilesToOnePermittedAuthority();
+
+        // when
+        List<SearchFieldDataByGroupDto> catalogue = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(valuesOf(field(catalogue, FilterField.RA_PROFILE_NAME))).containsExactly(RA_PROFILE_NAME);
+    }
+
+    @Test
+    void listsOnlyRuleFieldRaProfilesUnderPermittedAuthorities_whenTheUserMayListSomeAuthorities() throws Exception {
+        // given
+        restrictRaProfilesToOnePermittedAuthority();
+
+        // when
+        List<SearchFieldDataByGroupDto> ruleFields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(valuesOf(field(ruleFields, FilterField.RA_PROFILE_NAME)))
+                .extracting(value -> ((NameAndUuidDto) value).getName())
+                .containsExactly(RA_PROFILE_NAME);
+    }
+
+    @Test
+    void listsOnlyRaProfileObjectsUnderPermittedAuthorities_whenTheUserMayListSomeAuthorities() throws Exception {
+        // given
+        UUID permittedAuthority = estRouteSeeder.seedRaProfile(RA_PROFILE_NAME).getAuthorityInstanceReferenceUuid();
+        estRouteSeeder.seedRaProfile("hidden RA profile");
+        restrictObjectAccess(Resource.AUTHORITY, ResourceAction.LIST, List.of(permittedAuthority));
+
+        // when
+        MvcResult result = mockMvc.perform(get("/v1/auth/resources/raProfiles/objects")).andReturn();
+
+        // then
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        List<String> names = JsonPath.read(result.getResponse().getContentAsString(), "$[*].name");
+        assertThat(names).containsExactly(RA_PROFILE_NAME);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CERTIFICATE, LIST", "RA_PROFILE, MEMBERS"})
+    void offersRuleFieldStoredValuesAsInput_whenTheListingVoteDenies(Resource deniedResource,
+            ResourceAction deniedAction) throws Exception {
+        // given
+        seedOwnedCertificate();
+        denyResourceAccess(deniedResource, deniedAction);
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        SearchFieldDataDto keySize = field(fields, FilterField.KEY_SIZE);
+        assertThat(keySize.getValue()).isNull();
+        assertThat(keySize.getType()).isEqualTo(FilterFieldType.NUMBER);
+    }
+
+    @Test
+    void offersRaProfileAsText_whenTheUserMayNotListAuthorities() {
+        // given
+        estRouteSeeder.seedRaProfile(RA_PROFILE_NAME);
+        denyResourceAccess(Resource.AUTHORITY, ResourceAction.LIST);
+        injectProfile(false, """
+                [{"name": "certificates", "allowAllActions": false, "actions": ["list"], "objects": []}]
+                """);
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertOfferedAsText(field(fields, FilterField.RA_PROFILE_NAME));
+    }
+
+    @Test
+    void listsNoRuleFieldRaProfiles_whenTheUserMayNotListAuthorities() throws Exception {
+        // given
+        estRouteSeeder.seedRaProfile(RA_PROFILE_NAME);
+        denyResourceAccess(Resource.AUTHORITY, ResourceAction.LIST);
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.RA_PROFILE_NAME))).isEmpty();
+    }
+
+    @Test
+    void deniesRaProfileObjects_whenTheUserMayNotListAuthorities() throws Exception {
+        // given
+        estRouteSeeder.seedRaProfile(RA_PROFILE_NAME);
+        denyResourceAccess(Resource.AUTHORITY, ResourceAction.LIST);
+
+        // when
+        MvcResult result = mockMvc.perform(get("/v1/auth/resources/raProfiles/objects")).andReturn();
+
+        // then
+        assertThat(result.getResponse().getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void listsOwnedCertificateObjects_whenTheUserMayNotListMembersOfItsRaProfile() throws Exception {
+        // given
+        UUID owned = seedOwnedCertificate();
+        CertificateContent content = certificateContentRepository
+                .save(aCertificateContent().withContent("content-" + UUID.randomUUID()).build());
+        certificateRepository
+                .save(aCertificate()
+                        .withSerialNumber("43")
+                        .withState(CertificateState.ISSUED)
+                        .withValidationStatus(CertificateValidationStatus.VALID)
+                        .withCertificateContentId(content.getId())
+                        .build());
+        denyResourceAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS);
+        denyObjectAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS);
+        denyObjectAccess(Resource.GROUP, ResourceAction.MEMBERS);
+        injectProfile(OWNER_USERNAME, false, "[]");
+
+        // when
+        List<NameAndUuidDto> objects = resourceService
+                .getResourceObjects(SecuredResource.fromResource(Resource.CERTIFICATE), SecurityFilter.create(),
+                        List.of(), null);
+
+        // then
+        assertThat(objects).extracting(NameAndUuidDto::getUuid).containsExactly(owned.toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"TOKEN_PROFILE, TOKEN", "VAULT_PROFILE, VAULT", "ACME_ACCOUNT, ACME_PROFILE"})
+    void listsOnlyObjectsUnderPermittedParents_whenTheUserMayListSomeParents(Resource resource, Resource parent)
+            throws Exception {
+        // given
+        ListedChild permitted = seedListedChild(resource, "permitted");
+        seedListedChild(resource, "hidden");
+        restrictObjectAccess(parent, ResourceAction.LIST, List.of(permitted.parentUuid()));
+
+        // when
+        MvcResult result = mockMvc
+                .perform(get("/v1/auth/resources/{resource}/objects", resource.getCode()))
+                .andReturn();
+
+        // then
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        List<String> uuids = JsonPath.read(result.getResponse().getContentAsString(), "$[*].uuid");
+        assertThat(uuids).containsExactly(permitted.uuid().toString());
+    }
+
+    @Test
+    void listsOnlyPermittedVaultsInTheVaultProfileCatalogue_whenTheUserMayListSomeVaults() {
+        // given
+        VaultProfile permitted = secretSeeder.seedVaultProfile("permitted");
+        secretSeeder.seedVaultProfile("hidden");
+        restrictObjectAccess(Resource.VAULT, ResourceAction.LIST, List.of(permitted.getVaultInstanceUuid()));
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = vaultProfileService.getSearchableFieldInformation();
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.VAULT_PROFILE_VAULT_INSTANCE)))
+                .containsExactly("vault-permitted");
     }
 
     @Test
@@ -624,6 +880,28 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         return raProfileRepository.save(raProfile);
     }
 
+    private ListedChild seedListedChild(Resource resource, String name) {
+        return switch (resource) {
+            case TOKEN_PROFILE -> {
+                TokenProfile tokenProfile = tokenProfileSeeder.seedTokenProfile(name);
+                yield new ListedChild(tokenProfile.getUuid(), tokenProfile.getTokenInstanceReferenceUuid());
+            }
+            case VAULT_PROFILE -> {
+                VaultProfile vaultProfile = secretSeeder.seedVaultProfile(name);
+                yield new ListedChild(vaultProfile.getUuid(), vaultProfile.getVaultInstanceUuid());
+            }
+            case ACME_ACCOUNT -> {
+                AcmeAccount acmeAccount = acmeAccountSeeder
+                        .seedAcmeAccount(name, estRouteSeeder.seedRaProfileWithoutAuthority(name));
+                yield new ListedChild(acmeAccount.getUuid(), acmeAccount.getAcmeProfileUuid());
+            }
+            default -> throw new IllegalArgumentException("No listing parent seeded for " + resource);
+        };
+    }
+
+    private record ListedChild(UUID uuid, UUID parentUuid) {
+    }
+
     private static List<FilterField> withheldFields(Resource resource) {
         return switch (resource) {
             case CERTIFICATE -> List
@@ -717,17 +995,30 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     private static void injectProfile(boolean allowAllResources, String resourcesJson) {
+        injectProfile("lister", allowAllResources, resourcesJson);
+    }
+
+    private static void injectProfile(String username, boolean allowAllResources, String resourcesJson) {
         String userProfileData = """
                 {
-                    "user": {"uuid": "%s", "username": "lister", "groups": [], "enabled": true, "systemUser": false},
+                    "user": {"uuid": "%s", "username": "%s", "groups": [], "enabled": true, "systemUser": false},
                     "roles": [],
                     "permissions": {"allowAllResources": %s, "resources": %s}
                 }
-                """.formatted(USER_UUID, allowAllResources, resourcesJson);
-        AuthenticationInfo info = new AuthenticationInfo(AuthMethod.USER_PROXY, USER_UUID, "lister", List.of(),
+                """.formatted(USER_UUID, username, allowAllResources, resourcesJson);
+        AuthenticationInfo info = new AuthenticationInfo(AuthMethod.USER_PROXY, USER_UUID, username, List.of(),
                 userProfileData);
         SecurityContextHolder
                 .getContext()
                 .setAuthentication(new PlatformAuthenticationToken(new PlatformUserDetails(info)));
+    }
+
+    private void restrictRaProfilesToOnePermittedAuthority() throws Exception {
+        UUID permittedAuthority = estRouteSeeder.seedRaProfile(RA_PROFILE_NAME).getAuthorityInstanceReferenceUuid();
+        estRouteSeeder.seedRaProfile("hidden RA profile");
+        restrictObjectAccess(Resource.AUTHORITY, ResourceAction.LIST, List.of(permittedAuthority));
+        injectProfile(false, """
+                [{"name": "certificates", "allowAllActions": false, "actions": ["list"], "objects": []}]
+                """);
     }
 }

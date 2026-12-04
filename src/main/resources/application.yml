@@ -365,11 +365,14 @@ spring:
     username: ${BROKER_USERNAME:}
     password: ${BROKER_PASSWORD:}
     aad-auth: # Azure Active Directory (Entra) authentication for ServiceBus
+      # client-secret, workload-identity or managed-identity; unset, client-secret when tenant-id, client-id and
+      # client-secret are all set.
+      credential-type: ${BROKER_AZURE_CREDENTIAL_TYPE:}
       tenant-id: ${BROKER_AZURE_TENANT_ID:}
       client-id: ${BROKER_AZURE_CLIENT_ID:}
       client-secret: ${BROKER_AZURE_CLIENT_SECRET:}
-      # Not a periodic refresh: a token expiring within this many seconds is no longer used for a new connection.
-      # A new connection gets a fresh token anyway once the cached one is past half its lifetime.
+      # Not a periodic refresh: a new connection requests a new token once the cached one expires within this many
+      # seconds, or is past half its lifetime. A managed identity may answer with the token it already has.
       token-refresh-interval: ${BROKER_AZURE_TOKEN_REFRESH_INTERVAL:300} # seconds
       token-getting-timeout: ${BROKER_AZURE_TOKEN_GETTING_TIMEOUT:30} # seconds
     amqp-idle-timeout: ${BROKER_AMQP_IDLE_TIMEOUT:120000} # 2 min, AMQP transport-level heartbeat

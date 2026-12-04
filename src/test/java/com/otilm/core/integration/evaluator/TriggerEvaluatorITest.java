@@ -121,6 +121,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -128,6 +129,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -135,6 +137,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TriggerEvaluatorITest extends BaseSpringBootTest {
 
@@ -364,6 +367,111 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         Assertions
                 .assertFalse(certificateTriggerEvaluator
                         .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "EQUALS, 2048, true",
+            "EQUALS, 4096, false",
+            "NOT_EQUALS, 2048, false",
+            "NOT_EQUALS, 4096, true",
+            "EQUALS, 02048, true",
+            "NOT_EQUALS, 02048, false",
+            "EQUALS, 2147483648, false",
+            "NOT_EQUALS, 2147483648, true"})
+    void comparesATypedKeySize_whenTheConditionHoldsOneValue(FilterConditionOperator operator, String typedKeySize,
+            boolean expected) throws Exception {
+        // given
+        certificate.setKeySize(2048);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(typedKeySize);
+
+        // when
+        boolean satisfied = certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThat(satisfied).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAKeySizeCondition_whenItHoldsNoValue(FilterConditionOperator operator) {
+        // given
+        certificate.setKeySize(2048);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAnAlternativeKeySizeCondition_whenItHoldsNoValueAndTheCertificateHasNone(
+            FilterConditionOperator operator) {
+        // given
+        certificate.setAltKeySize(null);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.ALT_KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAGroupCondition_whenItHoldsNoValueAndTheCertificateHasNoGroups(FilterConditionOperator operator) {
+        // given
+        certificate.setGroups(Set.of());
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.GROUP_NAME.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "EQUALS, SHA256withRSA, true",
+            "EQUALS, SHA512withRSA, false",
+            "NOT_EQUALS, SHA256withRSA, false",
+            "NOT_EQUALS, SHA512withRSA, true"})
+    void comparesATypedSignatureAlgorithm_whenTheConditionHoldsOneValue(FilterConditionOperator operator,
+            String typedAlgorithm, boolean expected) throws Exception {
+        // given
+        certificate.setSignatureAlgorithm("SHA256withRSA");
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.SIGNATURE_ALGORITHM.name());
+        condition.setOperator(operator);
+        condition.setValue(typedAlgorithm);
+
+        // when
+        boolean satisfied = certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThat(satisfied).isEqualTo(expected);
     }
 
     @Test

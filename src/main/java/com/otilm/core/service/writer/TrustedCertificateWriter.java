@@ -55,26 +55,35 @@ public class TrustedCertificateWriter {
     }
 
     /**
-     * Replaces the purposes of a trust row. Dropping the platform purpose keeps the row with its removal pending until
-     * the platform confirms it, and adding it back cancels that removal. Call it to drop the platform purpose only
-     * where platform trust is managed; elsewhere delete the row.
+     * Replaces the purposes of a trust row. Adding the platform purpose records the row as pending on the platform in
+     * the same transaction, so it is never trusted for the platform without a state. Dropping the platform purpose
+     * keeps the row with its removal pending until the platform confirms it, and adding it back cancels that removal.
+     * Call it to drop the platform purpose only where platform trust is managed; elsewhere delete the row.
      *
+     * @return the removal this call started when the locked row held the platform purpose it drops, which the caller
+     * sends to the platform; empty otherwise. The caller's earlier read of the row can predate an Add that restored the
+     * purpose.
      * @throws IllegalArgumentException when no purpose would be left and no platform removal is pending; dropping the
      * last purpose is a removal
      */
     @Transactional
-    public void setPurposes(UUID trustUuid, boolean validation, boolean platform) {
+    public Optional<PendingRemoval> setPurposes(UUID trustUuid, boolean validation, boolean platform) {
         TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
+        Optional<PendingRemoval> started = !platform && row.isPlatform()
+                ? Optional.of(new PendingRemoval(row.getPlatformUuid()))
+                : Optional.empty();
         boolean removalPending = !platform && (row.isPlatform() || row.isPlatformRemovalPending());
         if (!validation && !platform && !removalPending) {
             throw new IllegalArgumentException("Trusted certificate %s would keep no purpose".formatted(trustUuid));
         }
         applyPurposes(row, validation, platform, removalPending);
+        return started;
     }
 
     /**
      * Adds purposes to a row as it stands under its lock, so a purpose another operation changed in the meantime is
-     * kept as that operation left it. Adding the platform purpose ends a pending removal.
+     * kept as that operation left it. Adding the platform purpose ends a pending removal and records the row as pending
+     * on the platform.
      */
     @Transactional
     public void addPurposes(UUID trustUuid, boolean validation, boolean platform) {
@@ -102,11 +111,17 @@ public class TrustedCertificateWriter {
     }
 
     private void applyPurposes(TrustedCertificate row, boolean validation, boolean platform, boolean removalPending) {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        if (platform && !row.isPlatform()) {
+            row.setPlatformState(TrustedCertificatePlatformState.PENDING);
+            row.setPlatformStateMessage(null);
+            row.setPlatformStateCheckedAt(now);
+        }
         boolean validationChanged = row.isValidation() != validation;
         row.setValidation(validation);
         row.setPlatform(platform);
         row.setPlatformRemovalPending(removalPending);
-        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        row.setUpdatedAt(now);
         trustedCertificateRepository.saveAndFlush(row);
         if (validationChanged) {
             writeTrustedCa(row.getCertificateUuid(), validation);
@@ -186,7 +201,7 @@ public class TrustedCertificateWriter {
             return Optional.empty();
         }
         if (platformManaged && (row.get().isPlatform() || row.get().isPlatformRemovalPending())) {
-            PendingRemoval locked = new PendingRemoval(row.get().isPlatform(), row.get().getPlatformUuid());
+            PendingRemoval locked = new PendingRemoval(row.get().getPlatformUuid());
             pendRemoval(row.get());
             return Optional.of(locked);
         }
@@ -197,10 +212,9 @@ public class TrustedCertificateWriter {
     /**
      * A row whose platform removal is now pending, as it stood under its lock.
      *
-     * @param wasPlatform whether the row was trusted for the platform
      * @param platformUuid the platform's identifier of its certificate; {@code null} when none was recorded
      */
-    public record PendingRemoval(boolean wasPlatform, String platformUuid) {
+    public record PendingRemoval(String platformUuid) {
     }
 
     /**

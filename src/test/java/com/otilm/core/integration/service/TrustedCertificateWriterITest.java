@@ -209,6 +209,22 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void recordsThePlatformStatePending_whenThePlatformPurposeIsAdded() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate validationOnly = writer.insert(ca, true, false, null);
+
+        // when
+        writer.setPurposes(validationOnly.getUuid(), true, true);
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(validationOnly.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatform()).isTrue();
+        assertThat(reloaded.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.PENDING);
+        assertThat(reloaded.getPlatformStateCheckedAt()).isNotNull();
+    }
+
+    @Test
     void keepsValidationWithRemovalPending_whenThePlatformPurposeIsDropped() {
         // given
         X509CertificateEntity ca = persistCa(false);
@@ -288,7 +304,7 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         Optional<TrustedCertificateWriter.PendingRemoval> pending = writer.removeAllTrust(row.getUuid(), true);
 
         // then
-        assertThat(pending).contains(new TrustedCertificateWriter.PendingRemoval(true, "p1"));
+        assertThat(pending).contains(new TrustedCertificateWriter.PendingRemoval("p1"));
     }
 
     @Test
@@ -540,6 +556,26 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         assertThat(reloaded.isPlatform()).isTrue();
         assertThat(reloaded.isValidation()).isTrue();
         assertThat(reloaded.isPlatformRemovalPending()).isFalse();
+    }
+
+    @Test
+    void keepsThePlatformPurposeAnUpdateAdded_whenAValidationRestoreTakesTheLockAfterIt() {
+        // given — an Add read the row with its removal pending; an Update then trusted it for the platform as p1
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.markRemovalPending(row.getUuid());
+        writer.setPurposes(row.getUuid(), false, true);
+        writer.recordPlatformUuid(row.getUuid(), "p1");
+
+        // when
+        writer.addPurposes(row.getUuid(), true, false);
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isValidation()).isTrue();
+        assertThat(reloaded.isPlatform()).isTrue();
+        assertThat(reloaded.isPlatformRemovalPending()).isFalse();
+        assertThat(reloaded.getPlatformUuid()).isEqualTo("p1");
     }
 
     @Test

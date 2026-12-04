@@ -11,9 +11,6 @@ public interface VaultInstanceRepository extends SecurityFilterRepository<VaultI
 
     boolean existsByName(String name);
 
-    @Query("SELECT DISTINCT name FROM VaultInstance")
-    List<String> findAllNames();
-
     @Query("SELECT DISTINCT connector.name FROM VaultInstance")
     List<String> findAllConnectorNames();
 }
