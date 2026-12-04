@@ -386,6 +386,10 @@ public class KeyProviderV2Adapter implements KeyProviderAdapter {
                 algorithm, length, identifierOf(keyData));
     }
 
+    private ProviderKeyEntry toResolvedKeyPairEntry(KeyResolutionV2Dto resolution) {
+        return toKeyPairEntry(resolution).withCreateKeyAttributes(resolution.getCreateKeyAttributes());
+    }
+
     private static AlgorithmIdentifier identifierOf(KeyDataV2Dto keyData) {
         if (!(keyData instanceof PrivateKeyDataV2Dto privateKey) || privateKey.getAlgorithmIdentifier() == null) {
             return null;
@@ -460,7 +464,7 @@ public class KeyProviderV2Adapter implements KeyProviderAdapter {
         withholdDiagnosticsQuotingASecret(response.getResults(), secrets);
         outboundSecretContainment.assertNoExpandedSecretOutbound(response, secrets);
         return inRequestOrder(response.getResults(), batch, KeyResolutionV2Dto::getIdentifier,
-                (result, callerIdentifier) -> toKeyPairEntry(result));
+                (result, callerIdentifier) -> toResolvedKeyPairEntry(result));
     }
 
     @Override

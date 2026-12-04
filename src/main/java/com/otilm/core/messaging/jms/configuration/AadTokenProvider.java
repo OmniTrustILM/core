@@ -20,10 +20,10 @@ import org.springframework.retry.backoff.ThreadWaitSleeper;
  * Supplies the Entra ID access token that Qpid JMS sends as the SASL password through its {@code PASSWORD_OVERRIDE}
  * extension, on every connection attempt including failover reconnects.
  * <p>
- * Service Bus closes a connection when the token it was opened with expires, so a new connection gets a token with at
- * least half of its lifetime left. Each refresh asks a new credential, because a credential returns its own cached
- * token until shortly before expiry. A token is no longer handed out once it expires within
- * {@code tokenRefreshBufferSeconds}.
+ * Service Bus closes a connection when the token it was opened with expires. A new connection therefore gets a token
+ * refreshed early once the cached one is past half its lifetime, and fetched anew once it expires within
+ * {@code tokenRefreshBufferSeconds}. Each request builds a new credential to get past its token cache, though a managed
+ * identity credential may still answer with the current token.
  * <p>
  * Qpid failover treats an exception from this provider as a SASL failure and stops reconnecting, so a required fetch is
  * retried and a failed early refresh keeps the current token. An early refresh holds up a connection attempt, so it
