@@ -706,6 +706,25 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     @Test
+    void offersTheCertificateTypeAndTheCvcFields_whenListingTheCertificateFields() {
+        // given
+        injectProfile(false, """
+                [{"name": "certificates", "allowAllActions": false, "actions": ["list"], "objects": []}]
+                """);
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.CERTIFICATE_TYPE))).containsExactly("X.509", "CVC");
+        assertThat(valuesOf(field(fields, FilterField.CVC_ROLE)))
+                .containsExactly("cvca", "dv-domestic", "dv-foreign", "terminal");
+        assertThat(field(fields, FilterField.HOLDER_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
+        assertThat(field(fields, FilterField.AUTHORITY_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
+        assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getType()).isEqualTo(FilterFieldType.STRING);
+    }
+
+    @Test
     void listsNoRuleFieldRaProfiles_whenTheUserHasNoRaProfileAccess() throws Exception {
         // given
         saveRaProfile();
