@@ -135,7 +135,9 @@ public class AttributeDefinitionResolver {
             ingest(connectorUuid, type, definitions);
             transactionManager.commit(tx);
         } catch (RuntimeException e) {
-            transactionManager.rollback(tx);
+            if (!tx.isCompleted()) {
+                transactionManager.rollback(tx);
+            }
             if (e instanceof ValidationException) {
                 // Already shaped by ingest() (no-leak rule honoured) — let it through unchanged.
                 throw e;

@@ -1,5 +1,6 @@
 package com.otilm.core.util.builders;
 
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.connector.cryptography.v2.key.KeyEntryStatus;
 import com.otilm.api.model.connector.cryptography.v2.key.KeyResolutionV2Dto;
 import com.otilm.api.model.connector.cryptography.v2.key.ListedKeyEntryV2Dto;
@@ -14,6 +15,7 @@ import java.util.List;
 public final class ResolveKeysResponseV2DtoBuilder {
 
     private List<ListedKeyEntryV2Dto> answers = List.of();
+    private List<RequestAttribute> createKeyAttributes;
 
     public static ResolveKeysResponseV2DtoBuilder aKeyResolutionResponse() {
         return new ResolveKeysResponseV2DtoBuilder();
@@ -30,10 +32,20 @@ public final class ResolveKeysResponseV2DtoBuilder {
         return this;
     }
 
+    /** Create-form values reported by each answer that carries a key. */
+    public ResolveKeysResponseV2DtoBuilder withCreateKeyAttributes(List<RequestAttribute> values) {
+        this.createKeyAttributes = values;
+        return this;
+    }
+
     public ResolveKeysResponseV2Dto build() {
         List<KeyResolutionV2Dto> results = new ArrayList<>();
         for (int position = 0; position < answers.size(); position++) {
-            results.add(resolution(Integer.toString(position), answers.get(position)));
+            KeyResolutionV2Dto result = resolution(Integer.toString(position), answers.get(position));
+            if (result.getKey() != null) {
+                result.setCreateKeyAttributes(createKeyAttributes);
+            }
+            results.add(result);
         }
         return new ResolveKeysResponseV2Dto(results);
     }
