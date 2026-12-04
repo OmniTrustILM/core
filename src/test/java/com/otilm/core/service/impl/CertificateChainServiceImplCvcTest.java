@@ -15,6 +15,7 @@ import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.CertificateChainWriter;
 import com.otilm.core.util.CvcMutatedFixtures;
+import com.otilm.core.util.CvcMutatedFixtures.SignedPair;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -104,6 +105,23 @@ class CertificateChainServiceImplCvcTest {
                 .signatureAlgorithmOf(CvcCodec.parseCertificate(read("dv.cvc-der")).body().publicKey());
         verify(chainWriter).applySignatureAlgorithm(terminal.getUuid(), algorithmOfTheDvKey);
         assertThat(terminal.getSignatureAlgorithm()).isEqualTo(algorithmOfTheDvKey);
+    }
+
+    @Test
+    void setsTheSignatureAlgorithmOfTheIssuerKeyAndNotOfItsOwn_whenTheTerminalKeyUsesAnotherHash() throws Exception {
+        // given
+        SignedPair signed = CvcMutatedFixtures.terminalSignedWithSha384DocumentVerifierKey();
+        String hashOfTheIssuerKey = "SHA384withECDSA";
+        CvcCertificateEntity terminal = createStoredCvc(signed.certificate());
+        CvcCertificateEntity verifier = createStoredCvc(signed.issuer());
+        stubTheIssuersOf("SEXXXDV00001", verifier);
+
+        // when
+        service.updateCertificateChain(terminal);
+
+        // then
+        verify(chainWriter).applySignatureAlgorithm(terminal.getUuid(), hashOfTheIssuerKey);
+        assertThat(terminal.getSignatureAlgorithm()).isEqualTo(hashOfTheIssuerKey);
     }
 
     @Test
