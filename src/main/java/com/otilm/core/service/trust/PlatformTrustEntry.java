@@ -15,18 +15,25 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import javax.security.auth.x500.X500Principal;
+import org.bouncycastle.asn1.ASN1Encodable;
+import org.bouncycastle.asn1.ASN1String;
+import org.bouncycastle.asn1.x500.RDN;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x500.style.BCStyle;
 
 /**
- * A certificate the platform trusts, as the deprecated v1 API shows it: the SAN string and SHA-1 thumbprint as
- * saas-provisioning wrote them in 2.20.0, with the DNs, serial number and validity of the inventory certificate. The
+ * A certificate the platform trusts, as the deprecated v1 API shows it: the subject, issuer, serial number, SAN string
+ * and SHA-1 thumbprint as saas-provisioning wrote them in 2.20.0, with the validity of the inventory certificate. The
  * content is Core's PEM, which can differ byte for byte from what a 2.20.0 client sent.
  *
  * @param platformUuid the platform's identifier, the uuid 2.20.0 clients hold
  * @param certificateContent the certificate as PEM, in the form Core sends the platform
- * @param issuerDn the issuer DN of the inventory certificate
- * @param subjectDn the subject DN of the inventory certificate
- * @param serialNumber the serial number of the inventory certificate
+ * @param issuerDn the issuer as provisioning names it: its common name, or the full name without one
+ * @param subjectDn the subject as provisioning names it: its common name, or the full name without one
+ * @param serialNumber the serial number as provisioning writes it, upper-case hex
  * @param subjectAlternativeNames the SANs as provisioning names them, DNS names first, then IP addresses, e-mail
  * addresses and URIs
  * @param notBefore the start of validity, UTC
@@ -58,6 +65,24 @@ public record PlatformTrustEntry(String platformUuid, byte[] certificateContent,
         String body = Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII)).encodeToString(der);
         return ("-----BEGIN CERTIFICATE-----\n" + body + "\n-----END CERTIFICATE-----\n")
                 .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /**
+     * A subject or issuer as provisioning names it: the common name, the last one where a name carries several, and the
+     * RFC 2253 name where it carries none.
+     */
+    public static String provisioningName(X500Principal principal) {
+        RDN[] commonNames = X500Name.getInstance(principal.getEncoded()).getRDNs(BCStyle.CN);
+        if (commonNames.length == 0) {
+            return principal.getName(X500Principal.RFC2253);
+        }
+        ASN1Encodable commonName = commonNames[commonNames.length - 1].getFirst().getValue();
+        return commonName instanceof ASN1String text ? text.getString() : commonName.toString();
+    }
+
+    /** The serial number as provisioning writes it: upper-case hex without leading zeros. */
+    public static String provisioningSerialNumber(X509Certificate certificate) {
+        return certificate.getSerialNumber().toString(16).toUpperCase(Locale.ROOT);
     }
 
     /**

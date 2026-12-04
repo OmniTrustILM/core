@@ -324,32 +324,49 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsAMissingRowMissing_whenThePlatformCannotBeReached() throws Exception {
+        // given — the last comparison found the certificate gone from the platform
+        TrustedCertificate missing = persistPlatformRow(false, TrustedCertificatePlatformState.MISSING);
+        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(aResponse().withStatus(503)));
+
+        // when
+        reconciler.reconcile();
+
+        // then
+        assertThat(trustedCertificateRepository.findById(missing.getUuid()).orElseThrow().getPlatformState())
+                .isEqualTo(TrustedCertificatePlatformState.MISSING);
+    }
+
+    @Test
     void skipsTheRun_whenAnotherNodeHoldsTheLock() throws Exception {
         // given
         stubList(generateRootCa(), PLATFORM_UUID, "applied");
-        ExecutorService otherNode = Executors.newSingleThreadExecutor();
         CountDownLatch lockHeld = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        try {
-            Future<?> holder = otherNode.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-                clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
-                lockHeld.countDown();
-                awaitRelease(release);
-                return null;
-            }));
-            assertThat(lockHeld.await(10, TimeUnit.SECONDS)).isTrue();
+        // closing the executor waits for the other node to commit, so a failing assertion leaves no lock behind
+        try (ExecutorService otherNode = Executors.newSingleThreadExecutor()) {
+            try {
+                Future<?> holder = otherNode
+                        .submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
+                            clusterSynchronizer
+                                    .tryLock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
+                            lockHeld.countDown();
+                            awaitRelease(release);
+                            return null;
+                        }));
+                assertThat(lockHeld.await(10, TimeUnit.SECONDS)).isTrue();
 
-            // when
-            ReconcileOutcome outcome = reconciler.reconcile();
+                // when
+                ReconcileOutcome outcome = reconciler.reconcile();
 
-            // then
-            assertThat(outcome.status()).isEqualTo(ReconcileOutcome.Status.LOCKED_ELSEWHERE);
-            assertThat(trustedCertificateRepository.count()).isZero();
-            release.countDown();
-            holder.get(10, TimeUnit.SECONDS);
-        } finally {
-            release.countDown();
-            otherNode.shutdownNow();
+                // then
+                assertThat(outcome.status()).isEqualTo(ReconcileOutcome.Status.LOCKED_ELSEWHERE);
+                assertThat(trustedCertificateRepository.count()).isZero();
+                release.countDown();
+                holder.get(10, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
         }
     }
 

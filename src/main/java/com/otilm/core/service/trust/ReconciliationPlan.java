@@ -20,7 +20,7 @@ import java.util.function.Predicate;
  * @param toImport platform records Core has no platform row for; imported as platform trust
  * @param unreadable platform records Core cannot import because their content is not a certificate it can read
  * @param toCorrectPlatformUuid rows matched by fingerprint to a record the platform keeps under another uuid, or under
- * one the row never learned
+ * one the row never learned, and rows whose uuid the platform now lists another certificate under, which lose it
  * @param toMarkMissing rows with the platform purpose the platform no longer carries or is removing
  * @param toObserve rows with the platform purpose and the record whose state they take
  * @param toMarkRemoving pending removals the platform is still removing
@@ -41,15 +41,16 @@ public record ReconciliationPlan(List<PlatformRecord> toImport, List<PlatformRec
      *
      * @param trustUuid the trust row
      * @param seen the platform uuid the row held when the rows were read; {@code null} when it held none
-     * @param platformUuid the uuid the platform lists the certificate under
+     * @param platformUuid the uuid the platform lists the certificate under; {@code null} when it lists another
+     * certificate under the one the row held
      */
     public record PlatformUuidCorrection(UUID trustUuid, String seen, String platformUuid) {
     }
 
     /**
      * Compares the rows with the platform purpose or a pending removal with the platform's records, matched by
-     * fingerprint, then by platform uuid. A row without either is not compared: a record of its certificate is an
-     * import, which adds the platform purpose to it.
+     * fingerprint, then, for content the platform lists unreadably, by platform uuid. A row without either is not
+     * compared: a record of its certificate is an import, which adds the platform purpose to it.
      */
     public static ReconciliationPlan compute(List<TrustRow> coreRows, List<PlatformRecord> platformRecords) {
         List<PlatformRecord> unmatched = new ArrayList<>(platformRecords);
@@ -70,6 +71,9 @@ public record ReconciliationPlan(List<PlatformRecord> toImport, List<PlatformRec
                     .filter(matched -> !Objects.equals(matched.uuid(), row.platformUuid()))
                     .ifPresent(matched -> toCorrectPlatformUuid
                             .add(new PlatformUuidCorrection(row.uuid(), row.platformUuid(), matched.uuid())));
+            if (platformRecord.isEmpty() && listsAnotherCertificateUnder(row, platformRecords)) {
+                toCorrectPlatformUuid.add(new PlatformUuidCorrection(row.uuid(), row.platformUuid(), null));
+            }
             if (row.platformRemovalPending()) {
                 List<UUID> toSettle = row.validation() ? toClearRemoval : toDelete;
                 compareRemoval(row, platformRecord.orElse(null), toMarkRemoving, toMarkRemovalFailed, toSettle);
@@ -109,16 +113,18 @@ public record ReconciliationPlan(List<PlatformRecord> toImport, List<PlatformRec
 
     /**
      * The record under the row's own platform uuid wins when the platform lists the certificate more than once, so a
-     * duplicate never moves a row to another uuid.
+     * duplicate never moves a row to another uuid. The uuid alone matches only content the platform lists unreadably: a
+     * certificate the platform replaced under the row's uuid is another certificate.
      */
     private static Optional<PlatformRecord> takeMatch(List<PlatformRecord> unmatched, TrustRow row) {
         Predicate<PlatformRecord> sameCertificate = platformRecord -> row.fingerprint() != null
                 && row.fingerprint().equals(platformRecord.fingerprintSha256());
         Predicate<PlatformRecord> sameUuid = platformRecord -> row.platformUuid() != null
                 && row.platformUuid().equals(platformRecord.uuid());
+        Predicate<PlatformRecord> unreadable = platformRecord -> platformRecord.fingerprintSha256() == null;
         Optional<PlatformRecord> match = firstOf(unmatched, sameCertificate.and(sameUuid))
                 .or(() -> firstOf(unmatched, sameCertificate))
-                .or(() -> firstOf(unmatched, sameUuid));
+                .or(() -> firstOf(unmatched, sameUuid.and(unreadable)));
         match.ifPresent(unmatched::remove);
         return match;
     }
@@ -126,6 +132,15 @@ public record ReconciliationPlan(List<PlatformRecord> toImport, List<PlatformRec
     private static Optional<PlatformRecord> firstOf(List<PlatformRecord> platformRecords,
             Predicate<PlatformRecord> condition) {
         return platformRecords.stream().filter(condition).findFirst();
+    }
+
+    /** Whether the platform lists another certificate under the row's uuid, so the row's uuid no longer names it. */
+    private static boolean listsAnotherCertificateUnder(TrustRow row, List<PlatformRecord> platformRecords) {
+        return row.platformUuid() != null && platformRecords
+                .stream()
+                .anyMatch(platformRecord -> row.platformUuid().equals(platformRecord.uuid())
+                        && platformRecord.fingerprintSha256() != null
+                        && !platformRecord.fingerprintSha256().equals(row.fingerprint()));
     }
 
     /** A record whose content is not a certificate cannot be imported; a certificate listed twice is imported once. */

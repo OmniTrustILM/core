@@ -58,13 +58,13 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
 
     /**
      * The rows the platform trusts under a uuid of its own: platform purpose, platform uuid, removal not pending, and
-     * not found missing on the platform.
+     * not found missing on the platform. The latest expiry comes first, as provisioning listed them.
      */
     @Query("""
             SELECT t FROM TrustedCertificate t JOIN FETCH t.certificate c LEFT JOIN FETCH c.certificateContent
              WHERE t.platform = true AND t.platformUuid IS NOT NULL AND t.platformRemovalPending = false
                AND (t.platformState IS NULL OR t.platformState <> :missing)
-             ORDER BY t.createdAt
+             ORDER BY c.notAfter DESC, t.createdAt
             """)
     List<TrustedCertificate> findPlatformTrusted(@Param("missing") TrustedCertificatePlatformState missing);
 
@@ -82,8 +82,10 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
             UPDATE TrustedCertificate t
                SET t.platformState = :unknown, t.platformStateMessage = :message, t.updatedAt = CURRENT_TIMESTAMP
              WHERE t.platform = true AND t.platformRemovalPending = false
+               AND (t.platformState IS NULL OR t.platformState <> :missing)
             """)
-    int updateUnreachable(@Param("unknown") TrustedCertificatePlatformState unknown, @Param("message") String message);
+    int updateUnreachable(@Param("unknown") TrustedCertificatePlatformState unknown,
+            @Param("missing") TrustedCertificatePlatformState missing, @Param("message") String message);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM TrustedCertificate t WHERE t.certificateUuid = :certificateUuid")

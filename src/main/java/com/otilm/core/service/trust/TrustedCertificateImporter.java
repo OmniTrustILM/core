@@ -15,13 +15,11 @@ import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Imports one certificate the platform trusts, in a transaction of its own. */
-@Slf4j
 @Component
 @RequiredArgsConstructor
 public class TrustedCertificateImporter {
@@ -37,7 +35,8 @@ public class TrustedCertificateImporter {
      * that trusts it for validation only gains the platform purpose. The audit record, Core's own, goes once this
      * import commits.
      *
-     * @return whether the certificate was imported
+     * @return whether the certificate was imported; false when it is already platform trust
+     * @throws IllegalStateException when the inventory cannot store the certificate
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean importRecord(PlatformRecord platformRecord, OffsetDateTime now) {
@@ -49,8 +48,8 @@ public class TrustedCertificateImporter {
         try {
             certificate = certificateInternalService.createDiscoveredCertificateAtomic(parsed.get()).certificate();
         } catch (NoSuchAlgorithmException | CertificateEncodingException | NotFoundException e) {
-            log.warn("Could not import platform trusted certificate {}", platformRecord.uuid(), e);
-            return false;
+            // thrown, so the comparison reports it and the content stored for it rolls back
+            throw new IllegalStateException("Could not store platform trusted certificate " + platformRecord.uuid(), e);
         }
 
         // locked, so platform trust added and removed meanwhile is seen as it ends, not cancelled by this import

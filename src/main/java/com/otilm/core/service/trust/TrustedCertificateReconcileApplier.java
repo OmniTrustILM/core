@@ -6,6 +6,8 @@ import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -56,17 +58,23 @@ public class TrustedCertificateReconcileApplier {
                 .forEach(correction -> writer
                         .recordPlatformUuidIfUnchanged(correction.trustUuid(), correction.seen(),
                                 correction.platformUuid()));
-        plan
-                .toObserve()
-                .forEach((trustUuid, platformRecord) -> writer
-                        .recordObservedIfIntentUnchanged(trustUuid, true, false, platformRecord.state(),
-                                PlatformStateMessages.observed(platformRecord), now));
-        plan
-                .toMarkMissing()
-                .forEach(trustUuid -> writer
-                        .recordObservedIfIntentUnchanged(trustUuid, true, false,
-                                TrustedCertificatePlatformState.MISSING, PlatformStateMessages.REMOVED_ON_PLATFORM,
-                                now));
+        int observed = 0;
+        for (Map.Entry<UUID, PlatformRecord> observation : plan.toObserve().entrySet()) {
+            PlatformRecord platformRecord = observation.getValue();
+            if (writer
+                    .recordObservedIfIntentUnchanged(observation.getKey(), true, false, platformRecord.state(),
+                            PlatformStateMessages.observed(platformRecord), now)) {
+                observed++;
+            }
+        }
+        int missing = 0;
+        for (UUID trustUuid : plan.toMarkMissing()) {
+            if (writer
+                    .recordObservedIfIntentUnchanged(trustUuid, true, false, TrustedCertificatePlatformState.MISSING,
+                            PlatformStateMessages.REMOVED_ON_PLATFORM, now)) {
+                missing++;
+            }
+        }
         plan.toMarkRemoving().forEach(trustUuid -> writer.recordRemovingUnlessRemovalFailed(trustUuid, now));
         plan
                 .toMarkRemovalFailed()
@@ -74,13 +82,15 @@ public class TrustedCertificateReconcileApplier {
                         .recordObservedIfIntentUnchanged(trustUuid, false, true,
                                 TrustedCertificatePlatformState.REMOVAL_FAILED, PlatformStateMessages.REMOVAL_FAILED,
                                 now));
-        Stream.concat(plan.toDelete().stream(), plan.toClearRemoval().stream()).forEach(writer::settleConfirmedRemoval);
+        int settled = (int) Stream
+                .concat(plan.toDelete().stream(), plan.toClearRemoval().stream())
+                .filter(writer::settleConfirmedRemoval)
+                .count();
         writer.recordSyncSucceeded(now);
         if (unimported > 0) {
             writer.recordSyncFailed(SOME_NOT_IMPORTED);
         }
 
-        int settled = plan.toDelete().size() + plan.toClearRemoval().size();
-        return ReconcileOutcome.reconciled(imported, plan.toObserve().size(), plan.toMarkMissing().size(), settled);
+        return ReconcileOutcome.reconciled(imported, observed, missing, settled);
     }
 }

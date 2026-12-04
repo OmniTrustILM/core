@@ -553,6 +553,25 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
+    void tracksTheWithdrawalAsARemoval_whenRecordingTheDeploymentFails() {
+        // given — the apply starts a deployment, but the deployment's own record cannot be written
+        PlatformAdd add = stubPlatformAddUpToTheCreate();
+        when(writer.recordPlatformUuidWhileTrustedForThePlatform(add.trustUuid(), "p1")).thenReturn(false);
+        when(platformTrustManager.apply())
+                .thenReturn(PlatformApplyResult.deploying(new ProvisioningApplyResponseDTO(4512, "v7")));
+        doThrow(new IllegalStateException("database unavailable")).when(deploymentTracker).started(any(), any());
+
+        // when
+        ThrowingCallable adding = () -> service.addTrustedCertificates(add.request());
+
+        // then
+        assertThatThrownBy(adding).isInstanceOf(IllegalStateException.class);
+        verify(writer)
+                .keepPendingRemoval(eq(add.certificateUuid()), eq("p1"), eq(TrustedCertificatePlatformState.REMOVING),
+                        isNull(), any());
+    }
+
+    @Test
     void endsTheRemovalUnderTheRowLock_whenThePlatformHoldsNothing() {
         // given — the row has no platform uuid, so Remove lists the platform, which holds nothing for it
         TrustedCertificate row = aTrustedRow(false, true);

@@ -113,13 +113,30 @@ class ReconciliationPlanTest {
     }
 
     @Test
-    void matchesByPlatformUuid_whenTheFingerprintDoesNotMatch() {
-        // given
+    void treatsTheRowAsMissingAndForgetsItsUuid_whenThePlatformReplacedTheCertificateUnderThatUuid() {
+        // given — an operator replaced the certificate's content on the platform, keeping its uuid
         TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, false);
-        PlatformRecord sameUuidOtherContent = aRecord("p1", OTHER_FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        PlatformRecord replacement = aRecord("p1", OTHER_FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
 
         // when
-        ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of(sameUuidOtherContent));
+        ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of(replacement));
+
+        // then
+        assertThat(plan.toMarkMissing()).containsExactly(platformRow.uuid());
+        assertThat(plan.toObserve()).doesNotContainKey(platformRow.uuid());
+        assertThat(plan.toCorrectPlatformUuid())
+                .containsExactly(new ReconciliationPlan.PlatformUuidCorrection(platformRow.uuid(), "p1", null));
+        assertThat(plan.toImport()).containsExactly(replacement);
+    }
+
+    @Test
+    void matchesByPlatformUuid_whenThePlatformContentIsUnreadable() {
+        // given
+        TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, false);
+        PlatformRecord unreadable = aRecord("p1", null, TrustedCertificatePlatformState.APPLIED);
+
+        // when
+        ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of(unreadable));
 
         // then
         assertThat(plan.toObserve()).containsKey(platformRow.uuid());

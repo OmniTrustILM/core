@@ -57,7 +57,6 @@ public class TrustedCertificateDeploymentTracker {
         }
     }
 
-    /** Provisioning's deployment states: deployed, failed, or still on its way through the others. */
     static TrustedCertificateApplyState stateOf(String platformState) {
         if ("Deployed".equals(platformState)) {
             return TrustedCertificateApplyState.SUCCEEDED;

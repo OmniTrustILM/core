@@ -11,6 +11,7 @@ import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.TrustedCertificate;
+import com.otilm.core.dao.entity.TrustedCertificateSync;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
@@ -37,6 +38,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.MessageDigest;
+import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.LocalDateTime;
 import java.time.Month;
@@ -47,6 +49,7 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -191,6 +194,43 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Certificate is not a CA or self-signed certificate");
         assertThat(certificateRepository.findByFingerprint(CertificateUtil.getThumbprint(endEntity))).isEmpty();
+        wireMockServer.verify(0, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void refusesAndStoresNothing_whenV1CreatesAChainOfCertificates() throws Exception {
+        // given — a chain file: PEM certificates one after another
+        X509Certificate first = generateRootCa();
+        byte[] chain = (pemOf(first) + pemOf(generateRootCa())).getBytes(StandardCharsets.US_ASCII);
+
+        // when
+        ThrowingCallable create = () -> v1Service.createTrustedCertificate(aV1Request(chain));
+
+        // then
+        assertThatThrownBy(create)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("not a single X.509 certificate");
+        assertThat(certificateRepository.findByFingerprint(CertificateUtil.getThumbprint(first))).isEmpty();
+        wireMockServer.verify(0, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void refusesAndStoresNothing_whenV1CreatesAPkcs7Bundle() throws Exception {
+        // given
+        X509Certificate first = generateRootCa();
+        byte[] bundle = CertificateFactory
+                .getInstance("X.509")
+                .generateCertPath(List.of(first, generateRootCa()))
+                .getEncoded("PKCS7");
+
+        // when
+        ThrowingCallable create = () -> v1Service.createTrustedCertificate(aV1Request(bundle));
+
+        // then
+        assertThatThrownBy(create)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("not a single X.509 certificate");
+        assertThat(certificateRepository.findByFingerprint(CertificateUtil.getThumbprint(first))).isEmpty();
         wireMockServer.verify(0, anyRequestedFor(anyUrl()));
     }
 
@@ -402,10 +442,47 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
         assertThat(item.getThumbprint()).isEqualTo(provisioningThumbprint);
         assertThat(item.getSan()).isEqualTo(provisioningSan);
         assertThat(item.getCertificateContent()).isEqualTo(provisioningContent);
-        X509CertificateEntity inventory = X509CertificateEntity.from(ca);
-        assertThat(item.getSubject()).isEqualTo(inventory.getSubjectDn());
-        assertThat(item.getIssuer()).isEqualTo(inventory.getIssuerDn());
-        assertThat(item.getSerialNumber()).isEqualTo(inventory.getSerialNumber());
+        String commonName = caWithSans.getSubjectX500Principal().getName().substring("CN=".length());
+        assertThat(item.getSubject()).isEqualTo(commonName);
+        assertThat(item.getIssuer()).isEqualTo(commonName);
+        assertThat(item.getSerialNumber())
+                .isEqualTo(caWithSans.getSerialNumber().toString(16).toUpperCase(Locale.ROOT));
+    }
+
+    @Test
+    void showsTheDistinguishedName_whenV1GetsACertificateWithoutACommonName() throws Exception {
+        // given
+        String withoutCommonName = "O=V1 CA without a common name " + UUID.randomUUID();
+        persistRow(CertificateGeneratorHelper.generateCACertificate(null, withoutCommonName), false, true,
+                PLATFORM_UUID);
+
+        // when
+        TrustedCertificateDto item = v1Service.getTrustedCertificate(SecuredUUID.fromString(PLATFORM_UUID));
+
+        // then
+        assertThat(item.getSubject()).isEqualTo(withoutCommonName);
+    }
+
+    @Test
+    void listsTheLatestExpiryFirst_whenListingV1() throws Exception {
+        // given — the certificate trusted first expires first
+        Date now = new Date();
+        X509Certificate expiresSooner = CertificateGeneratorHelper
+                .generateCACertificate(null, "CN=V1 CA sooner " + UUID.randomUUID(), now,
+                        new Date(now.getTime() + 365L * 86_400_000L));
+        X509Certificate expiresLater = CertificateGeneratorHelper
+                .generateCACertificate(null, "CN=V1 CA later " + UUID.randomUUID(), now,
+                        new Date(now.getTime() + 730L * 86_400_000L));
+        persistRow(expiresSooner, false, true, "33333333-29e1-11ed-a261-0242ac120003");
+        persistRow(expiresLater, false, true, "44444444-29e1-11ed-a261-0242ac120004");
+
+        // when
+        List<TrustedCertificateDto> listed = v1Service.listTrustedCertificates();
+
+        // then
+        assertThat(listed)
+                .extracting(TrustedCertificateDto::getUuid)
+                .containsExactly("44444444-29e1-11ed-a261-0242ac120004", "33333333-29e1-11ed-a261-0242ac120003");
     }
 
     @Test
@@ -425,8 +502,10 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
     @ParameterizedTest
     @ValueSource(strings = {"list", "get", "create", "delete"})
     void answersServiceUnavailable_whenTheImportHasNotRun(String operation) throws Exception {
-        // given
-        syncRepository.deleteAll();
+        // given — the sync record as the migration leaves it, before the first import
+        TrustedCertificateSync sync = syncRepository.findById(TrustedCertificateSync.SINGLETON_UUID).orElseThrow();
+        sync.setInitialImportDone(false);
+        syncRepository.save(sync);
         byte[] content = pemOf(generateRootCa()).getBytes(StandardCharsets.US_ASCII);
 
         // when

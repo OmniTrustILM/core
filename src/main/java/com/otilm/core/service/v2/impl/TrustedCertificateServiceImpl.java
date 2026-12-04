@@ -74,6 +74,7 @@ import com.otilm.core.service.trust.TrustedCertificateReconciler;
 import com.otilm.core.service.v2.TrustedCertificateExternalService;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.service.writer.TrustedCertificateWriter.PendingRemoval;
+import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.RequestValidatorHelper;
 import com.otilm.core.util.SearchHelper;
@@ -366,6 +367,10 @@ public class TrustedCertificateServiceImpl
         }
         requirePlatformTrustImported();
         authorizationEnforcer.enforce(Resource.CERTIFICATE, ResourceAction.CREATE);
+        // the platform reads only the first certificate of a file, so a chain or bundle would be trusted in part
+        if (holdsMoreThanOneCertificate(certificateContent)) {
+            throw new ValidationException(NOT_ONE_CERTIFICATE);
+        }
         X509Certificate parsed = PlatformRecord
                 .parse(certificateContent)
                 .orElseThrow(() -> new ValidationException(NOT_ONE_CERTIFICATE));
@@ -787,13 +792,24 @@ public class TrustedCertificateServiceImpl
     private PlatformTrustEntry toPlatformTrustEntry(TrustedCertificate row) {
         X509CertificateEntity certificate = row.getCertificate();
         byte[] der = contentOf(certificate);
-        X509Certificate parsed = PlatformRecord
-                .parse(der)
-                .orElseThrow(
-                        () -> new IllegalStateException("Trusted certificate " + row.getUuid() + " has no content"));
-        return new PlatformTrustEntry(row.getPlatformUuid(), PlatformTrustEntry.pem(der), certificate.getIssuerDn(),
-                certificate.getSubjectDn(), certificate.getSerialNumber(), PlatformTrustEntry.provisioningSans(parsed),
+        X509Certificate parsed = storedCertificateOf(row, der);
+        String issuer = PlatformTrustEntry.provisioningName(parsed.getIssuerX500Principal());
+        String subject = PlatformTrustEntry.provisioningName(parsed.getSubjectX500Principal());
+        return new PlatformTrustEntry(row.getPlatformUuid(), PlatformTrustEntry.pem(der), issuer, subject,
+                PlatformTrustEntry.provisioningSerialNumber(parsed), PlatformTrustEntry.provisioningSans(parsed),
                 atUtcLocal(certificate.getNotBefore().toInstant()), atUtcLocal(certificate.getNotAfter().toInstant()));
+    }
+
+    /** The inventory's DER, parsed as DER: bytes that happen to read as PEM text are no PEM file. */
+    private static X509Certificate storedCertificateOf(TrustedCertificate row, byte[] der) {
+        if (der == null) {
+            throw new IllegalStateException("Trusted certificate " + row.getUuid() + " has no content");
+        }
+        try {
+            return CertificateUtil.getX509Certificate(der);
+        } catch (CertificateException e) {
+            throw new IllegalStateException("Trusted certificate " + row.getUuid() + " has unreadable content", e);
+        }
     }
 
     /**
@@ -1099,12 +1115,13 @@ public class TrustedCertificateServiceImpl
             }
             switch (result.outcome()) {
                 case DEPLOYING -> {
+                    // first: a withdrawal has no other record that the platform still owes its removal
+                    withdrawals.forEach(this::trackWithdrawal);
                     deploymentTracker.started(result.deployment(), now);
                     onPlatform
                             .forEach(item -> writer
                                     .recordObservedIfIntentUnchanged(item.trustUuid, true, false,
                                             TrustedCertificatePlatformState.APPLYING, null, now));
-                    withdrawals.forEach(this::trackWithdrawal);
                 }
                 case NOT_SUPPORTED -> onPlatform
                         .forEach(item -> writer

@@ -9,6 +9,7 @@ import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.handler.SubtreeRevalidation;
+import jakarta.persistence.EntityManager;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
@@ -34,6 +35,7 @@ public class TrustedCertificateWriter {
     private final TrustedCertificateSyncRepository trustedCertificateSyncRepository;
     private final X509CertificateRepository x509CertificateRepository;
     private final SubtreeRevalidation subtreeRevalidation;
+    private final EntityManager entityManager;
 
     @Transactional
     public TrustedCertificate insert(X509CertificateEntity certificate, boolean validation, boolean platform,
@@ -68,7 +70,7 @@ public class TrustedCertificateWriter {
      */
     @Transactional
     public Optional<PendingRemoval> setPurposes(UUID trustUuid, boolean validation, boolean platform) {
-        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
+        TrustedCertificate row = lockedRow(trustUuid).orElseThrow();
         Optional<PendingRemoval> started = !platform && row.isPlatform()
                 ? Optional.of(new PendingRemoval(row.getPlatformUuid()))
                 : Optional.empty();
@@ -87,7 +89,7 @@ public class TrustedCertificateWriter {
      */
     @Transactional
     public void addPurposes(UUID trustUuid, boolean validation, boolean platform) {
-        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
+        TrustedCertificate row = lockedRow(trustUuid).orElseThrow();
         boolean keepsPlatform = row.isPlatform() || platform;
         boolean removalPending = !keepsPlatform && row.isPlatformRemovalPending();
         applyPurposes(row, row.isValidation() || validation, keepsPlatform, removalPending);
@@ -99,7 +101,7 @@ public class TrustedCertificateWriter {
      */
     @Transactional
     public void dropPurposes(UUID trustUuid, boolean validation, boolean platform) {
-        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
+        TrustedCertificate row = lockedRow(trustUuid).orElseThrow();
         boolean keepsValidation = row.isValidation() && !validation;
         boolean keepsPlatform = row.isPlatform() && !platform;
         boolean removalPending = !keepsPlatform && (row.isPlatform() || row.isPlatformRemovalPending());
@@ -136,7 +138,7 @@ public class TrustedCertificateWriter {
      */
     @Transactional
     public void clearRemovalPending(UUID trustUuid) {
-        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow();
+        TrustedCertificate row = lockedRow(trustUuid).orElseThrow();
         if (!row.isValidation() && !row.isPlatform()) {
             throw new IllegalArgumentException("Trusted certificate %s would keep no purpose".formatted(trustUuid));
         }
@@ -155,16 +157,18 @@ public class TrustedCertificateWriter {
      * Ends a platform removal the platform has confirmed: a row left without purpose is deleted, one that keeps
      * validation stays without its platform identity. The confirmation was read before this call, so the row is locked
      * and checked again: one gone, restored or no longer pending in the meantime is left as it is.
+     *
+     * @return whether the removal was ended
      */
     @Transactional
-    public void settleConfirmedRemoval(UUID trustUuid) {
-        TrustedCertificate row = trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElse(null);
+    public boolean settleConfirmedRemoval(UUID trustUuid) {
+        TrustedCertificate row = lockedRow(trustUuid).orElse(null);
         if (row == null || !row.isPlatformRemovalPending() || row.isPlatform()) {
-            return;
+            return false;
         }
         if (!row.isValidation()) {
             trustedCertificateRepository.delete(row);
-            return;
+            return true;
         }
         row.setPlatformRemovalPending(false);
         row.setPlatformUuid(null);
@@ -173,6 +177,7 @@ public class TrustedCertificateWriter {
         row.setPlatformStateCheckedAt(null);
         row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
         trustedCertificateRepository.save(row);
+        return true;
     }
 
     /**
@@ -196,7 +201,7 @@ public class TrustedCertificateWriter {
      */
     @Transactional
     public Optional<PendingRemoval> removeAllTrust(UUID trustUuid, boolean platformManaged) {
-        Optional<TrustedCertificate> row = trustedCertificateRepository.findByUuidForUpdate(trustUuid);
+        Optional<TrustedCertificate> row = lockedRow(trustUuid);
         if (row.isEmpty()) {
             return Optional.empty();
         }
@@ -231,7 +236,7 @@ public class TrustedCertificateWriter {
 
     @Transactional
     public void markRemovalPending(UUID trustUuid) {
-        pendRemoval(trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow());
+        pendRemoval(lockedRow(trustUuid).orElseThrow());
     }
 
     private void pendRemoval(TrustedCertificate row) {
@@ -248,7 +253,7 @@ public class TrustedCertificateWriter {
 
     @Transactional
     public void delete(UUID trustUuid) {
-        deleteRow(trustedCertificateRepository.findByUuidForUpdate(trustUuid).orElseThrow());
+        deleteRow(lockedRow(trustUuid).orElseThrow());
     }
 
     private void deleteRow(TrustedCertificate row) {
@@ -366,12 +371,15 @@ public class TrustedCertificateWriter {
     }
 
     /**
-     * Marks every row with the platform purpose as of unknown state, leaving pending removals alone: an outage must not
-     * be read as the platform having dropped or applied anything.
+     * Marks every row with the platform purpose as of unknown state, leaving pending removals and rows found missing
+     * alone: an outage must not be read as the platform having dropped or applied anything, nor hide a certificate the
+     * last comparison found gone.
      */
     @Transactional
     public void recordUnreachable(String message) {
-        trustedCertificateRepository.updateUnreachable(TrustedCertificatePlatformState.UNKNOWN, message);
+        trustedCertificateRepository
+                .updateUnreachable(TrustedCertificatePlatformState.UNKNOWN, TrustedCertificatePlatformState.MISSING,
+                        message);
     }
 
     /** Records a platform deployment Core's apply started; it runs until the platform's apply status says otherwise. */
@@ -430,9 +438,20 @@ public class TrustedCertificateWriter {
      * its subtree. The certificate is read again after the update, which clears the persistence context, so the
      * revalidation sees it attached to this transaction.
      */
+    /**
+     * The trust row under its lock, read again: a copy the caller's transaction loaded before the lock would keep the
+     * purposes another transaction changed since, and the lock would protect nothing.
+     */
+    private Optional<TrustedCertificate> lockedRow(UUID trustUuid) {
+        Optional<TrustedCertificate> row = trustedCertificateRepository.findByUuidForUpdate(trustUuid);
+        row.ifPresent(entityManager::refresh);
+        return row;
+    }
+
     private void writeTrustedCa(UUID certificateUuid, boolean trusted) {
-        X509CertificateEntity certificate = x509CertificateRepository.findByUuid(certificateUuid).orElseThrow();
-        if (certificate.getTrustedCa() == null || certificate.getTrustedCa() == trusted) {
+        // a certificate the caller's transaction loaded earlier may carry a flag another transaction changed since
+        Boolean current = x509CertificateRepository.findTrustedCaByUuid(certificateUuid);
+        if (current == null || current == trusted) {
             return;
         }
         x509CertificateRepository.updateTrustedCa(certificateUuid, trusted);

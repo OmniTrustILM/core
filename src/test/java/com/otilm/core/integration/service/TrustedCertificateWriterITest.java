@@ -766,6 +766,48 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void dropsOnlyValidation_whenTheRowGainedThePlatformPurposeAfterThisTransactionReadIt() {
+        // given — the deprecated trusted CA update read a validation-only row; an import then added the platform
+        TrustedCertificate row = writer.insert(persistCa(false), true, false, null);
+        var outer = new TransactionTemplate(transactionManager);
+        var concurrent = new TransactionTemplate(transactionManager);
+        concurrent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        // when
+        outer.executeWithoutResult(status -> {
+            trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+            concurrent.executeWithoutResult(inner -> writer.addPurposes(row.getUuid(), false, true));
+            writer.dropPurposes(row.getUuid(), true, false);
+        });
+
+        // then
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatform()).isTrue();
+        assertThat(reloaded.isValidation()).isFalse();
+    }
+
+    @Test
+    void withdrawsCaTrust_whenAnotherTransactionTrustedTheCaAfterThisOneReadIt() {
+        // given — the deprecated trusted CA update read the CA untrusted; a v2 Add then trusted it for validation
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate row = writer.insert(ca, false, true, TrustedCertificatePlatformState.APPLIED);
+        var outer = new TransactionTemplate(transactionManager);
+        var concurrent = new TransactionTemplate(transactionManager);
+        concurrent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        // when
+        outer.executeWithoutResult(status -> {
+            x509CertificateRepository.findByUuid(ca.getUuid()).orElseThrow();
+            concurrent.executeWithoutResult(inner -> writer.addPurposes(row.getUuid(), true, false));
+            writer.dropPurposes(row.getUuid(), true, false);
+        });
+
+        // then
+        assertThat(x509CertificateRepository.findByUuid(ca.getUuid()).orElseThrow().getTrustedCa()).isFalse();
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().isValidation()).isFalse();
+    }
+
+    @Test
     void keepsTheLastDeployment_whenADeploymentStartsWhileAComparisonRecordsItsOutcome() throws Exception {
         // given — the sync record exists; a deployment starts on another thread while the comparison's write is open
         writer.recordSyncSucceeded(OffsetDateTime.now(ZoneOffset.UTC));
