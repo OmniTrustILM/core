@@ -29,6 +29,7 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.ReferenceAccessDeniedException;
 import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
 import com.otilm.core.dao.CryptoAssetConstraintTranslator;
+import com.otilm.core.exception.CertificateNotUploadedException;
 import com.otilm.core.exception.DanglingReferenceException;
 import com.otilm.core.exception.PreconditionFailedException;
 import com.otilm.core.exception.UnsupportedAuthorityVersionException;
@@ -641,6 +642,14 @@ public class ExceptionHandlingAdvice {
 
         LOG.info("HTTP 400: {}", messageBuilder);
         return ErrorMessageDto.getInstance(messageBuilder.toString());
+    }
+
+    /** A rule or the event's processing refused the upload, which the caller reads in the event history. */
+    @ExceptionHandler(CertificateNotUploadedException.class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+    public List<String> handleCertificateNotUploadedException(CertificateNotUploadedException ex) {
+        LOG.info("HTTP 422: {}", ex.getMessage());
+        return List.of(ex.getMessage());
     }
 
     @ExceptionHandler(CertificateException.class)
