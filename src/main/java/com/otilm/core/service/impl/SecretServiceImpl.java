@@ -80,6 +80,7 @@ import com.otilm.core.reference.ObjectReferenceGuard;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.ExternalAuthorizationProgrammatic;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
@@ -111,6 +112,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -1279,6 +1281,13 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
     public NameAndUuidDto getResourceObjectExternal(SecuredUUID objectUuid) throws NotFoundException {
         Secret secret = getSecretEntity(objectUuid.getValue());
         return new NameAndUuidDto(secret.getUuid(), secret.getName());
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional
+                .of(new ListingParent(Resource.VAULT_PROFILE, ResourceAction.MEMBERS,
+                        Secret_.SOURCE_VAULT_PROFILE_UUID));
     }
 
     @Override

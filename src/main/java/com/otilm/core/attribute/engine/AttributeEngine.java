@@ -870,6 +870,137 @@ public class AttributeEngine {
         validateDataAttributesContent(connectorUuid, operation, attributes, requestAttributes);
     }
 
+    /** Checks the values a connector reports about the objects it holds. */
+    public ReportedValuesChecker reportedValuesChecker(UUID connectorUuid) {
+        return new ReportedValuesChecker(connectorUuid);
+    }
+
+    /**
+     * Keeps the first reported value of each definition when the stored definition accepts it, and reads each
+     * definition once.
+     */
+    public final class ReportedValuesChecker {
+
+        private final UUID connectorUuid;
+        private final Map<DefinitionReference, Optional<AttributeDefinition>> definitions = new HashMap<>();
+
+        private ReportedValuesChecker(UUID connectorUuid) {
+            this.connectorUuid = connectorUuid;
+        }
+
+        public List<RequestAttribute> wellFormed(List<RequestAttribute> values) {
+            List<RequestAttribute> wellFormed = new ArrayList<>();
+            Set<UUID> definitionsWithAValue = new HashSet<>();
+            for (RequestAttribute value : values) {
+                Optional<AttributeDefinition> definition = definitions
+                        .computeIfAbsent(DefinitionReference.of(value),
+                                reference -> findDataAttributeDefinition(connectorUuid, value));
+                if (definition.isEmpty()) {
+                    logger
+                            .warn("Reported value of attribute {} is dropped: it identifies no stored definition",
+                                    value.getName());
+                } else if (isWellFormed(definition.get(), value)
+                        && firstOfItsDefinition(definitionsWithAValue, definition.get(), value)) {
+                    wellFormed.add(value);
+                }
+            }
+            return wellFormed;
+        }
+
+        private static boolean isWellFormed(AttributeDefinition definition, RequestAttribute value) {
+            try {
+                requireWellFormed(definition, value);
+                return true;
+            } catch (AttributeException e) {
+                logger.warn("Reported value of attribute {} is dropped: {}", value.getName(), e.getMessage());
+                return false;
+            }
+        }
+
+        /** A later value of the same definition would show on the object as a second value. */
+        private static boolean firstOfItsDefinition(Set<UUID> definitionsWithAValue, AttributeDefinition definition,
+                RequestAttribute value) {
+            if (definitionsWithAValue.add(definition.getUuid())) {
+                return true;
+            }
+            logger
+                    .warn("Reported value of attribute {} is dropped: an earlier value of its definition is kept",
+                            value.getName());
+            return false;
+        }
+    }
+
+    private record DefinitionReference(UUID uuid, String name) {
+
+        static DefinitionReference of(RequestAttribute value) {
+            return new DefinitionReference(value.getUuid(), value.getName());
+        }
+    }
+
+    private static void requireWellFormed(AttributeDefinition definition, RequestAttribute value)
+            throws AttributeException {
+        String connectorUuidStr = definition.getConnectorUuid() == null
+                ? null
+                : definition.getConnectorUuid().toString();
+        if (value.getVersion() == null || value.getVersion().getVersion() != definition.getVersion()) {
+            throw new AttributeException("Attribute content is in another version than its definition",
+                    definition.getUuid().toString(), definition.getName(), definition.getType(), connectorUuidStr);
+        }
+        List<? extends AttributeContent> content = Objects.requireNonNullElse(value.getContent(), List.of());
+        for (AttributeContent item : content) {
+            if (item == null || item.getData() == null) {
+                throw new AttributeException("Attribute content is malformed and does not contain data",
+                        definition.getUuid().toString(), definition.getName(), definition.getType(), connectorUuidStr);
+            }
+            requireContentTypeOfDefinition(definition, item, connectorUuidStr);
+            validateContentData(definition, item, connectorUuidStr);
+        }
+    }
+
+    /**
+     * A v3 item must declare its definition's content type. A v2 item is checked by converting it to the definition's
+     * content class instead.
+     */
+    private static void requireContentTypeOfDefinition(AttributeDefinition definition, AttributeContent item,
+            String connectorUuidStr) throws AttributeException {
+        if (item.getContentType() == null) {
+            validateConvertingContentItemsToClasses(definition, item, connectorUuidStr);
+        } else if (item.getContentType() != definition.getContentType()) {
+            throw new AttributeException(
+                    "Wrong content for attribute of content type " + definition.getContentType().getLabel(),
+                    definition.getUuid().toString(), definition.getName(), definition.getType(), connectorUuidStr);
+        }
+    }
+
+    /**
+     * Stores the values a connector reports about an object it holds, in place of the object's data attribute content.
+     * They are stored as reported, so they must come from a {@link ReportedValuesChecker}.
+     */
+    @Transactional(rollbackFor = AttributeException.class)
+    public void updateObjectReportedDataAttributesContent(ObjectAttributeContentInfo info,
+            List<RequestAttribute> values) throws AttributeException {
+        deleteOperationObjectAttributesContent(AttributeType.DATA, info);
+        for (var write : inDefinitionOrder(reportedContentWrites(info, values))) {
+            storeUnvalidatedObjectAttributeContent(write.definition(), info, write.content());
+        }
+    }
+
+    /** Skips a value whose definition was removed after the check, so the object is stored without it. */
+    private List<ContentWrite> reportedContentWrites(ObjectAttributeContentInfo info, List<RequestAttribute> values) {
+        List<ContentWrite> writes = new ArrayList<>();
+        for (RequestAttribute value : values) {
+            Optional<AttributeDefinition> definition = findDataAttributeDefinition(info.connectorUuid(), value);
+            if (definition.isPresent()) {
+                writes.add(new ContentWrite(definition.get(), value.getContent()));
+            } else {
+                logger
+                        .warn("Reported value of attribute {} is dropped: its definition was removed meanwhile",
+                                value.getName());
+            }
+        }
+        return writes;
+    }
+
     private void validateDataAttributesContent(UUID connectorUuid, String operation,
             List<? extends BaseAttribute> attributes, List<RequestAttribute> requestAttributes)
             throws ValidationException {
@@ -1868,15 +1999,20 @@ public class AttributeEngine {
 
     private void writeObjectDataAttributesContent(ObjectAttributeContentInfo info,
             List<RequestAttribute> requestAttributes) throws ValidationException, AttributeException {
+        for (var write : inDefinitionOrder(contentWrites(info, requestAttributes))) {
+            createObjectAttributeContent(write.definition(), info, write.content());
+        }
+    }
+
+    private List<ContentWrite> contentWrites(ObjectAttributeContentInfo info,
+            List<RequestAttribute> requestAttributes) {
         List<ContentWrite> writes = new ArrayList<>();
         for (RequestAttribute requestAttribute : requestAttributes) {
             AttributeDefinition attributeDefinition = requireDataAttributeDefinition(info.connectorUuid(),
                     requestAttribute);
             writes.add(new ContentWrite(attributeDefinition, requestAttribute.getContent()));
         }
-        for (var write : inDefinitionOrder(writes)) {
-            createObjectAttributeContent(write.definition(), info, write.content());
-        }
+        return writes;
     }
 
     /**
@@ -1926,13 +2062,7 @@ public class AttributeEngine {
                         deleted, info.objectType().getLabel(), info.objectUuid(), info.objectVersion(),
                         info.operation(), info.purpose());
 
-        List<ContentWrite> writes = new ArrayList<>();
-        for (RequestAttribute requestAttribute : requestAttributes) {
-            AttributeDefinition attributeDefinition = requireDataAttributeDefinition(info.connectorUuid(),
-                    requestAttribute);
-            writes.add(new ContentWrite(attributeDefinition, requestAttribute.getContent()));
-        }
-        for (var write : inDefinitionOrder(writes)) {
+        for (var write : inDefinitionOrder(contentWrites(info, requestAttributes))) {
             createObjectAttributeContent(write.definition(), info, write.content());
         }
 
@@ -2927,11 +3057,12 @@ public class AttributeEngine {
                         objectAttributeContentInfo);
 
         validateAttributeContent(attributeDefinition, attributeContentItems);
+        storeUnvalidatedObjectAttributeContent(attributeDefinition, objectAttributeContentInfo, attributeContentItems);
+    }
 
-        // validateAttributeContent treats null and empty content equivalently for non-required
-        // attributes; mirror that contract here. Without this guard the iteration below NPEs on
-        // attributeContentItems.size() and surfaces as a 500 with framework-internal message,
-        // instead of a clean no-op for an optional attribute the connector left unset.
+    private void storeUnvalidatedObjectAttributeContent(AttributeDefinition attributeDefinition,
+            ObjectAttributeContentInfo objectAttributeContentInfo,
+            List<? extends AttributeContent> attributeContentItems) throws AttributeException {
         if (attributeContentItems == null || attributeContentItems.isEmpty()) {
             return;
         }

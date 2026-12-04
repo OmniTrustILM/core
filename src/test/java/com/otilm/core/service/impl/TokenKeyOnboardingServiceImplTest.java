@@ -19,6 +19,7 @@ import com.otilm.core.service.handler.KeyImportGates;
 import com.otilm.core.service.handler.KeyListGates;
 import com.otilm.core.service.handler.key.KeyProviderAdapter;
 import com.otilm.core.service.handler.key.KeyProviderAdapterFactory;
+import com.otilm.core.service.handler.key.OnboardedKeyAttributes;
 import com.otilm.core.service.writer.CryptographicKeyWriter;
 import com.otilm.core.util.CryptographyUtil;
 import java.util.List;
@@ -68,6 +69,10 @@ class TokenKeyOnboardingServiceImplTest {
     private CryptographicKeyWriter cryptographicKeyWriter;
     @Mock
     private AttributeEngine attributeEngine;
+    @Mock
+    private OnboardedKeyAttributes onboardedKeyAttributes;
+    @Mock
+    private OnboardedKeyAttributes.Selection keyAttributeSelection;
 
     @InjectMocks
     private TokenKeyOnboardingServiceImpl service;
@@ -112,7 +117,7 @@ class TokenKeyOnboardingServiceImplTest {
             ProviderKeyPair pair = aProviderKeyPair().build();
             resolves(pair);
             when(cryptographicKeyWriter
-                    .onboardUnlessImporting(any(), eq(profile), eq(fingerprintOf(pair)), any(), any(), any()))
+                    .onboardUnlessImporting(any(), eq(profile), eq(fingerprintOf(pair)), any(), any(), any(), any()))
                     .thenReturn(Optional.empty());
 
             // when
@@ -121,7 +126,7 @@ class TokenKeyOnboardingServiceImplTest {
             // then
             assertImportInProgress(result);
             verify(cryptographicKeyWriter)
-                    .onboardUnlessImporting(any(), eq(profile), eq(fingerprintOf(pair)), any(), any(), any());
+                    .onboardUnlessImporting(any(), eq(profile), eq(fingerprintOf(pair)), any(), any(), any(), any());
         }
 
         @Test
@@ -134,7 +139,8 @@ class TokenKeyOnboardingServiceImplTest {
             resolves(pair);
             when(cryptographicKeyWriter.holdersOf(any())).thenReturn(Map.of(fingerprintOf(pair), publicKeyRecord));
             when(cryptographicKeyWriter
-                    .onboardIntoRecordUnlessImporting(eq(recordUuid), eq(profile), eq(fingerprintOf(pair)), any()))
+                    .onboardIntoRecordUnlessImporting(eq(recordUuid), eq(profile), eq(fingerprintOf(pair)), any(),
+                            any()))
                     .thenReturn(Optional.empty());
 
             // when
@@ -143,7 +149,8 @@ class TokenKeyOnboardingServiceImplTest {
             // then
             assertImportInProgress(result);
             verify(cryptographicKeyWriter)
-                    .onboardIntoRecordUnlessImporting(eq(recordUuid), eq(profile), eq(fingerprintOf(pair)), any());
+                    .onboardIntoRecordUnlessImporting(eq(recordUuid), eq(profile), eq(fingerprintOf(pair)), any(),
+                            any());
         }
 
         @Test
@@ -158,7 +165,7 @@ class TokenKeyOnboardingServiceImplTest {
             when(cryptographicKeyWriter.holdersOf(any()))
                     .thenReturn(Map.of(), Map.of(fingerprintOf(pair), hiddenWinner));
             when(cryptographicKeyWriter
-                    .onboardUnlessImporting(any(), eq(profile), eq(fingerprintOf(pair)), any(), any(), any()))
+                    .onboardUnlessImporting(any(), eq(profile), eq(fingerprintOf(pair)), any(), any(), any(), any()))
                     .thenThrow(new DuplicateKeyException("public key fingerprint taken"));
             when(keyImportGates.maySeeInDetail(winnerUuid, winnerTokenUuid)).thenReturn(false);
 
@@ -179,7 +186,8 @@ class TokenKeyOnboardingServiceImplTest {
             // given
             ProviderKeyPair pair = aProviderKeyPair().withoutPublicKey().build();
             resolves(pair);
-            when(cryptographicKeyWriter.onboardUnlessImporting(any(), eq(profile), eq(null), any(), any(), any()))
+            when(cryptographicKeyWriter
+                    .onboardUnlessImporting(any(), eq(profile), eq(null), any(), any(), any(), any()))
                     .thenReturn(Optional.empty());
 
             // when
@@ -198,7 +206,8 @@ class TokenKeyOnboardingServiceImplTest {
             // given
             ProviderKeyPair pair = aProviderKeyPair().withoutPublicKey().build();
             resolves(pair);
-            when(cryptographicKeyWriter.onboardUnlessImporting(any(), eq(profile), eq(null), any(), any(), any()))
+            when(cryptographicKeyWriter
+                    .onboardUnlessImporting(any(), eq(profile), eq(null), any(), any(), any(), any()))
                     .thenThrow(new DuplicateKeyException("handle digest taken"));
 
             // when
@@ -218,6 +227,7 @@ class TokenKeyOnboardingServiceImplTest {
             var available = new ProviderKeyEntry(KeyEntryStatus.AVAILABLE, null, "signer", pair, null, null);
             when(keyProviderAdapter.resolveKeyPairs(profile, List.of(pair.keyPairMeta())))
                     .thenReturn(List.of(available));
+            when(onboardedKeyAttributes.forProfile(profile)).thenReturn(keyAttributeSelection);
         }
 
         private TokenKeyOnboardingResultDto onboard(ProviderKeyPair pair) throws Exception {
