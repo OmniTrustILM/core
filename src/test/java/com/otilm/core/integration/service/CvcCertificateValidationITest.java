@@ -18,6 +18,7 @@ import com.otilm.core.validation.certificate.ICertificateValidator;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,10 +26,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 
+import static com.otilm.core.util.CvcFixtures.read;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CvcCertificateValidationITest extends BaseSpringBootTest {
+
+    // the sample is read for its signature; the dates of each test are the ones set on the stored certificate
+    private static final String SAMPLE_CONTENT = Base64.getEncoder().encodeToString(read("cvca.cvc-der"));
 
     @Autowired
     private CertificateInternalService certificateService;
@@ -116,7 +121,7 @@ class CvcCertificateValidationITest extends BaseSpringBootTest {
 
     private Certificate storeCvc(String fingerprint, Instant effectiveDay, Instant lastDay) {
         CertificateContent content = certificateContentRepository
-                .save(aCertificateContent().withContent("AAAA").withFingerprint(fingerprint).build());
+                .save(aCertificateContent().withContent(SAMPLE_CONTENT).withFingerprint(fingerprint).build());
         CvcCertificateEntity certificate = new CvcCertificateEntity();
         certificate.setCertificateContent(content);
         certificate.setFingerprint(fingerprint);
