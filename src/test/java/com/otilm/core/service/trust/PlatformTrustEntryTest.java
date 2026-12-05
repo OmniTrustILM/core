@@ -37,7 +37,7 @@ class PlatformTrustEntryTest {
     @CsvSource(delimiter = '|',
             value = {
                     "OID.2.5.4.5=42,O=Example Org | SERIALNUMBER=42,O=Example Org",
-                    "OID.2.5.4.17=12345,O=Example Org | POSTALCODE=12345,O=Example Org"})
+                    "O=Example Org,OID.2.5.4.17=12345 | O=Example Org,POSTALCODE=12345"})
     void namesAttributesByProvisioningsKeywords_whenTheNameCarriesNoCommonName(String name, String provisioningName) {
         // given
         X500Principal withoutCommonName = new X500Principal(name);

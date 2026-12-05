@@ -75,8 +75,10 @@ public record PlatformTrustEntry(String platformUuid, byte[] certificateContent,
 
     /**
      * A subject or issuer as provisioning names it: the common name, the last one where a name carries several, as its
-     * parser reads every attribute of every RDN, and the RFC 2253 name with Go's keywords where it carries none or an
-     * empty one.
+     * parser reads every attribute of every RDN. A name without one, or with an empty one, reads as RFC 2253 with Go's
+     * keywords in the certificate's own attribute order. Provisioning's Go orders the attributes canonically, joins a
+     * repeated attribute with {@code +} and writes other attribute types by OID, so the two agree for names already in
+     * that order with each attribute once.
      */
     public static String provisioningName(X500Principal principal) {
         String commonName = null;
