@@ -38,8 +38,6 @@ public class ProvisioningPlatformTrust implements PlatformTrustManager {
     public static final String NO_STATE_MESSAGE = "Platform reports no state";
     static final String UNKNOWN_STATE_MESSAGE = "Platform reports a state ILM does not know";
 
-    private static final String PEM_HEADER = "-----BEGIN CERTIFICATE-----";
-
     private final TrustedCertificateProvisioningApiClient client;
 
     public ProvisioningPlatformTrust(TrustedCertificateProvisioningApiClient client) {
@@ -157,16 +155,13 @@ public class ProvisioningPlatformTrust implements PlatformTrustManager {
      * absent or not a certificate, so the record matches no inventory certificate.
      */
     private static String fingerprintOf(byte[] content) {
-        if (content == null) {
+        Optional<X509Certificate> certificate = PlatformRecord.parse(content);
+        if (certificate.isEmpty()) {
             return null;
         }
         try {
-            String text = new String(content, StandardCharsets.US_ASCII);
-            X509Certificate certificate = text.contains(PEM_HEADER)
-                    ? CertificateUtil.parseCertificate(text)
-                    : CertificateUtil.getX509Certificate(content);
-            return CertificateUtil.getThumbprint(certificate);
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            return CertificateUtil.getThumbprint(certificate.get());
+        } catch (GeneralSecurityException e) {
             return null;
         }
     }

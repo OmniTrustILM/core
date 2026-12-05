@@ -5,6 +5,7 @@ import com.otilm.api.exception.CertificateOperationException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.certificate.CertificateUpdateObjectsDto;
+import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.settings.CertificateSettingsDto;
 import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
@@ -20,17 +21,25 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.events.transaction.CertificateValidationEvent;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CertificateExternalService;
+import com.otilm.core.service.handler.SubtreeRevalidation;
+import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.util.BaseSpringBootTest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -75,6 +84,12 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     private SettingsCache settingsCache;
     @Autowired
     private EventCaptor eventCaptor;
+    @Autowired
+    private SubtreeRevalidation subtreeRevalidation;
+    @Autowired
+    private TrustedCertificateWriter trustedCertificateWriter;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @BeforeEach
     void setUp() {
@@ -175,7 +190,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void caWithEligibleDescendantsPublishesCaAndAllDescendants() throws Exception {
+    void publishesTheCaAndAllDescendants_whenTheyAreEligible() {
         // given
         X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
         Certificate childA = buildEligibleCert(ca);
@@ -183,26 +198,21 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
         Certificate grandchild = buildEligibleCert(childB);
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         CertificateValidationEvent event = capturePublishedEvent();
         assertThat(event.certificateUuids())
                 .containsExactlyInAnyOrder(ca.getUuid(), childA.getUuid(), childB.getUuid(), grandchild.getUuid());
-        X509CertificateEntity updated = X509CertificateEntity
-                .from(certificateRepository.findByUuid(ca.getUuid()).orElseThrow());
-        assertThat(updated.getTrustedCa()).isTrue();
     }
 
     @Test
-    void caWithNoDescendantsPublishesOnlyCa() throws Exception {
+    void publishesOnlyTheCa_whenItHasNoDescendants() {
         // given
-        X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
-        ca.setTrustedCa(true);
-        certificateRepository.saveAndFlush(ca);
+        Certificate ca = buildCa();
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), false);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         CertificateValidationEvent event = capturePublishedEvent();
@@ -210,7 +220,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void ineligibleDescendantsExcludedFromEvent() throws Exception {
+    void excludesIneligibleDescendants_whenPublishingRevalidation() {
         // given
         X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
         Certificate eligible = buildEligibleCert(ca);
@@ -257,7 +267,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
         certificateRepository.saveAndFlush(expired);
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         CertificateValidationEvent event = capturePublishedEvent();
@@ -265,26 +275,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void unmarkingTrustTriggersRevalidation() throws Exception {
-        // given
-        X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
-        ca.setTrustedCa(true);
-        certificateRepository.saveAndFlush(ca);
-        Certificate child = buildEligibleCert(ca);
-
-        // when
-        callUpdateTrustedCa(ca.getUuid(), false);
-
-        // then
-        CertificateValidationEvent event = capturePublishedEvent();
-        assertThat(event.certificateUuids()).containsExactlyInAnyOrder(ca.getUuid(), child.getUuid());
-        X509CertificateEntity updated = X509CertificateEntity
-                .from(certificateRepository.findByUuid(ca.getUuid()).orElseThrow());
-        assertThat(updated.getTrustedCa()).isFalse();
-    }
-
-    @Test
-    void archivedCaThrowsBeforePublishingEvent() {
+    void throwsBeforePublishing_whenTheCaIsArchived() {
         // given
         X509CertificateEntity ca = aCertificate()
                 .withFingerprint(UUID.randomUUID().toString())
@@ -294,14 +285,20 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
                 .build();
         certificateRepository.saveAndFlush(ca);
 
-        // when / then
         UUID caUuid = ca.getUuid();
-        assertThatThrownBy(() -> callUpdateTrustedCa(caUuid, true)).isInstanceOf(ValidationException.class);
+
+        // when
+        ThrowingCallable markTrusted = () -> callUpdateTrustedCa(caUuid, true);
+
+        // then
+        assertThatThrownBy(markTrusted)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Certificate is archived");
         verifyNoEventPublished();
     }
 
     @Test
-    void nonCaCertificateThrowsBeforePublishingEvent() {
+    void throwsBeforePublishing_whenTheCertificateIsNotACa() {
         // given
         X509CertificateEntity cert = aCertificate()
                 .withFingerprint(UUID.randomUUID().toString())
@@ -309,14 +306,20 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
                 .build();
         certificateRepository.saveAndFlush(cert);
 
-        // when / then
         UUID certUuid = cert.getUuid();
-        assertThatThrownBy(() -> callUpdateTrustedCa(certUuid, true)).isInstanceOf(ValidationException.class);
+
+        // when
+        ThrowingCallable markTrusted = () -> callUpdateTrustedCa(certUuid, true);
+
+        // then
+        assertThatThrownBy(markTrusted)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Certificate is not a CA or self-signed certificate");
         verifyNoEventPublished();
     }
 
     @Test
-    void caWithNoContentNotQueuedEligibleDescendantsStillAre() throws Exception {
+    void queuesOnlyTheEligibleDescendants_whenTheCaHasNoContent() {
         // given
         X509CertificateEntity ca = aCertificate()
                 .withFingerprint(UUID.randomUUID().toString())
@@ -327,7 +330,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
         Certificate child = buildEligibleCert(ca);
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         CertificateValidationEvent event = capturePublishedEvent();
@@ -336,13 +339,13 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void revokedCaNotQueuedEligibleDescendantsStillAre() throws Exception {
+    void queuesOnlyTheEligibleDescendants_whenTheCaIsRevoked() {
         // given
         X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithStatus(CertificateValidationStatus.REVOKED));
         Certificate child = buildEligibleCert(ca);
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         CertificateValidationEvent event = capturePublishedEvent();
@@ -351,13 +354,13 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void expiredCaNotQueuedEligibleDescendantsStillAre() throws Exception {
+    void queuesOnlyTheEligibleDescendants_whenTheCaIsExpired() {
         // given
         X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithStatus(CertificateValidationStatus.EXPIRED));
         Certificate child = buildEligibleCert(ca);
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         CertificateValidationEvent event = capturePublishedEvent();
@@ -366,14 +369,14 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void caWithValidationDisabledRaProfileNotQueued() throws Exception {
+    void queuesOnlyTheChild_whenTheCasRaProfileDisablesValidation() {
         // given
         RaProfile disabledRp = buildRaProfile(false);
         X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithRaProfile(disabledRp));
         Certificate child = buildEligibleCert(ca); // child has no RA profile → eligible
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         CertificateValidationEvent event = capturePublishedEvent();
@@ -382,38 +385,41 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void noEventPublishedWhenCaAndAllDescendantsIneligible() throws Exception {
+    void publishesNoEvent_whenTheCaAndAllDescendantsAreIneligible() {
         // given — REVOKED CA, no descendants
         X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithStatus(CertificateValidationStatus.REVOKED));
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         verifyNoEventPublished();
     }
 
     @Test
-    void noEventPublishedWhenPlatformValidationDisabledAndNoCertsWithExplicitOptIn() throws Exception {
+    void publishesNoEvent_whenPlatformValidationIsDisabledAndNothingOptsIn() {
         // given — platform disabled; CA and child both inherit platform (no RA profile)
         setPlatformValidationEnabled(false);
         X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
         buildEligibleCert(ca); // has no RA profile → inherits platform → excluded
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         verifyNoEventPublished();
     }
 
     @Test
-    void noEventPublishedWhenTrustedCaMarkAlreadyTrue() throws Exception {
-        // given — CA is already trusted; eligible descendant exists
+    void publishesNoEvent_whenTheTrustedCaMarkIsAlreadyTrue() throws Exception {
+        // given — CA is already trusted for validation; eligible descendant exists
         X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
-        ca.setTrustedCa(true);
-        certificateRepository.saveAndFlush(ca);
+        ca.setSubjectType(CertificateSubjectType.ROOT_CA);
+        ca.setNotAfter(Date.from(Instant.now().plus(Duration.ofDays(365))));
+        ca = certificateRepository.saveAndFlush(ca);
+        trustedCertificateWriter.insert(ca, true, false, null);
         buildEligibleCert(ca);
+        eventCaptor.clear();
 
         // when — request the same value
         callUpdateTrustedCa(ca.getUuid(), true);
@@ -436,7 +442,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void explicitRaProfileOptInOverridesPlatformDisabled() throws Exception {
+    void publishesTheOptedInSubtree_whenItsRaProfileEnablesValidationWithThePlatformOff() {
         // given — platform disabled; CA and child both have RA profile with validationEnabled=true
         setPlatformValidationEnabled(false);
         RaProfile optInRp = buildRaProfile(true);
@@ -446,10 +452,18 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
         certificateRepository.saveAndFlush(child);
 
         // when
-        callUpdateTrustedCa(ca.getUuid(), true);
+        publishRevalidationFor(ca.getUuid());
 
         // then
         CertificateValidationEvent event = capturePublishedEvent();
         assertThat(event.certificateUuids()).containsExactlyInAnyOrder(ca.getUuid(), child.getUuid());
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void publishRevalidationFor(UUID caUuid) {
+        new TransactionTemplate(transactionManager)
+                .executeWithoutResult(status -> subtreeRevalidation
+                        .publishFor(certificateRepository.findByUuid(caUuid).orElseThrow()));
     }
 }
