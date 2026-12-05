@@ -100,6 +100,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.function.TriFunction;
 import org.bouncycastle.asn1.ASN1InputStream;
 import org.bouncycastle.asn1.ASN1Primitive;
+import org.bouncycastle.asn1.BERTags;
 import org.bouncycastle.jcajce.provider.asymmetric.x509.CertificateFactory;
 import org.bouncycastle.openssl.PEMParser;
 import org.bouncycastle.util.encoders.DecoderException;
@@ -443,13 +444,15 @@ public class TrustedCertificateServiceImpl
 
     /**
      * Counts with the parser the inventory reads the certificate with, so both agree on what the content holds. That
-     * parser stops at the end of a PKCS#7 bundle, so each DER structure in the content is counted on its own.
+     * parser stops at the end of a PKCS#7 bundle, so each DER structure in the content is counted on its own, up to the
+     * first byte that starts none, such as a trailing line break or padding, which that parser reads past too.
      */
     private static int encodedCertificateCount(byte[] encoded) {
+        ByteArrayInputStream remaining = new ByteArrayInputStream(encoded);
         int count = 0;
-        try (ASN1InputStream structures = new ASN1InputStream(encoded)) {
-            for (ASN1Primitive structure = structures.readObject(); structure != null; structure = structures
-                    .readObject()) {
+        try (ASN1InputStream structures = new ASN1InputStream(remaining)) {
+            while (startsADerSequence(remaining)) {
+                ASN1Primitive structure = structures.readObject();
                 count += new CertificateFactory()
                         .engineGenerateCertificates(new ByteArrayInputStream(structure.getEncoded()))
                         .size();
@@ -459,6 +462,13 @@ public class TrustedCertificateServiceImpl
             throw new ValidationException(NOT_ONE_CERTIFICATE);
         }
         return count;
+    }
+
+    private static boolean startsADerSequence(ByteArrayInputStream remaining) {
+        remaining.mark(1);
+        int next = remaining.read();
+        remaining.reset();
+        return next == (BERTags.CONSTRUCTED | BERTags.SEQUENCE);
     }
 
     /**
@@ -577,7 +587,14 @@ public class TrustedCertificateServiceImpl
             batch.remove(item, platformUuid.get());
         } else if (item.message == null) {
             // an Add that restored the row while the platform was read keeps it
-            writer.settleConfirmedRemoval(item.row.getUuid());
+            settleRemoval(item, item.row.getUuid());
+        }
+    }
+
+    /** Ends a removal the platform no longer holds; the item names its row only while the row is still there. */
+    private void settleRemoval(BulkItem item, UUID trustUuid) {
+        writer.settleConfirmedRemoval(trustUuid);
+        if (!trustedCertificateRepository.existsById(trustUuid)) {
             item.trustUuid = null;
         }
     }
@@ -610,10 +627,7 @@ public class TrustedCertificateServiceImpl
             if (platformUuid.isPresent()) {
                 batch.remove(item, platformUuid.get());
             } else if (item.message == null) {
-                writer.settleConfirmedRemoval(row.getUuid());
-                if (!trustedCertificateRepository.existsById(row.getUuid())) {
-                    item.trustUuid = null;
-                }
+                settleRemoval(item, row.getUuid());
             }
         } else {
             item.refuse(NOT_PLATFORM_TRUSTED);
