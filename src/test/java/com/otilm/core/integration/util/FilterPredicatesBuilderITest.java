@@ -2021,6 +2021,43 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
     }
 
     @Test
+    void matchesNameLiterally_whenResourceNameContainsQuotesAndBackslash() {
+        // given
+        var nameWithJsonSpecialCharacters = "ca \"test\" \\ path";
+        AuditLog matching = createAuditLog(
+                List.of(new ResourceObjectIdentity(nameWithJsonSpecialCharacters, UUID.randomUUID())));
+        createAuditLog(List.of(new ResourceObjectIdentity("ca test path", UUID.randomUUID())));
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+        searchRequestDto
+                .setFilters(List
+                        .of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, nameWithJsonSpecialCharacters)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).containsExactly(matching.getId());
+    }
+
+    @Test
+    void matchesNothing_whenResourceNameIsShapedLikeTwoArrayElements() {
+        // given
+        createAuditLog(List
+                .of(new ResourceObjectIdentity("ca-a", UUID.randomUUID()),
+                        new ResourceObjectIdentity("ca-b", UUID.randomUUID())));
+        var arrayShapedName = "ca-a\", \"ca-b";
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+        searchRequestDto
+                .setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, arrayShapedName)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).isEmpty();
+    }
+
+    @Test
     void testGroupNameNotEqualsFilter_matchesResourcesOutsideTheNamedGroup() {
         Group excludedGroup = new Group();
         excludedGroup.setName("excluded group");

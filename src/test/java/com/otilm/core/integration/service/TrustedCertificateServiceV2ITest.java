@@ -447,6 +447,41 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void throwsValidation_whenABinaryChainNamesAPemHeaderInItsFirstCertificate() throws Exception {
+        // given — DER certificates one after another, the first holding PEM header text in its subject
+        String nameWithPemHeaderText = "Trusted CA -----BEGIN example";
+        byte[] chain = oneAfterAnother(generateRootCaNamed(nameWithPemHeaderText, Validity.TEN_YEARS).getEncoded(),
+                generateRootCa(Validity.TEN_YEARS).getEncoded());
+        TrustedCertificateAddRequestDto request = anAddRequest(new UploadedFile(chain),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
+        assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @Test
+    void throwsValidation_whenAPkcs7BundleIsFollowedByAnotherCertificate() throws Exception {
+        // given — a bundle of one certificate, then a DER certificate after it
+        byte[] bundleThenCertificate = oneAfterAnother(pkcs7Of(generateRootCa(Validity.TEN_YEARS)),
+                generateRootCa(Validity.TEN_YEARS).getEncoded());
+        TrustedCertificateAddRequestDto request = anAddRequest(new UploadedFile(bundleThenCertificate),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
+        assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @Test
     void throwsValidation_whenABinaryFileEndsInATruncatedCertificate() throws Exception {
         // given — a DER certificate followed by the first half of another
         byte[] first = generateRootCa(Validity.TEN_YEARS).getEncoded();
@@ -1565,9 +1600,8 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
-        void refusesTheFilter_whenItNamesNoFieldSource() throws Exception {
+        void refusesTheFilter_whenItNamesNoFieldSource() {
             // given
-            persistValidationRow(generateRootCa(Validity.TEN_YEARS));
             SearchRequestDto withoutSource = SearchRequestDtoBuilder.all();
             withoutSource
                     .setFilters(List
@@ -1940,6 +1974,12 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
 
     private static byte[] pkcs7Of(X509Certificate... certificates) throws Exception {
         return CertificateFactory.getInstance("X.509").generateCertPath(List.of(certificates)).getEncoded("PKCS7");
+    }
+
+    private static byte[] oneAfterAnother(byte[] first, byte[] second) {
+        byte[] both = Arrays.copyOf(first, first.length + second.length);
+        System.arraycopy(second, 0, both, first.length, second.length);
+        return both;
     }
 
     private static UploadedFile fileOf(X509Certificate certificate) throws Exception {

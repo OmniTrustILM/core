@@ -289,6 +289,43 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
+    void namesNoTrustedCertificate_whenReapplyEndsARemovalByDeletingTheRow() {
+        // given — a failed removal without a platform uuid the platform no longer lists, whose row the settlement
+        // deletes; the comparison before Re-apply leaves it
+        TrustedCertificate removal = aFailedRemovalTheComparisonLeaves(false);
+        when(trustedCertificateRepository.existsById(removal.getUuid())).thenReturn(false);
+        TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
+        request.setUuids(List.of(removal.getUuid().toString()));
+
+        // when
+        TrustedCertificateBulkResultDto result = service.applyTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isTrue();
+            assertThat(item.getUuid()).isNull();
+        });
+    }
+
+    @Test
+    void namesTheKeptRow_whenReapplyEndsARemovalOfARowThatKeepsValidation() {
+        // given — a failed platform removal of a row kept for validation, which the platform no longer lists
+        TrustedCertificate keptForValidation = aFailedRemovalTheComparisonLeaves(true);
+        when(trustedCertificateRepository.existsById(keptForValidation.getUuid())).thenReturn(true);
+        TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
+        request.setUuids(List.of(keptForValidation.getUuid().toString()));
+
+        // when
+        TrustedCertificateBulkResultDto result = service.applyTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isTrue();
+            assertThat(item.getUuid()).isEqualTo(keptForValidation.getUuid().toString());
+        });
+    }
+
+    @Test
     void throwsNotManaged_whenReapplyingWherePlatformTrustIsNotManaged() {
         // given
         when(platformTrustManager.isManaged()).thenReturn(false);
@@ -707,6 +744,23 @@ class TrustedCertificateServiceImplTest {
     }
 
     private record PlatformAdd(TrustedCertificateAddRequestDto request, UUID certificateUuid, UUID trustUuid) {
+    }
+
+    /**
+     * Stubs a failed platform removal without a platform uuid, which the platform no longer lists and the comparison
+     * before Re-apply leaves as it is.
+     */
+    private TrustedCertificate aFailedRemovalTheComparisonLeaves(boolean validation) {
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(reconciler.reconcile()).thenReturn(ReconcileOutcome.reconciled(0, 0, 0, 0));
+        TrustedCertificate removal = aTrustedRow(validation, false);
+        removal.setPlatformRemovalPending(true);
+        removal.setPlatformUuid(null);
+        removal.setPlatformState(TrustedCertificatePlatformState.REMOVAL_FAILED);
+        when(trustedCertificateRepository.findWithCertificateByUuid(removal.getUuid()))
+                .thenReturn(Optional.of(removal));
+        when(platformTrustManager.list()).thenReturn(List.of());
+        return removal;
     }
 
     private static TrustedCertificate aTrustedRow(boolean validation, boolean platform) {
