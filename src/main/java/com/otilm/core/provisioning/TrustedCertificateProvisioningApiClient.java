@@ -29,14 +29,6 @@ public interface TrustedCertificateProvisioningApiClient {
                     multiplierExpression = "${provisioning.api.retry.multiplier}"))
     List<TrustedCertificateProvisioningDTO> listTrustedCertificates();
 
-    @GetExchange("/{uuid}")
-    @Retryable(retryFor = RestClientException.class, noRetryFor = HttpClientErrorException.NotFound.class,
-            maxAttemptsExpression = "${provisioning.api.retry.max-attempts}",
-            backoff = @Backoff(delayExpression = "${provisioning.api.retry.delay}",
-                    maxDelayExpression = "${provisioning.api.retry.max-delay}",
-                    multiplierExpression = "${provisioning.api.retry.multiplier}"))
-    TrustedCertificateProvisioningDTO getTrustedCertificate(@PathVariable String uuid);
-
     /**
      * Stores a certificate for the tenant. With {@code deferApply} provisioning does not deploy it on its own; a later
      * {@link #apply()} carries every deferred change in one deployment.

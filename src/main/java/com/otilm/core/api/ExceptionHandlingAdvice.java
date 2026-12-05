@@ -37,6 +37,7 @@ import com.otilm.core.exception.UnsupportedDiscoveryVersionException;
 import com.otilm.core.logging.RedactedFailure;
 import com.otilm.core.security.authn.PlatformAuthenticationException;
 import com.otilm.core.security.exception.AuthenticationServiceException;
+import com.otilm.core.service.trust.PlatformTrustImportPendingException;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BeautificationUtil;
 import jakarta.validation.ConstraintViolationException;
@@ -340,6 +341,14 @@ public class ExceptionHandlingAdvice {
     @ResponseStatus(HttpStatus.BAD_GATEWAY)
     public ErrorMessageDto handleCertificateTypesUnavailableException(CertificateTypesUnavailableException ex) {
         LOG.info("HTTP 502: {}", ex.getMessage(), RedactedFailure.forLog(ex));
+        return ErrorMessageDto.getInstance(ex.getMessage());
+    }
+
+    /** Handler for {@link PlatformTrustImportPendingException}: a fixed message, safe to return. */
+    @ExceptionHandler(PlatformTrustImportPendingException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ErrorMessageDto handlePlatformTrustImportPendingException(PlatformTrustImportPendingException ex) {
+        LOG.info("HTTP 503: {}", ex.getMessage());
         return ErrorMessageDto.getInstance(ex.getMessage());
     }
 
