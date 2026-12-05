@@ -43,10 +43,10 @@ public class TrustedCertificateDeploymentTracker {
             log.debug("Could not read the platform deployment of the trusted certificates", e);
             return;
         }
-        status.ifPresent(this::record);
+        status.ifPresent(this::storeLastApply);
     }
 
-    private void record(ProvisioningApplyStatusDTO status) {
+    private void storeLastApply(ProvisioningApplyStatusDTO status) {
         boolean newlyFailed = writer
                 .recordLastApply(status.deploymentId(), stateOf(status.state()), status.startedAt(),
                         status.finishedAt());

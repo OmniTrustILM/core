@@ -18,7 +18,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -53,7 +52,7 @@ class TrustedCertificateReconcileApplierTest {
         when(trustedCertificateRepository.findPlatformRows()).thenReturn(List.of(listed, dropped, removed));
         when(writer.recordObservedIfIntentUnchanged(any(), anyBoolean(), anyBoolean(), any(), any(), any()))
                 .thenReturn(false);
-        when(writer.settleConfirmedRemoval(eq(removed.uuid()))).thenReturn(false);
+        when(writer.settleConfirmedRemoval(removed.uuid())).thenReturn(false);
 
         // when
         ReconcileOutcome outcome = applier.apply(List.of(listedRecord), OffsetDateTime.now());

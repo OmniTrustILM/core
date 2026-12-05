@@ -39,22 +39,26 @@ public record PlatformRecord(String uuid, String fingerprintSha256, byte[] conte
         if (content == null) {
             return Optional.empty();
         }
-        try {
-            byte[] der = X509CertificateTypeHandler.readsAsPem(content)
-                    ? firstPemBlock(new String(content, StandardCharsets.US_ASCII))
-                    : content;
-            return der == null ? Optional.empty() : Optional.ofNullable(CertificateUtil.getX509Certificate(der));
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
+        if (X509CertificateTypeHandler.readsAsPem(content)) {
+            return firstPemBlock(new String(content, StandardCharsets.US_ASCII)).flatMap(PlatformRecord::certificateOf);
+        }
+        return certificateOf(content);
+    }
+
+    private static Optional<byte[]> firstPemBlock(String text) {
+        try (PEMParser parser = new PEMParser(new StringReader(text))) {
+            PemObject block = parser.readPemObject();
+            return block == null ? Optional.empty() : Optional.of(block.getContent());
+        } catch (IOException | DecoderException e) {
             return Optional.empty();
         }
     }
 
-    private static byte[] firstPemBlock(String text) {
-        try (PEMParser parser = new PEMParser(new StringReader(text))) {
-            PemObject block = parser.readPemObject();
-            return block == null ? null : block.getContent();
-        } catch (IOException | DecoderException e) {
-            return null;
+    private static Optional<X509Certificate> certificateOf(byte[] der) {
+        try {
+            return Optional.ofNullable(CertificateUtil.getX509Certificate(der));
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            return Optional.empty();
         }
     }
 

@@ -51,7 +51,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.BasicConstraints;
@@ -533,7 +532,7 @@ class TrustedCertificateServiceITest extends BaseSpringBootTest {
                 .stream(TrustedCertificateServiceImpl.class.getDeclaredConstructors())
                 .map(Constructor::getParameterTypes)
                 .flatMap(Arrays::stream)
-                .collect(Collectors.toList());
+                .toList();
 
         // then
         assertThat(collaborators).containsExactly(TrustedCertificateInternalService.class);

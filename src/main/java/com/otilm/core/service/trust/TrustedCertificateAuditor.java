@@ -39,7 +39,7 @@ public class TrustedCertificateAuditor {
 
     /** Sends the record under the caller once the caller's transaction commits. */
     public void recordAfterCommit(Operation operation, UUID trustUuid, String message) {
-        afterCommit(() -> record(operation, trustUuid, message));
+        afterCommit(() -> writeAuditRecord(operation, trustUuid, message));
     }
 
     /** Sends the record of an import under Core's own actor once the import's transaction commits. */
@@ -64,13 +64,13 @@ public class TrustedCertificateAuditor {
         Map<String, String> caller = LoggingHelper.snapshotActorInfo();
         LoggingHelper.clearActorInfo();
         try {
-            record(operation, trustUuid, message);
+            writeAuditRecord(operation, trustUuid, message);
         } finally {
             LoggingHelper.restoreActorInfo(caller);
         }
     }
 
-    private void record(Operation operation, UUID trustUuid, String message) {
+    private void writeAuditRecord(Operation operation, UUID trustUuid, String message) {
         if (logger.isLogFiltered(true, Module.CORE, Resource.TRUSTED_CERTIFICATE, null)) {
             return;
         }
