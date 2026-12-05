@@ -414,7 +414,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     public ManagedSigning managedSchemeOf(UUID profileUuid, int version) throws NotFoundException {
         SigningProfileVersion signingProfileVersion = signingProfileVersionRepository
                 .findBySigningProfileUuidAndVersion(profileUuid, version)
-                .orElseThrow(() -> new NotFoundException("Signing Profile version " + version + " not found"));
+                .orElseThrow(() -> versionNotFound(version));
         List<RequestAttribute> signingOperationAttributes = signingOperationAttributesOf(profileUuid,
                 signingProfileVersion);
         return SigningProfileMapper.buildManagedSchemeModel(signingProfileVersion, signingOperationAttributes);
@@ -474,7 +474,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         if (version != null) {
             SigningProfileVersion spv = signingProfileVersionRepository
                     .findBySigningProfileUuidAndVersion(profile.getUuid(), version)
-                    .orElseThrow(() -> new NotFoundException("Signing Profile version " + version + " not found"));
+                    .orElseThrow(() -> versionNotFound(version));
             return buildDtoFromVersion(profile, spv);
         } else {
             return buildDtoFromProfile(profile);
@@ -595,7 +595,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         int latestVersion = profile.getLatestVersion();
         SigningProfileVersion currentVersion = signingProfileVersionRepository
                 .findBySigningProfileUuidAndVersion(profile.getUuid(), latestVersion)
-                .orElseThrow(() -> new NotFoundException("Signing Profile version " + latestVersion + " not found"));
+                .orElseThrow(() -> versionNotFound(latestVersion));
         boolean bump = updateKeepsVersion(profile.getUuid(), currentVersion, request);
 
         SigningProfileVersion version;
@@ -714,6 +714,10 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         SecurityFilter listFilter = SecurityFilter.create();
         listFilter.setResourceFilter(authHelper.loadObjectPermissions(Resource.SIGNING_PROFILE, ResourceAction.LIST));
         return SecuredList.fromFilter(listFilter, profiles);
+    }
+
+    private static NotFoundException versionNotFound(int version) {
+        return new NotFoundException("Signing Profile version " + version + " not found");
     }
 
     private static String namesOf(SecuredList<SigningProfile> securedProfiles) {
@@ -991,12 +995,13 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         int unlistableCount = 0;
         for (Map.Entry<String, List<SigningProfile>> unable : unableByReason.entrySet()) {
             SecuredList<SigningProfile> group = listable(unable.getValue());
-            if (group.getAllowed().isEmpty()) {
-                unlistableCount += group.getForbidden().size();
-            } else {
+            unlistableCount += group.getForbidden().size();
+            if (!group.getAllowed().isEmpty()) {
                 refusals
                         .add("%s, so these Signing Profile(s) could not embed its timestamps: %s"
-                                .formatted(unable.getKey(), namesOf(group)));
+                                .formatted(unable.getKey(), String
+                                        .join(", ",
+                                                group.getAllowed().stream().map(SigningProfile::getName).toList())));
             }
         }
         if (unlistableCount > 0) {

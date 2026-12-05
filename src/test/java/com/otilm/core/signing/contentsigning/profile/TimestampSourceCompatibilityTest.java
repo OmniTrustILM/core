@@ -30,7 +30,8 @@ class TimestampSourceCompatibilityTest {
 
         // when
         Optional<String> violation = TimestampSourceCompatibility
-                .violation(silentFamily, signingWith(SignatureAlgorithm.ML_DSA_87), List.of(DigestAlgorithm.SHA_256));
+                .violation(silentFamily, resolveSourceTo(SignatureAlgorithm.ML_DSA_87),
+                        List.of(DigestAlgorithm.SHA_256));
 
         // then
         assertThat(violation).isEmpty();
@@ -47,11 +48,13 @@ class TimestampSourceCompatibilityTest {
 
         // when
         Optional<String> violation = TimestampSourceCompatibility
-                .violation(signedOnly, signingWith(SignatureAlgorithm.ML_DSA_87), List.of(DigestAlgorithm.SHA_256));
+                .violation(signedOnly, resolveSourceTo(SignatureAlgorithm.ML_DSA_87), List.of(DigestAlgorithm.SHA_256));
 
         // then
         assertThat(violation).isEmpty();
     }
+
+    // ── TokenSignatureAlgorithm ───────────────────────────────────────────────
 
     @Nested
     class TokenSignatureAlgorithm {
@@ -63,7 +66,7 @@ class TimestampSourceCompatibilityTest {
 
             // when
             Optional<String> violation = TimestampSourceCompatibility
-                    .violation(classicalPades(), signingWith(unembeddable), EVERY_DIGEST);
+                    .violation(createClassicalPades(), resolveSourceTo(unembeddable), EVERY_DIGEST);
 
             // then
             assertThat(violation)
@@ -80,7 +83,7 @@ class TimestampSourceCompatibilityTest {
 
             // when
             Optional<String> violation = TimestampSourceCompatibility
-                    .violation(classicalPades(), signingWith(embeddable), EVERY_DIGEST);
+                    .violation(createClassicalPades(), resolveSourceTo(embeddable), EVERY_DIGEST);
 
             // then
             assertThat(violation).isEmpty();
@@ -93,7 +96,7 @@ class TimestampSourceCompatibilityTest {
 
             // when
             Optional<String> violation = TimestampSourceCompatibility
-                    .violation(classicalPades(), unresolvable, EVERY_DIGEST);
+                    .violation(createClassicalPades(), unresolvable, EVERY_DIGEST);
 
             // then
             assertThat(violation).hasValueSatisfying(reason -> assertThat(reason).contains("cannot be resolved"));
@@ -119,6 +122,8 @@ class TimestampSourceCompatibilityTest {
         }
     }
 
+    // ── ImprintDigestAlgorithms ───────────────────────────────────────────────
+
     @Nested
     class ImprintDigestAlgorithms {
 
@@ -129,8 +134,8 @@ class TimestampSourceCompatibilityTest {
 
             // when
             Optional<String> violation = TimestampSourceCompatibility
-                    .violation(padesAskingFor(DigestAlgorithm.SHA_256, DigestAlgorithm.SHA_512),
-                            signingWith(SignatureAlgorithm.SHA256_WITH_RSA), sha256Only);
+                    .violation(createPadesAskingFor(DigestAlgorithm.SHA_256, DigestAlgorithm.SHA_512),
+                            resolveSourceTo(SignatureAlgorithm.SHA256_WITH_RSA), sha256Only);
 
             // then
             assertThat(violation)
@@ -146,8 +151,8 @@ class TimestampSourceCompatibilityTest {
 
             // when
             Optional<String> violation = TimestampSourceCompatibility
-                    .violation(padesAskingFor(DigestAlgorithm.SHA_512), signingWith(SignatureAlgorithm.SHA256_WITH_RSA),
-                            EVERY_DIGEST);
+                    .violation(createPadesAskingFor(DigestAlgorithm.SHA_512),
+                            resolveSourceTo(SignatureAlgorithm.SHA256_WITH_RSA), EVERY_DIGEST);
 
             // then
             assertThat(violation).isEmpty();
@@ -160,8 +165,8 @@ class TimestampSourceCompatibilityTest {
 
             // when
             Optional<String> violation = TimestampSourceCompatibility
-                    .violation(padesAskingFor(DigestAlgorithm.SHA_512), signingWith(SignatureAlgorithm.SHA256_WITH_RSA),
-                            sha256AndSha512);
+                    .violation(createPadesAskingFor(DigestAlgorithm.SHA_512),
+                            resolveSourceTo(SignatureAlgorithm.SHA256_WITH_RSA), sha256AndSha512);
 
             // then
             assertThat(violation).isEmpty();
@@ -170,21 +175,21 @@ class TimestampSourceCompatibilityTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static SignatureFamilyDeclarationDto classicalPades() {
+    private static SignatureFamilyDeclarationDto createClassicalPades() {
         return aFamilyDeclaration()
                 .withHighestLevel(SignatureLevel.TIMESTAMPED)
                 .withTimestampSignatureAlgorithms(CLASSICAL_TOKEN_ALGORITHMS)
                 .build();
     }
 
-    private static SignatureFamilyDeclarationDto padesAskingFor(DigestAlgorithm... imprintDigests) {
+    private static SignatureFamilyDeclarationDto createPadesAskingFor(DigestAlgorithm... imprintDigests) {
         return aFamilyDeclaration()
                 .withHighestLevel(SignatureLevel.TIMESTAMPED)
                 .withTimestampImprintDigestAlgorithms(Set.of(imprintDigests))
                 .build();
     }
 
-    private static Supplier<Optional<SignatureAlgorithm>> signingWith(SignatureAlgorithm algorithm) {
+    private static Supplier<Optional<SignatureAlgorithm>> resolveSourceTo(SignatureAlgorithm algorithm) {
         return () -> Optional.of(algorithm);
     }
 }

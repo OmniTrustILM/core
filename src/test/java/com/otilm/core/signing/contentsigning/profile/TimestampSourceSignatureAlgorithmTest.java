@@ -45,7 +45,7 @@ class TimestampSourceSignatureAlgorithmTest {
     @Test
     void returnsTheAlgorithmOfTheCheckedVersion_whenItsSchemeResolves() throws Exception {
         // given
-        SigningProfileVersion checkedVersion = sourceVersion();
+        SigningProfileVersion checkedVersion = createSourceVersion();
         var scheme = new StaticKeyManagedSigning(UUID.randomUUID(), List.of());
         var resolved = mock(ResolvedStaticKeyManagedSigning.class);
         when(signingProfileService.managedSchemeOf(checkedVersion.getSigningProfileUuid(), CHECKED_VERSION))
@@ -63,7 +63,7 @@ class TimestampSourceSignatureAlgorithmTest {
     @Test
     void returnsEmpty_whenTheCheckedVersionCannotBeFound() throws Exception {
         // given
-        SigningProfileVersion checkedVersion = sourceVersion();
+        SigningProfileVersion checkedVersion = createSourceVersion();
         when(signingProfileService.managedSchemeOf(checkedVersion.getSigningProfileUuid(), CHECKED_VERSION))
                 .thenThrow(new NotFoundException("Signing Profile version " + CHECKED_VERSION + " not found"));
 
@@ -77,7 +77,7 @@ class TimestampSourceSignatureAlgorithmTest {
     @Test
     void returnsEmpty_whenTheSourceKeyCannotBeResolvedForSigning() throws Exception {
         // given
-        SigningProfileVersion checkedVersion = sourceVersion();
+        SigningProfileVersion checkedVersion = createSourceVersion();
         var scheme = new StaticKeyManagedSigning(UUID.randomUUID(), List.of());
         var keyWithoutPrivateItem = new SigningEngineException(SigningEngineFailure.MISCONFIGURED,
                 "the key has no private key item", "Signing key is unavailable");
@@ -94,7 +94,7 @@ class TimestampSourceSignatureAlgorithmTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static SigningProfileVersion sourceVersion() {
+    private static SigningProfileVersion createSourceVersion() {
         SigningProfile profile = new SigningProfile();
         profile.setUuid(UUID.randomUUID());
         profile.setName(SOURCE_NAME);
