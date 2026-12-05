@@ -616,8 +616,16 @@ public class X509CertificateTypeHandler implements CertificateTypeHandler {
                 validity, certificate.getPublicKey(), CertificateUtil.getThumbprint(certificate.getEncoded()));
     }
 
+    /**
+     * Whether uploaded content is read as PEM: it is not one complete DER structure and a line in it starts a PEM
+     * block. Anything else is read as binary.
+     */
+    public static boolean readsAsPem(byte[] content) {
+        return !looksLikeDer(content) && containsPemMarker(content);
+    }
+
     private static byte[] decodeCertificateContent(byte[] content) {
-        if (looksLikeDer(content) || !containsPemMarker(content)) {
+        if (!readsAsPem(content)) {
             return content;
         }
         // the first PEM object decides, wherever it starts, as the parser of the upload has always read it
@@ -634,7 +642,7 @@ public class X509CertificateTypeHandler implements CertificateTypeHandler {
     }
 
     private static byte[] decodeRequestContent(byte[] content) {
-        if (looksLikeDer(content) || !containsPemMarker(content)) {
+        if (!readsAsPem(content)) {
             return content;
         }
         String pem = new String(content, StandardCharsets.UTF_8);

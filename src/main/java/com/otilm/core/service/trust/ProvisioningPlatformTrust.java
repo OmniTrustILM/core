@@ -35,7 +35,7 @@ import org.springframework.web.client.RestClientException;
 @ConditionalOnProperty(name = "provisioning.trusted-certificates.enabled", havingValue = "true")
 public class ProvisioningPlatformTrust implements PlatformTrustManager {
 
-    static final String NO_STATE_MESSAGE = "Platform reports no state";
+    public static final String NO_STATE_MESSAGE = "Platform reports no state";
     static final String UNKNOWN_STATE_MESSAGE = "Platform reports a state ILM does not know";
 
     private static final String PEM_HEADER = "-----BEGIN CERTIFICATE-----";

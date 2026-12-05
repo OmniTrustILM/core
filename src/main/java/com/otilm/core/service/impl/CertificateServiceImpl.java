@@ -169,6 +169,7 @@ import com.otilm.core.service.RaProfileCertificateRequestAttributeService;
 import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
+import com.otilm.core.service.TrustedCertificateInternalService;
 import com.otilm.core.service.handler.KeystoreAvailability;
 import com.otilm.core.service.handler.SubtreeRevalidation;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
@@ -338,6 +339,7 @@ public class CertificateServiceImpl
     private SubtreeRevalidation subtreeRevalidation;
     private TrustedCertificateRepository trustedCertificateRepository;
     private TrustedCertificateWriter trustedCertificateWriter;
+    private TrustedCertificateInternalService trustedCertificateInternalService;
     private ValidationProducer validationProducer;
     private AuthenticationCache authenticationCache;
     private CertificateUploadService certificateUploadService;
@@ -637,6 +639,14 @@ public class CertificateServiceImpl
         this.trustedCertificateRepository = trustedCertificateRepository;
     }
 
+    // Lazy: the trusted certificate service uploads certificates through a path that leads back here.
+    @Autowired
+    @Lazy
+    public void setTrustedCertificateInternalService(
+            TrustedCertificateInternalService trustedCertificateInternalService) {
+        this.trustedCertificateInternalService = trustedCertificateInternalService;
+    }
+
     @Autowired
     public void setTrustedCertificateWriter(TrustedCertificateWriter trustedCertificateWriter) {
         this.trustedCertificateWriter = trustedCertificateWriter;
@@ -740,6 +750,7 @@ public class CertificateServiceImpl
         dto.setKeystoreAvailable(keystoreAvailability.of(certificate));
         typeHandler.ifPresent(handler -> handler.presentDetail(dto));
         typeHandlerRegistry.declareSupportedOperations(dto);
+        dto.setTrust(trustedCertificateInternalService.trustOf(certificate.getUuid()).orElse(null));
 
         if (certificate.getComplianceResult() != null) {
             ComplianceCheckResultDto complianceCheckResult = complianceService
@@ -1415,6 +1426,7 @@ public class CertificateServiceImpl
                                                 .map(CertificateSubjectType::getCode)
                                                 .toList()),
                         SearchHelper.prepareSearch(FilterField.TRUSTED_CA),
+                        SearchHelper.prepareSearch(FilterField.TRUSTED_FOR),
                         SearchHelper.prepareSearch(FilterField.HYBRID_CERTIFICATE),
                         SearchHelper.prepareSearch(FilterField.ARCHIVED),
                         SearchHelper.prepareSearch(FilterField.CERTIFICATE_PROTOCOL),
