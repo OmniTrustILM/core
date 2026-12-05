@@ -445,6 +445,41 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void throwsValidation_whenABinaryChainNamesAPemHeaderInItsFirstCertificate() throws Exception {
+        // given — DER certificates one after another, the first holding PEM header text in its subject
+        String nameWithPemHeaderText = "Trusted CA -----BEGIN example";
+        byte[] chain = oneAfterAnother(generateRootCaNamed(nameWithPemHeaderText, Validity.TEN_YEARS).getEncoded(),
+                generateRootCa(Validity.TEN_YEARS).getEncoded());
+        TrustedCertificateAddRequestDto request = anAddRequest(new UploadedFile(chain),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
+        assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @Test
+    void throwsValidation_whenAPkcs7BundleIsFollowedByAnotherCertificate() throws Exception {
+        // given — a bundle of one certificate, then a DER certificate after it
+        byte[] bundleThenCertificate = oneAfterAnother(pkcs7Of(generateRootCa(Validity.TEN_YEARS)),
+                generateRootCa(Validity.TEN_YEARS).getEncoded());
+        TrustedCertificateAddRequestDto request = anAddRequest(new UploadedFile(bundleThenCertificate),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        ThrowingCallable add = () -> trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThatThrownBy(add).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isZero();
+        assertThat(trustedCertificateRepository.count()).isZero();
+    }
+
+    @Test
     void throwsValidation_whenABinaryFileEndsInATruncatedCertificate() throws Exception {
         // given — a DER certificate followed by the first half of another
         byte[] first = generateRootCa(Validity.TEN_YEARS).getEncoded();
@@ -1132,6 +1167,57 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void namesNoTrustedCertificate_whenReapplyEndsARemovalByDeletingTheRow() throws Exception {
+        // given — a failed removal of a row with no purpose left, which the platform no longer lists
+        Certificate removedCa = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificate removal = writer
+                .insert(X509CertificateEntity.from(removedCa), false, true, TrustedCertificatePlatformState.FAILED);
+        writer.markRemovalPending(removal.getUuid());
+        writer
+                .recordObserved(removal.getUuid(), TrustedCertificatePlatformState.REMOVAL_FAILED,
+                        "The platform removal failed", OffsetDateTime.now());
+        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[]")));
+        TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
+        request.setUuids(List.of(removal.getUuid().toString()));
+
+        // when
+        TrustedCertificateBulkResultDto result = trustedCertificateService.applyTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isTrue();
+            assertThat(item.getUuid()).isNull();
+        });
+        assertThat(trustedCertificateRepository.findById(removal.getUuid())).isEmpty();
+    }
+
+    @Test
+    void namesTheKeptRow_whenReapplyEndsARemovalOfARowThatKeepsValidation() throws Exception {
+        // given — a failed platform removal of a row still trusted for validation, which the platform no longer lists
+        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificate keptForValidation = writer
+                .insert(X509CertificateEntity.from(ca), true, true, TrustedCertificatePlatformState.FAILED);
+        writer.setPurposes(keptForValidation.getUuid(), true, false);
+        writer
+                .recordObserved(keptForValidation.getUuid(), TrustedCertificatePlatformState.REMOVAL_FAILED,
+                        "The platform removal failed", OffsetDateTime.now());
+        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[]")));
+        TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
+        request.setUuids(List.of(keptForValidation.getUuid().toString()));
+
+        // when
+        TrustedCertificateBulkResultDto result = trustedCertificateService.applyTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isTrue();
+            assertThat(item.getUuid()).isEqualTo(keptForValidation.getUuid().toString());
+        });
+        assertThat(trustedCertificateRepository.findById(keptForValidation.getUuid()))
+                .hasValueSatisfying(row -> assertThat(row.isPlatformRemovalPending()).isFalse());
+    }
+
+    @Test
     void reportsTheChangeAsNotApplied_whenTheApplyOfAnAddFails() throws Exception {
         // given
         stubCreate(PLATFORM_UUID);
@@ -1502,9 +1588,8 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
-        void refusesTheFilter_whenItNamesNoFieldSource() throws Exception {
+        void refusesTheFilter_whenItNamesNoFieldSource() {
             // given
-            persistValidationRow(generateRootCa(Validity.TEN_YEARS));
             SearchRequestDto withoutSource = SearchRequestDtoBuilder.all();
             withoutSource
                     .setFilters(List
@@ -1877,6 +1962,12 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
 
     private static byte[] pkcs7Of(X509Certificate... certificates) throws Exception {
         return CertificateFactory.getInstance("X.509").generateCertPath(List.of(certificates)).getEncoded("PKCS7");
+    }
+
+    private static byte[] oneAfterAnother(byte[] first, byte[] second) {
+        byte[] both = Arrays.copyOf(first, first.length + second.length);
+        System.arraycopy(second, 0, both, first.length, second.length);
+        return both;
     }
 
     private static UploadedFile fileOf(X509Certificate certificate) throws Exception {

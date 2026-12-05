@@ -31,6 +31,7 @@ import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry.DetectedCertificate;
+import com.otilm.core.certificate.type.X509CertificateTypeHandler;
 import com.otilm.core.comparator.SearchFieldDataComparator;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
@@ -97,6 +98,8 @@ import java.util.function.BiFunction;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.function.TriFunction;
+import org.bouncycastle.asn1.ASN1InputStream;
+import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.jcajce.provider.asymmetric.x509.CertificateFactory;
 import org.bouncycastle.openssl.PEMParser;
 import org.bouncycastle.util.encoders.DecoderException;
@@ -418,12 +421,11 @@ public class TrustedCertificateServiceImpl
      * Detection reads only the first, as the upload always has, so a chain file would trust its first certificate.
      */
     private static boolean holdsMoreThanOneCertificate(byte[] content) {
-        String text = new String(content, StandardCharsets.UTF_8);
-        if (!text.contains("-----BEGIN ")) {
+        if (!X509CertificateTypeHandler.readsAsPem(content)) {
             return encodedCertificateCount(content) > 1;
         }
         int count = 0;
-        try (PEMParser pemParser = new PEMParser(new StringReader(text))) {
+        try (PEMParser pemParser = new PEMParser(new StringReader(new String(content, StandardCharsets.UTF_8)))) {
             for (PemObject pemObject = pemParser.readPemObject(); pemObject != null; pemObject = pemParser
                     .readPemObject()) {
                 count += switch (pemObject.getType()) {
@@ -439,14 +441,24 @@ public class TrustedCertificateServiceImpl
         return count > 1;
     }
 
-    /** Counts with the parser the inventory reads the certificate with, so both agree on what the content holds. */
+    /**
+     * Counts with the parser the inventory reads the certificate with, so both agree on what the content holds. That
+     * parser stops at the end of a PKCS#7 bundle, so each DER structure in the content is counted on its own.
+     */
     private static int encodedCertificateCount(byte[] encoded) {
-        try {
-            return new CertificateFactory().engineGenerateCertificates(new ByteArrayInputStream(encoded)).size();
-        } catch (CertificateException e) {
+        int count = 0;
+        try (ASN1InputStream structures = new ASN1InputStream(encoded)) {
+            for (ASN1Primitive structure = structures.readObject(); structure != null; structure = structures
+                    .readObject()) {
+                count += new CertificateFactory()
+                        .engineGenerateCertificates(new ByteArrayInputStream(structure.getEncoded()))
+                        .size();
+            }
+        } catch (IOException | CertificateException e) {
             // a bundle cut off or damaged after its first certificate is not one certificate either
             throw new ValidationException(NOT_ONE_CERTIFICATE);
         }
+        return count;
     }
 
     /**
@@ -599,6 +611,9 @@ public class TrustedCertificateServiceImpl
                 batch.remove(item, platformUuid.get());
             } else if (item.message == null) {
                 writer.settleConfirmedRemoval(row.getUuid());
+                if (!trustedCertificateRepository.existsById(row.getUuid())) {
+                    item.trustUuid = null;
+                }
             }
         } else {
             item.refuse(NOT_PLATFORM_TRUSTED);
