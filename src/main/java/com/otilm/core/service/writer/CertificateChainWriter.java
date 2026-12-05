@@ -38,6 +38,11 @@ public class CertificateChainWriter {
     }
 
     @Transactional
+    public void applySignatureAlgorithm(UUID uuid, String signatureAlgorithm) {
+        certificateRepository.updateSignatureAlgorithm(uuid, signatureAlgorithm);
+    }
+
+    @Transactional
     public void applyIssuerReference(UUID uuid, String issuerSerialNumber, UUID issuerCertificateUuid) {
         x509CertificateRepository.updateIssuerReference(uuid, issuerSerialNumber, issuerCertificateUuid);
     }

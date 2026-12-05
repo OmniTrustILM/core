@@ -252,6 +252,16 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     @Override
+    public Optional<String> signatureAlgorithmOf(ParsedCertificate issuer) {
+        try {
+            return Optional
+                    .of(CvcCrypto.signatureAlgorithmOf(CvcCodec.parseCertificate(issuer.encoded()).body().publicKey()));
+        } catch (CvcFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
     public boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer) {
         try {
             CvcCertificate subject = CvcCodec.parseCertificate(certificate.encoded());
@@ -422,6 +432,9 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         entity.setCommonName(body.holderReference());
         entity.setIssuerCommonName(body.authorityReference());
         entity.setSubjectType(subjectTypeOf(CvcCodec.parseCertificate(issued.encoded())));
+        if (isIssuedBy(issued, issued)) {
+            entity.setSignatureAlgorithm(CvcCrypto.signatureAlgorithmOf(body.publicKey()));
+        }
         return entity;
     }
 
