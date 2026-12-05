@@ -137,7 +137,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         X509Certificate onThePlatform = generateRootCa();
         wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(aResponse().withStatus(503)));
         reconciler.reconcile();
-        boolean importDoneDuringTheOutage = sync().isInitialImportDone();
+        boolean importDoneDuringTheOutage = readSyncRecord().isInitialImportDone();
         stubList(onThePlatform, PLATFORM_UUID, "applied");
 
         // when
@@ -155,9 +155,9 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         assertThat(row.isValidation()).isFalse();
         assertThat(row.getPlatformUuid()).isEqualTo(PLATFORM_UUID);
         assertThat(row.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.APPLIED);
-        assertThat(sync().isInitialImportDone()).isTrue();
-        assertThat(sync().getLastError()).isNull();
-        assertThat(sync().getLastSuccessfulCheckAt()).isNotNull();
+        assertThat(readSyncRecord().isInitialImportDone()).isTrue();
+        assertThat(readSyncRecord().getLastError()).isNull();
+        assertThat(readSyncRecord().getLastSuccessfulCheckAt()).isNotNull();
     }
 
     @Test
@@ -320,8 +320,8 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         assertThat(unknown.getPlatformStateCheckedAt().toInstant()).isEqualTo(lastChecked.toInstant());
         assertThat(trustedCertificateRepository.findById(removal.getUuid()).orElseThrow().getPlatformState())
                 .isEqualTo(TrustedCertificatePlatformState.REMOVING);
-        assertThat(sync().getLastError()).isEqualTo("The platform could not be reached");
-        assertThat(sync().isInitialImportDone()).isFalse();
+        assertThat(readSyncRecord().getLastError()).isEqualTo("The platform could not be reached");
+        assertThat(readSyncRecord().isInitialImportDone()).isFalse();
     }
 
     @Test
@@ -384,16 +384,16 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         // then
         assertThat(trustedCertificateRepository.count()).isEqualTo(1);
         assertThat(certificateRepository.findByFingerprint(CertificateUtil.getThumbprint(storable))).isPresent();
-        assertThat(sync().isInitialImportDone()).isTrue();
-        assertThat(sync().getLastError()).isEqualTo("Some platform certificates could not be imported");
+        assertThat(readSyncRecord().isInitialImportDone()).isTrue();
+        assertThat(readSyncRecord().getLastError()).isEqualTo("Some platform certificates could not be imported");
     }
 
     @Test
     void importsTheCertificate_whenThePlatformHoldsItAsPemWithTextBeforeIt() throws Exception {
         // given — a 2.20.0 client sent a PKCS#12 export, and the platform stored the bytes it received
         X509Certificate generated = generateRootCa();
-        byte[] exported = ("Bag Attributes\n    localKeyID: 01 00 00 00\nsubject=CN=Exported CA\n" + pemOf(generated))
-                .getBytes(StandardCharsets.US_ASCII);
+        byte[] exported = ("Bag Attributes\n    localKeyID: 01 00 00 00\nsubject=CN=Exported CA\n"
+                + encodePem(generated)).getBytes(StandardCharsets.US_ASCII);
         stubListContent(PLATFORM_UUID, exported);
 
         // when
@@ -405,7 +405,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
                 .orElseThrow();
         TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(imported.getUuid()).orElseThrow();
         assertThat(row.getPlatformUuid()).isEqualTo(PLATFORM_UUID);
-        assertThat(sync().getLastError()).isNull();
+        assertThat(readSyncRecord().getLastError()).isNull();
     }
 
     @Test
@@ -420,8 +420,8 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
 
         // then
         assertThat(trustedCertificateRepository.count()).isZero();
-        assertThat(sync().isInitialImportDone()).isTrue();
-        assertThat(sync().getLastError()).isEqualTo("Some platform certificates could not be imported");
+        assertThat(readSyncRecord().isInitialImportDone()).isTrue();
+        assertThat(readSyncRecord().getLastError()).isEqualTo("Some platform certificates could not be imported");
     }
 
     @Test
@@ -491,7 +491,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         reconciler.reconcile();
 
         // then
-        TrustedCertificateLastApplyDto lastApply = lastApply();
+        TrustedCertificateLastApplyDto lastApply = readLastApply();
         assertThat(lastApply.getDeploymentId()).isEqualTo("4512");
         assertThat(lastApply.getState()).isEqualTo(TrustedCertificateApplyState.SUCCEEDED);
         assertThat(lastApply.getFinishedAt()).isNotNull();
@@ -507,7 +507,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         reconciler.reconcile();
 
         // then
-        assertThat(lastApply().getState()).isEqualTo(TrustedCertificateApplyState.FAILED);
+        assertThat(readLastApply().getState()).isEqualTo(TrustedCertificateApplyState.FAILED);
     }
 
     @Test
@@ -623,7 +623,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         }
     }
 
-    private TrustedCertificateLastApplyDto lastApply() {
+    private TrustedCertificateLastApplyDto readLastApply() {
         return platformTrustService.getPlatformTrust().getSync().getLastApply();
     }
 
@@ -679,7 +679,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[" + items + "]")));
     }
 
-    private TrustedCertificateSync sync() {
+    private TrustedCertificateSync readSyncRecord() {
         return syncRepository.findById(TrustedCertificateSync.SINGLETON_UUID).orElseThrow();
     }
 
@@ -711,7 +711,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
                                 .formatted(platformUuid, Base64.getEncoder().encodeToString(content)))));
     }
 
-    private static String pemOf(X509Certificate certificate) throws Exception {
+    private static String encodePem(X509Certificate certificate) throws Exception {
         String body = Base64
                 .getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII))
                 .encodeToString(certificate.getEncoded());

@@ -17,7 +17,7 @@ class PlatformRecordTest {
         // given — the text a PKCS#12 export writes before the block, which the platform accepts
         X509Certificate certificate = generateRootCa();
         byte[] exported = ("Bag Attributes\n    localKeyID: 01 00 00 00\nsubject=CN=Exported CA\n"
-                + "issuer=CN=Exported CA\n" + pemOf(certificate)).getBytes(StandardCharsets.US_ASCII);
+                + "issuer=CN=Exported CA\n" + encodePem(certificate)).getBytes(StandardCharsets.US_ASCII);
 
         // when
         Optional<X509Certificate> parsed = PlatformRecord.parse(exported);
@@ -30,7 +30,7 @@ class PlatformRecordTest {
     void readsTheFirstCertificate_whenThePemHoldsAChain() throws Exception {
         // given
         X509Certificate first = generateRootCa();
-        byte[] chain = (pemOf(first) + pemOf(generateRootCa())).getBytes(StandardCharsets.US_ASCII);
+        byte[] chain = (encodePem(first) + encodePem(generateRootCa())).getBytes(StandardCharsets.US_ASCII);
 
         // when
         Optional<X509Certificate> parsed = PlatformRecord.parse(chain);
@@ -83,7 +83,7 @@ class PlatformRecordTest {
         return CertificateGeneratorHelper.generateCACertificate(null, "CN=Platform CA " + UUID.randomUUID());
     }
 
-    private static String pemOf(X509Certificate certificate) throws Exception {
+    private static String encodePem(X509Certificate certificate) throws Exception {
         String body = Base64
                 .getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII))
                 .encodeToString(certificate.getEncoded());

@@ -19,7 +19,7 @@ class ReconciliationPlanTest {
     @Test
     void importsTheRecord_whenCoreHasNoRowForIt() {
         // given
-        PlatformRecord unknownToCore = aRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        PlatformRecord unknownToCore = createPlatformRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(), List.of(unknownToCore));
@@ -34,7 +34,7 @@ class ReconciliationPlanTest {
     @EnumSource(value = TrustedCertificatePlatformState.class, names = {"REMOVING", "REMOVAL_FAILED"})
     void importsNothing_whenThePlatformIsRemovingACertificateCoreHasNoRowFor(TrustedCertificatePlatformState state) {
         // given
-        PlatformRecord beingRemoved = aRecord("p1", FINGERPRINT, state);
+        PlatformRecord beingRemoved = createPlatformRecord("p1", FINGERPRINT, state);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(), List.of(beingRemoved));
@@ -46,7 +46,7 @@ class ReconciliationPlanTest {
     @Test
     void importsNothing_whenThePlatformContentIsNotACertificate() {
         // given
-        PlatformRecord unparseable = aRecord("p1", null, TrustedCertificatePlatformState.APPLIED);
+        PlatformRecord unparseable = createPlatformRecord("p1", null, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(), List.of(unparseable));
@@ -59,8 +59,8 @@ class ReconciliationPlanTest {
     @Test
     void importsOnce_whenThePlatformListsOneCertificateTwice() {
         // given
-        PlatformRecord first = aRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
-        PlatformRecord second = aRecord("p2", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        PlatformRecord first = createPlatformRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        PlatformRecord second = createPlatformRecord("p2", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(), List.of(first, second));
@@ -72,7 +72,7 @@ class ReconciliationPlanTest {
     @Test
     void marksTheRowMissing_whenThePlatformNoLongerListsIt() {
         // given
-        TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, true);
+        TrustRow platformRow = createPlatformRow("p1", FINGERPRINT, true);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of());
@@ -87,11 +87,11 @@ class ReconciliationPlanTest {
     void marksTheRowMissing_whenThePlatformIsRemovingACertificateCoreStillTrusts(
             TrustedCertificatePlatformState state) {
         // given
-        TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, false);
+        TrustRow platformRow = createPlatformRow("p1", FINGERPRINT, false);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan
-                .compute(List.of(platformRow), List.of(aRecord("p1", FINGERPRINT, state)));
+                .compute(List.of(platformRow), List.of(createPlatformRecord("p1", FINGERPRINT, state)));
 
         // then
         assertThat(plan.toMarkMissing()).containsExactly(platformRow.uuid());
@@ -101,8 +101,8 @@ class ReconciliationPlanTest {
     @Test
     void observesTheReportedState_whenThePlatformListsThePlatformRow() {
         // given
-        TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, false);
-        PlatformRecord applied = aRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        TrustRow platformRow = createPlatformRow("p1", FINGERPRINT, false);
+        PlatformRecord applied = createPlatformRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of(applied));
@@ -115,8 +115,9 @@ class ReconciliationPlanTest {
     @Test
     void treatsTheRowAsMissingAndForgetsItsUuid_whenThePlatformReplacedTheCertificateUnderThatUuid() {
         // given — an operator replaced the certificate's content on the platform, keeping its uuid
-        TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, false);
-        PlatformRecord replacement = aRecord("p1", OTHER_FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        TrustRow platformRow = createPlatformRow("p1", FINGERPRINT, false);
+        PlatformRecord replacement = createPlatformRecord("p1", OTHER_FINGERPRINT,
+                TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of(replacement));
@@ -132,8 +133,8 @@ class ReconciliationPlanTest {
     @Test
     void matchesByPlatformUuid_whenThePlatformContentIsUnreadable() {
         // given
-        TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, false);
-        PlatformRecord unreadable = aRecord("p1", null, TrustedCertificatePlatformState.APPLIED);
+        TrustRow platformRow = createPlatformRow("p1", FINGERPRINT, false);
+        PlatformRecord unreadable = createPlatformRecord("p1", null, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of(unreadable));
@@ -146,7 +147,7 @@ class ReconciliationPlanTest {
     @Test
     void deletesTheRow_whenARemovalWithoutPurposeIsGoneFromThePlatform() {
         // given
-        TrustRow removal = aPendingRemoval("p1", FINGERPRINT, false);
+        TrustRow removal = createPendingRemoval("p1", FINGERPRINT, false);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(removal), List.of());
@@ -159,7 +160,7 @@ class ReconciliationPlanTest {
     @Test
     void clearsTheRemoval_whenARemovalThatKeptValidationIsGoneFromThePlatform() {
         // given
-        TrustRow removal = aPendingRemoval("p1", FINGERPRINT, true);
+        TrustRow removal = createPendingRemoval("p1", FINGERPRINT, true);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(removal), List.of());
@@ -173,11 +174,11 @@ class ReconciliationPlanTest {
     @EnumSource(value = TrustedCertificatePlatformState.class, names = {"REMOVING", "UNKNOWN"})
     void marksTheRowRemoving_whenThePlatformIsStillRemovingIt(TrustedCertificatePlatformState state) {
         // given
-        TrustRow removal = aPendingRemoval("p1", FINGERPRINT, false);
+        TrustRow removal = createPendingRemoval("p1", FINGERPRINT, false);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan
-                .compute(List.of(removal), List.of(aRecord("p1", FINGERPRINT, state)));
+                .compute(List.of(removal), List.of(createPlatformRecord("p1", FINGERPRINT, state)));
 
         // then
         assertThat(plan.toMarkRemoving()).containsExactly(removal.uuid());
@@ -189,11 +190,11 @@ class ReconciliationPlanTest {
             names = {"REMOVAL_FAILED", "APPLIED", "PENDING", "APPLYING", "FAILED"})
     void marksTheRemovalFailed_whenThePlatformFailedOrNeverStartedIt(TrustedCertificatePlatformState state) {
         // given
-        TrustRow removal = aPendingRemoval("p1", FINGERPRINT, false);
+        TrustRow removal = createPendingRemoval("p1", FINGERPRINT, false);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan
-                .compute(List.of(removal), List.of(aRecord("p1", FINGERPRINT, state)));
+                .compute(List.of(removal), List.of(createPlatformRecord("p1", FINGERPRINT, state)));
 
         // then
         assertThat(plan.toMarkRemovalFailed()).containsExactly(removal.uuid());
@@ -204,7 +205,7 @@ class ReconciliationPlanTest {
     void ignoresARowWithoutPlatformIntent_whenComparing() {
         // given — a validation-only row: its certificate on the platform is an import that adds the platform purpose
         TrustRow validationOnly = new TrustRow(UUID.randomUUID(), FINGERPRINT, true, false, false, null);
-        PlatformRecord onThePlatform = aRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        PlatformRecord onThePlatform = createPlatformRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(validationOnly), List.of(onThePlatform));
@@ -217,8 +218,8 @@ class ReconciliationPlanTest {
     @Test
     void correctsThePlatformUuid_whenThePlatformListsTheCertificateUnderAnotherUuid() {
         // given
-        TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, false);
-        PlatformRecord readded = aRecord("p2", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        TrustRow platformRow = createPlatformRow("p1", FINGERPRINT, false);
+        PlatformRecord readded = createPlatformRecord("p2", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of(readded));
@@ -232,8 +233,8 @@ class ReconciliationPlanTest {
     @Test
     void recordsThePlatformUuid_whenTheRowNeverLearnedIt() {
         // given
-        TrustRow removal = aPendingRemoval(null, FINGERPRINT, false);
-        PlatformRecord onThePlatform = aRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        TrustRow removal = createPendingRemoval(null, FINGERPRINT, false);
+        PlatformRecord onThePlatform = createPlatformRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(removal), List.of(onThePlatform));
@@ -246,9 +247,9 @@ class ReconciliationPlanTest {
     @Test
     void keepsThePlatformUuid_whenThePlatformListsTheCertificateTwice() {
         // given — the record under another uuid comes first
-        TrustRow platformRow = aPlatformRow("p1", FINGERPRINT, false);
-        PlatformRecord duplicate = aRecord("p2", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
-        PlatformRecord own = aRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        TrustRow platformRow = createPlatformRow("p1", FINGERPRINT, false);
+        PlatformRecord duplicate = createPlatformRecord("p2", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
+        PlatformRecord own = createPlatformRecord("p1", FINGERPRINT, TrustedCertificatePlatformState.APPLIED);
 
         // when
         ReconciliationPlan plan = ReconciliationPlan.compute(List.of(platformRow), List.of(duplicate, own));
@@ -260,16 +261,16 @@ class ReconciliationPlanTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static PlatformRecord aRecord(String platformUuid, String fingerprint,
+    private static PlatformRecord createPlatformRecord(String platformUuid, String fingerprint,
             TrustedCertificatePlatformState state) {
         return new PlatformRecord(platformUuid, fingerprint, new byte[]{1}, state, null);
     }
 
-    private static TrustRow aPlatformRow(String platformUuid, String fingerprint, boolean validation) {
+    private static TrustRow createPlatformRow(String platformUuid, String fingerprint, boolean validation) {
         return new TrustRow(UUID.randomUUID(), fingerprint, validation, true, false, platformUuid);
     }
 
-    private static TrustRow aPendingRemoval(String platformUuid, String fingerprint, boolean validation) {
+    private static TrustRow createPendingRemoval(String platformUuid, String fingerprint, boolean validation) {
         return new TrustRow(UUID.randomUUID(), fingerprint, validation, false, true, platformUuid);
     }
 }

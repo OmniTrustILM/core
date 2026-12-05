@@ -29,7 +29,7 @@ class TrustedCertificateStartupReconcilerTest {
         List<String> startupBeans = new ArrayList<>();
 
         // when
-        startupContext()
+        createStartupContext()
                 .run(context -> startupBeans
                         .addAll(List.of(context.getBeanNamesForType(TrustedCertificateStartupReconciler.class))));
 
@@ -40,7 +40,7 @@ class TrustedCertificateStartupReconcilerTest {
     @Test
     void staysOff_whenTurnedOff() {
         // given
-        ApplicationContextRunner turnedOff = startupContext()
+        ApplicationContextRunner turnedOff = createStartupContext()
                 .withPropertyValues("provisioning.trusted-certificates.reconcile-on-startup=false");
         List<String> startupBeans = new ArrayList<>();
 
@@ -67,7 +67,7 @@ class TrustedCertificateStartupReconcilerTest {
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
-    private ApplicationContextRunner startupContext() {
+    private ApplicationContextRunner createStartupContext() {
         return new ApplicationContextRunner()
                 .withBean(TrustedCertificateReconciler.class, () -> reconciler)
                 .withUserConfiguration(TrustedCertificateStartupReconciler.class);

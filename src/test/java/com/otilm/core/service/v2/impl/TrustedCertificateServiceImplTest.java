@@ -292,7 +292,7 @@ class TrustedCertificateServiceImplTest {
     void namesNoTrustedCertificate_whenReapplyEndsARemovalByDeletingTheRow() {
         // given — a failed removal without a platform uuid the platform no longer lists, whose row the settlement
         // deletes; the comparison before Re-apply leaves it
-        TrustedCertificate removal = aFailedRemovalTheComparisonLeaves(false);
+        TrustedCertificate removal = stubFailedRemovalLeftByComparison(false);
         when(trustedCertificateRepository.existsById(removal.getUuid())).thenReturn(false);
         TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
         request.setUuids(List.of(removal.getUuid().toString()));
@@ -310,7 +310,7 @@ class TrustedCertificateServiceImplTest {
     @Test
     void namesTheKeptRow_whenReapplyEndsARemovalOfARowThatKeepsValidation() {
         // given — a failed platform removal of a row kept for validation, which the platform no longer lists
-        TrustedCertificate keptForValidation = aFailedRemovalTheComparisonLeaves(true);
+        TrustedCertificate keptForValidation = stubFailedRemovalLeftByComparison(true);
         when(trustedCertificateRepository.existsById(keptForValidation.getUuid())).thenReturn(true);
         TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
         request.setUuids(List.of(keptForValidation.getUuid().toString()));
@@ -798,7 +798,7 @@ class TrustedCertificateServiceImplTest {
      * Stubs a failed platform removal without a platform uuid, which the platform no longer lists and the comparison
      * before Re-apply leaves as it is.
      */
-    private TrustedCertificate aFailedRemovalTheComparisonLeaves(boolean validation) {
+    private TrustedCertificate stubFailedRemovalLeftByComparison(boolean validation) {
         when(platformTrustManager.isManaged()).thenReturn(true);
         when(reconciler.reconcile()).thenReturn(ReconcileOutcome.reconciled(0, 0, 0, 0));
         TrustedCertificate removal = aTrustedRow(validation, false);
