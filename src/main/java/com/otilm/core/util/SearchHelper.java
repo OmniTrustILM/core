@@ -75,6 +75,8 @@ public class SearchHelper {
                         FilterField.ACME_ACCOUNT, FilterField.SUCCEEDING_CERTIFICATES,
                         FilterField.PRECEDING_CERTIFICATES, FilterField.RENEWAL_WINDOW_END,
                         FilterField.RENEWAL_WINDOW_SOURCE,
+                        // CertificateDto carries no trust purposes.
+                        FilterField.TRUSTED_FOR,
 
                         // Connectors. The v2 ConnectorDto the listing returns carries no authentication type; only
                         // the v1 detail DTO does.

@@ -286,6 +286,11 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
     @ToString.Exclude
     private CertificateRenewalInfo renewalInfo;
 
+    /** What ILM trusts the certificate for, read by the "Trusted for" filter; {@code null} when it is not trusted. */
+    @OneToOne(fetch = FetchType.LAZY, mappedBy = "certificate")
+    @ToString.Exclude
+    private TrustedCertificate trust;
+
     @OneToMany(mappedBy = "certificate", fetch = FetchType.LAZY)
     @ToString.Exclude
     private Set<CertificateRenewalLocation> renewalLocations = new HashSet<>();

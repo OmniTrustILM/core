@@ -13,7 +13,7 @@ import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateUpdate
 import com.otilm.api.model.common.PaginationResponseDto;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.core.security.authz.SecuredUUID;
-
+import com.otilm.core.security.authz.SecurityFilter;
 import java.util.List;
 
 /**
@@ -22,20 +22,19 @@ import java.util.List;
  */
 public interface TrustedCertificateExternalService {
 
-    /**
-     * Lists one page of trusted certificates.
-     *
-     * @param request the page to return
-     * @return the page and the total
-     */
-    PaginationResponseDto<TrustedCertificateListDto> listTrustedCertificates(SearchRequestDto request);
+    /** The fields the list filters by, and which of them it sorts by. */
+    List<SearchFieldDataByGroupDto> getSearchableFieldInformation();
 
     /**
-     * Lists the fields the trusted certificate list can be filtered and sorted by.
+     * One page of the trusted certificates that match the filters, sorted by subject unless the request names another
+     * order. A list item carries no certificate content.
      *
-     * @return the searchable fields, grouped by source
+     * @param request the filters, sort and page
+     * @param filter the caller's security filter
+     * @return the page
      */
-    List<SearchFieldDataByGroupDto> getSearchableFieldInformationByGroup();
+    PaginationResponseDto<TrustedCertificateListDto> listTrustedCertificates(SearchRequestDto request,
+            SecurityFilter filter);
 
     /**
      * Retrieves a trusted certificate by its UUID.
