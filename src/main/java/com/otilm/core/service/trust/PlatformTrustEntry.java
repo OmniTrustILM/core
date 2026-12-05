@@ -16,6 +16,7 @@ import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.asn1.ASN1Encodable;
@@ -48,6 +49,10 @@ public record PlatformTrustEntry(String platformUuid, byte[] certificateContent,
     private static final int SAN_EMAIL = 1;
     private static final int SAN_URI = 6;
 
+    /** The attribute keywords Go's pkix.Name knows beyond the ones Java's RFC 2253 names. */
+    private static final Map<String, String> GO_ONLY_KEYWORDS = Map
+            .of("2.5.4.5", "SERIALNUMBER", "2.5.4.17", "POSTALCODE");
+
     /** The SHA-1 thumbprint of the DER, upper-case hex pairs joined by colons, as provisioning computes it. */
     public String sha1Thumbprint() {
         X509Certificate certificate = PlatformRecord
@@ -70,7 +75,8 @@ public record PlatformTrustEntry(String platformUuid, byte[] certificateContent,
 
     /**
      * A subject or issuer as provisioning names it: the common name, the last one where a name carries several, as its
-     * parser reads every attribute of every RDN, and the RFC 2253 name where it carries none or an empty one.
+     * parser reads every attribute of every RDN, and the RFC 2253 name with Go's keywords where it carries none or an
+     * empty one.
      */
     public static String provisioningName(X500Principal principal) {
         String commonName = null;
@@ -81,7 +87,9 @@ public record PlatformTrustEntry(String platformUuid, byte[] certificateContent,
                 }
             }
         }
-        return commonName == null || commonName.isEmpty() ? principal.getName(X500Principal.RFC2253) : commonName;
+        return commonName == null || commonName.isEmpty()
+                ? principal.getName(X500Principal.RFC2253, GO_ONLY_KEYWORDS)
+                : commonName;
     }
 
     private static String textOf(ASN1Encodable value) {

@@ -112,19 +112,23 @@ public record ReconciliationPlan(List<PlatformRecord> toImport, List<PlatformRec
     }
 
     /**
-     * The record under the row's own platform uuid wins when the platform lists the certificate more than once, so a
-     * duplicate never moves a row to another uuid. The uuid alone matches only content the platform lists unreadably: a
-     * certificate the platform replaced under the row's uuid is another certificate.
+     * The platform's record of a row. The record under the row's own platform uuid wins when the platform lists the
+     * certificate more than once, so a duplicate never moves a row to another uuid. The uuid alone matches only content
+     * the platform lists unreadably: a certificate the platform replaced under the row's uuid is another certificate.
      */
-    private static Optional<PlatformRecord> takeMatch(List<PlatformRecord> unmatched, TrustRow row) {
+    public static Optional<PlatformRecord> matchOf(List<PlatformRecord> platformRecords, TrustRow row) {
         Predicate<PlatformRecord> sameCertificate = platformRecord -> row.fingerprint() != null
                 && row.fingerprint().equals(platformRecord.fingerprintSha256());
         Predicate<PlatformRecord> sameUuid = platformRecord -> row.platformUuid() != null
                 && row.platformUuid().equals(platformRecord.uuid());
         Predicate<PlatformRecord> unreadable = platformRecord -> platformRecord.fingerprintSha256() == null;
-        Optional<PlatformRecord> match = firstOf(unmatched, sameCertificate.and(sameUuid))
-                .or(() -> firstOf(unmatched, sameCertificate))
-                .or(() -> firstOf(unmatched, sameUuid.and(unreadable)));
+        return firstOf(platformRecords, sameCertificate.and(sameUuid))
+                .or(() -> firstOf(platformRecords, sameCertificate))
+                .or(() -> firstOf(platformRecords, sameUuid.and(unreadable)));
+    }
+
+    private static Optional<PlatformRecord> takeMatch(List<PlatformRecord> unmatched, TrustRow row) {
+        Optional<PlatformRecord> match = matchOf(unmatched, row);
         match.ifPresent(unmatched::remove);
         return match;
     }

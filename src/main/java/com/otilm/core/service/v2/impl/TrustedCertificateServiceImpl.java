@@ -68,6 +68,7 @@ import com.otilm.core.service.trust.PlatformTrustManager;
 import com.otilm.core.service.trust.PlatformTrustNotManagedException;
 import com.otilm.core.service.trust.ProvisioningPlatformTrust;
 import com.otilm.core.service.trust.ReconcileOutcome;
+import com.otilm.core.service.trust.ReconciliationPlan;
 import com.otilm.core.service.trust.TrustCandidateValidator;
 import com.otilm.core.service.trust.TrustedCertificateAuditor;
 import com.otilm.core.service.trust.TrustedCertificateDeploymentTracker;
@@ -1217,13 +1218,9 @@ public class TrustedCertificateServiceImpl
         }
     }
 
-    /** The platform's record of a row, matched by fingerprint or, once the platform named it, by its uuid. */
+    /** The platform's record of a row, matched as the comparison matches it. */
     private static Optional<PlatformRecord> findRecord(List<PlatformRecord> platformRecords, TrustRow row) {
-        return platformRecords
-                .stream()
-                .filter(platformRecord -> Objects.equals(row.fingerprint(), platformRecord.fingerprintSha256())
-                        || row.platformUuid() != null && row.platformUuid().equals(platformRecord.uuid()))
-                .findFirst();
+        return ReconciliationPlan.matchOf(platformRecords, row);
     }
 
     // ── Mapping ─────────────────────────────────────────────────────────────────

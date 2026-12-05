@@ -825,6 +825,22 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsTheStoredState_whenListingARowWhoseUuidThePlatformListsAnotherCertificateUnder() throws Exception {
+        // given
+        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificate row = persistPlatformRow(ca, TrustedCertificatePlatformState.APPLYING);
+        X509Certificate replacedUnderTheSameUuid = generateRootCa(Validity.TEN_YEARS);
+        stubList(replacedUnderTheSameUuid, PLATFORM_UUID, "applied");
+
+        // when
+        listAll();
+
+        // then
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformState())
+                .isEqualTo(TrustedCertificatePlatformState.APPLYING);
+    }
+
+    @Test
     void keepsTheStoredState_whenListingWhileThePlatformIsUnreachable() throws Exception {
         // given
         Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));

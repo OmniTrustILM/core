@@ -5,6 +5,7 @@ import com.otilm.api.exception.CertificateOperationException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.certificate.CertificateUpdateObjectsDto;
+import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.settings.CertificateSettingsDto;
@@ -18,7 +19,9 @@ import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
+import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.events.transaction.CertificateValidationEvent;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.service.handler.SubtreeRevalidation;
@@ -38,6 +41,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -88,6 +92,8 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     private SubtreeRevalidation subtreeRevalidation;
     @Autowired
     private TrustedCertificateWriter trustedCertificateWriter;
+    @Autowired
+    private TrustedCertificateRepository trustedCertificateRepository;
     @Autowired
     private PlatformTransactionManager transactionManager;
 
@@ -315,6 +321,25 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
         assertThatThrownBy(markTrusted)
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Certificate is not a CA or self-signed certificate");
+        verifyNoEventPublished();
+    }
+
+    @Test
+    void throwsAccessDenied_whenTheCasRaProfileDeniesMembership() {
+        // given
+        RaProfile deniedRaProfile = buildRaProfile(true);
+        X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithRaProfile(deniedRaProfile));
+        ca.setSubjectType(CertificateSubjectType.ROOT_CA);
+        ca.setNotAfter(Date.from(Instant.now().plus(Duration.ofDays(365))));
+        UUID caUuid = certificateRepository.saveAndFlush(ca).getUuid();
+        denyResourceAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS);
+
+        // when
+        ThrowingCallable markTrusted = () -> callUpdateTrustedCa(caUuid, true);
+
+        // then
+        assertThatThrownBy(markTrusted).isInstanceOf(AccessDeniedException.class);
+        assertThat(trustedCertificateRepository.findByCertificateUuid(caUuid)).isEmpty();
         verifyNoEventPublished();
     }
 

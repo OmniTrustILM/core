@@ -1009,9 +1009,11 @@ public class CertificateServiceImpl
         log
                 .debug("Updating certificate objects: RA {} groups {} owner {}", request.getRaProfileUuid(),
                         request.getGroupUuids(), request.getOwnerUuid());
-        // Checked first, so a caller who may not change trust changes nothing else either.
+        // Checked first, with the RA-profile access every other change here checks, so a caller who may not change
+        // trust changes nothing else either.
         if (request.getTrustedCa() != null) {
             authorizationEnforcer.enforce(Resource.TRUSTED_CERTIFICATE, ResourceAction.UPDATE);
+            getCertificateEntity(uuid);
         }
         if (request.getRaProfileUuid() != null) {
             switchRaProfile(uuid,
