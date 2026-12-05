@@ -679,6 +679,31 @@ class TrustedCertificateServiceImplTest {
         verify(writer, never()).delete(v1.trustUuid());
     }
 
+    @Test
+    void namesTheRow_whenAnAddRestoredItWhileRemoveReadThePlatform() {
+        // given — the platform holds nothing for the row, and the settlement leaves it because an Add restored it
+        TrustedCertificate restoredMeanwhile = aTrustedRow(false, true);
+        restoredMeanwhile.setPlatformUuid(null);
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(trustedCertificateRepository.findWithCertificateByUuid(restoredMeanwhile.getUuid()))
+                .thenReturn(Optional.of(restoredMeanwhile));
+        when(writer.removeAllTrust(restoredMeanwhile.getUuid(), true))
+                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval(null)));
+        when(platformTrustManager.list()).thenReturn(List.of());
+        when(trustedCertificateRepository.existsById(restoredMeanwhile.getUuid())).thenReturn(true);
+        TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
+        request.setUuids(List.of(restoredMeanwhile.getUuid().toString()));
+
+        // when
+        TrustedCertificateBulkResultDto result = service.removeTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isTrue();
+            assertThat(item.getUuid()).isEqualTo(restoredMeanwhile.getUuid().toString());
+        });
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /** Stubs an Add for the platform of one inventory CA up to its create, which the platform answers with "p1". */

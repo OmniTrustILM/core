@@ -481,6 +481,23 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         assertThat(trustedCertificateRepository.count()).isZero();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"\n", "\r\n", "\0\0"})
+    void trustsTheCertificate_whenBinaryContentEndsInBytesThatStartNoStructure(String trailingBytes) throws Exception {
+        // given — one DER certificate followed by a line break or padding, which the inventory parser reads past
+        byte[] certificateThenTrailingBytes = oneAfterAnother(generateRootCa(Validity.TEN_YEARS).getEncoded(),
+                trailingBytes.getBytes(StandardCharsets.ISO_8859_1));
+        TrustedCertificateAddRequestDto request = anAddRequest(new UploadedFile(certificateThenTrailingBytes),
+                EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+
+        // when
+        TrustedCertificateBulkResultDto result = trustedCertificateService.addTrustedCertificates(request);
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> assertThat(item.isSuccess()).isTrue());
+        assertThat(trustedCertificateRepository.count()).isOne();
+    }
+
     @Test
     void throwsValidation_whenABinaryFileEndsInATruncatedCertificate() throws Exception {
         // given — a DER certificate followed by the first half of another
