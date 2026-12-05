@@ -1,5 +1,6 @@
 package com.otilm.core.util.builders;
 
+import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
@@ -34,6 +35,8 @@ public final class SignatureFamilyDeclarationDtoBuilder {
     private SignatureLevel highestLevel = SignatureLevel.ARCHIVAL;
     private Set<DocumentTransferMode> transferModes;
     private Set<SignatureAlgorithm> signatureAlgorithms;
+    private Set<SignatureAlgorithm> timestampSignatureAlgorithms;
+    private Set<DigestAlgorithm> timestampImprintDigestAlgorithms;
     private final Map<SignatureLevel, String> levelNames = new EnumMap<>(SignatureLevel.class);
 
     public static SignatureFamilyDeclarationDtoBuilder aFamilyDeclaration() {
@@ -64,6 +67,18 @@ public final class SignatureFamilyDeclarationDtoBuilder {
         return this;
     }
 
+    public SignatureFamilyDeclarationDtoBuilder withTimestampSignatureAlgorithms(
+            Set<SignatureAlgorithm> timestampSignatureAlgorithms) {
+        this.timestampSignatureAlgorithms = timestampSignatureAlgorithms;
+        return this;
+    }
+
+    public SignatureFamilyDeclarationDtoBuilder withTimestampImprintDigestAlgorithms(
+            Set<DigestAlgorithm> timestampImprintDigestAlgorithms) {
+        this.timestampImprintDigestAlgorithms = timestampImprintDigestAlgorithms;
+        return this;
+    }
+
     public SignatureFamilyDeclarationDtoBuilder withLevelName(SignatureLevel level, String name) {
         this.levelNames.put(level, name);
         return this;
@@ -85,6 +100,8 @@ public final class SignatureFamilyDeclarationDtoBuilder {
                 .levels(new ArrayList<>(levels))
                 .transferModes(transferModes != null ? transferModes : defaultTransferModes())
                 .signatureAlgorithms(signatureAlgorithms)
+                .timestampSignatureAlgorithms(timestampSignatureAlgorithms)
+                .timestampImprintDigestAlgorithms(timestampImprintDigestAlgorithms)
                 .build();
     }
 
