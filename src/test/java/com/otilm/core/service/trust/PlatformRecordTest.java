@@ -52,6 +52,19 @@ class PlatformRecordTest {
     }
 
     @Test
+    void readsTheCertificate_whenDerHoldsPemHeaderTextInItsSubject() throws Exception {
+        // given
+        String subjectWithPemHeaderText = "CN=Platform CA -----BEGIN example";
+        X509Certificate certificate = CertificateGeneratorHelper.generateCACertificate(null, subjectWithPemHeaderText);
+
+        // when
+        Optional<X509Certificate> parsed = PlatformRecord.parse(certificate.getEncoded());
+
+        // then
+        assertThat(parsed).contains(certificate);
+    }
+
+    @Test
     void readsNothing_whenThePemBlockIsNotACertificate() {
         // given
         byte[] notACertificate = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"

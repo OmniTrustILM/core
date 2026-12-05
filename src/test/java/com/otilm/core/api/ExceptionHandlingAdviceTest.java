@@ -59,7 +59,7 @@ class ExceptionHandlingAdviceTest {
         ResponseStatus status = handler.getAnnotation(ResponseStatus.class);
 
         // then
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, status.value());
+        assertThat(status.value()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     @Test

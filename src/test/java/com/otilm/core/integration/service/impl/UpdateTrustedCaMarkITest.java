@@ -190,7 +190,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void publishesTheCaAndAllDescendants_whenTheyAreEligible() throws Exception {
+    void publishesTheCaAndAllDescendants_whenTheyAreEligible() {
         // given
         X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
         Certificate childA = buildEligibleCert(ca);
@@ -207,7 +207,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void publishesOnlyTheCa_whenItHasNoDescendants() throws Exception {
+    void publishesOnlyTheCa_whenItHasNoDescendants() {
         // given
         Certificate ca = buildCa();
 
@@ -220,7 +220,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void excludesIneligibleDescendants_whenPublishingRevalidation() throws Exception {
+    void excludesIneligibleDescendants_whenPublishingRevalidation() {
         // given
         X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
         Certificate eligible = buildEligibleCert(ca);
@@ -319,7 +319,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void queuesOnlyTheEligibleDescendants_whenTheCaHasNoContent() throws Exception {
+    void queuesOnlyTheEligibleDescendants_whenTheCaHasNoContent() {
         // given
         X509CertificateEntity ca = aCertificate()
                 .withFingerprint(UUID.randomUUID().toString())
@@ -339,7 +339,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void queuesOnlyTheEligibleDescendants_whenTheCaIsRevoked() throws Exception {
+    void queuesOnlyTheEligibleDescendants_whenTheCaIsRevoked() {
         // given
         X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithStatus(CertificateValidationStatus.REVOKED));
         Certificate child = buildEligibleCert(ca);
@@ -354,7 +354,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void queuesOnlyTheEligibleDescendants_whenTheCaIsExpired() throws Exception {
+    void queuesOnlyTheEligibleDescendants_whenTheCaIsExpired() {
         // given
         X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithStatus(CertificateValidationStatus.EXPIRED));
         Certificate child = buildEligibleCert(ca);
@@ -369,7 +369,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void queuesOnlyTheChild_whenTheCasRaProfileDisablesValidation() throws Exception {
+    void queuesOnlyTheChild_whenTheCasRaProfileDisablesValidation() {
         // given
         RaProfile disabledRp = buildRaProfile(false);
         X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithRaProfile(disabledRp));
@@ -385,7 +385,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void publishesNoEvent_whenTheCaAndAllDescendantsAreIneligible() throws Exception {
+    void publishesNoEvent_whenTheCaAndAllDescendantsAreIneligible() {
         // given — REVOKED CA, no descendants
         X509CertificateEntity ca = X509CertificateEntity.from(buildCaWithStatus(CertificateValidationStatus.REVOKED));
 
@@ -397,7 +397,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void publishesNoEvent_whenPlatformValidationIsDisabledAndNothingOptsIn() throws Exception {
+    void publishesNoEvent_whenPlatformValidationIsDisabledAndNothingOptsIn() {
         // given — platform disabled; CA and child both inherit platform (no RA profile)
         setPlatformValidationEnabled(false);
         X509CertificateEntity ca = X509CertificateEntity.from(buildCa());
@@ -442,7 +442,7 @@ class UpdateTrustedCaMarkITest extends BaseSpringBootTest {
     }
 
     @Test
-    void publishesTheOptedInSubtree_whenItsRaProfileEnablesValidationWithThePlatformOff() throws Exception {
+    void publishesTheOptedInSubtree_whenItsRaProfileEnablesValidationWithThePlatformOff() {
         // given — platform disabled; CA and child both have RA profile with validationEnabled=true
         setPlatformValidationEnabled(false);
         RaProfile optInRp = buildRaProfile(true);

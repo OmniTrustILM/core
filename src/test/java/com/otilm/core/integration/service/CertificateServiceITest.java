@@ -2869,8 +2869,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void updatesTrustedCaMark_whenNotArchived()
-                throws CertificateOperationException, NotFoundException, AttributeException {
+        void updatesTrustedCaMark_whenNotArchived() throws Exception {
             // given - a CA that is not yet trusted
             makeTheCertificateACaValidFor(Duration.ofDays(365));
             SecuredUUID uuid = certificate.getSecuredUuid();

@@ -1,6 +1,7 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.core.certificate.type.X509CertificateTypeHandler;
 import com.otilm.core.util.CertificateUtil;
 import java.io.IOException;
 import java.io.StringReader;
@@ -27,11 +28,10 @@ import org.bouncycastle.util.io.pem.PemObject;
 public record PlatformRecord(String uuid, String fingerprintSha256, byte[] content,
         TrustedCertificatePlatformState state, String message) {
 
-    private static final String PEM_BEGIN = "-----BEGIN ";
-
     /**
-     * Parses a certificate given as PEM or DER. PEM is read as the platform reads it: the first PEM block counts,
-     * wherever it starts, so text before it and blocks after it are ignored.
+     * Parses a certificate given as PEM or DER, told apart as the certificate upload tells them apart. PEM is read as
+     * the platform reads it: the first PEM block counts, wherever it starts, so text before it and blocks after it are
+     * ignored.
      *
      * @return the certificate, empty when the content is absent or not a certificate
      */
@@ -40,8 +40,9 @@ public record PlatformRecord(String uuid, String fingerprintSha256, byte[] conte
             return Optional.empty();
         }
         try {
-            String text = new String(content, StandardCharsets.US_ASCII);
-            byte[] der = text.contains(PEM_BEGIN) ? firstPemBlock(text) : content;
+            byte[] der = X509CertificateTypeHandler.readsAsPem(content)
+                    ? firstPemBlock(new String(content, StandardCharsets.US_ASCII))
+                    : content;
             return der == null ? Optional.empty() : Optional.ofNullable(CertificateUtil.getX509Certificate(der));
         } catch (GeneralSecurityException | IllegalArgumentException e) {
             return Optional.empty();

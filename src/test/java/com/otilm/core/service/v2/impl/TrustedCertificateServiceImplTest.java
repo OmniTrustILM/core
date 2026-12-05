@@ -680,6 +680,27 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
+    void settlesTheValidationRow_whenThePlatformRefusesItsV1Create() throws Exception {
+        // given — a validation-only row gains the platform purpose; another request may drop validation while the
+        // create is in flight, so taking the purpose back has to delete a row left without any
+        V1Create v1 = stubV1CreateUpToTheCreate();
+        TrustedCertificate validationRow = aTrustedRow(true, false);
+        validationRow.setCertificateUuid(v1.certificateUuid());
+        when(trustedCertificateRepository.findByCertificateUuid(v1.certificateUuid()))
+                .thenReturn(Optional.of(validationRow));
+        when(platformTrustManager.create(any())).thenThrow(new ProvisioningException("refused"));
+
+        // when
+        ThrowingCallable create = () -> service.addPlatformTrust(v1.file());
+
+        // then
+        assertThatThrownBy(create).isInstanceOf(ProvisioningException.class);
+        verify(writer).dropPurposes(validationRow.getUuid(), false, true);
+        verify(writer).settleConfirmedRemoval(validationRow.getUuid());
+        verify(writer, never()).clearRemovalPending(any());
+    }
+
+    @Test
     void namesTheRow_whenAnAddRestoredItWhileRemoveReadThePlatform() {
         // given — the platform holds nothing for the row, and the settlement leaves it because an Add restored it
         TrustedCertificate restoredMeanwhile = aTrustedRow(false, true);
@@ -744,8 +765,9 @@ class TrustedCertificateServiceImplTest {
                 .withNotAfter(new Date(System.currentTimeMillis() + 365L * 86_400_000L))
                 .withCertificateContentId(1L)
                 .build();
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(generated.getEncoded()));
+        CertificateContent content = aCertificateContent()
+                .withContent(Base64.getEncoder().encodeToString(generated.getEncoded()))
+                .build();
         TrustedCertificateSync sync = new TrustedCertificateSync();
         sync.setInitialImportDone(true);
         TrustedCertificate row = new TrustedCertificate();
@@ -758,7 +780,8 @@ class TrustedCertificateServiceImplTest {
                 .thenAnswer(call -> x509Only.detectCertificate(call.getArgument(0)));
         when(certificateRepository.findByFingerprint(any())).thenReturn(Optional.of(ca));
         when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
-        when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
+        // a test that gives the certificate a trust row already has nothing inserted
+        lenient().when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
         lenient()
                 .when(platformTrustManager.create(any()))
                 .thenReturn(new PlatformRecord("p1", null, null, TrustedCertificatePlatformState.PENDING, null));

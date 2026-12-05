@@ -59,6 +59,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.bouncycastle.asn1.DERUTF8String;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.X500NameBuilder;
@@ -579,15 +580,16 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
                 TrustedCertificatePlatformState.APPLIED, null);
         var otherRequest = new TransactionTemplate(transactionManager);
         ExecutorService imports = Executors.newSingleThreadExecutor();
+        AtomicReference<Future<Boolean>> importAfterTheOtherRequest = new AtomicReference<>();
 
         try {
             // when
             otherRequest.executeWithoutResult(status -> {
                 writer.addPurposes(row.getUuid(), false, true);
                 writer.dropPurposes(row.getUuid(), false, true);
-                Future<Boolean> imported = imports
-                        .submit(() -> importer.importRecord(onPlatform, OffsetDateTime.now()));
-                giveTimeToFinish(imported);
+                importAfterTheOtherRequest
+                        .set(imports.submit(() -> importer.importRecord(onPlatform, OffsetDateTime.now())));
+                giveTimeToFinish(importAfterTheOtherRequest.get());
             });
             imports.shutdown();
             assertThat(imports.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
@@ -596,6 +598,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
         }
 
         // then
+        assertThat(importAfterTheOtherRequest.get().get()).isFalse();
         TrustedCertificate reloaded = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
         assertThat(reloaded.isPlatform()).isFalse();
         assertThat(reloaded.isPlatformRemovalPending()).isTrue();

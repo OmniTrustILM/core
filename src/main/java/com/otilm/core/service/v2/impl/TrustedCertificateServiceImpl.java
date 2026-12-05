@@ -872,26 +872,26 @@ public class TrustedCertificateServiceImpl
 
     /**
      * Records the platform intent of a v1 create and how to take it back when the platform refuses the certificate: a
-     * new row goes, a validation row loses the platform purpose again, and a restored row returns to its removal.
+     * row this create gave the platform purpose loses it again and goes once no purpose is left, and a restored row
+     * returns to its removal.
      */
     private PlatformIntent recordPlatformIntent(Certificate certificate, TrustedCertificate row) {
+        UUID trustUuid;
         if (row == null) {
-            UUID trustUuid = writer
+            trustUuid = writer
                     .insert(X509CertificateEntity.from(certificate), false, true,
                             TrustedCertificatePlatformState.PENDING)
                     .getUuid();
-            // only this request's platform purpose: validation another request added meanwhile stays
+        } else {
+            trustUuid = row.getUuid();
+            writer.addPurposes(trustUuid, false, true);
+        }
+        if (row == null || !row.isPlatformRemovalPending()) {
+            // only this request's platform purpose: validation another request added or dropped meanwhile decides
+            // whether the row stays
             return new PlatformIntent(trustUuid, () -> {
                 writer.dropPurposes(trustUuid, false, true);
                 writer.settleConfirmedRemoval(trustUuid);
-            });
-        }
-        UUID trustUuid = row.getUuid();
-        writer.addPurposes(trustUuid, false, true);
-        if (!row.isPlatformRemovalPending()) {
-            return new PlatformIntent(trustUuid, () -> {
-                writer.dropPurposes(trustUuid, false, true);
-                writer.clearRemovalPending(trustUuid);
             });
         }
         TrustedCertificatePlatformState stateBefore = row.getPlatformState();

@@ -505,7 +505,7 @@ class SchedulerServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void registersEverySystemJob_whenTheApplicationStarts() throws SchedulerException {
+    void registersEverySystemJob_whenTheApplicationStarts() throws Exception {
         // given
         schedulerMock
                 .stubFor(WireMock.post(WireMock.urlPathMatching("/v1/scheduler/create")).willReturn(WireMock.ok()));

@@ -21,6 +21,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -49,8 +50,7 @@ class TrustedCertificateImporterTest {
         // given — the record goes with the import's transaction, so a later failure of the comparison cannot lose it
         X509Certificate onThePlatform = CertificateGeneratorHelper
                 .generateCACertificate(null, "CN=Platform CA " + UUID.randomUUID());
-        X509CertificateEntity inventory = new X509CertificateEntity();
-        inventory.setUuid(UUID.randomUUID());
+        X509CertificateEntity inventory = aCertificate().withUuid(UUID.randomUUID()).build();
         when(certificateInternalService.createDiscoveredCertificateAtomic(any()))
                 .thenReturn(new DiscoveredCertificateImport(inventory));
         when(trustedCertificateRepository.findByCertificateUuidForUpdate(inventory.getUuid()))
