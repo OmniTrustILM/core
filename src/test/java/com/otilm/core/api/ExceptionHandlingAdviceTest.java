@@ -14,7 +14,9 @@ import com.otilm.api.model.common.ErrorMessageDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.ReferenceAccessDeniedException;
 import com.otilm.core.exception.PreconditionFailedException;
+import com.otilm.core.service.trust.PlatformTrustImportPendingException;
 import com.otilm.core.util.AuthHelper;
+import java.lang.reflect.Method;
 import java.sql.SQLException;
 import java.util.List;
 import org.hibernate.exception.ConstraintViolationException;
@@ -46,6 +48,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ExceptionHandlingAdviceTest {
 
     private final ExceptionHandlingAdvice advice = new ExceptionHandlingAdvice();
+
+    @Test
+    void answersServiceUnavailable_whenPlatformTrustIsStillBeingImported() throws Exception {
+        // given
+        Method handler = ExceptionHandlingAdvice.class
+                .getMethod("handlePlatformTrustImportPendingException", PlatformTrustImportPendingException.class);
+
+        // when
+        ResponseStatus status = handler.getAnnotation(ResponseStatus.class);
+
+        // then
+        assertThat(status.value()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
 
     @Test
     void namesTheObjectInTheRefusal_whenAReferenceWasRefused() {

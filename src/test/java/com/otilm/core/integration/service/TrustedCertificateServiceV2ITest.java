@@ -11,6 +11,7 @@ import com.otilm.api.model.client.certificate.CertificateSearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchSortRequestDto;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificateApplyState;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
@@ -19,6 +20,7 @@ import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateApplyR
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkItemDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkResultDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateDto;
+import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateLastApplyDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateListDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificatePlatformDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateRemoveRequestDto;
@@ -823,6 +825,22 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsTheStoredState_whenListingARowWhoseUuidThePlatformListsAnotherCertificateUnder() throws Exception {
+        // given
+        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificate row = persistPlatformRow(ca, TrustedCertificatePlatformState.APPLYING);
+        X509Certificate replacedUnderTheSameUuid = generateRootCa(Validity.TEN_YEARS);
+        stubList(replacedUnderTheSameUuid, PLATFORM_UUID, "applied");
+
+        // when
+        listAll();
+
+        // then
+        assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().getPlatformState())
+                .isEqualTo(TrustedCertificatePlatformState.APPLYING);
+    }
+
+    @Test
     void keepsTheStoredState_whenListingWhileThePlatformIsUnreachable() throws Exception {
         // given
         Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
@@ -1075,6 +1093,7 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         String recreatedPlatformUuid = "p2";
         stubCreate(recreatedPlatformUuid);
         stubApplyStartsADeployment();
+        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[]")));
         X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
         Certificate ca = certificateUploader.upload(generated);
         TrustedCertificate missing = persistPlatformRow(ca, TrustedCertificatePlatformState.MISSING);
@@ -1100,11 +1119,13 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         // given
         stubDelete(PLATFORM_UUID);
         stubApplyStartsADeployment();
-        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
+        Certificate ca = certificateUploader.upload(generated);
         TrustedCertificate removal = persistPlatformRowPendingRemoval(ca);
         writer
                 .recordObserved(removal.getUuid(), TrustedCertificatePlatformState.REMOVAL_FAILED,
                         "The platform removal failed", OffsetDateTime.now());
+        stubList(generated, PLATFORM_UUID, "removalFailed");
 
         // when
         trustedCertificateService.applyTrustedCertificates(new TrustedCertificateApplyRequestDto());
@@ -1120,8 +1141,10 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     @Test
     void leavesAnAppliedRowAlone_whenReapplyingEverythingThatNeedsIt() throws Exception {
         // given
-        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
+        Certificate ca = certificateUploader.upload(generated);
         persistPlatformRow(ca, TrustedCertificatePlatformState.APPLIED);
+        stubList(generated, PLATFORM_UUID, "applied");
 
         // when
         TrustedCertificateBulkResultDto result = trustedCertificateService
@@ -1153,85 +1176,6 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         assertThat(removal.isPlatformRemovalPending()).isTrue();
         assertThat(removal.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVAL_FAILED);
         assertThat(removal.getPlatformStateMessage()).isEqualTo("The platform removal failed");
-    }
-
-    @Test
-    void reportsALocallySettledRemovalAsDone_whenTheApplyOfAnotherItemFails() throws Exception {
-        // given — a failed removal the platform no longer lists, and a stored row whose apply then fails
-        Certificate removedCa = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
-        TrustedCertificate settledLocally = writer
-                .insert(X509CertificateEntity.from(removedCa), false, true, TrustedCertificatePlatformState.FAILED);
-        writer.markRemovalPending(settledLocally.getUuid());
-        writer
-                .recordObserved(settledLocally.getUuid(), TrustedCertificatePlatformState.REMOVAL_FAILED,
-                        "The platform removal failed", OffsetDateTime.now());
-        TrustedCertificate stored = persistPlatformRow(certificateUploader.upload(generateRootCa(Validity.TEN_YEARS)),
-                TrustedCertificatePlatformState.FAILED);
-        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[]")));
-        stubApply(500);
-        TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
-        request.setUuids(List.of(settledLocally.getUuid().toString(), stored.getUuid().toString()));
-
-        // when
-        TrustedCertificateBulkResultDto result = trustedCertificateService.applyTrustedCertificates(request);
-
-        // then
-        assertThat(result.getItems())
-                .extracting(TrustedCertificateBulkItemDto::getReference, TrustedCertificateBulkItemDto::isSuccess)
-                .containsExactly(tuple(settledLocally.getUuid().toString(), true),
-                        tuple(stored.getUuid().toString(), false));
-        assertThat(trustedCertificateRepository.findById(settledLocally.getUuid())).isEmpty();
-    }
-
-    @Test
-    void namesNoTrustedCertificate_whenReapplyEndsARemovalByDeletingTheRow() throws Exception {
-        // given — a failed removal of a row with no purpose left, which the platform no longer lists
-        Certificate removedCa = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
-        TrustedCertificate removal = writer
-                .insert(X509CertificateEntity.from(removedCa), false, true, TrustedCertificatePlatformState.FAILED);
-        writer.markRemovalPending(removal.getUuid());
-        writer
-                .recordObserved(removal.getUuid(), TrustedCertificatePlatformState.REMOVAL_FAILED,
-                        "The platform removal failed", OffsetDateTime.now());
-        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[]")));
-        TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
-        request.setUuids(List.of(removal.getUuid().toString()));
-
-        // when
-        TrustedCertificateBulkResultDto result = trustedCertificateService.applyTrustedCertificates(request);
-
-        // then
-        assertThat(result.getItems()).singleElement().satisfies(item -> {
-            assertThat(item.isSuccess()).isTrue();
-            assertThat(item.getUuid()).isNull();
-        });
-        assertThat(trustedCertificateRepository.findById(removal.getUuid())).isEmpty();
-    }
-
-    @Test
-    void namesTheKeptRow_whenReapplyEndsARemovalOfARowThatKeepsValidation() throws Exception {
-        // given — a failed platform removal of a row still trusted for validation, which the platform no longer lists
-        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
-        TrustedCertificate keptForValidation = writer
-                .insert(X509CertificateEntity.from(ca), true, true, TrustedCertificatePlatformState.FAILED);
-        writer.setPurposes(keptForValidation.getUuid(), true, false);
-        writer
-                .recordObserved(keptForValidation.getUuid(), TrustedCertificatePlatformState.REMOVAL_FAILED,
-                        "The platform removal failed", OffsetDateTime.now());
-        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[]")));
-        TrustedCertificateApplyRequestDto request = new TrustedCertificateApplyRequestDto();
-        request.setUuids(List.of(keptForValidation.getUuid().toString()));
-
-        // when
-        TrustedCertificateBulkResultDto result = trustedCertificateService.applyTrustedCertificates(request);
-
-        // then
-        assertThat(result.getItems()).singleElement().satisfies(item -> {
-            assertThat(item.isSuccess()).isTrue();
-            assertThat(item.getUuid()).isEqualTo(keptForValidation.getUuid().toString());
-        });
-        assertThat(trustedCertificateRepository.findById(keptForValidation.getUuid()))
-                .hasValueSatisfying(row -> assertThat(row.isPlatformRemovalPending()).isFalse());
     }
 
     @Test
@@ -1519,6 +1463,90 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         });
         assertThat(trustedCertificateRepository.findById(row.getUuid()).orElseThrow().isPlatformRemovalPending())
                 .isTrue();
+    }
+
+    @Test
+    void findsWhatThePlatformLost_whenReapplyingAfterAnOutage() throws Exception {
+        // given — an outage left the row of unknown state, and the platform no longer holds the certificate
+        stubCreate("p2");
+        stubApplyStartsADeployment();
+        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(okJson("[]")));
+        X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
+        Certificate ca = certificateUploader.upload(generated);
+        TrustedCertificate unknown = persistPlatformRow(ca, TrustedCertificatePlatformState.UNKNOWN);
+
+        // when
+        trustedCertificateService.applyTrustedCertificates(new TrustedCertificateApplyRequestDto());
+
+        // then
+        TrustedCertificate reapplied = trustedCertificateRepository.findById(unknown.getUuid()).orElseThrow();
+        assertThat(reapplied.getPlatformUuid()).isEqualTo("p2");
+        assertThat(reapplied.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.APPLYING);
+        assertThat(sentCertificates()).containsExactly(generated);
+    }
+
+    @Test
+    void refusesTheReapply_whenThePlatformCannotBeListed() throws Exception {
+        // given — the failed comparison leaves every platform row of unknown state
+        stubCreate("p2");
+        stubApplyStartsADeployment();
+        wireMockServer.stubFor(get(urlPathEqualTo(BASE_PATH)).willReturn(aResponse().withStatus(503)));
+        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        persistPlatformRow(ca, TrustedCertificatePlatformState.MISSING);
+
+        // when
+        ThrowingCallable reapply = () -> trustedCertificateService
+                .applyTrustedCertificates(new TrustedCertificateApplyRequestDto());
+
+        // then
+        assertThatThrownBy(reapply)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("The platform could not be reached");
+        wireMockServer.verify(0, postRequestedFor(urlPathEqualTo(BASE_PATH)));
+        wireMockServer.verify(0, postRequestedFor(urlPathEqualTo(APPLY_PATH)));
+    }
+
+    @Test
+    void recordsTheDeploymentInProgress_whenTheApplyStartsOne() throws Exception {
+        // given
+        stubCreate(PLATFORM_UUID);
+        stubApplyStartsADeployment();
+        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+
+        // when
+        trustedCertificateService
+                .addTrustedCertificates(
+                        anAddRequest(List.of(ca.getUuid().toString()), EnumSet.of(TrustedCertificatePurpose.PLATFORM)));
+
+        // then
+        TrustedCertificateLastApplyDto lastApply = trustedCertificateService
+                .getPlatformTrust()
+                .getSync()
+                .getLastApply();
+        assertThat(lastApply.getDeploymentId()).isEqualTo("4512");
+        assertThat(lastApply.getState()).isEqualTo(TrustedCertificateApplyState.IN_PROGRESS);
+        assertThat(lastApply.getStartedAt()).isNotNull();
+        assertThat(lastApply.getFinishedAt()).isNull();
+    }
+
+    @Test
+    void refreshesTheLastDeployment_whenListingARowMidChange() throws Exception {
+        // given
+        X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
+        Certificate ca = certificateUploader.upload(generated);
+        persistPlatformRow(ca, TrustedCertificatePlatformState.APPLYING);
+        stubList(generated, PLATFORM_UUID, "applied");
+        wireMockServer
+                .stubFor(get(urlPathEqualTo(APPLY_PATH))
+                        .willReturn(okJson("{\"deploymentId\":4512,\"state\":\"Deployed\","
+                                + "\"startedAt\":\"2026-11-30T10:00:00Z\",\"finishedAt\":\"2026-11-30T10:02:00Z\"}")));
+
+        // when
+        listAll();
+
+        // then
+        assertThat(trustedCertificateService.getPlatformTrust().getSync().getLastApply().getState())
+                .isEqualTo(TrustedCertificateApplyState.SUCCEEDED);
     }
 
     // ── PagedList ─────────────────────────────────────────────────────────────
