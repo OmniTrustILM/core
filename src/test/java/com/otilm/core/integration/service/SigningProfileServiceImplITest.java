@@ -2886,7 +2886,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void namesTheSource_whenThePadesFamilyEmbedsItsTimestamps() throws Exception {
+        void acceptsNamingTheSource_whenThePadesFamilyEmbedsItsTimestamps() throws Exception {
             // given — the default timestamping profile signs with RSA and accepts every digest
 
             // when
@@ -2952,6 +2952,35 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .hasMessageContaining(REFERENCING_PROFILE_NAME)
                     .hasMessageContaining(SignatureAlgorithm.ML_DSA_87.getCode());
             assertThat(findLatestCertificateUuid(sourceUuid)).isEqualTo(defaultTimestampingCertificate.getUuid());
+        }
+
+        @Test
+        void updatesTheSource_whenOnlyASupersededVersionNamesIt() throws Exception {
+            // given — the referencing profile drops the source in a new version, since signing uses the latest one
+            SecuredUUID sourceUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+            SigningProfileDto referencing = createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME, padesConnector,
+                    sourceUuid.getValue());
+            createSigningRecordFor(referencing);
+            signingProfileService
+                    .updateSigningProfile(SecuredUUID.fromString(referencing.getUuid()),
+                            aSigningProfileRequest()
+                                    .withName(REFERENCING_PROFILE_NAME)
+                                    .withStaticKeyManagedSigning(defaultSigningCertificate.getUuid())
+                                    .withContentSigning(aContentSigningWorkflow()
+                                            .withSignatureFormattingConnector(UUID.fromString(padesConnector.getUuid()))
+                                            .withFamily(SignatureFamilyFixtures.PADES)
+                                            .withLevel(SignatureLevel.SIGNED)
+                                            .build())
+                                    .build());
+            UUID mlDsaCertificateUuid = issueMlDsa87TimestampingCertificate().getUuid();
+            SigningProfileRequestDto signingWithMlDsa = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile).withStaticKeyManagedSigning(mlDsaCertificateUuid).build();
+
+            // when
+            signingProfileService.updateSigningProfile(sourceUuid, signingWithMlDsa);
+
+            // then
+            assertThat(findLatestCertificateUuid(sourceUuid)).isEqualTo(mlDsaCertificateUuid);
         }
 
         @Test

@@ -36,7 +36,8 @@ public class TimestampSourceSignatureAlgorithm {
      * Reads the scheme of the given version from the database, so the algorithm belongs to the version whose digests
      * the caller checks.
      *
-     * @return the algorithm, or empty when the source's key or certificate cannot be resolved for signing
+     * @return the algorithm, or empty when the source version cannot be found or its key or certificate cannot be
+     * resolved for signing
      */
     public Optional<SignatureAlgorithm> resolve(SigningProfileVersion source) {
         String sourceName = source.getSigningProfile().getName();
