@@ -50,6 +50,7 @@ import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.mapper.workflows.PaginationResponseMapper;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.model.trust.InventoryTrustMatch;
 import com.otilm.core.model.trust.TrustRow;
 import com.otilm.core.provisioning.ProvisioningException;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
@@ -109,6 +110,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.function.TriFunction;
@@ -468,10 +471,12 @@ public class TrustedCertificateServiceImpl
     public TrustedCertificatePlatformDto getPlatformTrust() {
         ExpiryRule expiry = ExpiryRule.current();
         List<PlatformBundleCertificateDto> bundle = platformTrustManager.bundle();
-        // a bundle entry is no inventory certificate, so it belongs to no RA profile
-        bundle
-                .forEach(certificate -> certificate
-                        .setExpiring(expiry.isExpiring(certificate.getNotAfter().toInstant(), null)));
+        Map<String, InventoryTrustMatch> inventoryCopies = findInventoryCopies(bundle);
+        bundle.forEach(certificate -> {
+            // a bundle entry is no inventory certificate, so it belongs to no RA profile
+            certificate.setExpiring(expiry.isExpiring(certificate.getNotAfter().toInstant(), null));
+            linkInventoryCopy(certificate, inventoryCopies.get(certificate.getFingerprint()));
+        });
 
         TrustedCertificatePlatformDto dto = new TrustedCertificatePlatformDto();
         dto.setManaged(platformTrustManager.isManaged());
@@ -1277,6 +1282,36 @@ public class TrustedCertificateServiceImpl
             purposes.add(TrustedCertificatePurpose.PLATFORM);
         }
         return purposes;
+    }
+
+    /** The inventory certificates with a bundle entry's fingerprint, keyed by it, read in one query. */
+    private Map<String, InventoryTrustMatch> findInventoryCopies(List<PlatformBundleCertificateDto> bundle) {
+        if (bundle.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> fingerprints = bundle
+                .stream()
+                .map(PlatformBundleCertificateDto::getFingerprint)
+                .collect(Collectors.toSet());
+        return trustedCertificateRepository
+                .findInventoryTrustByFingerprintIn(fingerprints)
+                .stream()
+                .collect(Collectors.toMap(InventoryTrustMatch::fingerprint, Function.identity()));
+    }
+
+    /**
+     * The bundle makes an entry trusted for the platform only; inventory validation trusts it when its inventory copy
+     * is trusted for validation.
+     */
+    private static void linkInventoryCopy(PlatformBundleCertificateDto certificate, InventoryTrustMatch inventoryCopy) {
+        Set<TrustedCertificatePurpose> purposes = EnumSet.of(TrustedCertificatePurpose.PLATFORM);
+        if (inventoryCopy != null) {
+            certificate.setCertificateUuid(inventoryCopy.certificateUuid().toString());
+            if (inventoryCopy.validation()) {
+                purposes.add(TrustedCertificatePurpose.VALIDATION);
+            }
+        }
+        certificate.setPurposes(purposes);
     }
 
     private static TrustedCertificateSyncDto toSyncDto(Optional<TrustedCertificateSync> sync) {

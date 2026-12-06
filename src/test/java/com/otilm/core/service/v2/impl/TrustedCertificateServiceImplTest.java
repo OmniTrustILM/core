@@ -29,6 +29,7 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
+import com.otilm.core.model.trust.InventoryTrustMatch;
 import com.otilm.core.provisioning.ProvisioningApplyResponseDTO;
 import com.otilm.core.provisioning.ProvisioningException;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
@@ -54,6 +55,7 @@ import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
@@ -77,6 +79,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -173,6 +176,86 @@ class TrustedCertificateServiceImplTest {
                 .extracting(PlatformBundleCertificateDto::getSubject, PlatformBundleCertificateDto::isExpiring)
                 .containsExactly(tuple("CN=Soon", true), tuple("CN=Later", false));
         verifyNoInteractions(trustedCertificateSyncRepository);
+    }
+
+    @Test
+    void trustsTheBundleCertificateForThePlatformOnlyWithoutALink_whenItIsNotInTheInventory() {
+        // given
+        PlatformBundleCertificateDto notInInventory = aBundleCertificateWithFingerprint("aa01");
+        stubDeploymentBundle(notInInventory);
+        when(trustedCertificateRepository.findInventoryTrustByFingerprintIn(Set.of("aa01"))).thenReturn(List.of());
+
+        // when
+        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
+
+        // then
+        assertThat(platform.getCertificates()).singleElement().satisfies(certificate -> {
+            assertThat(certificate.getCertificateUuid()).isNull();
+            assertThat(certificate.getPurposes()).containsExactly(TrustedCertificatePurpose.PLATFORM);
+        });
+    }
+
+    @Test
+    void linksTheInventoryCertificateAndTrustsForThePlatformOnly_whenTheInventoryCopyIsNotTrustedForValidation() {
+        // given
+        UUID inventoryCopy = UUID.randomUUID();
+        stubDeploymentBundle(aBundleCertificateWithFingerprint("bb02"));
+        when(trustedCertificateRepository.findInventoryTrustByFingerprintIn(Set.of("bb02")))
+                .thenReturn(List.of(new InventoryTrustMatch("bb02", inventoryCopy, false)));
+
+        // when
+        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
+
+        // then
+        assertThat(platform.getCertificates()).singleElement().satisfies(certificate -> {
+            assertThat(certificate.getCertificateUuid()).isEqualTo(inventoryCopy.toString());
+            assertThat(certificate.getPurposes()).containsExactly(TrustedCertificatePurpose.PLATFORM);
+        });
+    }
+
+    @Test
+    void addsTheValidationPurpose_whenTheInventoryCopyIsTrustedForValidation() {
+        // given
+        UUID validationTrustedCopy = UUID.randomUUID();
+        stubDeploymentBundle(aBundleCertificateWithFingerprint("cc03"));
+        when(trustedCertificateRepository.findInventoryTrustByFingerprintIn(Set.of("cc03")))
+                .thenReturn(List.of(new InventoryTrustMatch("cc03", validationTrustedCopy, true)));
+
+        // when
+        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
+
+        // then
+        assertThat(platform.getCertificates()).singleElement().satisfies(certificate -> {
+            assertThat(certificate.getCertificateUuid()).isEqualTo(validationTrustedCopy.toString());
+            assertThat(certificate.getPurposes())
+                    .containsExactlyInAnyOrder(TrustedCertificatePurpose.PLATFORM,
+                            TrustedCertificatePurpose.VALIDATION);
+        });
+    }
+
+    @Test
+    void readsTheInventoryOnceForTheWholeBundle_whenTheBundleHasSeveralCertificates() {
+        // given
+        stubDeploymentBundle(aBundleCertificateWithFingerprint("dd04"), aBundleCertificateWithFingerprint("ee05"));
+
+        // when
+        service.getPlatformTrust();
+
+        // then
+        verify(trustedCertificateRepository).findInventoryTrustByFingerprintIn(Set.of("dd04", "ee05"));
+        verifyNoMoreInteractions(trustedCertificateRepository);
+    }
+
+    @Test
+    void readsNoInventory_whenTheBundleIsEmpty() {
+        // given
+        stubDeploymentBundle();
+
+        // when
+        service.getPlatformTrust();
+
+        // then
+        verifyNoInteractions(trustedCertificateRepository);
     }
 
     @Test
@@ -834,5 +917,18 @@ class TrustedCertificateServiceImplTest {
         certificate.setNotBefore(notAfter.minusYears(1));
         certificate.setNotAfter(notAfter);
         return certificate;
+    }
+
+    private static PlatformBundleCertificateDto aBundleCertificateWithFingerprint(String fingerprint) {
+        PlatformBundleCertificateDto certificate = aBundleCertificate("CN=" + fingerprint,
+                OffsetDateTime.now(ZoneOffset.UTC).plusYears(1));
+        certificate.setFingerprint(fingerprint);
+        return certificate;
+    }
+
+    private void stubDeploymentBundle(PlatformBundleCertificateDto... certificates) {
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        when(platformTrustManager.source()).thenReturn(TrustedCertificatePlatformSource.DEPLOYMENT);
+        when(platformTrustManager.bundle()).thenReturn(List.of(certificates));
     }
 }
