@@ -29,6 +29,7 @@ import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflo
 import com.otilm.api.model.client.signing.profile.workflow.RawSigningWorkflowDto;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.client.signing.profile.workflow.TimestampingWorkflowDto;
+import com.otilm.api.model.client.signing.profile.workflow.TimestampingWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.timestamp.InternalTimestampSourceDto;
 import com.otilm.api.model.client.signing.protocols.tsp.TspActivationDetailDto;
 import com.otilm.api.model.client.signing.protocols.tsp.TspProfileDto;
@@ -134,6 +135,7 @@ import com.otilm.core.util.PqcKeyFixtures;
 import com.otilm.core.util.SignatureFamilyFixtures;
 import com.otilm.core.util.builders.ContentSigningWorkflowRequestDtoBuilder;
 import com.otilm.core.util.builders.DataAttributeV3Builder;
+import com.otilm.core.util.builders.SignatureFamilyDeclarationDtoBuilder;
 import com.otilm.core.util.builders.SigningProfileRequestDtoBuilder;
 import com.otilm.core.util.mocks.ConnectorMockFactory;
 import com.otilm.core.util.mocks.ContentSigningFormattingMock;
@@ -150,6 +152,7 @@ import java.security.KeyPair;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -2848,6 +2851,285 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
         private TimestampingWorkflowDto timestampingWorkflowOf(SecuredUUID profileUuid) throws NotFoundException {
             return (TimestampingWorkflowDto) signingProfileService.getSigningProfile(profileUuid, null).getWorkflow();
+        }
+    }
+
+    // ── EmbeddableTimestampSource ─────────────────────────────────────────────
+
+    @Nested
+    class EmbeddableTimestampSource {
+
+        private static final String REFERENCING_PROFILE_NAME = "pades-profile-embedding-timestamps";
+        private static final String DEFAULT_POLICY_ID = "1.2.3.4.5";
+        private static final Set<SignatureAlgorithm> CLASSICAL_TOKEN_ALGORITHMS = EnumSet
+                .of(SignatureAlgorithm.SHA256_WITH_RSA, SignatureAlgorithm.SHA384_WITH_RSA,
+                        SignatureAlgorithm.SHA512_WITH_RSA, SignatureAlgorithm.SHA256_WITH_RSA_PSS,
+                        SignatureAlgorithm.SHA384_WITH_RSA_PSS, SignatureAlgorithm.SHA512_WITH_RSA_PSS,
+                        SignatureAlgorithm.SHA256_WITH_ECDSA, SignatureAlgorithm.SHA384_WITH_ECDSA,
+                        SignatureAlgorithm.SHA512_WITH_ECDSA, SignatureAlgorithm.ED25519, SignatureAlgorithm.ED448);
+
+        private final List<ContentSigningFormattingMock> padesMocks = new ArrayList<>();
+        private ConnectorDetailDto padesConnector;
+
+        @BeforeEach
+        void registerAConnectorDeclaringPadesTimestamps() throws Exception {
+            padesConnector = registerPadesConnector("pades-declaring-timestamps",
+                    aFamilyDeclaration(SignatureFamilyFixtures.PADES)
+                            .withHighestLevel(SignatureLevel.TIMESTAMPED)
+                            .withTimestampSignatureAlgorithms(CLASSICAL_TOKEN_ALGORITHMS)
+                            .withTimestampImprintDigestAlgorithms(Set.of(DigestAlgorithm.SHA_512)));
+        }
+
+        @AfterEach
+        void stopPadesConnectors() {
+            padesMocks.forEach(ContentSigningFormattingMock::stop);
+        }
+
+        @Test
+        void namesTheSource_whenThePadesFamilyEmbedsItsTimestamps() throws Exception {
+            // given — the default timestamping profile signs with RSA and accepts every digest
+
+            // when
+            SigningProfileDto referencing = createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME, padesConnector,
+                    UUID.fromString(defaultTimestampingProfile.getUuid()));
+
+            // then
+            assertThat(referencing.getName()).isEqualTo(REFERENCING_PROFILE_NAME);
+        }
+
+        @Test
+        void refusesNamingTheSource_whenThePadesFamilyDoesNotEmbedItsSignatureAlgorithm() throws Exception {
+            // given
+            SigningProfileDto mlDsaSource = createEnabledTimestampingProfile("ml-dsa-87-timestamping-profile",
+                    issueMlDsa87TimestampingCertificate().getUuid(), List.of());
+
+            // when
+            ThrowableAssert.ThrowingCallable nameIt = () -> createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME,
+                    padesConnector, UUID.fromString(mlDsaSource.getUuid()));
+
+            // then
+            assertThatThrownBy(nameIt)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(SignatureAlgorithm.ML_DSA_87.getCode())
+                    .hasMessageContaining("PAdES");
+            assertThat(signingProfileRepository.findByName(REFERENCING_PROFILE_NAME)).isEmpty();
+        }
+
+        @Test
+        void refusesNamingTheSource_whenItDoesNotAcceptTheImprintDigestThePadesFamilyAsksFor() throws Exception {
+            // given
+            SigningProfileDto sha256OnlySource = createEnabledTimestampingProfile("sha-256-only-timestamping-profile",
+                    defaultTimestampingCertificate.getUuid(), List.of(DigestAlgorithm.SHA_256));
+
+            // when
+            ThrowableAssert.ThrowingCallable nameIt = () -> createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME,
+                    padesConnector, UUID.fromString(sha256OnlySource.getUuid()));
+
+            // then
+            assertThatThrownBy(nameIt)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(DigestAlgorithm.SHA_512.getCode())
+                    .hasMessageContaining("PAdES");
+            assertThat(signingProfileRepository.findByName(REFERENCING_PROFILE_NAME)).isEmpty();
+        }
+
+        @Test
+        void refusesUpdatingTheSource_whenItWouldSignWithAnAlgorithmThePadesFamilyDoesNotEmbed() throws Exception {
+            // given
+            SecuredUUID sourceUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+            createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME, padesConnector, sourceUuid.getValue());
+            UUID mlDsaCertificateUuid = issueMlDsa87TimestampingCertificate().getUuid();
+            SigningProfileRequestDto signingWithMlDsa = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile).withStaticKeyManagedSigning(mlDsaCertificateUuid).build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, signingWithMlDsa);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(REFERENCING_PROFILE_NAME)
+                    .hasMessageContaining(SignatureAlgorithm.ML_DSA_87.getCode());
+            assertThat(findLatestCertificateUuid(sourceUuid)).isEqualTo(defaultTimestampingCertificate.getUuid());
+        }
+
+        @Test
+        void refusesUpdatingTheSource_whenItWouldStopAcceptingTheImprintDigestThePadesFamilyAsksFor() throws Exception {
+            // given
+            SecuredUUID sourceUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+            createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME, padesConnector, sourceUuid.getValue());
+            SigningProfileRequestDto acceptingOnlySha256 = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile)
+                    .withTimestamping(createTimestampingWorkflowAllowing(List.of(DigestAlgorithm.SHA_256)))
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, acceptingOnlySha256);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(REFERENCING_PROFILE_NAME)
+                    .hasMessageContaining(DigestAlgorithm.SHA_512.getCode());
+            assertThat(signingProfileVersionRepository
+                    .findLatestByProfileUuid(sourceUuid.getValue())
+                    .orElseThrow()
+                    .getAllowedDigestAlgorithms()).isEmpty();
+        }
+
+        @Test
+        void refusesUpdatingTheSource_whenItsCertificateWouldSwitchToAPaddingThePadesFamilyDoesNotEmbed()
+                throws Exception {
+            // given
+            ConnectorDetailDto pkcs1OnlyConnector = registerPadesConnector("pades-embedding-pkcs1-timestamps",
+                    aFamilyDeclaration(SignatureFamilyFixtures.PADES)
+                            .withHighestLevel(SignatureLevel.TIMESTAMPED)
+                            .withTimestampSignatureAlgorithms(Set.of(SignatureAlgorithm.SHA256_WITH_RSA)));
+            SecuredUUID sourceUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+            createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME, pkcs1OnlyConnector, sourceUuid.getValue());
+            SigningProfileRequestDto sameCertificateSigningWithPss = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile)
+                    .withStaticKeyManagedSigning(defaultTimestampingCertificate.getUuid(), RsaSignatureScheme.PSS,
+                            DigestAlgorithm.SHA_256)
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, sameCertificateSigningWithPss);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(REFERENCING_PROFILE_NAME)
+                    .hasMessageContaining(SignatureAlgorithm.SHA256_WITH_RSA_PSS.getCode());
+        }
+
+        @Test
+        void namesOnlyTheProfileUnableToEmbed_whenACompatibleProfileIsListedBeforeIt() throws Exception {
+            // given
+            String compatibleName = "a-profile-on-a-family-embedding-any-timestamp";
+            String incompatibleName = "b-profile-on-a-family-embedding-classical-timestamps";
+            ConnectorDetailDto unrestrictedConnector = registerPadesConnector("pades-embedding-any-timestamp",
+                    aFamilyDeclaration(SignatureFamilyFixtures.PADES).withHighestLevel(SignatureLevel.TIMESTAMPED));
+            SecuredUUID sourceUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+            createProfileNamingTimestampSource(compatibleName, unrestrictedConnector, sourceUuid.getValue());
+            createProfileNamingTimestampSource(incompatibleName, padesConnector, sourceUuid.getValue());
+            SigningProfileRequestDto signingWithMlDsa = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile)
+                    .withStaticKeyManagedSigning(issueMlDsa87TimestampingCertificate().getUuid())
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, signingWithMlDsa);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(incompatibleName)
+                    .hasMessageNotContaining(compatibleName);
+        }
+
+        @Test
+        void countsTheProfilesUnableToEmbedWithoutTheirReason_whenTheCallerCannotListAnyOfThem() throws Exception {
+            // given
+            SecuredUUID sourceUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+            SigningProfileDto hidden = createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME, padesConnector,
+                    sourceUuid.getValue());
+            forbidObjectAccess(Resource.SIGNING_PROFILE, ResourceAction.LIST,
+                    List.of(UUID.fromString(hidden.getUuid())));
+            SigningProfileRequestDto signingWithMlDsa = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile)
+                    .withStaticKeyManagedSigning(issueMlDsa87TimestampingCertificate().getUuid())
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, signingWithMlDsa);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("1 Signing Profile(s) you lack permission to list could not embed")
+                    .hasMessageNotContaining(REFERENCING_PROFILE_NAME)
+                    .hasMessageNotContaining(SignatureAlgorithm.ML_DSA_87.getCode());
+        }
+
+        @Test
+        void countsAHiddenProfileApartFromTheReason_whenItSharesTheReasonWithAListableOne() throws Exception {
+            // given
+            String listableName = "a-listable-profile-embedding-classical-timestamps";
+            SecuredUUID sourceUuid = SecuredUUID.fromString(defaultTimestampingProfile.getUuid());
+            createProfileNamingTimestampSource(listableName, padesConnector, sourceUuid.getValue());
+            SigningProfileDto hidden = createProfileNamingTimestampSource(REFERENCING_PROFILE_NAME, padesConnector,
+                    sourceUuid.getValue());
+            forbidObjectAccess(Resource.SIGNING_PROFILE, ResourceAction.LIST,
+                    List.of(UUID.fromString(hidden.getUuid())));
+            SigningProfileRequestDto signingWithMlDsa = aSigningProfileRequestFromExistingProfile(
+                    defaultTimestampingProfile)
+                    .withStaticKeyManagedSigning(issueMlDsa87TimestampingCertificate().getUuid())
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
+                    .updateSigningProfile(sourceUuid, signingWithMlDsa);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("could not embed its timestamps: " + listableName + ";")
+                    .hasMessageContaining("1 Signing Profile(s) you lack permission to list could not embed")
+                    .hasMessageNotContaining(REFERENCING_PROFILE_NAME);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private ConnectorDetailDto registerPadesConnector(String name, SignatureFamilyDeclarationDtoBuilder family)
+                throws Exception {
+            ContentSigningFormattingMock padesMock = connectorMockFactory.startContentSigningFormatting();
+            padesMocks.add(padesMock);
+            padesMock.stubDeclaration(family.buildDeclaration()).stubPerOperationFormattingAttributes();
+            return connectorService
+                    .createConnector(aV2ConnectorRequest().withName(name).withUrl(padesMock.getUrl()).build());
+        }
+
+        private SigningProfileDto createEnabledTimestampingProfile(String name, UUID certificateUuid,
+                List<DigestAlgorithm> allowedDigests) throws Exception {
+            SigningProfileDto created = signingProfileService
+                    .createSigningProfile(aSigningProfileRequest()
+                            .withName(name)
+                            .withStaticKeyManagedSigning(certificateUuid)
+                            .withTimestamping(createTimestampingWorkflowAllowing(allowedDigests))
+                            .build());
+            signingProfileService.enableSigningProfile(SecuredUUID.fromString(created.getUuid()));
+            return created;
+        }
+
+        private TimestampingWorkflowRequestDto createTimestampingWorkflowAllowing(
+                List<DigestAlgorithm> allowedDigests) {
+            return aTimestampingWorkflow()
+                    .withSignatureFormattingConnector(UUID.fromString(timestampingFormattingConnector.getUuid()))
+                    .withDefaultPolicyId(DEFAULT_POLICY_ID)
+                    .withAllowedDigestAlgorithms(allowedDigests)
+                    .build();
+        }
+
+        private Certificate issueMlDsa87TimestampingCertificate() throws Exception {
+            KeyPair mlDsaKeyPair = CertificateGeneratorHelper
+                    .generateKeyPair(KeyAlgorithm.MLDSA, MLDSAParameterSpec.ml_dsa_87);
+            createTokenKey(mlDsaKeyPair, KeyAlgorithm.MLDSA, "ml-dsa-87-timestamping-key");
+            return testCertificateAuthority
+                    .createTrustedCa("CN=ML-DSA TSA Root")
+                    .issueTimestampingCertificate(mlDsaKeyPair, "CN=ML-DSA-87 TSA");
+        }
+
+        private UUID findLatestCertificateUuid(SecuredUUID profileUuid) {
+            return signingProfileVersionRepository
+                    .findLatestByProfileUuid(profileUuid.getValue())
+                    .orElseThrow()
+                    .getCertificateUuid();
         }
     }
 
