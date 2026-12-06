@@ -473,7 +473,7 @@ public class TrustedCertificateServiceImpl
         List<PlatformBundleCertificateDto> bundle = platformTrustManager.bundle();
         Map<String, InventoryTrustMatch> inventoryCopies = findInventoryCopies(bundle);
         bundle.forEach(certificate -> {
-            // a bundle entry is no inventory certificate, so it belongs to no RA profile
+            // the platform threshold decides, never the RA profile of an inventory copy
             certificate.setExpiring(expiry.isExpiring(certificate.getNotAfter().toInstant(), null));
             linkInventoryCopy(certificate, inventoryCopies.get(certificate.getFingerprint()));
         });

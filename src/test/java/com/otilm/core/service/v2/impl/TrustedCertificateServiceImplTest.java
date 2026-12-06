@@ -196,7 +196,7 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
-    void linksTheInventoryCertificateAndTrustsForThePlatformOnly_whenTheInventoryCopyIsNotTrustedForValidation() {
+    void linksTheInventoryCertificateTrustedForThePlatformOnly_whenTheInventoryCopyIsNotTrustedForValidation() {
         // given
         UUID inventoryCopy = UUID.randomUUID();
         stubDeploymentBundle(aBundleCertificateWithFingerprint("bb02"));
@@ -231,6 +231,32 @@ class TrustedCertificateServiceImplTest {
                     .containsExactlyInAnyOrder(TrustedCertificatePurpose.PLATFORM,
                             TrustedCertificatePurpose.VALIDATION);
         });
+    }
+
+    @Test
+    void linksEachBundleCertificateToItsOwnInventoryCopy_whenTheBundleHasSeveralCertificates() {
+        // given
+        UUID platformOnlyCopy = UUID.randomUUID();
+        UUID validationTrustedCopy = UUID.randomUUID();
+        stubDeploymentBundle(aBundleCertificateWithFingerprint("ff06"), aBundleCertificateWithFingerprint("aa07"),
+                aBundleCertificateWithFingerprint("bb08"));
+        // matches arrive in another order than the bundle's, so pairing by position would fail
+        when(trustedCertificateRepository.findInventoryTrustByFingerprintIn(Set.of("ff06", "aa07", "bb08")))
+                .thenReturn(List
+                        .of(new InventoryTrustMatch("bb08", validationTrustedCopy, true),
+                                new InventoryTrustMatch("ff06", platformOnlyCopy, false)));
+
+        // when
+        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
+
+        // then
+        assertThat(platform.getCertificates())
+                .extracting(PlatformBundleCertificateDto::getFingerprint,
+                        PlatformBundleCertificateDto::getCertificateUuid, PlatformBundleCertificateDto::getPurposes)
+                .containsExactly(tuple("ff06", platformOnlyCopy.toString(), Set.of(TrustedCertificatePurpose.PLATFORM)),
+                        tuple("aa07", null, Set.of(TrustedCertificatePurpose.PLATFORM)),
+                        tuple("bb08", validationTrustedCopy.toString(),
+                                Set.of(TrustedCertificatePurpose.VALIDATION, TrustedCertificatePurpose.PLATFORM)));
     }
 
     @Test
