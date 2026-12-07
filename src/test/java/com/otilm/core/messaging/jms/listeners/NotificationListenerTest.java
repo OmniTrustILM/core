@@ -6,6 +6,7 @@ import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.interfaces.client.v1.NotificationInstanceSyncApiClient;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.events.data.CbomSyncedEventData;
+import com.otilm.api.model.common.events.data.CertificateEventData;
 import com.otilm.api.model.common.events.data.CertificateRegisteredEventData;
 import com.otilm.api.model.common.events.data.CertificateRenewalDueEventData;
 import com.otilm.api.model.common.events.data.CommentEventData;
@@ -916,6 +917,62 @@ class NotificationListenerTest {
             assertThat(recipients)
                     .extracting(NotificationRecipient::getRecipientType, NotificationRecipient::getRecipientUuid)
                     .containsExactly(tuple(RecipientType.USER, ownerUuid), tuple(RecipientType.GROUP, groupUuid));
+        }
+    }
+
+    // ── UploadedDefaultRecipients ────────────────────────────────────────────────
+
+    @Nested
+    class UploadedDefaultRecipients {
+
+        @Test
+        void notifiesOwnerAndGroups_whenCertificateHasOwnerAndGroup() {
+            // given
+            var certificateUuid = UUID.randomUUID();
+            var ownerUuid = UUID.randomUUID();
+            var groupUuid = UUID.randomUUID();
+            when(associationService.getOwner(Resource.CERTIFICATE, certificateUuid))
+                    .thenReturn(new NameAndUuidDto(ownerUuid.toString(), "tst-owner"));
+            when(associationService.getGroupUuids(Resource.CERTIFICATE, certificateUuid))
+                    .thenReturn(List.of(groupUuid));
+            var message = createUploadedMessage(certificateUuid);
+
+            // when
+            listener().processMessage(message);
+
+            // then
+            verify(notificationService)
+                    .createNotificationForUser(any(), any(), eq(ownerUuid.toString()), eq(Resource.CERTIFICATE),
+                            eq(certificateUuid.toString()), any());
+            verify(notificationService)
+                    .createNotificationForGroup(any(), any(), eq(groupUuid.toString()), eq(Resource.CERTIFICATE),
+                            eq(certificateUuid.toString()), any());
+        }
+
+        @Test
+        void notifiesNoOne_whenCertificateHasNoOwnerOrGroup() {
+            // given
+            var certificateUuid = UUID.randomUUID();
+            when(associationService.getOwner(Resource.CERTIFICATE, certificateUuid)).thenReturn(null);
+            when(associationService.getGroupUuids(Resource.CERTIFICATE, certificateUuid)).thenReturn(List.of());
+            var message = createUploadedMessage(certificateUuid);
+
+            // when
+            listener().processMessage(message);
+
+            // then
+            verify(associationService).getOwner(Resource.CERTIFICATE, certificateUuid);
+            verify(associationService).getGroupUuids(Resource.CERTIFICATE, certificateUuid);
+            verifyNoInteractions(notificationService);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static NotificationMessage createUploadedMessage(UUID certificateUuid) {
+            var data = new CertificateEventData();
+            data.setSubjectDn("CN=uploaded");
+            return new NotificationMessage(ResourceEvent.CERTIFICATE_UPLOADED, Resource.CERTIFICATE, certificateUuid,
+                    null, NotificationRecipient.buildDefaultNotificationRecipients(), data);
         }
     }
 
