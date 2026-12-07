@@ -1,15 +1,22 @@
 package com.otilm.core.certificate.type.cvc;
 
 import com.otilm.core.util.CvcMutatedFixtures;
+import java.math.BigInteger;
 import java.security.KeyPair;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static com.otilm.core.util.CvcFixtures.certificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class CvcRsaTest {
 
@@ -169,20 +176,29 @@ class CvcRsaTest {
     }
 
     @Test
-    void tellsAnRsaKeyFromAnEllipticCurveKey_whenComparingKeys() {
+    void doesNotTakeAnEllipticCurveKeyForAnRsaKey_whenComparingKeys() {
         // given
         CvcPublicKey ec = certificate("terminal-00001.cvc-der").body().publicKey();
-        byte[] rsaContent = CvcMutatedFixtures.selfSignedRsaCvca("0.4.0.127.0.7.2.2.2.1.2", "SHA256withRSA", RSA_2048);
-        CvcPublicKey rsa = CvcCodec.parseCertificate(rsaContent).body().publicKey();
-        CvcPublicKey sameRsa = CvcCodec.parseCertificate(rsaContent).body().publicKey();
+        CvcPublicKey rsa = rsaKey();
 
         // when
-        boolean ecIsRsa = ec.sameKeyAs(rsa);
-        boolean rsaIsItself = rsa.sameKeyAs(sameRsa);
+        boolean sameKey = ec.sameKeyAs(rsa);
 
         // then
-        assertThat(ecIsRsa).isFalse();
-        assertThat(rsaIsItself).isTrue();
+        assertThat(sameKey).isFalse();
+    }
+
+    @Test
+    void takesTwoCopiesOfAnRsaKeyForOne_whenComparingKeys() {
+        // given
+        CvcPublicKey rsa = rsaKey();
+        CvcPublicKey copy = rsaKey();
+
+        // when
+        boolean sameKey = rsa.sameKeyAs(copy);
+
+        // then
+        assertThat(sameKey).isTrue();
     }
 
     @Test
@@ -217,20 +233,80 @@ class CvcRsaTest {
         assertThat(sameKey).isFalse();
     }
 
-    @Test
-    void sharesTheDomain_onlyBetweenKeysOfOneKind() {
+    @ParameterizedTest
+    @CsvSource({"rsa,rsa,true", "ec,ec,true", "ec,rsa,false", "rsa,ec,false"})
+    void reportsWhetherTheKeysShareADomain_whenTheyAreOfTheGivenKinds(String firstKind, String secondKind,
+            boolean expected) {
         // given
-        CvcPublicKey ec = certificate("terminal-00001.cvc-der").body().publicKey();
-        CvcPublicKey rsa = CvcCodec
+        CvcPublicKey first = keyOfKind(firstKind);
+        CvcPublicKey second = keyOfKind(secondKind);
+
+        // when
+        boolean sameDomain = CvcCrypto.usesSameDomain(first, second);
+
+        // then
+        assertThat(sameDomain).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @MethodSource("unusableRsaKeys")
+    void refusesTheKey_whenTheModulusOrTheExponentIsOutsideTheLimits(BigInteger modulus, BigInteger exponent) {
+        // given — a modulus or an exponent the platform refuses
+
+        // when
+        ThrowingCallable requiring = () -> CvcCrypto.requireUsableRsaKey(modulus, exponent);
+
+        // then
+        assertThatThrownBy(requiring).isInstanceOf(CvcFormatException.class);
+    }
+
+    @ParameterizedTest
+    @MethodSource("usableRsaKeys")
+    void acceptsTheKey_whenTheModulusAndTheExponentAreAtTheLimits(BigInteger modulus, BigInteger exponent) {
+        // given — a modulus and an exponent on the edge of what the platform accepts
+
+        // when
+        ThrowingCallable requiring = () -> CvcCrypto.requireUsableRsaKey(modulus, exponent);
+
+        // then
+        assertThatCode(requiring).doesNotThrowAnyException();
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Stream<Arguments> unusableRsaKeys() {
+        BigInteger exponent = BigInteger.valueOf(65537);
+        BigInteger modulus = oddModulusOfBits(2048);
+        return Stream
+                .of(arguments(named("modulus one bit short of 1024", oddModulusOfBits(1023)), exponent),
+                        arguments(named("modulus one bit over 8192", oddModulusOfBits(8193)), exponent),
+                        arguments(named("even modulus", BigInteger.ONE.shiftLeft(2047)), exponent),
+                        arguments(named("exponent 1", modulus), BigInteger.ONE),
+                        arguments(named("even exponent", modulus), BigInteger.valueOf(65536)),
+                        arguments(named("exponent equal to the modulus", modulus), modulus),
+                        arguments(named("exponent above the modulus", modulus), modulus.add(BigInteger.TWO)));
+    }
+
+    private static Stream<Arguments> usableRsaKeys() {
+        return Stream
+                .of(arguments(named("1024-bit modulus", oddModulusOfBits(1024)), BigInteger.valueOf(65537)),
+                        arguments(named("8192-bit modulus", oddModulusOfBits(8192)), BigInteger.valueOf(65537)),
+                        arguments(named("exponent 3", oddModulusOfBits(2048)), BigInteger.valueOf(3)));
+    }
+
+    private static BigInteger oddModulusOfBits(int bits) {
+        return BigInteger.ONE.shiftLeft(bits - 1).add(BigInteger.ONE);
+    }
+
+    private static CvcPublicKey rsaKey() {
+        return CvcCodec
                 .parseCertificate(
                         CvcMutatedFixtures.selfSignedRsaCvca("0.4.0.127.0.7.2.2.2.1.2", "SHA256withRSA", RSA_2048))
                 .body()
                 .publicKey();
+    }
 
-        // when / then
-        assertThat(CvcCrypto.usesSameDomain(rsa, rsa)).isTrue();
-        assertThat(CvcCrypto.usesSameDomain(ec, rsa)).isFalse();
-        assertThat(CvcCrypto.usesSameDomain(rsa, ec)).isFalse();
-        assertThat(CvcCrypto.usesSameDomain(ec, ec)).isTrue();
+    private static CvcPublicKey keyOfKind(String kind) {
+        return "rsa".equals(kind) ? rsaKey() : certificate("terminal-00001.cvc-der").body().publicKey();
     }
 }

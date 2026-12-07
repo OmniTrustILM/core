@@ -6,7 +6,7 @@ import org.bouncycastle.asn1.eac.EACObjectIdentifiers;
 
 /**
  * The signature algorithms of a CVC key, named by the object identifier of the key (TR-03110 Part 3, appendix A.6.2.2).
- * The SHA-1 variant is not supported: a signature made with it is not accepted.
+ * The SHA-1 variant of ECDSA is not supported: a signature made with it is not accepted.
  */
 final class CvcAlgorithms {
 

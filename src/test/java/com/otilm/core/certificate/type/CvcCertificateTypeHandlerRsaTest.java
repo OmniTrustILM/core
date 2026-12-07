@@ -8,6 +8,7 @@ import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.CvcMutatedFixtures;
 import java.security.KeyPair;
 import java.util.List;
+import java.util.Optional;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
@@ -29,7 +30,7 @@ class CvcCertificateTypeHandlerRsaTest {
         byte[] content = CvcMutatedFixtures.selfSignedRsaCvca(SHA256_RSA_KEY_OID, SHA256_RSA, RSA_2048);
 
         // when
-        var parsed = handler.parseCertificate(content);
+        Optional<ParsedCertificate> parsed = handler.parseCertificate(content);
 
         // then
         assertThat(parsed).isPresent();

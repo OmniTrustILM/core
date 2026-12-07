@@ -193,7 +193,7 @@ public final class CvcMutatedFixtures {
         }
     }
 
-    /** The key object of an RSA key pair of 2048 bits, as it stands in a certificate or request. */
+    /** The key object of an RSA key pair, as it stands in a certificate or request. */
     public static byte[] rsaKeyObject(String oid, KeyPair pair) {
         try {
             RSAPublicKey key = (RSAPublicKey) pair.getPublic();
@@ -227,13 +227,31 @@ public final class CvcMutatedFixtures {
 
     /** A CVCA certificate of an RSA key that signs itself with the given signature algorithm of BouncyCastle. */
     public static byte[] selfSignedRsaCvca(String keyOid, String signatureAlgorithm, KeyPair pair) {
+        return rsaCertificate("SEXXXRSA00001", "SEXXXRSA00001", CVCA_AUTHORIZATION, keyOid, pair, signatureAlgorithm,
+                pair);
+    }
+
+    /** The authorization byte of a CVCA that may read the fingerprint and the iris, with the role bits of a CVCA. */
+    public static final byte CVCA_AUTHORIZATION = (byte) 0xC3;
+
+    /** The authorization byte of a domestic Document Verifier that may read the fingerprint and the iris. */
+    public static final byte DOMESTIC_DV_AUTHORIZATION = (byte) 0x83;
+
+    /**
+     * A certificate of an inspection system of an RSA key, signed by the given key with the given algorithm of
+     * BouncyCastle.
+     */
+    public static byte[] rsaCertificate(String holderReference, String authorityReference, byte authorization,
+            String keyOid, KeyPair subjectKey, String signatureAlgorithm, KeyPair signerKey) {
         try {
-            byte[] reference = "SEXXXRSA00001".getBytes(StandardCharsets.ISO_8859_1);
+            byte[] holder = holderReference.getBytes(StandardCharsets.ISO_8859_1);
+            byte[] authority = authorityReference.getBytes(StandardCharsets.ISO_8859_1);
             byte[] terminalType = new ASN1ObjectIdentifier("0.4.0.127.0.7.3.1.2.1").getEncoded();
-            byte[] body = tlv(0x7F4E, tlv(0x5F29, new byte[]{0}), tlv(0x42, reference), rsaKeyObject(keyOid, pair),
-                    tlv(0x5F20, reference), tlv(0x7F4C, terminalType, tlv(0x53, new byte[]{(byte) 0xC3})),
+            byte[] body = tlv(0x7F4E, tlv(0x5F29, new byte[]{0}), tlv(0x42, authority),
+                    rsaKeyObject(keyOid, subjectKey), tlv(0x5F20, holder),
+                    tlv(0x7F4C, terminalType, tlv(0x53, new byte[]{authorization})),
                     tlv(0x5F25, new byte[]{2, 6, 1, 0, 3, 0}), tlv(0x5F24, new byte[]{3, 6, 1, 0, 2, 7}));
-            return tlv(0x7F21, body, tlv(0x5F37, signRsa(signatureAlgorithm, pair, body)));
+            return tlv(0x7F21, body, tlv(0x5F37, signRsa(signatureAlgorithm, signerKey, body)));
         } catch (GeneralSecurityException | IOException e) {
             throw new IllegalStateException(e);
         }
