@@ -1067,14 +1067,31 @@ class CvcCertificateTypeHandlerTest {
         void setsTheSignatureAlgorithmOfItsOwnKey_whenASelfSignedCvcaIsIssued() {
             // given
             ParsedCertificate cvca = parseCertificate("cvca.cvc-der");
+            String algorithmOfTheCvcaKey = CvcCrypto
+                    .signatureAlgorithmOf(CvcCodec.parseCertificate(cvca.encoded()).body().publicKey());
 
             // when
             CvcCertificateEntity stamped = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), cvca);
 
             // then
-            assertThat(stamped.getSignatureAlgorithm())
-                    .isEqualTo(CvcCrypto
-                            .signatureAlgorithmOf(CvcCodec.parseCertificate(cvca.encoded()).body().publicKey()));
+            assertThat(stamped.getSignatureAlgorithm()).isEqualTo(algorithmOfTheCvcaKey);
+        }
+
+        @Test
+        void setsTheSignatureAlgorithmOfItsOwnKey_whenASelfSignedDocumentVerifierIsIssued() {
+            // given
+            ParsedCertificate selfSignedDv = handler
+                    .parseCertificate(CvcMutatedFixtures.selfSignedDocumentVerifier())
+                    .orElseThrow();
+            String algorithmOfTheDvKey = CvcCrypto
+                    .signatureAlgorithmOf(CvcCodec.parseCertificate(selfSignedDv.encoded()).body().publicKey());
+
+            // when
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler
+                    .stampIssued(new CvcCertificateEntity(), selfSignedDv);
+
+            // then
+            assertThat(stamped.getSignatureAlgorithm()).isEqualTo(algorithmOfTheDvKey);
         }
 
         @Test

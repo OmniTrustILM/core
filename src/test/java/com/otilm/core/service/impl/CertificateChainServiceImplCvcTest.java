@@ -96,13 +96,13 @@ class CertificateChainServiceImplCvcTest {
         CvcCertificateEntity terminal = createStoredCvc("terminal-p384-00005.cvc-der");
         CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
         stubTheIssuersOf("SEILMDV00001", dv);
+        String algorithmOfTheDvKey = CvcCrypto
+                .signatureAlgorithmOf(CvcCodec.parseCertificate(read("dv.cvc-der")).body().publicKey());
 
         // when
         service.updateCertificateChain(terminal);
 
         // then
-        String algorithmOfTheDvKey = CvcCrypto
-                .signatureAlgorithmOf(CvcCodec.parseCertificate(read("dv.cvc-der")).body().publicKey());
         verify(chainWriter).applySignatureAlgorithm(terminal.getUuid(), algorithmOfTheDvKey);
         assertThat(terminal.getSignatureAlgorithm()).isEqualTo(algorithmOfTheDvKey);
     }
