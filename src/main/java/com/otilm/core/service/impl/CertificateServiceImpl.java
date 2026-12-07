@@ -116,6 +116,7 @@ import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRenewalInfoRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRequestRepository;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.dao.repository.DiscoveryCertificateRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
@@ -266,6 +267,24 @@ public class CertificateServiceImpl
             CertificateInternalService,
             AttributeResourceService {
 
+    /**
+     * The terminal types a certificate filter offers: the ones with a name, then, for a caller who may see every
+     * certificate, any other the stored certificates state, so a value with no name stays selectable.
+     */
+    private List<String> terminalTypeValues(boolean storedValuesVisible) {
+        List<String> values = new ArrayList<>(
+                Arrays.stream(CvcTerminalType.values()).map(CvcTerminalType::getCode).toList());
+        if (storedValuesVisible) {
+            cvcCertificateRepository
+                    .findDistinctTerminalType()
+                    .stream()
+                    .filter(code -> !values.contains(code))
+                    .sorted()
+                    .forEach(values::add);
+        }
+        return values;
+    }
+
     private static final String UNDEFINED_CERTIFICATE_OBJECT_NAME = CertificateEventHistoryInternalService.UNDEFINED_OBJECT_NAME;
 
     private static final String NOT_ISSUED_SUFFIX = " (Not Issued)";
@@ -293,6 +312,7 @@ public class CertificateServiceImpl
 
     private CertificateRepository certificateRepository;
     private X509CertificateRepository x509CertificateRepository;
+    private CvcCertificateRepository cvcCertificateRepository;
     private CertificateTypeHandlerRegistry typeHandlerRegistry;
     private CertificateChainService chainService;
     private CertificateValidationWriter validationWriter;
@@ -480,6 +500,11 @@ public class CertificateServiceImpl
     @Autowired
     public void setX509CertificateRepository(X509CertificateRepository x509CertificateRepository) {
         this.x509CertificateRepository = x509CertificateRepository;
+    }
+
+    @Autowired
+    public void setCvcCertificateRepository(CvcCertificateRepository cvcCertificateRepository) {
+        this.cvcCertificateRepository = cvcCertificateRepository;
     }
 
     @Autowired
@@ -1388,7 +1413,8 @@ public class CertificateServiceImpl
                         SearchHelper
                                 .prepareSearch(FilterField.CVC_ROLE,
                                         List.of("cvca", "dv-domestic", "dv-foreign", "terminal")),
-                        SearchHelper.prepareSearch(FilterField.CVC_TERMINAL_TYPE, CvcTerminalType.values()),
+                        SearchHelper
+                                .prepareSearch(FilterField.CVC_TERMINAL_TYPE, terminalTypeValues(storedValuesVisible)),
                         SearchHelper
                                 .prepareSearch(FilterField.SUBJECT_TYPE,
                                         Arrays

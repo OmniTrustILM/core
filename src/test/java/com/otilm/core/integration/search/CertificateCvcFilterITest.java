@@ -133,6 +133,20 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
         assertThat(found).containsExactlyInAnyOrder(readUuid(cvca), readUuid(terminal));
     }
 
+    @Test
+    void selectsTheCertificatesOfATerminalTypeWithNoName_whenFilteringByItsStoredIdentifier() {
+        // given — the DV states a terminal type the platform has no name for
+        var unnamedTerminalType = "0.4.0.127.0.7.3.1.2.9";
+        dv.setTerminalType(unnamedTerminalType);
+        certificateRepository.save(dv);
+
+        // when
+        Set<String> found = search(FilterField.CVC_TERMINAL_TYPE, unnamedTerminalType);
+
+        // then
+        assertThat(found).containsExactly(readUuid(dv));
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private Set<String> search(FilterField field, String value) {

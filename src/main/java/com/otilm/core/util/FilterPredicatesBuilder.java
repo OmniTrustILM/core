@@ -1159,6 +1159,10 @@ public class FilterPredicatesBuilder {
                     preparedFilterValue = findEnumByCustomValue(value, filterField.getEnumClass());
                     if (preparedFilterValue != null && storesCode(filterField)) {
                         preparedFilterValue = ((IPlatformEnum) preparedFilterValue).getCode();
+                    } else if (preparedFilterValue == null && filterField.getJsonPath() == null
+                            && storesCode(filterField)) {
+                        // a stored value the enum has no name for stays selectable as it is stored
+                        preparedFilterValue = value.toString();
                     }
                     if (preparedFilterValue == null && filterField.isNativeArrayField()) {
                         throw new ValidationException(

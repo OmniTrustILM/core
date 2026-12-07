@@ -19,6 +19,7 @@ import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.api.model.core.search.SearchFieldDataDto;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.GroupAssociation;
 import com.otilm.core.dao.entity.Location;
@@ -29,6 +30,7 @@ import com.otilm.core.dao.entity.VaultProfile;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
 import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.LocationRepository;
@@ -43,16 +45,19 @@ import com.otilm.core.security.authz.SecuredResource;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.security.authz.opa.dto.OpaObjectAccessResult;
 import com.otilm.core.service.CertificateExternalService;
+import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.ResourceExternalService;
 import com.otilm.core.service.SecretExternalService;
 import com.otilm.core.service.VaultProfileExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.WireMockPorts;
 import com.otilm.core.util.seeders.AcmeAccountSeeder;
 import com.otilm.core.util.seeders.EstRouteSeeder;
 import com.otilm.core.util.seeders.SecretSeeder;
 import com.otilm.core.util.seeders.TokenProfileSeeder;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -99,6 +104,12 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private CertificateUploadService uploadService;
+
+    @Autowired
+    private CvcCertificateRepository cvcCertificateRepository;
 
     @Autowired
     private CertificateExternalService certificateService;
@@ -724,6 +735,25 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         assertThat(field(fields, FilterField.AUTHORITY_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
         assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
                 .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
+    }
+
+    @Test
+    void offersTheStoredTerminalTypeWithNoName_whenTheUserMayListEveryCertificate() throws Exception {
+        // given
+        var unnamedTerminalType = "0.4.0.127.0.7.3.1.2.9";
+        uploadService.upload(Base64.getEncoder().encodeToString(CvcFixtures.read("dv.cvc-der")), List.of(), true);
+        CvcCertificateEntity dv = cvcCertificateRepository.findByHolderReference("SEILMDV00001").getFirst();
+        dv.setTerminalType(unnamedTerminalType);
+        cvcCertificateRepository.save(dv);
+        injectProfile(true, "[]");
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.CVC_TERMINAL_TYPE)))
+                .containsExactly("0.4.0.127.0.7.3.1.2.1", "0.4.0.127.0.7.3.1.2.2", "0.4.0.127.0.7.3.1.2.3",
+                        unnamedTerminalType);
     }
 
     @Test
