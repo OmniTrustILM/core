@@ -238,12 +238,14 @@ public class CertificateChainServiceImpl implements CertificateChainService {
         for (Certificate candidate : handler.get().issuerCandidates(certificate)) {
             Optional<ParsedCertificate> issuer = parsedOrEmpty(handler.get(), candidate);
             if (issuer.isPresent() && handler.get().isIssuedBy(parsed.get(), issuer.get())) {
-                certificate.setIssuerCertificateUuid(candidate.getUuid());
-                chainWriter.applyIssuerReference(certificate.getUuid(), candidate.getUuid());
+                // The link is the last write: a linked certificate is never linked again, so one that failed to get its
+                // algorithm after the link would keep none for good.
                 handler.get().signatureAlgorithmOf(issuer.get()).ifPresent(algorithm -> {
                     certificate.setSignatureAlgorithm(algorithm);
                     chainWriter.applySignatureAlgorithm(certificate.getUuid(), algorithm);
                 });
+                certificate.setIssuerCertificateUuid(candidate.getUuid());
+                chainWriter.applyIssuerReference(certificate.getUuid(), candidate.getUuid());
                 if (candidate.getIssuerCertificateUuid() == null) {
                     linkIssuerThroughHandler(candidate, visited);
                 }

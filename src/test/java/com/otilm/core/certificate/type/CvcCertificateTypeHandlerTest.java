@@ -1111,7 +1111,7 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
-        void leavesTheSignatureAlgorithmUnset_whenATerminalIsIssuedAndItsIssuerIsNotKnown() {
+        void leavesTheSignatureAlgorithmUnset_whenACvcThatIsNotSelfSignedIsIssued() {
             // given
             ParsedCertificate terminal = parseCertificate(TERMINAL);
 
