@@ -71,11 +71,27 @@ class CvcCertificateTypeHandlerRsaTest {
         // given
         byte[] content = CvcMutatedFixtures.rsaRequest("request-00001.cvreq", SHA256_RSA_KEY_OID, SHA256_RSA, RSA_2048);
 
+        ParsedRequest request = handler.parseRequest(content).orElseThrow();
+
         // when
-        var parsed = handler.parseRequest(content);
+        boolean verified = handler.verifySignature(request, null);
 
         // then
-        assertThat(parsed).isPresent();
+        assertThat(verified).isTrue();
+    }
+
+    @Test
+    void refusesTheSignatureOfARequest_whenItsRsaSignatureIsDamaged() {
+        // given
+        byte[] content = CvcMutatedFixtures.rsaRequest("request-00001.cvreq", SHA256_RSA_KEY_OID, SHA256_RSA, RSA_2048);
+        content[content.length - 1] ^= 0x01;
+        ParsedRequest request = handler.parseRequest(content).orElseThrow();
+
+        // when
+        boolean verified = handler.verifySignature(request, null);
+
+        // then
+        assertThat(verified).isFalse();
     }
 
     @Test

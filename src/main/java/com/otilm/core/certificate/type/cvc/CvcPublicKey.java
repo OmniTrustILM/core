@@ -29,10 +29,25 @@ public record CvcPublicKey(String oid, byte[] point, ECDomainParameters paramete
         return modulus != null;
     }
 
-    /** Whether both are the same key, whichever algorithm names the key. */
+    /**
+     * Whether both are the same key, whichever algorithm names the key. The modulus and the exponent are numbers, so
+     * leading zero bytes, which an encoding may or may not carry, do not make another key.
+     */
     public boolean sameKeyAs(CvcPublicKey other) {
-        return Arrays.equals(point, other.point) && Arrays.equals(modulus, other.modulus)
-                && Arrays.equals(exponent, other.exponent);
+        return Arrays.equals(point, other.point)
+                && Arrays.equals(withoutLeadingZeroes(modulus), withoutLeadingZeroes(other.modulus))
+                && Arrays.equals(withoutLeadingZeroes(exponent), withoutLeadingZeroes(other.exponent));
+    }
+
+    private static byte[] withoutLeadingZeroes(byte[] number) {
+        if (number == null) {
+            return null;
+        }
+        int first = 0;
+        while (first < number.length - 1 && number[first] == 0) {
+            first++;
+        }
+        return Arrays.copyOfRange(number, first, number.length);
     }
 
     @Override
@@ -44,7 +59,8 @@ public record CvcPublicKey(String oid, byte[] point, ECDomainParameters paramete
     @Override
     public int hashCode() {
         return Objects
-                .hash(oid, Arrays.hashCode(point), Arrays.hashCode(modulus), Arrays.hashCode(exponent), parameters);
+                .hash(oid, Arrays.hashCode(point), Arrays.hashCode(withoutLeadingZeroes(modulus)),
+                        Arrays.hashCode(withoutLeadingZeroes(exponent)), parameters);
     }
 
     @Override

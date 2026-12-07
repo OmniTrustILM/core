@@ -186,6 +186,38 @@ class CvcRsaTest {
     }
 
     @Test
+    void takesTheKeysAsOne_whenOneEncodingOfTheModulusHasALeadingZeroByte() {
+        // given
+        CvcPublicKey key = CvcPublicKey
+                .rsa("0.4.0.127.0.7.2.2.2.1.2", new byte[]{(byte) 0xc5, 0x31, 0x07}, new byte[]{0x01, 0x00, 0x01});
+        CvcPublicKey withLeadingZeroes = CvcPublicKey
+                .rsa("0.4.0.127.0.7.2.2.2.1.2", new byte[]{0x00, (byte) 0xc5, 0x31, 0x07},
+                        new byte[]{0x00, 0x01, 0x00, 0x01});
+
+        // when
+        boolean sameKey = key.sameKeyAs(withLeadingZeroes);
+
+        // then
+        assertThat(sameKey).isTrue();
+        assertThat(key).isEqualTo(withLeadingZeroes).hasSameHashCodeAs(withLeadingZeroes);
+    }
+
+    @Test
+    void takesTheKeysAsTwo_whenTheModuliDifferInAByte() {
+        // given
+        CvcPublicKey key = CvcPublicKey
+                .rsa("0.4.0.127.0.7.2.2.2.1.2", new byte[]{(byte) 0xc5, 0x31, 0x07}, new byte[]{0x01, 0x00, 0x01});
+        CvcPublicKey other = CvcPublicKey
+                .rsa("0.4.0.127.0.7.2.2.2.1.2", new byte[]{(byte) 0xc5, 0x31, 0x09}, new byte[]{0x01, 0x00, 0x01});
+
+        // when
+        boolean sameKey = key.sameKeyAs(other);
+
+        // then
+        assertThat(sameKey).isFalse();
+    }
+
+    @Test
     void sharesTheDomain_onlyBetweenKeysOfOneKind() {
         // given
         CvcPublicKey ec = certificate("terminal-00001.cvc-der").body().publicKey();
