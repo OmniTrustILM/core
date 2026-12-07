@@ -18,6 +18,7 @@ import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.UuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
@@ -65,9 +66,18 @@ import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.api.model.core.logging.enums.AuditLogOutput;
 import com.otilm.api.model.core.logging.enums.AuthMethod;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.oid.OidCategory;
+import com.otilm.api.model.core.search.FilterConditionOperator;
+import com.otilm.api.model.core.search.FilterFieldSource;
+import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
+import com.otilm.api.model.core.search.SearchFieldDataDto;
+import com.otilm.api.model.core.settings.SettingsSection;
+import com.otilm.api.model.core.settings.logging.AuditLoggingSettingsDto;
+import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
+import com.otilm.api.model.core.settings.logging.ResourceLoggingSettingsDto;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
 import com.otilm.core.attribute.CsrAttributes;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -137,6 +147,8 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
+import com.otilm.core.dao.repository.X509CertificateRepository;
+import com.otilm.core.enums.FilterField;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.jms.producers.NotificationProducer;
 import com.otilm.core.messaging.model.NotificationMessage;
@@ -159,6 +171,7 @@ import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.handler.authority.lifecycle.InvalidTransitionException;
 import com.otilm.core.service.impl.CertificateServiceImpl;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
+import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateTestData;
@@ -187,6 +200,7 @@ import java.security.SignatureException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
@@ -203,6 +217,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.jetbrains.annotations.NotNull;
@@ -243,6 +258,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -281,6 +297,8 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private TrustedCertificateRepository trustedCertificateRepository;
+    @Autowired
+    private X509CertificateRepository x509CertificateRepository;
 
     @Autowired
     private TrustedCertificateWriter trustedCertificateWriter;
@@ -690,6 +708,32 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
             // when / then
             assertThatCode(() -> certificateService.getSearchableFieldInformationByGroup()).doesNotThrowAnyException();
+        }
+
+        @Test
+        void offersTheTrustedForFilter_whenAskedForTheSearchableFields() {
+            // given
+            startAuthServiceWithNoUsers();
+
+            // when
+            List<SearchFieldDataByGroupDto> groups = certificateService.getSearchableFieldInformationByGroup();
+
+            // then
+            SearchFieldDataDto trustedFor = groups
+                    .stream()
+                    .filter(fieldGroup -> fieldGroup.getFilterFieldSource() == FilterFieldSource.PROPERTY)
+                    .flatMap(fieldGroup -> fieldGroup.getSearchFieldData().stream())
+                    .filter(field -> FilterField.TRUSTED_FOR.name().equals(field.getFieldIdentifier()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(trustedFor.getConditions())
+                    .containsExactlyInAnyOrder(FilterConditionOperator.CONTAINS, FilterConditionOperator.NOT_CONTAINS,
+                            FilterConditionOperator.EQUALS, FilterConditionOperator.NOT_EQUALS,
+                            FilterConditionOperator.EMPTY, FilterConditionOperator.NOT_EMPTY);
+            assertThat(trustedFor.getValue())
+                    .asInstanceOf(InstanceOfAssertFactories.LIST)
+                    .containsExactlyInAnyOrder(TrustedCertificatePurpose.VALIDATION.getCode(),
+                            TrustedCertificatePurpose.PLATFORM.getCode());
         }
 
         @ParameterizedTest
@@ -2234,8 +2278,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         @Test
         void addsAValidationTrustRow_whenTrustedCaIsSet() throws Exception {
             // given
-            certificate.setTrustedCa(false);
-            certificateRepository.save(certificate);
+            makeTheCertificateACaValidFor(Duration.ofDays(365));
             var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
 
             // when
@@ -2309,6 +2352,38 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .stubFor(WireMock
                             .post(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH))
                             .willReturn(WireMock.okJson("{}")));
+        }
+    }
+
+    // ── TrustOnDetail ────────────────────────────────────────────────────────
+    @Nested
+    class TrustOnDetail {
+
+        @Test
+        void showsTheTrust_whenAnEndEntityIsTrustedForThePlatform() throws Exception {
+            // given — an end-entity certificate imported as platform-trusted still shows its trust
+            TrustedCertificate trust = trustedCertificateWriter
+                    .insert(certificate, false, true, TrustedCertificatePlatformState.APPLIED);
+
+            // when
+            CertificateDetail dto = certificateService.getCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(dto.getTrust()).isNotNull();
+            assertThat(dto.getTrust().getTrustedCertificateUuid()).isEqualTo(trust.getUuid().toString());
+            assertThat(dto.getTrust().getPurposes()).containsExactly(TrustedCertificatePurpose.PLATFORM);
+            assertThat(dto.getTrust().getPlatformState()).isEqualTo(TrustedCertificatePlatformState.APPLIED);
+        }
+
+        @Test
+        void showsNoTrust_whenTheCertificateIsNotTrusted() throws Exception {
+            // given — the certificate has no trust row
+
+            // when
+            CertificateDetail dto = certificateService.getCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(dto.getTrust()).isNull();
         }
     }
 
@@ -2491,6 +2566,108 @@ class CertificateServiceITest extends BaseSpringBootTest {
             RemoveCertificateDto request = new RemoveCertificateDto();
             request.setUuids(Arrays.stream(certificates).map(certificate -> certificate.getUuid().toString()).toList());
             return request;
+        }
+    }
+
+    // ── DeprecatedTrustedCa ──────────────────────────────────────────────────
+    @Nested
+    class DeprecatedTrustedCa {
+
+        @BeforeEach
+        void makeTheCertificateATrustableCa() {
+            makeTheCertificateACaValidFor(Duration.ofDays(365));
+        }
+
+        @Test
+        void throwsAccessDenied_whenSettingTrustedCaWithoutTrustedCertificateUpdate() {
+            // given
+            denyResourceAccess(Resource.TRUSTED_CERTIFICATE, ResourceAction.UPDATE);
+            turnOnAuditLogs();
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable update = () -> certificateService.updateCertificateObjects(uuid, request);
+
+            // then
+            assertThatThrownBy(update).isInstanceOf(AccessDeniedException.class);
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid())).isEmpty();
+            verify(auditLogsProducer, never())
+                    .produceMessage(argThat(
+                            message -> message.getLogRecord().resource().type() == Resource.TRUSTED_CERTIFICATE));
+        }
+
+        @Test
+        void leavesTheOwnerAsItWas_whenTrustedCaIsDenied() {
+            // given
+            denyResourceAccess(Resource.TRUSTED_CERTIFICATE, ResourceAction.UPDATE);
+            String ownerBefore = associationService.getOwner(Resource.CERTIFICATE, certificate.getUuid()).getUuid();
+            var request = aCertificateUpdateObjectsRequest()
+                    .withOwnerUuid(UUID.randomUUID().toString())
+                    .withTrustedCa(true)
+                    .build();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable update = () -> certificateService.updateCertificateObjects(uuid, request);
+
+            // then
+            assertThatThrownBy(update).isInstanceOf(AccessDeniedException.class);
+            NameAndUuidDto ownerAfter = associationService.getOwner(Resource.CERTIFICATE, certificate.getUuid());
+            assertThat(ownerAfter.getUuid()).isEqualTo(ownerBefore);
+        }
+
+        @Test
+        void refusesTheCertificate_whenTrustedCaIsSetOnAnExpiredCa() {
+            // given
+            makeTheCertificateACaValidFor(Duration.ofDays(-1));
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable update = () -> certificateService.updateCertificateObjects(uuid, request);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Certificate has expired");
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid())).isEmpty();
+        }
+
+        @Test
+        void dropsTheValidationTrust_whenTrustedCaIsClearedOnAnArchivedCa() throws Exception {
+            // given
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+            Certificate archived = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+            archived.setArchived(true);
+            certificateRepository.saveAndFlush(archived);
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(false).build();
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isEmpty();
+            assertThat(x509CertificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getTrustedCa())
+                    .isFalse();
+        }
+
+        @Test
+        void recordsOneTrustChange_whenTrustedCaIsSetTwice() throws Exception {
+            // given
+            turnOnAuditLogs();
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid()))
+                    .hasValueSatisfying(trust -> assertThat(trust.isValidation()).isTrue());
+            verify(auditLogsProducer, times(1))
+                    .produceMessage(argThat(
+                            message -> message.getLogRecord().resource().type() == Resource.TRUSTED_CERTIFICATE));
         }
     }
 
@@ -2692,11 +2869,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void updatesTrustedCaMark_whenNotArchived()
-                throws CertificateOperationException, NotFoundException, AttributeException {
-            // given - a certificate that is not yet a trusted CA
-            certificate.setTrustedCa(false);
-            certificateRepository.save(certificate);
+        void updatesTrustedCaMark_whenNotArchived() throws Exception {
+            // given - a CA that is not yet trusted
+            makeTheCertificateACaValidFor(Duration.ofDays(365));
             SecuredUUID uuid = certificate.getSecuredUuid();
             var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
 
@@ -4308,6 +4483,16 @@ class CertificateServiceITest extends BaseSpringBootTest {
                                 .okJson("{\"meta\":[{\"version\": 2,\"uuid\":\"b42ab690-60fd-11ed-9b6a-0242ac120002\",\"name\":\"ejbcaUsername\",\"description\":\"EJBCA Username\",\"content\":[{\"reference\":\"ShO0lp7qbnE=\",\"data\":\"ShO0lp7qbnE=\"}],\"type\":\"meta\",\"contentType\":\"string\",\"properties\":{\"label\":\"EJBCA Username\",\"visible\":true,\"group\":null,\"global\":false}}]}")));
     }
 
+    private void startAuthServiceWithNoUsers() {
+        authServiceMock = new WireMockServer(WireMockPorts.AUTH_SERVICE);
+        authServiceMock.start();
+        WireMock.configureFor("localhost", authServiceMock.port());
+        authServiceMock
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/auth/users"))
+                        .willReturn(WireMock.okJson("{ \"data\": [] }")));
+    }
+
     private WireMockServer mockUpdateUser() {
         authServiceMock = new WireMockServer(WireMockPorts.AUTH_SERVICE);
         authServiceMock.start();
@@ -4545,5 +4730,27 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     private static AuthenticationInfo fakeAuth() {
         return new AuthenticationInfo(AuthMethod.CERTIFICATE, UUID.randomUUID().toString(), "test-user", List.of());
+    }
+
+    // ── Shared trust helpers ─────────────────────────────────────────────────
+
+    private void makeTheCertificateACaValidFor(Duration validity) {
+        Instant now = Instant.now();
+        certificate.setSubjectType(CertificateSubjectType.ROOT_CA);
+        certificate.setNotBefore(Date.from(now.minus(Duration.ofDays(365))));
+        certificate.setNotAfter(Date.from(now.plus(validity)));
+        certificate.setTrustedCa(false);
+        certificate = certificateRepository.saveAndFlush(certificate);
+    }
+
+    private void turnOnAuditLogs() {
+        AuditLoggingSettingsDto auditLogs = new AuditLoggingSettingsDto();
+        auditLogs.setOutput(AuditLogOutput.ALL);
+        auditLogs.setLogAllModules(true);
+        auditLogs.setLogAllResources(true);
+        LoggingSettingsDto logging = new LoggingSettingsDto();
+        logging.setAuditLogs(auditLogs);
+        logging.setEventLogs(new ResourceLoggingSettingsDto());
+        new SettingsCache().cacheSettings(SettingsSection.LOGGING, logging);
     }
 }

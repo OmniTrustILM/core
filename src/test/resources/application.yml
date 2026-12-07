@@ -275,6 +275,7 @@ provisioning:
       multiplier: 2
   trusted-certificates:
     enabled: true
+    reconcile-on-startup: false
 
 crypto-asset:
   pqc-sweep:

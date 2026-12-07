@@ -43,6 +43,10 @@ public interface SigningProfileVersionRepository extends JpaRepository<SigningPr
     @Query("SELECT p FROM SigningProfileVersion v JOIN v.signingProfile p WHERE v.timestampSourceProfileUuid = :timestampSourceProfileUuid AND v.version = p.latestVersion ORDER BY p.name")
     List<SigningProfile> findSigningProfilesUsingTimestampSourceProfileInLatestVersion(UUID timestampSourceProfileUuid);
 
+    /** Fetches each profile with its version, so the version checked is the one that named the source. */
+    @Query("SELECT v FROM SigningProfileVersion v JOIN FETCH v.signingProfile p WHERE v.timestampSourceProfileUuid = :timestampSourceProfileUuid AND v.version = p.latestVersion ORDER BY p.name")
+    List<SigningProfileVersion> findLatestVersionsUsingTimestampSourceProfile(UUID timestampSourceProfileUuid);
+
     /** Fetches the profile with its version, so a caller outside a transaction reads the profile in the same query. */
     @Query("SELECT v FROM SigningProfileVersion v JOIN FETCH v.signingProfile p WHERE v.signingProfileUuid = :signingProfileUuid AND v.version = p.latestVersion")
     Optional<SigningProfileVersion> findLatestByProfileUuid(UUID signingProfileUuid);
