@@ -236,15 +236,21 @@ class TrustedCertificateServiceImplTest {
     @Test
     void linksEachBundleCertificateToItsOwnInventoryCopy_whenTheBundleHasSeveralCertificates() {
         // given
+        var platformOnlyFingerprint = "ff06";
+        var notInInventoryFingerprint = "aa07";
+        var validationTrustedFingerprint = "bb08";
         UUID platformOnlyCopy = UUID.randomUUID();
         UUID validationTrustedCopy = UUID.randomUUID();
-        stubDeploymentBundle(aBundleCertificateWithFingerprint("ff06"), aBundleCertificateWithFingerprint("aa07"),
-                aBundleCertificateWithFingerprint("bb08"));
+        stubDeploymentBundle(aBundleCertificateWithFingerprint(platformOnlyFingerprint),
+                aBundleCertificateWithFingerprint(notInInventoryFingerprint),
+                aBundleCertificateWithFingerprint(validationTrustedFingerprint));
         // matches arrive in another order than the bundle's, so pairing by position would fail
-        when(trustedCertificateRepository.findInventoryTrustByFingerprintIn(Set.of("ff06", "aa07", "bb08")))
+        when(trustedCertificateRepository
+                .findInventoryTrustByFingerprintIn(
+                        Set.of(platformOnlyFingerprint, notInInventoryFingerprint, validationTrustedFingerprint)))
                 .thenReturn(List
-                        .of(new InventoryTrustMatch("bb08", validationTrustedCopy, true),
-                                new InventoryTrustMatch("ff06", platformOnlyCopy, false)));
+                        .of(new InventoryTrustMatch(validationTrustedFingerprint, validationTrustedCopy, true),
+                                new InventoryTrustMatch(platformOnlyFingerprint, platformOnlyCopy, false)));
 
         // when
         TrustedCertificatePlatformDto platform = service.getPlatformTrust();
@@ -253,9 +259,11 @@ class TrustedCertificateServiceImplTest {
         assertThat(platform.getCertificates())
                 .extracting(PlatformBundleCertificateDto::getFingerprint,
                         PlatformBundleCertificateDto::getCertificateUuid, PlatformBundleCertificateDto::getPurposes)
-                .containsExactly(tuple("ff06", platformOnlyCopy.toString(), Set.of(TrustedCertificatePurpose.PLATFORM)),
-                        tuple("aa07", null, Set.of(TrustedCertificatePurpose.PLATFORM)),
-                        tuple("bb08", validationTrustedCopy.toString(),
+                .containsExactly(
+                        tuple(platformOnlyFingerprint, platformOnlyCopy.toString(),
+                                Set.of(TrustedCertificatePurpose.PLATFORM)),
+                        tuple(notInInventoryFingerprint, null, Set.of(TrustedCertificatePurpose.PLATFORM)),
+                        tuple(validationTrustedFingerprint, validationTrustedCopy.toString(),
                                 Set.of(TrustedCertificatePurpose.VALIDATION, TrustedCertificatePurpose.PLATFORM)));
     }
 
