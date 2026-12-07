@@ -117,7 +117,7 @@ public final class CvcCrypto {
                     .getInstance("RSA", PROVIDER)
                     .generatePublic(
                             new RSAPublicKeySpec(new BigInteger(1, key.modulus()), new BigInteger(1, key.exponent())));
-        } catch (GeneralSecurityException e) {
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
             throw new CvcFormatException("The public key cannot be used");
         }
     }

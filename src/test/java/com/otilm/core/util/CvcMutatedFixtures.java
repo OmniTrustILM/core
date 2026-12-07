@@ -204,6 +204,24 @@ public final class CvcMutatedFixtures {
         }
     }
 
+    /** The key object of an RSA key pair whose modulus and exponent carry a leading zero byte each. */
+    public static byte[] rsaKeyObjectWithLeadingZeroes(String oid, KeyPair pair) {
+        try {
+            RSAPublicKey key = (RSAPublicKey) pair.getPublic();
+            return tlv(0x7F49, new ASN1ObjectIdentifier(oid).getEncoded(),
+                    tlv(0x81, withLeadingZero(unsignedBytes(key.getModulus()))),
+                    tlv(0x82, withLeadingZero(unsignedBytes(key.getPublicExponent()))));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static byte[] withLeadingZero(byte[] number) {
+        byte[] padded = new byte[number.length + 1];
+        System.arraycopy(number, 0, padded, 1, number.length);
+        return padded;
+    }
+
     /** The key object of an RSA key pair with the given exponent in place of its own. */
     public static byte[] rsaKeyObjectWithExponent(String oid, KeyPair pair, byte[] exponent) {
         try {
@@ -259,10 +277,20 @@ public final class CvcMutatedFixtures {
 
     /** A request that has the body fields of the sample request, with the RSA key, signed with it. */
     public static byte[] rsaRequest(String sample, String keyOid, String signatureAlgorithm, KeyPair pair) {
+        return rsaRequest(sample, rsaKeyObject(keyOid, pair), signatureAlgorithm, pair);
+    }
+
+    /** The same request, with the modulus and the exponent of the key written with a leading zero byte. */
+    public static byte[] rsaRequestWithLeadingZeroes(String sample, String keyOid, String signatureAlgorithm,
+            KeyPair pair) {
+        return rsaRequest(sample, rsaKeyObjectWithLeadingZeroes(keyOid, pair), signatureAlgorithm, pair);
+    }
+
+    private static byte[] rsaRequest(String sample, byte[] keyObject, String signatureAlgorithm, KeyPair pair) {
         try {
             ByteArrayOutputStream body = new ByteArrayOutputStream();
             for (BerTlv field : BerTlv.readSingle(CvcFixtures.request(sample).body().encoded()).children()) {
-                body.writeBytes(field.tag() == 0x7F49 ? rsaKeyObject(keyOid, pair) : field.encoded());
+                body.writeBytes(field.tag() == 0x7F49 ? keyObject : field.encoded());
             }
             byte[] bodyObject = tlv(0x7F4E, body.toByteArray());
             return tlv(0x7F21, bodyObject, tlv(0x5F37, signRsa(signatureAlgorithm, pair, bodyObject)));
