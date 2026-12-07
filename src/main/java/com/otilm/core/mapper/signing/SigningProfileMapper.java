@@ -208,7 +208,8 @@ public class SigningProfileMapper {
                 new ManagedContentSigningWorkflow(version.getSignatureFormattingConnectorUuid(),
                         cacheSafeList(signatureFormattingConnectorAttributes), version.getSignatureFamily(),
                         version.getSignatureLevel(), version.getTimestampSourceProfileUuid(),
-                        toCertificatePurpose(version), Set.copyOf(safeList(version.getAllowedRequestAttributes()))),
+                        toCertificatePurpose(version),
+                        Set.copyOf(safeList(version.getAllowedSigningRequestAttributes()))),
                 buildManagedSchemeModel(version, signingOperationAttributes), buildRecordPolicyModel(version));
     }
 
@@ -293,7 +294,9 @@ public class SigningProfileMapper {
         wf.setLevel(version.getSignatureLevel());
         wf.setRequireNonRepudiation(version.isRequireNonRepudiation());
         wf.setRequiredExtendedKeyUsageOids(new LinkedHashSet<>(safeList(version.getRequiredExtendedKeyUsageOids())));
-        wf.setAllowedRequestAttributes(new LinkedHashSet<>(safeList(version.getAllowedRequestAttributes())));
+        wf
+                .setAllowedSigningRequestAttributes(
+                        new LinkedHashSet<>(safeList(version.getAllowedSigningRequestAttributes())));
         if (version.getTimestampSourceProfileUuid() != null) {
             NameAndUuidDto timestampSourceProfile = new NameAndUuidDto();
             timestampSourceProfile.setUuid(version.getTimestampSourceProfileUuid().toString());
