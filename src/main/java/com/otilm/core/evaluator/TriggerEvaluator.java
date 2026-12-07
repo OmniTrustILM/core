@@ -301,8 +301,13 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                     // ApprovalStatusEnum lacks @JsonValue, so rule filters store its constant names.
                     objectValue = ((Enum<?>) objectValue).name();
                 } else if (filterField.getEnumClass() != null && !(objectValue instanceof String)) {
-                    // a text column already holds the code; anything else that is not an enum must still fail
-                    objectValue = ((IPlatformEnum) objectValue).getCode();
+                    // a text column already holds the code; any other value that is not an enum must still fail
+                    if (!(objectValue instanceof IPlatformEnum platformEnum)) {
+                        throw new RuleException("Condition on field '%s' cannot be evaluated: the property holds a "
+                                .formatted(filterField.getLabel())
+                                + "value that is not one of the identifiers of the field.");
+                    }
+                    objectValue = platformEnum.getCode();
                 }
                 return comparison.test(objectValue, conditionValue);
             }

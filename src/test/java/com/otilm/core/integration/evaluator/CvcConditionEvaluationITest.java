@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateRequestEntityBuilder.aCertificateRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -62,7 +63,7 @@ class CvcConditionEvaluationITest extends BaseSpringBootTest {
     void failsTheCondition_whenAnEnumFieldHoldsANumberInsteadOfAnIdentifier() {
         // given — the key usage of a request is stored as a bit mask, not as the code of a usage
         var keyUsageBitMask = 128;
-        X509CertificateRequestEntity request = new X509CertificateRequestEntity();
+        X509CertificateRequestEntity request = aCertificateRequest().build();
         request.setKeyUsage(keyUsageBitMask);
 
         // when
@@ -71,7 +72,10 @@ class CvcConditionEvaluationITest extends BaseSpringBootTest {
                         List.of("digitalSignature")), request, Resource.CERTIFICATE_REQUEST);
 
         // then
-        assertThatThrownBy(evaluating).isInstanceOf(RuleException.class);
+        assertThatThrownBy(evaluating)
+                .isInstanceOf(RuleException.class)
+                .hasMessageContaining("cannot be evaluated")
+                .hasMessageNotContaining("cannot be used with operator");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
