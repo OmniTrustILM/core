@@ -149,6 +149,7 @@ import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.enums.FilterField;
+import com.otilm.core.exception.CertificateNotUploadedException;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.jms.producers.NotificationProducer;
 import com.otilm.core.messaging.model.NotificationMessage;
@@ -1151,11 +1152,14 @@ class CertificateServiceITest extends BaseSpringBootTest {
             certificateUploadTriggerSeeder.seedIgnoreTrigger();
             var request = anUploadCertificateRequest().withCertificate(x509Cert).build();
 
-            // when / then
-            assertThatThrownBy(() -> certificateService.uploadSync(request))
-                    .isInstanceOf(CertificateException.class)
-                    .hasMessage(
-                            "Certificate was not uploaded. See Certificate Uploaded Event History for more details.");
+            // when
+            ThrowingCallable uploadSync = () -> certificateService.uploadSync(request);
+
+            // then
+            assertThatThrownBy(uploadSync)
+                    .isInstanceOf(CertificateNotUploadedException.class)
+                    .hasMessageContaining("Certificate was not uploaded")
+                    .hasMessageContaining("See Certificate Uploaded Event History for more details.");
         }
 
         @Test
