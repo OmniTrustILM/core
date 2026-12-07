@@ -2,6 +2,7 @@ package com.otilm.core.dao.repository;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
 import com.otilm.core.dao.entity.TrustedCertificate;
+import com.otilm.core.model.trust.InventoryTrustMatch;
 import com.otilm.core.model.trust.TrustRow;
 import jakarta.persistence.LockModeType;
 import java.time.OffsetDateTime;
@@ -45,6 +46,15 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
              WHERE t.platform = true OR t.platformRemovalPending = true
             """)
     List<TrustRow> findPlatformRows();
+
+    /** The inventory certificates that have one of the fingerprints, each with its validation trust. */
+    @Query("""
+            SELECT new com.otilm.core.model.trust.InventoryTrustMatch(c.fingerprint, c.uuid,
+                       COALESCE(t.validation, false))
+              FROM Certificate c LEFT JOIN TrustedCertificate t ON t.certificateUuid = c.uuid
+             WHERE c.fingerprint IN :fingerprints
+            """)
+    List<InventoryTrustMatch> findInventoryTrustByFingerprintIn(@Param("fingerprints") Collection<String> fingerprints);
 
     @EntityGraph(attributePaths = {"certificate", "certificate.certificateContent"})
     List<TrustedCertificate> findAllWithCertificateByPlatformStateIn(
