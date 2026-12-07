@@ -486,7 +486,8 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     /**
      * A CVCA certificate that signs itself carries the domain parameters of its key, a link certificate may, and a DV
-     * or terminal certificate never does: it uses those of its CVCA (TR-03110 Part 3, D.3.3).
+     * or terminal certificate never does: it uses those of its CVCA (TR-03110 Part 3, D.3.3). An RSA key has no domain
+     * parameters, so only an elliptic curve key is held to this.
      */
     private static void requireDomainParametersWhereAllowed(CvcCertificate certificate) {
         CvcBody body = certificate.body();

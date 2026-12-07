@@ -51,6 +51,7 @@ class CvcCertificateTypeHandlerRsaTest {
         assertThat(stamped.getPublicKeyAlgorithm()).isEqualTo("RSA");
         assertThat(stamped.getKeySize()).isEqualTo(modulusBits);
         assertThat(stamped.getSubjectType()).isEqualTo(CertificateSubjectType.ROOT_CA);
+        assertThat(stamped.getSignatureAlgorithm()).isEqualTo(SHA256_RSA);
         assertThat(stamped.getPublicKeyFingerprint()).isNotBlank();
     }
 
@@ -136,8 +137,8 @@ class CvcCertificateTypeHandlerRsaTest {
     @Test
     void acceptsTheRenewal_whenTheRequestCarriesTheRsaKeyOfTheCertificate() {
         // given
-        ParsedCertificate current = rsaCertificateOfTheRequestHolder(RSA_2048);
-        ParsedRequest request = rsaRequestFor(RSA_2048);
+        ParsedCertificate current = parseRsaCertificateOfTheRequestHolder(RSA_2048);
+        ParsedRequest request = parseRsaRequestFor(RSA_2048);
 
         // when
         Throwable thrown = catchThrowable(() -> handler.requireSameKey(request, current));
@@ -149,7 +150,7 @@ class CvcCertificateTypeHandlerRsaTest {
     @Test
     void acceptsTheRenewal_whenTheRequestWritesTheRsaKeyOfTheCertificateWithLeadingZeroes() {
         // given
-        ParsedCertificate current = rsaCertificateOfTheRequestHolder(RSA_2048);
+        ParsedCertificate current = parseRsaCertificateOfTheRequestHolder(RSA_2048);
         ParsedRequest request = handler
                 .parseRequest(CvcMutatedFixtures
                         .rsaRequestWithLeadingZeroes("request-00001.cvreq", SHA256_RSA_KEY_OID, SHA256_RSA, RSA_2048))
@@ -165,8 +166,8 @@ class CvcCertificateTypeHandlerRsaTest {
     @Test
     void refusesTheRenewal_whenTheRequestCarriesAnotherRsaKey() {
         // given
-        ParsedCertificate current = rsaCertificateOfTheRequestHolder(RSA_2048);
-        ParsedRequest request = rsaRequestFor(ANOTHER_RSA_2048);
+        ParsedCertificate current = parseRsaCertificateOfTheRequestHolder(RSA_2048);
+        ParsedRequest request = parseRsaRequestFor(ANOTHER_RSA_2048);
 
         // when
         ThrowingCallable checking = () -> handler.requireSameKey(request, current);
@@ -178,8 +179,8 @@ class CvcCertificateTypeHandlerRsaTest {
     @Test
     void acceptsTheRekey_whenTheRequestCarriesANewRsaKeyForTheSameHolder() {
         // given
-        ParsedCertificate current = rsaCertificateOfTheRequestHolder(RSA_2048);
-        ParsedRequest request = rsaRequestFor(ANOTHER_RSA_2048);
+        ParsedCertificate current = parseRsaCertificateOfTheRequestHolder(RSA_2048);
+        ParsedRequest request = parseRsaRequestFor(ANOTHER_RSA_2048);
 
         // when
         Throwable thrown = catchThrowable(() -> handler.checkRekeyRequest(request, current));
@@ -191,8 +192,8 @@ class CvcCertificateTypeHandlerRsaTest {
     @Test
     void refusesTheRekey_whenTheRequestReusesTheRsaKeyOfTheCertificate() {
         // given
-        ParsedCertificate current = rsaCertificateOfTheRequestHolder(RSA_2048);
-        ParsedRequest request = rsaRequestFor(RSA_2048);
+        ParsedCertificate current = parseRsaCertificateOfTheRequestHolder(RSA_2048);
+        ParsedRequest request = parseRsaRequestFor(RSA_2048);
 
         // when
         ThrowingCallable checking = () -> handler.checkRekeyRequest(request, current);
@@ -204,7 +205,7 @@ class CvcCertificateTypeHandlerRsaTest {
     @Test
     void refusesTheRekey_whenTheRequestReusesTheRsaKeyWrittenWithLeadingZeroes() {
         // given
-        ParsedCertificate current = rsaCertificateOfTheRequestHolder(RSA_2048);
+        ParsedCertificate current = parseRsaCertificateOfTheRequestHolder(RSA_2048);
         ParsedRequest request = handler
                 .parseRequest(CvcMutatedFixtures
                         .rsaRequestWithLeadingZeroes("request-00001.cvreq", SHA256_RSA_KEY_OID, SHA256_RSA, RSA_2048))
@@ -219,13 +220,13 @@ class CvcCertificateTypeHandlerRsaTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private ParsedRequest rsaRequestFor(KeyPair key) {
+    private ParsedRequest parseRsaRequestFor(KeyPair key) {
         return handler
                 .parseRequest(CvcMutatedFixtures.rsaRequest("request-00001.cvreq", SHA256_RSA_KEY_OID, SHA256_RSA, key))
                 .orElseThrow();
     }
 
-    private ParsedCertificate rsaCertificateOfTheRequestHolder(KeyPair key) {
+    private ParsedCertificate parseRsaCertificateOfTheRequestHolder(KeyPair key) {
         String holder = CvcFixtures.request("request-00001.cvreq").body().holderReference();
         return handler
                 .parseCertificate(CvcMutatedFixtures

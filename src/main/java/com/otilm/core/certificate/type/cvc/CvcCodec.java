@@ -249,7 +249,8 @@ public final class CvcCodec {
     }
 
     /**
-     * The objects of an RSA key follow its identifier in the order of Table 30: the composite modulus, the exponent.
+     * The objects of an RSA key follow its identifier in the order of Table 29 (D.3.1): the composite modulus, the
+     * exponent.
      */
     private static CvcPublicKey parseRsaKey(String oid, List<BerTlv> fields) {
         if (fields.size() != 3 || fields.get(1).tag() != TAG_RSA_MODULUS || fields.get(2).tag() != TAG_RSA_EXPONENT) {

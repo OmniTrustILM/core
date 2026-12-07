@@ -21,7 +21,8 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
 /**
- * Certificates and requests composed from parts of the samples, for structures no sample has. Signatures are dummies.
+ * Certificates and requests composed from parts of the samples, for structures no sample has. The signatures of the
+ * fixtures built with a key are made with it and verify; the others are dummies.
  */
 public final class CvcMutatedFixtures {
 

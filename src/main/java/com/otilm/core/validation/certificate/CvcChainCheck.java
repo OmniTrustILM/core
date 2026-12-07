@@ -77,7 +77,7 @@ final class CvcChainCheck {
                     "A certificate of the role " + issuer.body().authorization().role() + " does not issue one of "
                             + "the role " + subject.body().authorization().role() + ".");
         }
-        if (usesAnotherCurve(subject, issuer)) {
+        if (usesAnotherDomain(subject, issuer)) {
             return chainResult(CertificateValidationStatus.INVALID,
                     "The public key does not use the domain parameters of its issuer: every certificate of a chain "
                             + "uses those of its CVCA.");
@@ -105,7 +105,7 @@ final class CvcChainCheck {
     static boolean isRefusedForTheDatesOfTheIssuerOnly(CvcCertificate subject, CvcCertificate issuer,
             CertificateValidationStatus issuerStatus) {
         return issuer != null && mayIssue(issuer.body().authorization().role(), subject.body().authorization().role())
-                && !usesAnotherCurve(subject, issuer) && isDocumentVerifierThatCannotIssue(issuer, issuerStatus);
+                && !usesAnotherDomain(subject, issuer) && isDocumentVerifierThatCannotIssue(issuer, issuerStatus);
     }
 
     /** A CVCA issues CVCAs and Document Verifiers, a Document Verifier issues terminals, a terminal issues nothing. */
@@ -133,8 +133,11 @@ final class CvcChainCheck {
                 && CvcCrypto.verify(certificate, certificate.body().publicKey());
     }
 
-    /** A CVCA link certificate may switch the parameters, so only the others are held to those of their issuer. */
-    private static boolean usesAnotherCurve(CvcCertificate subject, CvcCertificate issuer) {
+    /**
+     * A CVCA link certificate may switch the key kind or the parameters, so only the others are held to the kind and
+     * the parameters of their issuer.
+     */
+    private static boolean usesAnotherDomain(CvcCertificate subject, CvcCertificate issuer) {
         if (ROLE_CVCA.equals(subject.body().authorization().role())) {
             return false;
         }

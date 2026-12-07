@@ -23,10 +23,8 @@ class CvcRsaTest {
     private static final KeyPair RSA_2048 = CvcMutatedFixtures.newRsaKeyPair(2048);
 
     private static final String ALGORITHMS = """
-            0.4.0.127.0.7.2.2.2.1.1,SHA1withRSA
             0.4.0.127.0.7.2.2.2.1.2,SHA256withRSA
             0.4.0.127.0.7.2.2.2.1.5,SHA512withRSA
-            0.4.0.127.0.7.2.2.2.1.3,SHA1withRSAandMGF1
             0.4.0.127.0.7.2.2.2.1.4,SHA256withRSAandMGF1
             0.4.0.127.0.7.2.2.2.1.6,SHA512withRSAandMGF1
             """;
@@ -91,6 +89,34 @@ class CvcRsaTest {
 
         // then
         assertThat(valid).isFalse();
+    }
+
+    @Test
+    void refusesTheSignature_whenTheKeyIsTooShortForTheSaltOfItsPssHash() {
+        // given — a 1024-bit key naming PSS with SHA-512, whose 64-byte hash and 64-byte salt do not fit
+        String pssSha512KeyOid = "0.4.0.127.0.7.2.2.2.1.6";
+        KeyPair shortKey = CvcMutatedFixtures.newRsaKeyPair(1024);
+        CvcCertificate cvca = CvcCodec
+                .parseCertificate(CvcMutatedFixtures.selfSignedRsaCvca(pssSha512KeyOid, "SHA256withRSA", shortKey));
+
+        // when
+        boolean valid = CvcCrypto.verify(cvca, cvca.body().publicKey());
+
+        // then
+        assertThat(valid).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0.4.0.127.0.7.2.2.2.1.1", "0.4.0.127.0.7.2.2.2.1.3"})
+    void refusesTheKey_whenItNamesAnRsaSignatureWithSha1(String sha1KeyOid) {
+        // given
+        byte[] content = CvcMutatedFixtures.selfSignedRsaCvca(sha1KeyOid, "SHA1withRSA", RSA_2048);
+
+        // when
+        ThrowingCallable parsing = () -> CvcCodec.parseCertificate(content);
+
+        // then
+        assertThatThrownBy(parsing).isInstanceOf(CvcFormatException.class).hasMessageContaining("not supported");
     }
 
     @Test
@@ -202,7 +228,7 @@ class CvcRsaTest {
     }
 
     @Test
-    void takesTheKeysAsOne_whenOneEncodingOfTheModulusHasALeadingZeroByte() {
+    void takesTheKeysAsOne_whenOneEncodingOfTheModulusAndTheExponentHasLeadingZeroBytes() {
         // given
         CvcPublicKey key = CvcPublicKey
                 .rsa("0.4.0.127.0.7.2.2.2.1.2", new byte[]{(byte) 0xc5, 0x31, 0x07}, new byte[]{0x01, 0x00, 0x01});
@@ -316,6 +342,8 @@ class CvcRsaTest {
                         arguments(named("even modulus", BigInteger.ONE.shiftLeft(2047)), exponent),
                         arguments(named("exponent 1", modulus), BigInteger.ONE),
                         arguments(named("even exponent", modulus), BigInteger.valueOf(65536)),
+                        arguments(named("exponent of 33 bits", modulus),
+                                BigInteger.ONE.shiftLeft(32).add(BigInteger.ONE)),
                         arguments(named("exponent equal to the modulus", modulus), modulus),
                         arguments(named("exponent above the modulus", modulus), modulus.add(BigInteger.TWO)));
     }

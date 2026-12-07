@@ -5,8 +5,9 @@ import java.util.Optional;
 import org.bouncycastle.asn1.eac.EACObjectIdentifiers;
 
 /**
- * The signature algorithms of a CVC key, named by the object identifier of the key (TR-03110 Part 3, appendix A.6.2.2).
- * The SHA-1 variant of ECDSA is not supported: a signature made with it is not accepted.
+ * The signature algorithms of a CVC key, named by the object identifier of the key (TR-03110 Part 3 v2.21, appendix
+ * A.7.3 for RSA and A.7.4 for ECDSA). The SHA-1 variants of RSA, RSA-PSS and ECDSA are not supported, as the
+ * specification deprecates SHA-1 for all three: a signature made with it is not accepted.
  */
 final class CvcAlgorithms {
 
@@ -17,17 +18,11 @@ final class CvcAlgorithms {
     private static final Map<String, Algorithm> SUPPORTED = Map
             .ofEntries(
                     Map
-                            .entry(EACObjectIdentifiers.id_TA_RSA_v1_5_SHA_1.getId(),
-                                    new Algorithm("SHA1withRSA", "SHA1withRSA")),
-                    Map
                             .entry(EACObjectIdentifiers.id_TA_RSA_v1_5_SHA_256.getId(),
                                     new Algorithm("SHA256withRSA", "SHA256withRSA")),
                     Map
                             .entry(EACObjectIdentifiers.id_TA_RSA_v1_5_SHA_512.getId(),
                                     new Algorithm("SHA512withRSA", "SHA512withRSA")),
-                    Map
-                            .entry(EACObjectIdentifiers.id_TA_RSA_PSS_SHA_1.getId(),
-                                    new Algorithm("SHA1withRSAandMGF1", "SHA1withRSAandMGF1")),
                     Map
                             .entry(EACObjectIdentifiers.id_TA_RSA_PSS_SHA_256.getId(),
                                     new Algorithm("SHA256withRSAandMGF1", "SHA256withRSAandMGF1")),

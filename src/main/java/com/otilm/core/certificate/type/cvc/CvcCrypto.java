@@ -26,6 +26,7 @@ public final class CvcCrypto {
 
     private static final int MIN_RSA_BITS = 1024;
     private static final int MAX_RSA_BITS = 8192;
+    private static final int MAX_RSA_EXPONENT_BITS = 32;
 
     /** The domain parameters TR-03110 standardizes, which BouncyCastle has no table of. */
     private static final List<String> CURVES = List
@@ -39,7 +40,7 @@ public final class CvcCrypto {
      * The named curve of the key: the one its domain parameters describe, or, for a key that leaves them to the CVCA,
      * the one its public point lies on.
      *
-     * @throws CvcFormatException when the key is on none of the supported curves
+     * @throws CvcFormatException when the key is an RSA key or is on none of the supported curves
      */
     public static String curveOf(CvcPublicKey key) {
         if (key.isRsa()) {
@@ -72,9 +73,9 @@ public final class CvcCrypto {
     }
 
     /**
-     * Refuses an RSA key whose modulus is too short or too long, or even, or whose exponent is even or not below the
-     * modulus. It checks size and parity only: the provider refuses further keys, such as a modulus with a small
-     * factor, when {@link #publicKeyOf} builds the key.
+     * Refuses an RSA key whose modulus is too short or too long, or even, or whose exponent is even, below 3, longer
+     * than 32 bits (TR-03110 Part 3, A.7.3.2) or not below the modulus. It does not run the checks of the provider,
+     * which refuses further keys, such as a modulus with a small factor, when {@link #publicKeyOf} builds the key.
      *
      * @throws CvcFormatException when the key is unusable
      */
@@ -83,8 +84,10 @@ public final class CvcCrypto {
             throw new CvcFormatException(
                     "The RSA modulus must be odd and between " + MIN_RSA_BITS + " and " + MAX_RSA_BITS + " bits long");
         }
-        if (exponent.compareTo(BigInteger.valueOf(3)) < 0 || !exponent.testBit(0) || exponent.compareTo(modulus) >= 0) {
-            throw new CvcFormatException("The RSA public exponent must be odd, at least 3 and below the modulus");
+        if (exponent.compareTo(BigInteger.valueOf(3)) < 0 || !exponent.testBit(0)
+                || exponent.bitLength() > MAX_RSA_EXPONENT_BITS || exponent.compareTo(modulus) >= 0) {
+            throw new CvcFormatException("The RSA public exponent must be odd, at least 3, at most "
+                    + MAX_RSA_EXPONENT_BITS + " bits long and below the modulus");
         }
     }
 
@@ -162,7 +165,7 @@ public final class CvcCrypto {
             verifier.initVerify(publicKeyOf(signer));
             verifier.update(data);
             return verifier.verify(signature);
-        } catch (GeneralSecurityException | CvcFormatException e) {
+        } catch (GeneralSecurityException | CvcFormatException | IllegalArgumentException e) {
             return false;
         }
     }
