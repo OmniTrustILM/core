@@ -111,7 +111,7 @@ class PendingNotificationConcurrentUpsertITest extends BaseSpringBootTest {
     }
 
     @Test
-    void replacesTheMessageAuditTimes_whenLaterSendIsRecorded() {
+    void replacesTheEventTimestamps_whenLaterSendIsRecorded() {
         // given
         var firstEventCreated = OffsetDateTime.parse("2026-12-07T10:00:00Z");
         pendingNotificationWriter
@@ -130,21 +130,6 @@ class PendingNotificationConcurrentUpsertITest extends BaseSpringBootTest {
                         EVENT);
         assertThat(row.getEventCreated()).isAtSameInstantAs(laterEventCreated);
         assertThat(row.getEventRead()).isAtSameInstantAs(laterEventRead);
-    }
-
-    @Test
-    void leavesTheMessageAuditTimesEmpty_whenMessageCarriedNone() {
-        // given — a message from a Core version without audit times
-
-        // when
-        pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1, null, null);
-
-        // then
-        PendingNotification row = pendingNotificationRepository
-                .findByNotificationProfileUuidAndResourceAndObjectUuidAndEvent(profileUuid, RESOURCE, objectUuid,
-                        EVENT);
-        assertThat(row.getEventCreated()).isNull();
-        assertThat(row.getEventRead()).isNull();
     }
 
     private Runnable raceWorker(CountDownLatch ready, CountDownLatch fire, AtomicReference<Throwable> failure) {

@@ -17,7 +17,7 @@ class AbstractMessageTest {
     private static final ObjectMapper JMS_MAPPER = ObjectMapperFactory.jmsMessage(new Jackson2ObjectMapperBuilder());
 
     @Test
-    void setsCreationTime_whenMessageIsCreated() {
+    void setsEventTimestampToCreationTime_whenMessageIsCreated() {
         // given
         var before = OffsetDateTime.now();
 
@@ -30,17 +30,17 @@ class AbstractMessageTest {
     }
 
     @Test
-    void keepsTheProducersCreationTime_whenMessageIsRead() throws Exception {
+    void keepsTheProducersEventTimestamp_whenMessageIsRead() throws Exception {
         // given
-        var producerCreatedTimeStamp = OffsetDateTime.parse("2026-01-02T03:04:05Z");
+        var producerEventTimestamp = OffsetDateTime.parse("2026-01-02T03:04:05Z");
         ObjectNode written = JMS_MAPPER.valueToTree(anEventMessage());
-        written.put("createdTimeStamp", producerCreatedTimeStamp.toString());
+        written.put("eventTimestamp", producerEventTimestamp.toString());
 
         // when
         EventMessage read = JMS_MAPPER.treeToValue(written, EventMessage.class);
 
         // then
-        assertThat(read.getEventTimestamp()).isAtSameInstantAs(producerCreatedTimeStamp);
+        assertThat(read.getEventTimestamp()).isAtSameInstantAs(producerEventTimestamp);
     }
 
     @Test
@@ -53,14 +53,14 @@ class AbstractMessageTest {
         ObjectNode written = JMS_MAPPER.valueToTree(readMessage);
 
         // then
-        assertThat(written.has("readTimeStamp")).isFalse();
+        assertThat(written.has("readTimestamp")).isFalse();
     }
 
     @Test
     void ignoresReadTime_whenMessageCarriesOne() throws Exception {
         // given
         ObjectNode written = JMS_MAPPER.valueToTree(anEventMessage());
-        written.put("readTimeStamp", "2026-01-02T03:04:05Z");
+        written.put("readTimestamp", "2026-01-02T03:04:05Z");
 
         // when
         EventMessage read = JMS_MAPPER.treeToValue(written, EventMessage.class);

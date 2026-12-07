@@ -15,6 +15,7 @@ import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.ComplianceInternalService;
 import com.otilm.core.service.writer.PendingNotificationWriter;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -47,9 +48,13 @@ public class CertificateNotCompliantEventHandler extends CertificateEventsHandle
         return new EventMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, Resource.CERTIFICATE, objectUuid, null);
     }
 
-    public static EventMessage constructReminderEventMessage(UUID objectUuid) {
+    /**
+     * @param runTimestamp scheduled instant of the run raising the reminder, from which the notification profile's
+     * frequency counts
+     */
+    public static EventMessage constructReminderEventMessage(UUID objectUuid, OffsetDateTime runTimestamp) {
         return new EventMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, Resource.CERTIFICATE, objectUuid,
-                REMINDER_DATA);
+                REMINDER_DATA, runTimestamp);
     }
 
     @Override

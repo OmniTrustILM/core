@@ -27,7 +27,16 @@ public class EventMessage extends AbstractMessage {
     private ScheduledJobInfo scheduledJobInfo;
 
     public EventMessage(ResourceEvent event, Resource resource, UUID objectUuid, Object data) {
-        super(OffsetDateTime.now());
+        this(event, resource, objectUuid, data, null);
+    }
+
+    /**
+     * An event that counts as raised at {@code eventTimestamp} rather than when this message is created, such as one
+     * raised by a scheduled run on behalf of the run's scheduled instant.
+     */
+    public EventMessage(ResourceEvent event, Resource resource, UUID objectUuid, Object data,
+            OffsetDateTime eventTimestamp) {
+        super(eventTimestamp);
         this.event = event;
         this.resource = resource;
         this.objectUuid = objectUuid;

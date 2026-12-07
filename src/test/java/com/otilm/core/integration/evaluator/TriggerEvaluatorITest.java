@@ -1832,7 +1832,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         group2.setName("groupName2");
         group2 = groupRepository.save(group2);
         executionItem.setData(List.of(group.getUuid().toString(), group2.getUuid().toString()));
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<UUID> groupUuids = associationService.getGroupUuids(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertEquals(2, groupUuids.size());
@@ -1855,7 +1855,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
                         .get(WireMock.urlPathMatching("/auth/users/[^/]+"))
                         .willReturn(WireMock.okJson("{ \"username\": \"ownerName\"}")));
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         NameAndUuidDto owner = associationService.getOwner(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertNotNull(owner);
@@ -1903,7 +1903,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
 
         CertificateDetail certificateDetailDto = certificateService.getCertificate(certificate.getSecuredUuid());
         Assertions.assertNotNull(certificate);
@@ -1925,19 +1925,19 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setFieldSource(FilterFieldSource.CUSTOM);
         executionItem.setFieldIdentifier("custom|STRING");
         executionItem.setData(List.of(linkedHashSet));
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
         List<ResponseAttribute> responseAttributes = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertEquals(1, ((ResponseAttributeV3) responseAttributes.getFirst()).getContent().size());
 
         executionItem.setData(null);
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
         responseAttributes = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertTrue(responseAttributes.isEmpty());
 
         executionItem.setData(List.of());
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
         responseAttributes = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertTrue(responseAttributes.isEmpty());
@@ -1961,7 +1961,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
         Assertions.assertEquals(0, triggerHistory.getRecords().size());
     }
 
@@ -2000,7 +2000,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setSourceFieldIdentifier("metaSource|STRING");
         executionItem.setData(null);
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -2059,7 +2059,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
 
         Assertions.assertEquals(1, triggerHistory.getRecords().size(), "the rejected mapping is recorded");
         ResponseAttributeV3 stored = (ResponseAttributeV3) attributeEngine
@@ -2098,7 +2098,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setSourceFieldIdentifier("customSource|STRING");
         executionItem.setData(null);
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -2128,7 +2128,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -2176,7 +2176,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setSourceFieldIdentifier("dataSource|STRING");
         executionItem.setData(null);
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -2228,7 +2228,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setSourceFieldIdentifier("dataSourceV2|STRING");
         executionItem.setData(null);
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());

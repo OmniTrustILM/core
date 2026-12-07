@@ -7,6 +7,7 @@ import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import jakarta.transaction.Transactional;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import lombok.NoArgsConstructor;
 import org.slf4j.Logger;
@@ -44,12 +45,15 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
     }
 
     public ScheduledTaskResult performJob(final ScheduledJobInfo scheduledJobInfo, final Object taskData) {
-        var now = OffsetDateTime.now();
+        // The scheduled instant of this run: cron fires on whole minutes, so two runs a period apart are exactly a
+        // period apart however late each started within its minute or however long the steps before took. Reminders
+        // count their frequency from it, so a run a whole period after the last notified one is never skipped.
+        OffsetDateTime runTimestamp = OffsetDateTime.now().truncatedTo(ChronoUnit.MINUTES);
         int certificatesToValidate = certificateService.updateCertificatesStatusScheduled();
         int expiredApprovals = approvalService.checkApprovalsExpiration();
-        int expiringCertificates = certificateService.handleExpiringCertificates();
+        int expiringCertificates = certificateService.handleExpiringCertificates(runTimestamp);
         int renewalDueCertificates = certificateService.handleRenewalDueCertificates();
-        int nonCompliantReminders = certificateService.handleNonCompliantCertificatesReminders(now);
+        int nonCompliantReminders = certificateService.handleNonCompliantCertificatesReminders(runTimestamp);
 
         String message = "Queued %s certificates for status update.".formatted(certificatesToValidate);
         if (expiredApprovals > 0) {

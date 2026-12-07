@@ -252,7 +252,7 @@ class NotificationListenerTest {
                 mock(AuthorizationEnforcer.class));
 
         NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE,
-                UUID.randomUUID(), List.of(profileUuid), List.of(), null, UUID.randomUUID(), null);
+                UUID.randomUUID(), List.of(profileUuid), List.of(), null, UUID.randomUUID(), null, null);
 
         // when
         listener.processMessage(message);
@@ -599,7 +599,7 @@ class NotificationListenerTest {
         }
 
         @Test
-        void sendsReminder_whenMessageWasCreatedAFrequencyAfterTheRecordedOne() throws Exception {
+        void sendsReminder_whenFrequencyHasPassedSinceTheRecordedEvent() throws Exception {
             // given
             NotificationProfileVersion version = createVersion(Duration.ofHours(1), null);
             NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
@@ -616,7 +616,7 @@ class NotificationListenerTest {
         }
 
         @Test
-        void suppressesReminder_whenMessageWasCreatedWithinTheFrequencyOfTheRecordedOne() {
+        void suppressesReminder_whenRecordedEventIsWithinTheFrequency() {
             // given
             NotificationProfileVersion version = createVersion(Duration.ofHours(1), null);
             NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
@@ -632,11 +632,14 @@ class NotificationListenerTest {
         }
 
         @Test
-        void recordsTheMessageAuditTimes_whenReminderIsSent() throws Exception {
+        void recordsTheEventTimestamp_whenReminderIsSent() throws Exception {
             // given
             NotificationProfileVersion version = createVersion(null, 3);
             stubFirstSend(version);
-            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
+            var eventTimestamp = OffsetDateTime.parse("2026-12-07T10:00:00Z");
+            NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT,
+                    Resource.CERTIFICATE, UUID.randomUUID(), List.of(version.getNotificationProfileUuid()), List.of(),
+                    null, UUID.randomUUID(), null, eventTimestamp);
             var readAt = OffsetDateTime.now();
             message.setReadTimestamp(readAt);
 
@@ -646,8 +649,7 @@ class NotificationListenerTest {
             // then
             verify(writer)
                     .recordSent(eq(version.getNotificationProfileUuid()), eq(Resource.CERTIFICATE), any(),
-                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1), eq(message.getEventTimestamp()),
-                            eq(readAt));
+                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1), eq(eventTimestamp), eq(readAt));
         }
 
         @Test
@@ -750,7 +752,7 @@ class NotificationListenerTest {
 
         private static NotificationMessage createMessage(ResourceEvent event, NotificationProfileVersion version) {
             return new NotificationMessage(event, Resource.CERTIFICATE, UUID.randomUUID(),
-                    List.of(version.getNotificationProfileUuid()), List.of(), null, UUID.randomUUID(), null);
+                    List.of(version.getNotificationProfileUuid()), List.of(), null, UUID.randomUUID(), null, null);
         }
 
         private void stubFirstSend(NotificationProfileVersion version) throws Exception {

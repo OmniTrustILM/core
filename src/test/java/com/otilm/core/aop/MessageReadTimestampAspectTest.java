@@ -17,7 +17,7 @@ import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
-class MessageReadTimeStampAspectTest {
+class MessageReadTimestampAspectTest {
 
     @Test
     void stampsReadTime_beforeEventListenerProcessesMessage() throws Exception {
@@ -37,7 +37,7 @@ class MessageReadTimeStampAspectTest {
     }
 
     @Test
-    void leavesReadTimeEmpty_whenMethodIsNotReadTimeStamped() {
+    void leavesReadTimeEmpty_whenMethodIsNotReadTimestamped() {
         // given
         var processor = new MessageFixture();
         var proxyFactory = new AspectJProxyFactory(processor);
@@ -48,7 +48,7 @@ class MessageReadTimeStampAspectTest {
                 null);
 
         // when
-        proxy.processWithoutReadTimeStamp(message);
+        proxy.processWithoutReadTimestamp(message);
 
         // then
         assertThat(message.getReadTimestamp()).isNull();
@@ -57,7 +57,7 @@ class MessageReadTimeStampAspectTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     static class MessageFixture {
-        public void processWithoutReadTimeStamp(EventMessage message) {
+        public void processWithoutReadTimestamp(EventMessage message) {
             // nothing to process: the test checks only what the aspect does to the message
         }
     }

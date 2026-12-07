@@ -3019,10 +3019,10 @@ public class CertificateServiceImpl
     }
 
     @Override
-    public int handleExpiringCertificates() {
+    public int handleExpiringCertificates(OffsetDateTime runTimestamp) {
         List<UUID> expiringCertificates = certificateRepository.findExpiringCertificatesWithoutRenewal();
         for (UUID uuid : expiringCertificates) {
-            eventProducer.produceMessage(CertificateExpiringEventHandler.constructEventMessages(uuid));
+            eventProducer.produceMessage(CertificateExpiringEventHandler.constructEventMessages(uuid, runTimestamp));
         }
         return expiringCertificates.size();
     }
@@ -3045,10 +3045,12 @@ public class CertificateServiceImpl
     }
 
     @Override
-    public int handleNonCompliantCertificatesReminders(OffsetDateTime decisionTime) {
-        List<UUID> certificates = certificateRepository.findNonCompliantCertificatesWithReminders(decisionTime);
+    public int handleNonCompliantCertificatesReminders(OffsetDateTime runTimestamp) {
+        List<UUID> certificates = certificateRepository.findNonCompliantCertificatesWithReminders(runTimestamp);
         for (UUID uuid : certificates) {
-            eventProducer.produceMessage(CertificateNotCompliantEventHandler.constructReminderEventMessage(uuid));
+            eventProducer
+                    .produceMessage(
+                            CertificateNotCompliantEventHandler.constructReminderEventMessage(uuid, runTimestamp));
         }
         return certificates.size();
     }
