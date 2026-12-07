@@ -733,6 +733,8 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
                 .containsExactly("cvca", "dv-domestic", "dv-foreign", "terminal");
         assertThat(field(fields, FilterField.HOLDER_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
         assertThat(field(fields, FilterField.AUTHORITY_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
+        assertThat(valuesOf(field(fields, FilterField.CVC_ACCESS_RIGHT)))
+                .contains("Read DG4 (iris)", "Write DG22", "Generate electronic signature");
         assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
                 .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
     }

@@ -88,6 +88,7 @@ import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.certificate.type.ParsedRequest;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
+import com.otilm.core.certificate.type.cvc.CvcAccessRights;
 import com.otilm.core.comparator.SearchFieldDataComparator;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.dao.entity.Certificate;
@@ -1413,6 +1414,7 @@ public class CertificateServiceImpl
                         SearchHelper
                                 .prepareSearch(FilterField.CVC_ROLE,
                                         List.of("cvca", "dv-domestic", "dv-foreign", "terminal")),
+                        SearchHelper.prepareSearch(FilterField.CVC_ACCESS_RIGHT, CvcAccessRights.allRightNames()),
                         SearchHelper
                                 .prepareSearch(FilterField.CVC_TERMINAL_TYPE, terminalTypeValues(storedValuesVisible)),
                         SearchHelper

@@ -148,6 +148,8 @@ public enum FilterField {
     AUTHORITY_REFERENCE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.authorityReference,
             "Authority Reference", SearchFieldTypeEnum.STRING),
     CVC_ROLE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.role, "CVC Role", SearchFieldTypeEnum.LIST),
+    CVC_ACCESS_RIGHT(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.accessRights, "CVC Access Right",
+            SearchFieldTypeEnum.LIST),
     CVC_TERMINAL_TYPE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.terminalType, "CVC Terminal Type",
             SearchFieldTypeEnum.LIST, CvcTerminalType.class),
     SUBJECT_TYPE(Resource.CERTIFICATE, null, null, Certificate_.subjectType, "Subject Type", SearchFieldTypeEnum.LIST,

@@ -76,6 +76,7 @@ public class SearchHelper {
                         FilterField.PRECEDING_CERTIFICATES, FilterField.RENEWAL_WINDOW_END,
                         FilterField.RENEWAL_WINDOW_SOURCE, FilterField.HOLDER_REFERENCE,
                         FilterField.AUTHORITY_REFERENCE, FilterField.CVC_ROLE, FilterField.CVC_TERMINAL_TYPE,
+                        FilterField.CVC_ACCESS_RIGHT,
                         // CertificateDto carries no trust purposes.
                         FilterField.TRUSTED_FOR,
 
@@ -198,7 +199,7 @@ public class SearchHelper {
      * available values.
      */
     public static List<FilterConditionOperator> availableConditions(final FilterField filterField) {
-        if (filterField == FilterField.CBOM_HAS_CONTRIBUTED_ASSETS) {
+        if (filterField == FilterField.CBOM_HAS_CONTRIBUTED_ASSETS || filterField == FilterField.CVC_ACCESS_RIGHT) {
             return List.of(FilterConditionOperator.EQUALS, FilterConditionOperator.NOT_EQUALS);
         }
         // A FREE_TEXT field has no single attribute by design (it spans several columns), so the

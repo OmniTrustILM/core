@@ -261,4 +261,45 @@ class CvcAccessRightsTest {
                             arguments(INSPECTION_SYSTEM, null));
         }
     }
+
+    // ── RightLocations ───────────────────────────────────────────────────────
+    @Nested
+    class RightLocations {
+
+        @Test
+        void locatesARightInTheTerminalTypeThatDefinesIt_whenTheNameIsOfOneTerminalType() {
+            // given
+            String writeDataGroup22 = "Write DG22";
+
+            // when
+            List<CvcAccessRights.RightLocation> locations = CvcAccessRights.locationsOf(writeDataGroup22);
+
+            // then
+            assertThat(locations).containsExactly(new CvcAccessRights.RightLocation(AUTHENTICATION_TERMINAL, 5, 32));
+        }
+
+        @Test
+        void locatesNothing_whenNoTerminalTypeDefinesTheName() {
+            // given
+            String undefinedRight = "Read DG99";
+
+            // when
+            List<CvcAccessRights.RightLocation> locations = CvcAccessRights.locationsOf(undefinedRight);
+
+            // then
+            assertThat(locations).isEmpty();
+        }
+
+        @Test
+        void listsEveryRightOnceInOrder_whenAllTheNamesAreAsked() {
+            // given — the 8 special functions, read DG1 to DG22, write DG17 to DG22 and PSA of an authentication
+            // terminal, the two rights of an inspection system and the two of a signature terminal
+
+            // when
+            List<String> names = CvcAccessRights.allRightNames();
+
+            // then
+            assertThat(names).hasSize(8 + 22 + 6 + 1 + 2 + 2).doesNotHaveDuplicates().isSorted();
+        }
+    }
 }

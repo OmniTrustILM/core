@@ -32,6 +32,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CertificateCvcFilterITest extends BaseSpringBootTest {
 
     /** A terminal type other than the one of the terminal sample: authentication terminal. */
+    private static final String INSPECTION_SYSTEM = "0.4.0.127.0.7.3.1.2.1";
+    private static final String AUTHENTICATION_TERMINAL = "0.4.0.127.0.7.3.1.2.2";
+
     private static final String OTHER_TERMINAL_TYPE = "0.4.0.127.0.7.3.1.2.2";
 
     @Autowired
@@ -147,15 +150,94 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
         assertThat(found).containsExactly(readUuid(dv));
     }
 
+    @Test
+    void selectsTheCertificatesGrantingTheRight_whenFilteringByTheNameOfARightOfAnInspectionSystem() {
+        // given — the DV is an inspection system with both rights, the others have the fingerprint right only
+        var irisRight = "Read DG4 (iris)";
+        grant(cvca, INSPECTION_SYSTEM, "01");
+        grant(dv, INSPECTION_SYSTEM, "03");
+        grant(terminal, AUTHENTICATION_TERMINAL, "0000000008");
+
+        // when
+        Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, irisRight);
+
+        // then
+        assertThat(found).containsExactly(readUuid(dv));
+    }
+
+    @Test
+    void selectsTheCertificatesGrantingTheRight_whenFilteringByTheNameOfARightOfAnAuthenticationTerminal() {
+        // given — bit 3 of the five bytes is the privileged terminal
+        var privilegedTerminalRight = "Privileged terminal";
+        grant(cvca, INSPECTION_SYSTEM, "01");
+        grant(dv, INSPECTION_SYSTEM, "03");
+        grant(terminal, AUTHENTICATION_TERMINAL, "0000000008");
+
+        // when
+        Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, privilegedTerminalRight);
+
+        // then
+        assertThat(found).containsExactly(readUuid(terminal));
+    }
+
+    @Test
+    void selectsTheCertificatesGrantingTheRight_whenTheRightIsInTheFirstOfTheFiveBytes() {
+        // given — bit 32 of the five bytes is the write right of data group 22, held in the first byte
+        var writeDataGroup22 = "Write DG22";
+        grant(terminal, AUTHENTICATION_TERMINAL, "0100000000");
+
+        // when
+        Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, writeDataGroup22);
+
+        // then
+        assertThat(found).containsExactly(readUuid(terminal));
+    }
+
+    @Test
+    void selectsNoCertificate_whenTheAccessRightsAreNotTheWidthOfTheTerminalType() {
+        // given — one byte for an authentication terminal, whose rights are five bytes
+        var writeDataGroup22 = "Write DG22";
+        grant(terminal, AUTHENTICATION_TERMINAL, "ff");
+
+        // when
+        Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, writeDataGroup22);
+
+        // then
+        assertThat(found).isEmpty();
+    }
+
+    @Test
+    void selectsTheOtherCertificatesIncludingTheX509One_whenExcludingTheRight() {
+        // given — only the DV grants the iris right
+        var irisRight = "Read DG4 (iris)";
+        grant(cvca, INSPECTION_SYSTEM, "01");
+        grant(dv, INSPECTION_SYSTEM, "03");
+        grant(terminal, INSPECTION_SYSTEM, "01");
+
+        // when
+        Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, FilterConditionOperator.NOT_EQUALS, irisRight);
+
+        // then
+        assertThat(found).containsExactlyInAnyOrder(readUuid(x509), readUuid(cvca), readUuid(terminal));
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
+    private void grant(CvcCertificateEntity certificate, String terminalType, String accessRights) {
+        certificate.setTerminalType(terminalType);
+        certificate.setAccessRights(accessRights);
+        certificateRepository.save(certificate);
+    }
+
     private Set<String> search(FilterField field, String value) {
+        return search(field, FilterConditionOperator.EQUALS, value);
+    }
+
+    private Set<String> search(FilterField field, FilterConditionOperator operator, String value) {
         CertificateSearchRequestDto request = new CertificateSearchRequestDto();
         request.setPageNumber(1);
         request.setItemsPerPage(50);
-        request
-                .setFilters(List
-                        .of(aPropertyFilter(field, FilterConditionOperator.EQUALS, new ArrayList<>(List.of(value)))));
+        request.setFilters(List.of(aPropertyFilter(field, operator, new ArrayList<>(List.of(value)))));
         return certificateService
                 .listCertificates(SecurityFilter.create(), request)
                 .getCertificates()
