@@ -103,6 +103,24 @@ class NonCompliantReminderSweepITest extends BaseSpringBootTest {
     }
 
     @Test
+    void countsFrequencyFromEventCreated_whenRowKeptIt() {
+        // given
+        UUID profile = createReminderProfile(Duration.ofHours(1), null);
+        Certificate createdLongAgo = createCertificate(aCertificate().withComplianceStatus(ComplianceStatus.NOK));
+        Certificate createdRecently = createCertificate(aCertificate().withComplianceStatus(ComplianceStatus.NOK));
+        var lastSentJustNow = OffsetDateTime.now();
+        var lastSentLongAgo = OffsetDateTime.now().minusHours(2);
+        recordSendAt(profile, createdLongAgo, 1, lastSentJustNow, OffsetDateTime.now().minusHours(2));
+        recordSendAt(profile, createdRecently, 1, lastSentLongAgo, OffsetDateTime.now().minusMinutes(30));
+
+        // when
+        List<UUID> due = findDueCertificates(createdLongAgo, createdRecently);
+
+        // then
+        assertThat(due).containsExactly(createdLongAgo.getUuid());
+    }
+
+    @Test
     void usesTheProfileVersionTheRowIsPinnedTo_whenSelectingReminders() {
         // given
         UUID profile = createReminderProfile(null, 3);
@@ -244,10 +262,15 @@ class NonCompliantReminderSweepITest extends BaseSpringBootTest {
     }
 
     private void recordSendAt(UUID profileUuid, Certificate certificate, int pinnedVersion, OffsetDateTime sentAt) {
+        recordSendAt(profileUuid, certificate, pinnedVersion, sentAt, null);
+    }
+
+    private void recordSendAt(UUID profileUuid, Certificate certificate, int pinnedVersion, OffsetDateTime sentAt,
+            OffsetDateTime eventCreated) {
         transactionTemplate
                 .executeWithoutResult(status -> pendingNotificationRepository
                         .upsertSent(UUID.randomUUID(), profileUuid, Resource.CERTIFICATE.name(), certificate.getUuid(),
-                                EVENT.name(), pinnedVersion, sentAt));
+                                EVENT.name(), pinnedVersion, sentAt, eventCreated, null));
     }
 
     private Certificate createCertificate(CertificateBuilder builder) {
@@ -269,7 +292,8 @@ class NonCompliantReminderSweepITest extends BaseSpringBootTest {
     }
 
     private void recordSend(UUID profileUuid, Certificate certificate, ResourceEvent event) {
-        pendingNotificationWriter.recordSent(profileUuid, Resource.CERTIFICATE, certificate.getUuid(), event, 1);
+        pendingNotificationWriter
+                .recordSent(profileUuid, Resource.CERTIFICATE, certificate.getUuid(), event, 1, null, null);
     }
 
     private void recordRowsForEveryEvent(UUID profileUuid, Certificate... certificates) {

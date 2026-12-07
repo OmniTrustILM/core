@@ -34,6 +34,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -410,7 +411,7 @@ public interface CertificateInternalService extends ResourceExtensionService {
      * Raise the not compliant event again for certificates that are still not compliant and whose notification profile
      * is set to remind
      */
-    int handleNonCompliantCertificatesReminders();
+    int handleNonCompliantCertificatesReminders(OffsetDateTime decisionTime);
 
     /***
      * Update Subject DN and Issuer DN in certificates when there is a change in code

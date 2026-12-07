@@ -116,7 +116,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
     @Override
     public TriggerHistory evaluateTrigger(Trigger trigger, TriggerAssociation triggerAssociation, T object,
             UUID referenceObjectUuid, Object data, EventHistory eventHistory,
-            List<RequestAttribute> pendingCustomAttributes) throws RuleException {
+            List<RequestAttribute> pendingCustomAttributes, OffsetDateTime eventTimestamp) throws RuleException {
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), triggerAssociation, object.getUuid(), referenceObjectUuid,
                         eventHistory, trigger.getResource());
@@ -128,7 +128,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                 }
                 triggerHistory.setActionsPerformed(true);
             } else {
-                performActions(trigger, triggerHistory, object, data);
+                performActions(trigger, triggerHistory, object, data, eventTimestamp);
                 triggerHistory.setActionsPerformed(triggerHistory.getRecords().isEmpty());
             }
         } else {
@@ -493,8 +493,8 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
     }
 
     @Override
-    public void performActions(Trigger trigger, TriggerHistory triggerHistory, T object, Object data)
-            throws RuleException {
+    public void performActions(Trigger trigger, TriggerHistory triggerHistory, T object, Object data,
+            OffsetDateTime eventTimestamp) throws RuleException {
         Class resourceClass = ResourceToClass.getClassByResource(trigger.getResource());
         if (resourceClass == null) {
             throw new RuleException("Unknown class for resource " + trigger.getResource().getLabel());
@@ -520,7 +520,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                             performRenewCertificateExecution(trigger, triggerHistory, execution, object);
                         } else {
                             performSendNotificationAction(trigger.getResource(), event, execution, object, data,
-                                    triggerHistory);
+                                    triggerHistory, eventTimestamp);
                         }
                         logger
                                 .debug("Execution '{}' of action '{}' has been performed.", action.getName(),
@@ -687,14 +687,14 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
      * trigger has its own transaction, each notification is released as that trigger commits.
      */
     protected void performSendNotificationAction(Resource resource, ResourceEvent event, Execution execution, T object,
-            Object data, TriggerHistory triggerHistory) {
+            Object data, TriggerHistory triggerHistory, OffsetDateTime eventTimestamp) {
         List<UUID> notificationProfileUuids = new ArrayList<>();
         for (ExecutionItem executionItem : execution.getItems()) {
             notificationProfileUuids.add(executionItem.getNotificationProfileUuid());
         }
 
         NotificationMessage message = new NotificationMessage(event, resource, object.getUuid(),
-                notificationProfileUuids, null, data, triggerHistory.getUuid(), execution.getUuid());
+                notificationProfileUuids, null, data, triggerHistory.getUuid(), execution.getUuid(), eventTimestamp);
         applicationEventPublisher.publishEvent(message);
     }
 

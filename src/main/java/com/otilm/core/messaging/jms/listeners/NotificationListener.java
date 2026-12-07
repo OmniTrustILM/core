@@ -37,6 +37,7 @@ import com.otilm.api.model.core.auth.UserDetailDto;
 import com.otilm.api.model.core.notification.NotificationDataCategory;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.other.ResourceEvent;
+import com.otilm.core.aop.ReadTimestamped;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeVersionHelper;
 import com.otilm.core.client.ConnectorApiFactory;
@@ -133,6 +134,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
     }
 
     @Override
+    @ReadTimestamped
     public void processMessage(NotificationMessage message) {
         // Log only identifiers, never the whole message: after the JMS round-trip `data` is an untyped map, so
         // a payload secret (e.g. a registration credential) would print in cleartext despite the DTO's toString
@@ -196,9 +198,10 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
 
         if (!proceedWithNotifying(message.getEvent(), notificationProfileVersion, pendingNotification)) {
             logger
-                    .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Notification sent last time at {} and was repeated {} times.",
+                    .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Notification event created at {}, message read at {}, sent last time at {} and was repeated {} times.",
                             pendingNotification.getResource().getLabel(), pendingNotification.getObjectUuid(),
                             notificationProfileVersion.getNotificationProfile().getName(), message.getEvent(),
+                            pendingNotification.getEventCreated(), pendingNotification.getEventRead(),
                             pendingNotification.getLastSentAt(), pendingNotification.getRepetitions());
             return;
         }
@@ -266,7 +269,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         try {
             pendingNotificationWriter
                     .recordSent(notificationProfileUuid, message.getResource(), message.getObjectUuid(),
-                            message.getEvent(), pinnedVersion);
+                            message.getEvent(), pinnedVersion, message.getEventTimestamp(), message.getReadTimestamp());
         } catch (RuntimeException e) {
             logger
                     .error("Notification for profile {} event {} on {} {} was sent but recording suppression state failed",
@@ -447,10 +450,17 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
             return pendingNotification.getRepetitions() < 1;
         }
 
+        // Counts from the creation time of the event whose notification was last recorded; a row recorded before that
+        // time was kept falls back to the time of its last send. findNonCompliantCertificatesWithReminders applies the
+        // same
+        // rule, so a reminder it selects is not suppressed here.
+        OffsetDateTime eventCreatedOrLastNotifiedAt = pendingNotification.getEventCreated() != null
+                ? pendingNotification.getEventCreated()
+                : pendingNotification.getLastSentAt();
         OffsetDateTime now = OffsetDateTime.now();
         return (notificationProfileVersion.getFrequency() == null || pendingNotification.getLastSentAt() == null
                 || Duration
-                        .between(pendingNotification.getLastSentAt(), now)
+                        .between(eventCreatedOrLastNotifiedAt, now)
                         .compareTo(notificationProfileVersion.getFrequency()) > 0)
                 && (notificationProfileVersion.getRepetitions() == null
                         || pendingNotification.getRepetitions() < notificationProfileVersion.getRepetitions());

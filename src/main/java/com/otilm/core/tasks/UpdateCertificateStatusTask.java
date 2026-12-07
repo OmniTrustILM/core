@@ -6,6 +6,7 @@ import com.otilm.core.model.ScheduledTaskResult;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import jakarta.transaction.Transactional;
+import java.time.OffsetDateTime;
 import java.util.Date;
 import lombok.NoArgsConstructor;
 import org.slf4j.Logger;
@@ -43,11 +44,12 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
     }
 
     public ScheduledTaskResult performJob(final ScheduledJobInfo scheduledJobInfo, final Object taskData) {
+        var now = OffsetDateTime.now();
         int certificatesToValidate = certificateService.updateCertificatesStatusScheduled();
         int expiredApprovals = approvalService.checkApprovalsExpiration();
         int expiringCertificates = certificateService.handleExpiringCertificates();
         int renewalDueCertificates = certificateService.handleRenewalDueCertificates();
-        int nonCompliantReminders = certificateService.handleNonCompliantCertificatesReminders();
+        int nonCompliantReminders = certificateService.handleNonCompliantCertificatesReminders(now);
 
         String message = "Queued %s certificates for status update.".formatted(certificatesToValidate);
         if (expiredApprovals > 0) {

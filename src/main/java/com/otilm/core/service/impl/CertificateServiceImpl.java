@@ -3045,8 +3045,8 @@ public class CertificateServiceImpl
     }
 
     @Override
-    public int handleNonCompliantCertificatesReminders() {
-        List<UUID> certificates = certificateRepository.findNonCompliantCertificatesWithReminders(OffsetDateTime.now());
+    public int handleNonCompliantCertificatesReminders(OffsetDateTime decisionTime) {
+        List<UUID> certificates = certificateRepository.findNonCompliantCertificatesWithReminders(decisionTime);
         for (UUID uuid : certificates) {
             eventProducer.produceMessage(CertificateNotCompliantEventHandler.constructReminderEventMessage(uuid));
         }

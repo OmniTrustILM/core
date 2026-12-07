@@ -11,6 +11,7 @@ import com.otilm.core.dao.repository.notifications.NotificationProfileVersionRep
 import com.otilm.core.dao.repository.notifications.PendingNotificationRepository;
 import com.otilm.core.service.writer.PendingNotificationWriter;
 import com.otilm.core.util.BaseSpringBootTest;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -24,6 +25,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.context.SecurityContextHolder;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Proves the suppression-row upsert is atomic: two consumers recording a send for the same (profile, resource, object,
@@ -99,12 +102,49 @@ class PendingNotificationConcurrentUpsertITest extends BaseSpringBootTest {
         Assertions.assertNotNull(row.getLastSentAt());
 
         // A later send updates in place and never touches the pinned version.
-        pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 7);
+        pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 7, null, null);
         PendingNotification updated = pendingNotificationRepository
                 .findByNotificationProfileUuidAndResourceAndObjectUuidAndEvent(profileUuid, RESOURCE, objectUuid,
                         EVENT);
         Assertions.assertEquals(3, updated.getRepetitions());
         Assertions.assertEquals(1, updated.getVersion(), "the pinned version must survive conflicts");
+    }
+
+    @Test
+    void replacesTheMessageAuditTimes_whenLaterSendIsRecorded() {
+        // given
+        var firstEventCreated = OffsetDateTime.parse("2026-12-07T10:00:00Z");
+        pendingNotificationWriter
+                .recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1, firstEventCreated,
+                        firstEventCreated.plusSeconds(1));
+        var laterEventCreated = firstEventCreated.plusHours(1);
+        var laterEventRead = laterEventCreated.plusSeconds(2);
+
+        // when
+        pendingNotificationWriter
+                .recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1, laterEventCreated, laterEventRead);
+
+        // then
+        PendingNotification row = pendingNotificationRepository
+                .findByNotificationProfileUuidAndResourceAndObjectUuidAndEvent(profileUuid, RESOURCE, objectUuid,
+                        EVENT);
+        assertThat(row.getEventCreated()).isAtSameInstantAs(laterEventCreated);
+        assertThat(row.getEventRead()).isAtSameInstantAs(laterEventRead);
+    }
+
+    @Test
+    void leavesTheMessageAuditTimesEmpty_whenMessageCarriedNone() {
+        // given — a message from a Core version without audit times
+
+        // when
+        pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1, null, null);
+
+        // then
+        PendingNotification row = pendingNotificationRepository
+                .findByNotificationProfileUuidAndResourceAndObjectUuidAndEvent(profileUuid, RESOURCE, objectUuid,
+                        EVENT);
+        assertThat(row.getEventCreated()).isNull();
+        assertThat(row.getEventRead()).isNull();
     }
 
     private Runnable raceWorker(CountDownLatch ready, CountDownLatch fire, AtomicReference<Throwable> failure) {
@@ -115,7 +155,7 @@ class PendingNotificationConcurrentUpsertITest extends BaseSpringBootTest {
             try {
                 ready.countDown();
                 fire.await(10, TimeUnit.SECONDS);
-                pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1);
+                pendingNotificationWriter.recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1, null, null);
             } catch (Throwable t) {
                 failure.compareAndSet(null, t);
             } finally {

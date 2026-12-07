@@ -2,6 +2,7 @@ package com.otilm.core.integration.messaging.jms.configuration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.secret.SecretState;
@@ -38,6 +39,9 @@ class JmsWireGoldenITest extends BaseSpringBootTest {
     private static final UUID FIRST = UUID.fromString("00000000-0000-0000-0000-000000000001");
     private static final UUID SECOND = UUID.fromString("00000000-0000-0000-0000-000000000002");
 
+    /** Audit members a Core of the 3.5 line does not write; it ignores them on read. */
+    private static final List<String> AUDIT_MEMBERS = List.of("createdTimeStamp");
+
     @Autowired
     private Jackson2ObjectMapperBuilder objectMapperBuilder;
 
@@ -57,14 +61,27 @@ class JmsWireGoldenITest extends BaseSpringBootTest {
     void validationMessageIsWrittenAsOnThe35Line() throws Exception {
         ValidationMessage message = new ValidationMessage(Resource.CERTIFICATE, List.of(FIRST), SECOND, "discovery",
                 FIRST, "location");
-        WireGolden.assertMatches("jms-validation-message.json", written(message));
+        WireGolden.assertMatches("jms-validation-message.json", writtenWithoutAuditMembers(message));
     }
 
     @Test
     void eventMessageIsWrittenAsOnThe35Line() throws Exception {
         EventMessage message = new EventMessage(ResourceEvent.CERTIFICATE_STATUS_CHANGED, Resource.CERTIFICATE, FIRST,
                 Map.of("at", OffsetDateTime.parse("2026-01-02T03:04:05Z")));
-        WireGolden.assertMatches("jms-event-message.json", written(message));
+        WireGolden.assertMatches("jms-event-message.json", writtenWithoutAuditMembers(message));
+    }
+
+    @Test
+    void carriesTheCreationTime_whenMessageIsWritten() throws Exception {
+        // given
+        var message = new EventMessage(ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE, FIRST, null);
+
+        // when
+        JsonNode written = new ObjectMapper().readTree(written(message));
+
+        // then
+        OffsetDateTime writtenCreatedTimeStamp = OffsetDateTime.parse(written.path("createdTimeStamp").asText());
+        assertThat(writtenCreatedTimeStamp).isAtSameInstantAs(message.getEventTimestamp());
     }
 
     /** An earlier Core refuses a member it does not know, so a delete without an owner must not carry one. */
@@ -91,6 +108,13 @@ class JmsWireGoldenITest extends BaseSpringBootTest {
 
         // then
         assertThat(data.path("releasedBy").path("uuid").asText()).isEqualTo(owner.uuid().toString());
+    }
+
+    private String writtenWithoutAuditMembers(Object message) throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        ObjectNode written = (ObjectNode) json.readTree(written(message));
+        written.remove(AUDIT_MEMBERS);
+        return json.writeValueAsString(written);
     }
 
     private String written(Object message) throws JMSException {

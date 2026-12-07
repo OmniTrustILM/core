@@ -765,7 +765,8 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
                     .eventContext()
                     .getTriggerEvaluator()
                     .evaluateTrigger(triggerAssociation.getTrigger(), triggerAssociation, ignoreSubject,
-                            referenceRowUuid, null, eventHistoryFor(context, triggerAssociation));
+                            referenceRowUuid, null, eventHistoryFor(context, triggerAssociation),
+                            context.eventContext().getEventTimestamp());
             ignoreHistories.add(triggerHistory);
             if (triggerHistory.isActionsPerformed()) {
                 return ImportedGroup
@@ -928,7 +929,7 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
                     .getTriggerEvaluator()
                     .evaluateTrigger(triggerAssociation.getTrigger(), triggerAssociation, certificate,
                             imported.referenceRowUuid(), imported.eventData(),
-                            eventHistoryFor(context, triggerAssociation));
+                            eventHistoryFor(context, triggerAssociation), context.eventContext().getEventTimestamp());
         } catch (RuleException e) {
             // Checked, so it has marked nothing: this transaction still commits and keeps the history recorded.
             logger
