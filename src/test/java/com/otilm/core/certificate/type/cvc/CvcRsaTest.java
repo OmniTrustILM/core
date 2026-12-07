@@ -293,9 +293,13 @@ class CvcRsaTest {
     @MethodSource("usableRsaKeys")
     void acceptsTheKey_whenTheModulusAndTheExponentAreAtTheLimits(BigInteger modulus, BigInteger exponent) {
         // given — a modulus and an exponent on the edge of what the platform accepts
+        CvcPublicKey key = CvcPublicKey.rsa("0.4.0.127.0.7.2.2.2.1.2", modulus.toByteArray(), exponent.toByteArray());
 
         // when
-        Throwable thrown = catchThrowable(() -> CvcCrypto.requireUsableRsaKey(modulus, exponent));
+        Throwable thrown = catchThrowable(() -> {
+            CvcCrypto.requireUsableRsaKey(modulus, exponent);
+            CvcCrypto.publicKeyOf(key);
+        });
 
         // then
         assertThat(thrown).isNull();
@@ -318,11 +322,29 @@ class CvcRsaTest {
 
     private static Stream<Arguments> usableRsaKeys() {
         return Stream
-                .of(arguments(named("1024-bit modulus", buildOddModulusOfBits(1024)), BigInteger.valueOf(65537)),
-                        arguments(named("8192-bit modulus", buildOddModulusOfBits(8192)), BigInteger.valueOf(65537)),
-                        arguments(named("exponent 3", buildOddModulusOfBits(2048)), BigInteger.valueOf(3)));
+                .of(arguments(named("1024-bit modulus", buildModulusWithoutSmallFactor(1024)),
+                        BigInteger.valueOf(65537)),
+                        arguments(named("8192-bit modulus", buildModulusWithoutSmallFactor(8192)),
+                                BigInteger.valueOf(65537)),
+                        arguments(named("exponent 3", buildModulusWithoutSmallFactor(2048)), BigInteger.valueOf(3)));
     }
 
+    /** The least odd number of the given length above 2^(bits-1) that no prime below 1000 divides. */
+    private static BigInteger buildModulusWithoutSmallFactor(int bits) {
+        BigInteger smallPrimes = BigInteger.ONE;
+        for (int prime = 2; prime < 1000; prime++) {
+            if (BigInteger.valueOf(prime).isProbablePrime(20)) {
+                smallPrimes = smallPrimes.multiply(BigInteger.valueOf(prime));
+            }
+        }
+        BigInteger candidate = buildOddModulusOfBits(bits);
+        while (!candidate.gcd(smallPrimes).equals(BigInteger.ONE)) {
+            candidate = candidate.add(BigInteger.TWO);
+        }
+        return candidate;
+    }
+
+    /** An odd number of the given length, 2^(bits-1) + 1, which has the factor 3 when bits is even. */
     private static BigInteger buildOddModulusOfBits(int bits) {
         return BigInteger.ONE.shiftLeft(bits - 1).add(BigInteger.ONE);
     }

@@ -73,7 +73,8 @@ public final class CvcCrypto {
 
     /**
      * Refuses an RSA key whose modulus is too short or too long, or even, or whose exponent is even or not below the
-     * modulus, so that nothing is built from a key the platform would refuse.
+     * modulus. It checks size and parity only: the provider refuses further keys, such as a modulus with a small
+     * factor, when {@link #publicKeyOf} builds the key.
      *
      * @throws CvcFormatException when the key is unusable
      */
