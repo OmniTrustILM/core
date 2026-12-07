@@ -59,10 +59,12 @@ import jakarta.transaction.Transactional;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -75,6 +77,14 @@ import org.springframework.stereotype.Service;
 @Transactional
 public class ResourceServiceImpl implements ResourceExternalService, ResourceInternalService {
     private static final Logger logger = LoggerFactory.getLogger(ResourceServiceImpl.class);
+
+    /**
+     * Fields the listings filter on and a rule condition cannot evaluate: a predicate on the database, or a column only
+     * a CVC holds, whose access rights are named by the listing and not by the stored value the rule would compare.
+     */
+    private static final Set<FilterField> LISTING_ONLY_FIELDS = EnumSet
+            .of(FilterField.CBOM_HAS_CONTRIBUTED_ASSETS, FilterField.HOLDER_REFERENCE, FilterField.AUTHORITY_REFERENCE,
+                    FilterField.CVC_ROLE, FilterField.CVC_TERMINAL_TYPE, FilterField.CVC_ACCESS_RIGHT);
 
     private AttributeEngine attributeEngine;
 
@@ -243,7 +253,7 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
         List<SearchFieldDataDto> fieldDataDtos = new ArrayList<>();
         for (FilterField filterField : filterFields) {
             // Listing-only predicates and JSON paths cannot be evaluated as rule conditions.
-            if (filterField == FilterField.CBOM_HAS_CONTRIBUTED_ASSETS || filterField.getJsonPath() != null
+            if (LISTING_ONLY_FIELDS.contains(filterField) || filterField.getJsonPath() != null
                     || (settable && !filterField.isSettable())) {
                 continue;
             }

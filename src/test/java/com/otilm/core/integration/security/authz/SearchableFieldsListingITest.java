@@ -740,6 +740,23 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     @Test
+    void offersNoCvcFieldAsARuleCondition_whenListingTheRuleFieldsOfCertificates() throws Exception {
+        // given
+        injectProfile(true, "[]");
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(identifiersOf(fields))
+                .doesNotContain(FilterField.HOLDER_REFERENCE.name(), FilterField.AUTHORITY_REFERENCE.name(),
+                        FilterField.CVC_ROLE.name(), FilterField.CVC_TERMINAL_TYPE.name(),
+                        FilterField.CVC_ACCESS_RIGHT.name())
+                .contains(FilterField.CERTIFICATE_TYPE.name());
+    }
+
+    @Test
     void offersTheStoredTerminalTypeWithNoName_whenTheUserMayListEveryCertificate() throws Exception {
         // given
         var unnamedTerminalType = "0.4.0.127.0.7.3.1.2.9";
@@ -1001,6 +1018,14 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
                 .filter(field -> field.getFieldIdentifier().equals(filterField.name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError(filterField.name() + " missing from the catalogue"));
+    }
+
+    private static List<String> identifiersOf(List<SearchFieldDataByGroupDto> groups) {
+        return groups
+                .stream()
+                .flatMap(group -> group.getSearchFieldData().stream())
+                .map(SearchFieldDataDto::getFieldIdentifier)
+                .toList();
     }
 
     private static List<Object> valuesOf(SearchFieldDataDto field) {
