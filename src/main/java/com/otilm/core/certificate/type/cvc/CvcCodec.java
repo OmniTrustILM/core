@@ -12,6 +12,10 @@ import org.bouncycastle.crypto.params.ECDomainParameters;
 import org.bouncycastle.math.ec.ECCurve;
 import org.bouncycastle.math.ec.ECPoint;
 
+import static com.otilm.core.certificate.type.cvc.CvcAccessRights.AUTHENTICATION_TERMINAL;
+import static com.otilm.core.certificate.type.cvc.CvcAccessRights.INSPECTION_SYSTEM;
+import static com.otilm.core.certificate.type.cvc.CvcAccessRights.SIGNATURE_TERMINAL;
+
 /** Reads card verifiable certificates and requests per BSI TR-03110 Part 3, appendix D. */
 public final class CvcCodec {
 
@@ -42,9 +46,6 @@ public final class CvcCodec {
     private static final int MIN_REFERENCE_LENGTH = 8;
     private static final int MAX_REFERENCE_LENGTH = 16;
     private static final int MAX_AUTHORIZATION_BYTES = 5;
-    private static final String INSPECTION_SYSTEM = "0.4.0.127.0.7.3.1.2.1";
-    private static final String AUTHENTICATION_TERMINAL = "0.4.0.127.0.7.3.1.2.2";
-    private static final String SIGNATURE_TERMINAL = "0.4.0.127.0.7.3.1.2.3";
     private static final int COUNTRY_LENGTH = 2;
     private static final int SEQUENCE_LENGTH = 5;
     /** An extensions object holds a template per extension, and a template an identifier and its values. */
