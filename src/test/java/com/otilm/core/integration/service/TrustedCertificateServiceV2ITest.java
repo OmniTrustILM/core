@@ -53,6 +53,7 @@ import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.helpers.CertificateUploader;
 import com.otilm.core.messaging.jms.producers.ValidationProducer;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.model.trust.InventoryTrustMatch;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.impl.CertificateServiceImpl;
@@ -1927,6 +1928,98 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
             // then
             assertThat(found)
                     .containsExactlyInAnyOrder(beingRemoved.getUuid().toString(), untrusted.getUuid().toString());
+        }
+    }
+
+    // ── InventoryTrustByFingerprint ───────────────────────────────────────────
+    /**
+     * The lookup behind the deployment bundle's inventory links, which a Spring test cannot reach through the service:
+     * every Spring test manages platform trust, so the bundle is empty. Each test looks the certificate up by the
+     * fingerprint the bundle computes from the parsed certificate.
+     */
+    @Nested
+    class InventoryTrustByFingerprint {
+
+        @Test
+        void findsNothing_whenNoInventoryCertificateHasTheFingerprint() throws Exception {
+            // given
+            String notInInventory = CertificateUtil.getThumbprint(generateRootCa(Validity.TEN_YEARS));
+
+            // when
+            List<InventoryTrustMatch> found = trustedCertificateRepository
+                    .findInventoryTrustByFingerprintIn(List.of(notInInventory));
+
+            // then
+            assertThat(found).isEmpty();
+        }
+
+        @Test
+        void findsTheCertificateNotTrustedForValidation_whenItHasNoTrustedCertificateRow() throws Exception {
+            // given
+            X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
+            String bundleFingerprint = CertificateUtil.getThumbprint(generated);
+            Certificate untrusted = certificateUploader.upload(generated);
+
+            // when
+            List<InventoryTrustMatch> found = trustedCertificateRepository
+                    .findInventoryTrustByFingerprintIn(List.of(bundleFingerprint));
+
+            // then
+            assertThat(found).containsExactly(new InventoryTrustMatch(bundleFingerprint, untrusted.getUuid(), false));
+        }
+
+        @Test
+        void findsTheCertificateNotTrustedForValidation_whenItIsTrustedForThePlatformOnly() throws Exception {
+            // given
+            X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
+            String bundleFingerprint = CertificateUtil.getThumbprint(generated);
+            Certificate platformOnly = certificateUploader.upload(generated);
+            persistPlatformRow(platformOnly, TrustedCertificatePlatformState.APPLIED);
+
+            // when
+            List<InventoryTrustMatch> found = trustedCertificateRepository
+                    .findInventoryTrustByFingerprintIn(List.of(bundleFingerprint));
+
+            // then
+            assertThat(found)
+                    .containsExactly(new InventoryTrustMatch(bundleFingerprint, platformOnly.getUuid(), false));
+        }
+
+        @Test
+        void findsTheCertificateTrustedForValidation_whenItsRowHasTheValidationPurpose() throws Exception {
+            // given
+            X509Certificate generated = generateRootCa(Validity.TEN_YEARS);
+            String bundleFingerprint = CertificateUtil.getThumbprint(generated);
+            Certificate validationTrusted = persistValidationRow(generated);
+
+            // when
+            List<InventoryTrustMatch> found = trustedCertificateRepository
+                    .findInventoryTrustByFingerprintIn(List.of(bundleFingerprint));
+
+            // then
+            assertThat(found)
+                    .containsExactly(new InventoryTrustMatch(bundleFingerprint, validationTrusted.getUuid(), true));
+        }
+
+        @Test
+        void findsOnlyTheInventoryCertificates_whenSomeFingerprintsAreNotInTheInventory() throws Exception {
+            // given
+            X509Certificate first = generateRootCa(Validity.TEN_YEARS);
+            X509Certificate second = generateRootCa(Validity.TEN_YEARS);
+            Certificate firstInInventory = certificateUploader.upload(first);
+            Certificate secondInInventory = persistValidationRow(second);
+            String notInInventory = CertificateUtil.getThumbprint(generateRootCa(Validity.TEN_YEARS));
+
+            // when
+            List<InventoryTrustMatch> found = trustedCertificateRepository
+                    .findInventoryTrustByFingerprintIn(List
+                            .of(CertificateUtil.getThumbprint(first), CertificateUtil.getThumbprint(second),
+                                    notInInventory));
+
+            // then
+            assertThat(found)
+                    .extracting(InventoryTrustMatch::certificateUuid)
+                    .containsExactlyInAnyOrder(firstInInventory.getUuid(), secondInInventory.getUuid());
         }
     }
 
