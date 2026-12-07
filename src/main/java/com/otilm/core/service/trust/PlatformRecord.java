@@ -1,8 +1,19 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.core.certificate.type.X509CertificateTypeHandler;
+import com.otilm.core.util.CertificateUtil;
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.Optional;
+import org.bouncycastle.openssl.PEMParser;
+import org.bouncycastle.util.encoders.DecoderException;
+import org.bouncycastle.util.io.pem.PemObject;
 
 /**
  * A certificate as the platform holds it.
@@ -16,6 +27,40 @@ import java.util.Objects;
  */
 public record PlatformRecord(String uuid, String fingerprintSha256, byte[] content,
         TrustedCertificatePlatformState state, String message) {
+
+    /**
+     * Parses a certificate given as PEM or DER, told apart as the certificate upload tells them apart. PEM is read as
+     * the platform reads it: the first PEM block counts, wherever it starts, so text before it and blocks after it are
+     * ignored.
+     *
+     * @return the certificate, empty when the content is absent or not a certificate
+     */
+    public static Optional<X509Certificate> parse(byte[] content) {
+        if (content == null) {
+            return Optional.empty();
+        }
+        if (X509CertificateTypeHandler.readsAsPem(content)) {
+            return firstPemBlock(new String(content, StandardCharsets.US_ASCII)).flatMap(PlatformRecord::certificateOf);
+        }
+        return certificateOf(content);
+    }
+
+    private static Optional<byte[]> firstPemBlock(String text) {
+        try (PEMParser parser = new PEMParser(new StringReader(text))) {
+            PemObject block = parser.readPemObject();
+            return block == null ? Optional.empty() : Optional.of(block.getContent());
+        } catch (IOException | DecoderException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<X509Certificate> certificateOf(byte[] der) {
+        try {
+            return Optional.ofNullable(CertificateUtil.getX509Certificate(der));
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
 
     // Overridden so the content is compared by value and kept out of logs.
     @Override

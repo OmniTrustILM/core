@@ -30,6 +30,7 @@ import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
+import com.otilm.core.service.TrustedCertificateInternalService;
 import com.otilm.core.service.handler.KeystoreAvailability;
 import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
@@ -445,12 +446,15 @@ class CertificateServiceImplTypeHandlerTest {
         private KeystoreAvailability keystoreAvailability;
         @Mock
         private CertificateRegistrationAuthorizationRepository registrationAuthorizationRepository;
+        @Mock
+        private TrustedCertificateInternalService trustedCertificateInternalService;
 
         @BeforeEach
         void wireTheCollaboratorsOfTheDetail() {
             service.setAttributeEngine(attributeEngine);
             service.setKeystoreAvailability(keystoreAvailability);
             service.setRegistrationAuthorizationRepository(registrationAuthorizationRepository);
+            service.setTrustedCertificateInternalService(trustedCertificateInternalService);
         }
 
         @Test

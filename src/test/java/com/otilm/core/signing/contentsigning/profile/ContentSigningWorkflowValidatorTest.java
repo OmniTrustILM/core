@@ -56,11 +56,15 @@ class ContentSigningWorkflowValidatorTest {
     @Mock
     ConnectorInterfaceRepository connectorInterfaceRepository;
 
+    @Mock
+    TimestampSourceSignatureAlgorithm timestampSourceSignatureAlgorithm;
+
     ContentSigningWorkflowValidator validator;
 
     @BeforeEach
     void createValidator() {
-        validator = new ContentSigningWorkflowValidator(versionRepository, declarations, connectorInterfaceRepository);
+        validator = new ContentSigningWorkflowValidator(versionRepository, declarations, connectorInterfaceRepository,
+                timestampSourceSignatureAlgorithm);
     }
 
     @Nested

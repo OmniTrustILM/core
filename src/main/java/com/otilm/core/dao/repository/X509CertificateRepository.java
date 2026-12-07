@@ -52,6 +52,10 @@ public interface X509CertificateRepository extends CertificateBaseRepository<X50
     @Query("UPDATE X509CertificateEntity c SET c.trustedCa = :trusted, c.updated = CURRENT_TIMESTAMP WHERE c.uuid = :uuid")
     void updateTrustedCa(@Param("uuid") UUID uuid, @Param("trusted") boolean trusted);
 
+    /** The stored {@code trusted_ca} flag, read from the database rather than from a certificate already loaded. */
+    @Query("SELECT c.trustedCa FROM X509CertificateEntity c WHERE c.uuid = :uuid")
+    Boolean findTrustedCaByUuid(@Param("uuid") UUID uuid);
+
     @Modifying
     @Query(value = """
             INSERT INTO {h-schema}certificate (

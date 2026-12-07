@@ -1,7 +1,10 @@
 package com.otilm.core.dao.entity;
 
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificateApplyState;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -27,6 +30,20 @@ public class TrustedCertificateSync extends UniquelyIdentified {
 
     @Column(name = "last_error", columnDefinition = "TEXT")
     private String lastError;
+
+    /** The last platform deployment of the trusted certificates, absent until Core starts or sees one. */
+    @Column(name = "last_apply_deployment_id")
+    private Long lastApplyDeploymentId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "last_apply_state", columnDefinition = "TEXT")
+    private TrustedCertificateApplyState lastApplyState;
+
+    @Column(name = "last_apply_started_at")
+    private OffsetDateTime lastApplyStartedAt;
+
+    @Column(name = "last_apply_finished_at")
+    private OffsetDateTime lastApplyFinishedAt;
 
     // No-op overrides required by S2160: identity and hashing stay UUID-based, and the added columns never affect
     // equality.
