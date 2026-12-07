@@ -644,6 +644,30 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsTheRowRemoving_whenThePlatformHasNoApplyEndpoint() throws Exception {
+        // given
+        int olderProvisioningAnswer = 405;
+        stubDelete(PLATFORM_UUID);
+        stubApply(olderProvisioningAnswer);
+        Certificate ca = certificateUploader.upload(generateRootCa(Validity.TEN_YEARS));
+        TrustedCertificate row = persistPlatformRow(ca, TrustedCertificatePlatformState.APPLIED);
+
+        // when
+        TrustedCertificateBulkResultDto result = trustedCertificateService
+                .removeTrustedCertificates(aRemoveRequest(row));
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isTrue();
+            assertThat(item.getMessage()).isNull();
+        });
+        TrustedCertificate removing = trustedCertificateRepository.findById(row.getUuid()).orElseThrow();
+        assertThat(removing.isPlatformRemovalPending()).isTrue();
+        assertThat(removing.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVING);
+        assertThat(removing.getPlatformStateMessage()).isNull();
+    }
+
+    @Test
     void marksTheRowFailedWithoutApplying_whenThePlatformRefusesTheCreate() throws Exception {
         // given
         wireMockServer

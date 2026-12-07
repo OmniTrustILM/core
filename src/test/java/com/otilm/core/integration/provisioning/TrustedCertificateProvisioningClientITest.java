@@ -8,20 +8,14 @@ import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import com.otilm.core.provisioning.TrustedCertificateProvisioningApiClient;
 import com.otilm.core.provisioning.TrustedCertificateProvisioningDTO;
 import com.otilm.core.provisioning.TrustedCertificateProvisioningRequestDTO;
-import com.otilm.core.service.trust.PlatformApplyResult;
-import com.otilm.core.service.trust.ProvisioningPlatformTrust;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.WireMockPorts;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
-import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
-import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
@@ -41,7 +35,6 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Named.named;
 
 class TrustedCertificateProvisioningClientITest extends BaseSpringBootTest {
 
@@ -58,9 +51,6 @@ class TrustedCertificateProvisioningClientITest extends BaseSpringBootTest {
 
     @Autowired
     private TrustedCertificateProvisioningApiClient client;
-
-    @Autowired
-    private ProvisioningPlatformTrust provisioningPlatformTrust;
 
     @Test
     void sendsDeferApply_whenCreating() {
@@ -188,20 +178,6 @@ class TrustedCertificateProvisioningClientITest extends BaseSpringBootTest {
         assertThat(response.getBody()).isEqualTo(new ProvisioningApplyResponseDTO(42, "v7"));
     }
 
-    @ParameterizedTest
-    @MethodSource("statusesOfProvisioningWithoutApply")
-    void reportsApplyNotSupportedWithoutRetry_whenProvisioningHasNoApplyEndpoint(int status) {
-        // given
-        wireMockServer.stubFor(post(urlPathEqualTo(BASE_PATH + "/apply")).willReturn(aResponse().withStatus(status)));
-
-        // when
-        PlatformApplyResult result = provisioningPlatformTrust.apply();
-
-        // then
-        assertThat(result.outcome()).isEqualTo(PlatformApplyResult.Outcome.NOT_SUPPORTED);
-        wireMockServer.verify(1, postRequestedFor(urlPathEqualTo(BASE_PATH + "/apply")));
-    }
-
     @Test
     void throwsNotFoundWithoutRetry_whenApplyStatusIsUnknownToOlderProvisioning() {
         // given
@@ -247,11 +223,5 @@ class TrustedCertificateProvisioningClientITest extends BaseSpringBootTest {
             assertThat(item.state()).isEqualTo("applying");
             assertThat(item.stateMessage()).isEqualTo("rolling out");
         });
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
-    private static Stream<Named<Integer>> statusesOfProvisioningWithoutApply() {
-        return Stream.of(named("no route matches the path", 404), named("the path matches a route without POST", 405));
     }
 }
