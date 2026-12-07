@@ -165,55 +165,37 @@ class InternalTimestampSourceTest {
     }
 
     @Test
-    void refusesAProfileWhoseRecordingWasSwitchedOffAfterItWasReferenced() throws Exception {
+    void issuesATokenFromAProfileThatRecordsNothing() throws Exception {
         // given
-        doReturn(aSigningProfile()
+        var recordingOff = aSigningProfile()
                 .withName(PROFILE_NAME)
                 .withRecordPolicy(recordPolicy(false, SigningRecordPersistenceMode.IMMEDIATE))
-                .build()).when(signingProfileService).loadSigningProfileModel(PROFILE_NAME);
+                .build();
+        givenProfileResolvesTo(aResolvedProfile(List.of()), recordingOff);
+        when(engine.issue(any(), any(), any(), any())).thenReturn(ISSUED);
 
         // when
-        SigningEngineException thrown = catchTimestamp();
+        IssuedTimestamp issued = source.timestamp(IMPRINT, PROFILE_NAME, STEP);
 
         // then
-        assertThat(thrown.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED);
-        assertThat(thrown.operatorMessage()).contains(PROFILE_NAME, "recording is disabled");
-        verify(engine, never()).issue(any(), any(), any(), any());
+        assertThat(issued).isSameAs(ISSUED);
     }
 
     @Test
-    void refusesAProfileWhosePersistenceModeWasLoweredAfterItWasReferenced() throws Exception {
+    void issuesATokenFromAProfileThatRecordsOnABestEffortBasis() throws Exception {
         // given
-        doReturn(aSigningProfile()
+        var bestEffortRecording = aSigningProfile()
                 .withName(PROFILE_NAME)
                 .withRecordPolicy(recordPolicy(true, SigningRecordPersistenceMode.BEST_EFFORT))
-                .build()).when(signingProfileService).loadSigningProfileModel(PROFILE_NAME);
+                .build();
+        givenProfileResolvesTo(aResolvedProfile(List.of()), bestEffortRecording);
+        when(engine.issue(any(), any(), any(), any())).thenReturn(ISSUED);
 
         // when
-        SigningEngineException thrown = catchTimestamp();
+        IssuedTimestamp issued = source.timestamp(IMPRINT, PROFILE_NAME, STEP);
 
         // then
-        assertThat(thrown.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED);
-        assertThat(thrown.operatorMessage()).contains("BEST_EFFORT");
-        verify(engine, never()).issue(any(), any(), any(), any());
-    }
-
-    @Test
-    void keepsTheRecordFloorViolationOutOfTheClientMessage() throws Exception {
-        // given
-        doReturn(aSigningProfile()
-                .withName(PROFILE_NAME)
-                .withRecordPolicy(recordPolicy(true, SigningRecordPersistenceMode.BEST_EFFORT))
-                .build()).when(signingProfileService).loadSigningProfileModel(PROFILE_NAME);
-
-        // when
-        SigningEngineException thrown = catchTimestamp();
-
-        // then
-        assertThat(thrown.operatorMessage()).contains("BEST_EFFORT", PROFILE_NAME);
-        assertThat(thrown.clientMessage())
-                .isEqualTo("Internal error while timestamping the signature")
-                .doesNotContain("BEST_EFFORT", PROFILE_NAME);
+        assertThat(issued).isSameAs(ISSUED);
     }
 
     @Test

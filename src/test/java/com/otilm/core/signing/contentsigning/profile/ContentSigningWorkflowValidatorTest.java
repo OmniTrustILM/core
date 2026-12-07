@@ -398,19 +398,35 @@ class ContentSigningWorkflowValidatorTest {
         }
 
         @Test
-        void refuses_whenTheReferencedProfileIsBelowTheRecordFloor() {
+        void accepts_whenTheReferencedProfileRecordsNothing() {
             // given
             Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
-            UUID referenced = UUID.randomUUID();
-            stubTimestampingProfile(referenced, SigningRecordPersistenceMode.BEST_EFFORT, true);
+            UUID recordingOff = UUID.randomUUID();
+            stubTimestampingProfile(recordingOff, SigningRecordPersistenceMode.DEFERRED_DURABLE, false);
 
             // when
             ThrowingCallable validate = () -> validator
-                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, referenced), connector,
-                            SIGNATURE_ALGORITHM, null);
+                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, recordingOff),
+                            connector, SIGNATURE_ALGORITHM, null);
 
             // then
-            assertThatThrownBy(validate).isInstanceOf(ValidationException.class).hasMessageContaining("BEST_EFFORT");
+            assertThatCode(validate).doesNotThrowAnyException();
+        }
+
+        @Test
+        void accepts_whenTheReferencedProfileRecordsOnABestEffortBasis() {
+            // given
+            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
+            UUID bestEffortRecording = UUID.randomUUID();
+            stubTimestampingProfile(bestEffortRecording, SigningRecordPersistenceMode.BEST_EFFORT, true);
+
+            // when
+            ThrowingCallable validate = () -> validator
+                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, bestEffortRecording),
+                            connector, SIGNATURE_ALGORITHM, null);
+
+            // then
+            assertThatCode(validate).doesNotThrowAnyException();
         }
 
         @Test

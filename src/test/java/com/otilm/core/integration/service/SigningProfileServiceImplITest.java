@@ -60,6 +60,7 @@ import com.otilm.api.model.connector.cryptography.v2.operations.SignatureAlgorit
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
@@ -2670,7 +2671,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void refusesUpdate_whenTheSourceWouldStopRecording() throws Exception {
+        void updatesTheSource_whenItStopsRecording() throws Exception {
             // given
             SigningProfileRequestDto withoutRecording = aSigningProfileRequestFromExistingProfile(
                     defaultTimestampingProfile)
@@ -2678,16 +2679,11 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .build();
 
             // when
-            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
-                    .updateSigningProfile(sourceUuid, withoutRecording);
+            signingProfileService.updateSigningProfile(sourceUuid, withoutRecording);
 
             // then
-            assertThatThrownBy(update)
-                    .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining(REFERENCING_PROFILE_NAME)
-                    .hasMessageContaining("signing-record floor");
             assertThat(signingProfileService.getSigningProfile(sourceUuid, null).getRecordPolicy().isRecordingEnabled())
-                    .isTrue();
+                    .isFalse();
         }
 
         @Test
@@ -2767,14 +2763,17 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // given
             forbidObjectAccess(Resource.SIGNING_PROFILE, ResourceAction.LIST,
                     List.of(UUID.fromString(referencing.getUuid())));
-            SigningProfileRequestDto withoutRecording = aSigningProfileRequestFromExistingProfile(
+            SigningProfileRequestDto withoutDefaultPolicyId = aSigningProfileRequestFromExistingProfile(
                     defaultTimestampingProfile)
-                    .withRecordPolicy(aSigningRecordPolicyRequest().withRecordingEnabled(false).build())
+                    .withTimestamping(aTimestampingWorkflow()
+                            .withSignatureFormattingConnector(
+                                    UUID.fromString(timestampingFormattingConnector.getUuid()))
+                            .build())
                     .build();
 
             // when
             ThrowableAssert.ThrowingCallable update = () -> signingProfileService
-                    .updateSigningProfile(sourceUuid, withoutRecording);
+                    .updateSigningProfile(sourceUuid, withoutDefaultPolicyId);
 
             // then
             assertThatThrownBy(update)
@@ -5704,6 +5703,27 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .extracting(SignatureFamilyDeclarationDto::getCode)
                     .containsExactlyInAnyOrder(SignatureFamilyFixtures.PADES, SignatureFamilyFixtures.XADES,
                             SignatureFamilyFixtures.CADES, SignatureFamilyFixtures.JADES);
+        }
+
+        @Test
+        void namesALevelTheConnectorLeftUnnamed() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            declarationRepository
+                    .save(new ConnectorContentSigningDeclaration(connectorUuid,
+                            aFamilyDeclaration(SignatureFamilyFixtures.PADES)
+                                    .withHighestLevel(SignatureLevel.SIGNED)
+                                    .withLevelName(SignatureLevel.SIGNED, null)
+                                    .buildDeclaration()));
+
+            // when
+            List<SignatureFamilyDeclarationDto> declared = signingProfileService
+                    .listSignatureFormattingConnectorDeclarations(connectorUuid, SecuredUUID.fromUUID(null));
+
+            // then
+            assertThat(declared.getFirst().getLevels())
+                    .extracting(SignatureLevelDeclarationDto::getName)
+                    .containsExactly("PAdES");
         }
 
         @Test

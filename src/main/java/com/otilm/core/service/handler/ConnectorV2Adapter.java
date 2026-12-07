@@ -22,6 +22,7 @@ import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.repository.ConnectorContentSigningDeclarationRepository;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.service.writer.KeyTransferCapabilityWriter;
+import com.otilm.core.signing.contentsigning.declaration.SignatureLevelNames;
 import com.otilm.core.signing.formatting.SignatureFormattingInterfaces;
 import com.otilm.core.util.NullUtil;
 import java.util.EnumSet;
@@ -93,7 +94,9 @@ public class ConnectorV2Adapter implements ConnectorAdapter {
         connectInfo.setConnector(infoResponse.getConnector());
         connectInfo.setInterfaces(infoResponse.getInterfaces());
         if (servesContentSigning(connectInfo)) {
-            connectInfo.setSignatureFormattingDeclaration(declarationOf(connectorInfo));
+            connectInfo
+                    .setSignatureFormattingDeclaration(
+                            SignatureLevelNames.withEveryLevelNamed(declarationOf(connectorInfo)));
         }
         return connectInfo;
     }
