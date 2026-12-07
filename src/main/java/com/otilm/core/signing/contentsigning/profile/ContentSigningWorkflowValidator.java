@@ -4,21 +4,27 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
+import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
+import com.otilm.core.dao.entity.signing.SigningProfile;
 import com.otilm.core.dao.entity.signing.SigningProfileVersion;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
+import com.otilm.core.mapper.signing.SigningProfileMapper;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import com.otilm.core.signing.contentsigning.declaration.FamilyAlgorithms;
 import com.otilm.core.signing.contentsigning.state.ContentSigningTransitions;
 import com.otilm.core.signing.formatting.SignatureFormattingInterfaces;
 import jakarta.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -35,12 +41,15 @@ public class ContentSigningWorkflowValidator {
     private final SigningProfileVersionRepository versionRepository;
     private final ContentSigningDeclarations declarations;
     private final ConnectorInterfaceRepository connectorInterfaceRepository;
+    private final TimestampSourceSignatureAlgorithm timestampSourceSignatureAlgorithm;
 
     public ContentSigningWorkflowValidator(SigningProfileVersionRepository versionRepository,
-            ContentSigningDeclarations declarations, ConnectorInterfaceRepository connectorInterfaceRepository) {
+            ContentSigningDeclarations declarations, ConnectorInterfaceRepository connectorInterfaceRepository,
+            TimestampSourceSignatureAlgorithm timestampSourceSignatureAlgorithm) {
         this.versionRepository = versionRepository;
         this.declarations = declarations;
         this.connectorInterfaceRepository = connectorInterfaceRepository;
+        this.timestampSourceSignatureAlgorithm = timestampSourceSignatureAlgorithm;
     }
 
     /**
@@ -52,7 +61,31 @@ public class ContentSigningWorkflowValidator {
         SignatureFamilyDeclarationDto declared = requireConnectorServes(connector, workflow.getFamily(),
                 workflow.getLevel());
         requireFamilyAcceptsAlgorithm(declared, signatureAlgorithm);
-        validateTimestampSource(workflow, workflow.getLevel(), targetProfileUuid);
+        validateTimestampSource(workflow, declared, targetProfileUuid);
+    }
+
+    /**
+     * Finds the content-signing profiles whose latest version names the source and whose family could not embed its
+     * timestamps under the given algorithm and digests, judged against the declarations Core holds. The profiles are
+     * grouped by reason.
+     *
+     * @param tokenSignatureAlgorithm the algorithm the source would sign with, or {@code null} when it cannot be
+     * resolved
+     */
+    public Map<String, List<SigningProfile>> profilesUnableToEmbed(UUID sourceUuid,
+            @Nullable SignatureAlgorithm tokenSignatureAlgorithm, List<DigestAlgorithm> allowedImprintDigests) {
+        Optional<SignatureAlgorithm> signedWith = Optional.ofNullable(tokenSignatureAlgorithm);
+        Map<String, List<SigningProfile>> unableByReason = new LinkedHashMap<>();
+        for (SigningProfileVersion referencing : versionRepository
+                .findLatestVersionsUsingTimestampSourceProfile(sourceUuid)) {
+            familyOf(referencing)
+                    .flatMap(family -> TimestampSourceCompatibility
+                            .violation(family, () -> signedWith, allowedImprintDigests))
+                    .ifPresent(reason -> unableByReason
+                            .computeIfAbsent(reason, r -> new ArrayList<>())
+                            .add(referencing.getSigningProfile()));
+        }
+        return unableByReason;
     }
 
     /**
@@ -141,8 +174,9 @@ public class ContentSigningWorkflowValidator {
         return signatureAlgorithms.stream().map(SignatureAlgorithm::getCode).sorted().collect(Collectors.joining(", "));
     }
 
-    private void validateTimestampSource(ContentSigningWorkflowRequestDto workflow, SignatureLevel level,
-            @Nullable UUID targetProfileUuid) {
+    private void validateTimestampSource(ContentSigningWorkflowRequestDto workflow,
+            SignatureFamilyDeclarationDto declared, @Nullable UUID targetProfileUuid) {
+        SignatureLevel level = workflow.getLevel();
         UUID referenced = TimestampSourceRequests.internalProfileUuid(workflow.getTimestampSource());
         boolean timestampsEmbedded = level != SignatureLevel.SIGNED;
 
@@ -157,7 +191,7 @@ public class ContentSigningWorkflowValidator {
             throw new ValidationException("A timestamp source is required at level %s".formatted(level.name()));
         }
         requireDistinctTimestampSource(referenced, targetProfileUuid);
-        requireUsableTimestampSource(referenced);
+        requireUsableTimestampSource(referenced, declared);
     }
 
     /**
@@ -172,9 +206,9 @@ public class ContentSigningWorkflowValidator {
     }
 
     /**
-     * @throws ValidationException if the profile does not exist or cannot issue the timestamps a signature embeds
+     * @throws ValidationException if the profile does not exist, cannot issue timestamps, or does not suit the family
      */
-    private void requireUsableTimestampSource(UUID referenced) {
+    private void requireUsableTimestampSource(UUID referenced, SignatureFamilyDeclarationDto declared) {
         SigningProfileVersion version = versionRepository
                 .findLatestByProfileUuid(referenced)
                 .orElseThrow(() -> new ValidationException(
@@ -183,6 +217,20 @@ public class ContentSigningWorkflowValidator {
             throw new ValidationException(
                     "The Signing Profile named as the timestamp source cannot issue timestamps: " + reason);
         });
+        TimestampSourceCompatibility
+                .violation(declared, () -> timestampSourceSignatureAlgorithm.resolve(version),
+                        SigningProfileMapper.timestampingDigestAlgorithms(version))
+                .ifPresent(reason -> {
+                    throw new ValidationException(
+                            "The Signing Profile named as the timestamp source does not suit the %s family: %s"
+                                    .formatted(declared.getLabel(), reason));
+                });
+    }
+
+    private Optional<SignatureFamilyDeclarationDto> familyOf(SigningProfileVersion contentSigningVersion) {
+        return declarations
+                .family(contentSigningVersion.getSignatureFormattingConnectorUuid(),
+                        contentSigningVersion.getSignatureFamily());
     }
 
     private static Optional<String> disabledReason(SigningProfileVersion version) {
