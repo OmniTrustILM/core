@@ -760,10 +760,7 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     void offersTheStoredTerminalTypeWithNoName_whenTheUserMayListEveryCertificate() throws Exception {
         // given
         var unnamedTerminalType = "0.4.0.127.0.7.3.1.2.9";
-        uploadService.upload(Base64.getEncoder().encodeToString(CvcFixtures.read("dv.cvc-der")), List.of(), true);
-        CvcCertificateEntity dv = cvcCertificateRepository.findByHolderReference("SEILMDV00001").getFirst();
-        dv.setTerminalType(unnamedTerminalType);
-        cvcCertificateRepository.save(dv);
+        storeDocumentVerifierOfTerminalType(unnamedTerminalType);
         injectProfile(true, "[]");
 
         // when
@@ -773,6 +770,29 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         assertThat(valuesOf(field(fields, FilterField.CVC_TERMINAL_TYPE)))
                 .containsExactly("0.4.0.127.0.7.3.1.2.1", "0.4.0.127.0.7.3.1.2.2", "0.4.0.127.0.7.3.1.2.3",
                         unnamedTerminalType);
+    }
+
+    @Test
+    void offersOnlyTheNamedTerminalTypes_whenTheUserMayListOnlyAnObjectAndACvcStatesAnUnnamedOne() throws Exception {
+        // given
+        var unnamedTerminalTypeOfAHiddenCvc = "0.4.0.127.0.7.3.1.2.9";
+        storeDocumentVerifierOfTerminalType(unnamedTerminalTypeOfAHiddenCvc);
+        denyResourceAccess(Resource.CERTIFICATE, ResourceAction.LIST);
+        injectProfile(false, """
+                [{
+                    "name": "certificates",
+                    "allowAllActions": false,
+                    "actions": [],
+                    "objects": [{"uuid": "%s", "name": "listed", "allow": ["list"], "deny": []}]
+                }]
+                """.formatted(UUID.randomUUID()));
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.CVC_TERMINAL_TYPE)))
+                .containsExactly("0.4.0.127.0.7.3.1.2.1", "0.4.0.127.0.7.3.1.2.2", "0.4.0.127.0.7.3.1.2.3");
     }
 
     @Test
@@ -932,6 +952,13 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         assertThat(valuesOf(field(fields, stateField(resource))))
                 .as("a fixed enumeration keeps its values")
                 .isNotEmpty();
+    }
+
+    private void storeDocumentVerifierOfTerminalType(String terminalType) throws Exception {
+        uploadService.upload(Base64.getEncoder().encodeToString(CvcFixtures.read("dv.cvc-der")), List.of(), true);
+        CvcCertificateEntity dv = cvcCertificateRepository.findByHolderReference("SEILMDV00001").getFirst();
+        dv.setTerminalType(terminalType);
+        cvcCertificateRepository.save(dv);
     }
 
     private void seedStoredValues() {

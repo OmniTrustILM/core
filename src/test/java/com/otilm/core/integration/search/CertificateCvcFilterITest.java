@@ -34,6 +34,7 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     /** A terminal type other than the one of the terminal sample: authentication terminal. */
     private static final String INSPECTION_SYSTEM = "0.4.0.127.0.7.3.1.2.1";
     private static final String AUTHENTICATION_TERMINAL = "0.4.0.127.0.7.3.1.2.2";
+    private static final String SIGNATURE_TERMINAL = "0.4.0.127.0.7.3.1.2.3";
 
     private static final String OTHER_TERMINAL_TYPE = "0.4.0.127.0.7.3.1.2.2";
 
@@ -152,9 +153,10 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
 
     @Test
     void selectsTheCertificatesGrantingTheRight_whenFilteringByTheNameOfARightOfAnInspectionSystem() {
-        // given — the DV is an inspection system with both rights, the others have the fingerprint right only
+        // given — the DV is an inspection system with both rights, the others have the fingerprint right only, and a
+        // signature terminal sets the same bit as the iris right
         var irisRight = "Read DG4 (iris)";
-        grant(cvca, INSPECTION_SYSTEM, "01");
+        grant(cvca, SIGNATURE_TERMINAL, "02");
         grant(dv, INSPECTION_SYSTEM, "03");
         grant(terminal, AUTHENTICATION_TERMINAL, "0000000008");
 
@@ -184,7 +186,8 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     void selectsTheCertificatesGrantingTheRight_whenTheRightIsInTheFirstOfTheFiveBytes() {
         // given — bit 32 of the five bytes is the write right of data group 22, held in the first byte
         var writeDataGroup22 = "Write DG22";
-        grant(terminal, AUTHENTICATION_TERMINAL, "0100000000");
+        var onlyWriteDataGroup22 = "0100000000";
+        grant(terminal, AUTHENTICATION_TERMINAL, onlyWriteDataGroup22);
 
         // when
         Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, writeDataGroup22);
@@ -197,7 +200,8 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     void selectsNoCertificate_whenTheAccessRightsAreNotTheWidthOfTheTerminalType() {
         // given — one byte for an authentication terminal, whose rights are five bytes
         var writeDataGroup22 = "Write DG22";
-        grant(terminal, AUTHENTICATION_TERMINAL, "ff");
+        var oneByteForAFiveByteTerminal = "ff";
+        grant(terminal, AUTHENTICATION_TERMINAL, oneByteForAFiveByteTerminal);
 
         // when
         Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, writeDataGroup22);
