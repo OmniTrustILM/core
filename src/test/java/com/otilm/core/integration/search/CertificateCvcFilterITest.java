@@ -86,9 +86,10 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     @Test
     void selectsTheCertificateWithTheHolderReference_whenFilteringByIt() {
         // given — an X.509 certificate, a CVCA, a DV and a terminal stored by the setup
+        var holderReferenceOfTheDv = dv.getHolderReference();
 
         // when
-        Set<String> found = search(FilterField.HOLDER_REFERENCE, dv.getHolderReference());
+        Set<String> found = search(FilterField.HOLDER_REFERENCE, holderReferenceOfTheDv);
 
         // then
         assertThat(found).containsExactly(readUuid(dv));
@@ -97,9 +98,10 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     @Test
     void selectsTheCertificatesOfTheAuthority_whenFilteringByTheAuthorityReference() {
         // given — an X.509 certificate, a CVCA, a DV and a terminal stored by the setup
+        var authorityReferenceOfTheTerminal = terminal.getAuthorityReference();
 
         // when
-        Set<String> found = search(FilterField.AUTHORITY_REFERENCE, terminal.getAuthorityReference());
+        Set<String> found = search(FilterField.AUTHORITY_REFERENCE, authorityReferenceOfTheTerminal);
 
         // then
         assertThat(found).containsExactly(readUuid(terminal));

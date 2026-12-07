@@ -7,6 +7,7 @@ import com.otilm.api.model.client.certificate.CertificateSearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.common.NameAndUuidDto;
+import com.otilm.api.model.common.enums.PlatformEnum;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
@@ -721,7 +722,8 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
                 .containsExactly("cvca", "dv-domestic", "dv-foreign", "terminal");
         assertThat(field(fields, FilterField.HOLDER_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
         assertThat(field(fields, FilterField.AUTHORITY_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
-        assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getType()).isEqualTo(FilterFieldType.STRING);
+        assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
+                .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
     }
 
     @Test

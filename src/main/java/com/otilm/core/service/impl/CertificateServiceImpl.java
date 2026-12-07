@@ -59,6 +59,7 @@ import com.otilm.api.model.core.certificate.CertificateValidationCheck;
 import com.otilm.api.model.core.certificate.CertificateValidationCheckDto;
 import com.otilm.api.model.core.certificate.CertificateValidationResultDto;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.certificate.CvcTerminalType;
 import com.otilm.api.model.core.certificate.FingerprintDto;
 import com.otilm.api.model.core.certificate.group.GroupDto;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
@@ -1387,7 +1388,7 @@ public class CertificateServiceImpl
                         SearchHelper
                                 .prepareSearch(FilterField.CVC_ROLE,
                                         List.of("cvca", "dv-domestic", "dv-foreign", "terminal")),
-                        SearchHelper.prepareSearch(FilterField.CVC_TERMINAL_TYPE),
+                        SearchHelper.prepareSearch(FilterField.CVC_TERMINAL_TYPE, CvcTerminalType.values()),
                         SearchHelper
                                 .prepareSearch(FilterField.SUBJECT_TYPE,
                                         Arrays

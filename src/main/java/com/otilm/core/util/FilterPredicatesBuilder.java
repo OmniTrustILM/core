@@ -1157,7 +1157,7 @@ public class FilterPredicatesBuilder {
                     }
                 } else {
                     preparedFilterValue = findEnumByCustomValue(value, filterField.getEnumClass());
-                    if (preparedFilterValue != null && filterField.getJsonPath() != null) {
+                    if (preparedFilterValue != null && storesCode(filterField)) {
                         preparedFilterValue = ((IPlatformEnum) preparedFilterValue).getCode();
                     }
                     if (preparedFilterValue == null && filterField.isNativeArrayField()) {
@@ -1268,6 +1268,11 @@ public class FilterPredicatesBuilder {
         }
 
         return criteriaBuilder.isEmpty(from);
+    }
+
+    private static boolean storesCode(FilterField filterField) {
+        return filterField.getJsonPath() != null || filterField.getFieldAttribute() != null
+                && filterField.getFieldAttribute().getJavaType() == String.class;
     }
 
     private static Object findEnumByCustomValue(Object valueObject, final Class<? extends IPlatformEnum> enumClass) {

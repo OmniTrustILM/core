@@ -22,6 +22,7 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.certificate.CvcTerminalType;
 import com.otilm.api.model.core.certificate.RenewalWindowSource;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.connector.AuthType;
@@ -148,7 +149,7 @@ public enum FilterField {
             "Authority Reference", SearchFieldTypeEnum.STRING),
     CVC_ROLE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.role, "CVC Role", SearchFieldTypeEnum.LIST),
     CVC_TERMINAL_TYPE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.terminalType, "CVC Terminal Type",
-            SearchFieldTypeEnum.STRING),
+            SearchFieldTypeEnum.LIST, CvcTerminalType.class),
     SUBJECT_TYPE(Resource.CERTIFICATE, null, null, Certificate_.subjectType, "Subject Type", SearchFieldTypeEnum.LIST,
             CertificateSubjectType.class),
     SUBJECT_ALTERNATIVE_NAMES(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectAlternativeNames,
