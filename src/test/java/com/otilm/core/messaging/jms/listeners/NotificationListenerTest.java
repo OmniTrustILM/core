@@ -926,7 +926,7 @@ class NotificationListenerTest {
     class UploadedDefaultRecipients {
 
         @Test
-        void notifiesOwnerAndGroups_whenMessageAsksForDefaultRecipients() {
+        void notifiesOwnerAndGroups_whenCertificateHasOwnerAndGroup() {
             // given
             var certificateUuid = UUID.randomUUID();
             var ownerUuid = UUID.randomUUID();
@@ -961,6 +961,8 @@ class NotificationListenerTest {
             listener().processMessage(message);
 
             // then
+            verify(associationService).getOwner(Resource.CERTIFICATE, certificateUuid);
+            verify(associationService).getGroupUuids(Resource.CERTIFICATE, certificateUuid);
             verifyNoInteractions(notificationService);
         }
 

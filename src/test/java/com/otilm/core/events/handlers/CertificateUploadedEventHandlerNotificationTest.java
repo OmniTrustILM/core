@@ -49,7 +49,7 @@ class CertificateUploadedEventHandlerNotificationTest {
     void publishesDefaultRecipientsForTheCertificate_whenTheUploadFinishes() {
         // given
         var certificateUuid = UUID.randomUUID();
-        var certificate = aCertificate().withUuid(certificateUuid).withSubjectDn("CN=uploaded").build();
+        var certificate = aCertificate().withUuid(certificateUuid).build();
         var context = createContext(certificate);
 
         // when
