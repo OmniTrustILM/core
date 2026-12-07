@@ -289,9 +289,13 @@ class CvcAccessRightsTest {
             // then
             assertThat(locations).isEmpty();
         }
+    }
+
+    @Nested
+    class AllRightNames {
 
         @Test
-        void listsEveryRightOnceInOrder_whenAllTheNamesAreAsked() {
+        void listsEveryRightOnceInOrder() {
             // given — the 8 special functions, read DG1 to DG22, write DG17 to DG22 and PSA of an authentication
             // terminal, the two rights of an inspection system and the two of a signature terminal
 

@@ -5,22 +5,31 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
+import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.entity.workflows.ConditionItem;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.evaluator.CertificateTriggerEvaluator;
+import com.otilm.core.evaluator.TriggerEvaluator;
 import com.otilm.core.util.BaseSpringBootTest;
+import java.util.List;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Conditions on the fields of a CVC, evaluated on the certificate in memory. */
 class CvcConditionEvaluationITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateTriggerEvaluator certificateTriggerEvaluator;
+
+    @Autowired
+    private TriggerEvaluator<CertificateRequestEntity> certificateRequestTriggerEvaluator;
 
     @Test
     void satisfiesTheCondition_whenTheTerminalTypeIsTheStoredIdentifier() throws Exception {
@@ -49,15 +58,36 @@ class CvcConditionEvaluationITest extends BaseSpringBootTest {
         assertThat(satisfied).isTrue();
     }
 
+    @Test
+    void failsTheCondition_whenAnEnumFieldHoldsANumberInsteadOfAnIdentifier() {
+        // given — the key usage of a request is stored as a bit mask, not as the code of a usage
+        var keyUsageBitMask = 128;
+        X509CertificateRequestEntity request = new X509CertificateRequestEntity();
+        request.setKeyUsage(keyUsageBitMask);
+
+        // when
+        ThrowingCallable evaluating = () -> certificateRequestTriggerEvaluator
+                .evaluateConditionItem(condition(FilterField.CERT_REQUEST_KEY_USAGE, FilterConditionOperator.EQUALS,
+                        List.of("digitalSignature")), request, Resource.CERTIFICATE_REQUEST);
+
+        // then
+        assertThatThrownBy(evaluating).isInstanceOf(RuleException.class);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private boolean evaluate(Certificate certificate, FilterField field, FilterConditionOperator operator, Object value)
             throws RuleException {
+        return certificateTriggerEvaluator
+                .evaluateConditionItem(condition(field, operator, value), certificate, Resource.CERTIFICATE);
+    }
+
+    private static ConditionItem condition(FilterField field, FilterConditionOperator operator, Object value) {
         ConditionItem condition = new ConditionItem();
         condition.setFieldSource(FilterFieldSource.PROPERTY);
         condition.setFieldIdentifier(field.name());
         condition.setOperator(operator);
         condition.setValue(value);
-        return certificateTriggerEvaluator.evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+        return condition;
     }
 }

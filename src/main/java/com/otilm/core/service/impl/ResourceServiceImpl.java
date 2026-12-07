@@ -79,8 +79,10 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
     private static final Logger logger = LoggerFactory.getLogger(ResourceServiceImpl.class);
 
     /**
-     * Fields the listings filter on and a rule condition cannot evaluate: a predicate on the database, or a column only
-     * a CVC holds, whose access rights are named by the listing and not by the stored value the rule would compare.
+     * Fields the listings filter on and the rule catalogue does not offer. The contributed assets of a CBOM are a
+     * predicate on the database, and the access right of a CVC is named by the listing while a rule would compare the
+     * stored hexadecimal value with the name of a right. A rule can evaluate the other four, which are held back for
+     * now.
      */
     private static final Set<FilterField> LISTING_ONLY_FIELDS = EnumSet
             .of(FilterField.CBOM_HAS_CONTRIBUTED_ASSETS, FilterField.HOLDER_REFERENCE, FilterField.AUTHORITY_REFERENCE,

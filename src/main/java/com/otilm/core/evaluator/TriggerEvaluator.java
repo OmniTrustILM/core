@@ -300,8 +300,9 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                 if (filterField == FilterField.APPROVAL_STATUS) {
                     // ApprovalStatusEnum lacks @JsonValue, so rule filters store its constant names.
                     objectValue = ((Enum<?>) objectValue).name();
-                } else if (filterField.getEnumClass() != null && objectValue instanceof IPlatformEnum platformEnum) {
-                    objectValue = platformEnum.getCode();
+                } else if (filterField.getEnumClass() != null && !(objectValue instanceof String)) {
+                    // a text column already holds the code; anything else that is not an enum must still fail
+                    objectValue = ((IPlatformEnum) objectValue).getCode();
                 }
                 return comparison.test(objectValue, conditionValue);
             }
@@ -731,7 +732,8 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
 
     /**
      * A property only a subtype has, such as a CVC's holder reference on an X.509 certificate, is absent on an object
-     * of another subtype, as the stored column is absent in the listing, and it does not fail the condition.
+     * of another subtype, as a column that is null on the other subtypes is absent in the listing, and it does not fail
+     * the condition.
      */
     private static boolean isDeclaredOnSubtypeThatObjectIsNot(Object object, List<Attribute> joinAttributes,
             Attribute fieldAttribute) {

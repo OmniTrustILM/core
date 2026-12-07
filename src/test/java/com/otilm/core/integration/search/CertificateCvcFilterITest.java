@@ -31,7 +31,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class CertificateCvcFilterITest extends BaseSpringBootTest {
 
-    /** A terminal type other than the one of the terminal sample: authentication terminal. */
     private static final String INSPECTION_SYSTEM = "0.4.0.127.0.7.3.1.2.1";
     private static final String AUTHENTICATION_TERMINAL = "0.4.0.127.0.7.3.1.2.2";
     private static final String SIGNATURE_TERMINAL = "0.4.0.127.0.7.3.1.2.3";
@@ -153,12 +152,15 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
 
     @Test
     void selectsTheCertificatesGrantingTheRight_whenFilteringByTheNameOfARightOfAnInspectionSystem() {
-        // given — the DV is an inspection system with both rights, the others have the fingerprint right only, and a
-        // signature terminal sets the same bit as the iris right
+        // given — the DV is an inspection system with both rights, the CVCA a signature terminal setting the same bit
+        // as the iris right, and the terminal an authentication terminal
         var irisRight = "Read DG4 (iris)";
-        grant(cvca, SIGNATURE_TERMINAL, "02");
-        grant(dv, INSPECTION_SYSTEM, "03");
-        grant(terminal, AUTHENTICATION_TERMINAL, "0000000008");
+        var sameBitAsTheIrisRight = "02";
+        var fingerprintAndIrisRights = "03";
+        var privilegedTerminalOnly = "0000000008";
+        grant(cvca, SIGNATURE_TERMINAL, sameBitAsTheIrisRight);
+        grant(dv, INSPECTION_SYSTEM, fingerprintAndIrisRights);
+        grant(terminal, AUTHENTICATION_TERMINAL, privilegedTerminalOnly);
 
         // when
         Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, irisRight);
@@ -171,9 +173,12 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     void selectsTheCertificatesGrantingTheRight_whenFilteringByTheNameOfARightOfAnAuthenticationTerminal() {
         // given — bit 3 of the five bytes is the privileged terminal
         var privilegedTerminalRight = "Privileged terminal";
-        grant(cvca, INSPECTION_SYSTEM, "01");
-        grant(dv, INSPECTION_SYSTEM, "03");
-        grant(terminal, AUTHENTICATION_TERMINAL, "0000000008");
+        var fingerprintRightOnly = "01";
+        var fingerprintAndIrisRights = "03";
+        var privilegedTerminalOnly = "0000000008";
+        grant(cvca, INSPECTION_SYSTEM, fingerprintRightOnly);
+        grant(dv, INSPECTION_SYSTEM, fingerprintAndIrisRights);
+        grant(terminal, AUTHENTICATION_TERMINAL, privilegedTerminalOnly);
 
         // when
         Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, privilegedTerminalRight);
@@ -214,9 +219,11 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     void selectsTheOtherCertificatesIncludingTheX509One_whenExcludingTheRight() {
         // given — only the DV grants the iris right
         var irisRight = "Read DG4 (iris)";
-        grant(cvca, INSPECTION_SYSTEM, "01");
-        grant(dv, INSPECTION_SYSTEM, "03");
-        grant(terminal, INSPECTION_SYSTEM, "01");
+        var fingerprintRightOnly = "01";
+        var fingerprintAndIrisRights = "03";
+        grant(cvca, INSPECTION_SYSTEM, fingerprintRightOnly);
+        grant(dv, INSPECTION_SYSTEM, fingerprintAndIrisRights);
+        grant(terminal, INSPECTION_SYSTEM, fingerprintRightOnly);
 
         // when
         Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, FilterConditionOperator.NOT_EQUALS, irisRight);
