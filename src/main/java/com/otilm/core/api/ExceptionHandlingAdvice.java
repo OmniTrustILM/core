@@ -644,7 +644,7 @@ public class ExceptionHandlingAdvice {
         return ErrorMessageDto.getInstance(messageBuilder.toString());
     }
 
-    /** A rule or the event's processing refused the upload, which the caller reads in the event history. */
+    /** The upload event discarded the certificate or failed to store it; the event history says which. */
     @ExceptionHandler(CertificateNotUploadedException.class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
     public List<String> handleCertificateNotUploadedException(CertificateNotUploadedException ex) {
