@@ -1,5 +1,6 @@
 package com.otilm.core.certificate.type.cvc;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -93,6 +94,43 @@ class CvcAccessRightsTest {
 
             // then
             assertThat(names).contains(expected);
+        }
+
+        @ParameterizedTest
+        @MethodSource("authenticationTerminalRightsByBit")
+        void namesExactlyOneRight_whenTheAuthenticationTerminalHasOneBitSet(int bit, String expectedName) {
+            // given — the five bytes of the relative authorization with only this bit set
+            String onlyThisBit = String.format("%010x", 1L << bit);
+
+            // when
+            Optional<List<String>> names = CvcAccessRights.rightNames(AUTHENTICATION_TERMINAL, onlyThisBit);
+
+            // then
+            assertThat(names).contains(List.of(expectedName));
+        }
+
+        @Test
+        void namesNoRight_whenTheAuthenticationTerminalSetsTheUndefinedBit() {
+            // given — bit 31 carries no right
+            String undefinedBit = String.format("%010x", 1L << 31);
+
+            // when
+            Optional<List<String>> names = CvcAccessRights.rightNames(AUTHENTICATION_TERMINAL, undefinedBit);
+
+            // then
+            assertThat(names).contains(List.of());
+        }
+
+        @Test
+        void namesOnlyTheDefinedRight_whenAnInspectionSystemAlsoSetsReservedBits() {
+            // given — bit 0 is Read DG3, bit 2 is reserved
+            String fingerprintAndReserved = "05";
+
+            // when
+            Optional<List<String>> names = CvcAccessRights.rightNames(INSPECTION_SYSTEM, fingerprintAndReserved);
+
+            // then
+            assertThat(names).contains(List.of("Read DG3 (fingerprint)"));
         }
 
         @Test
@@ -191,6 +229,22 @@ class CvcAccessRightsTest {
             return Stream
                     .of(arguments("01", List.of("Read DG3 (fingerprint)")), arguments("02", List.of("Read DG4 (iris)")),
                             arguments("03", List.of("Read DG3 (fingerprint)", "Read DG4 (iris)")));
+        }
+
+        private static Stream<Arguments> authenticationTerminalRightsByBit() {
+            List<Arguments> cases = new ArrayList<>(List
+                    .of(arguments(0, "Age verification"), arguments(1, "Municipality ID verification"),
+                            arguments(2, "Restricted identification"), arguments(3, "Privileged terminal"),
+                            arguments(4, "CAN allowed"), arguments(5, "PIN management"),
+                            arguments(6, "Install certificate"), arguments(7, "Install qualified certificate"),
+                            arguments(30, "PSA")));
+            for (int group = 1; group <= 22; group++) {
+                cases.add(arguments(7 + group, "Read DG" + group));
+            }
+            for (int group = 17; group <= 22; group++) {
+                cases.add(arguments(54 - group, "Write DG" + group));
+            }
+            return cases.stream();
         }
 
         private static Stream<Arguments> signatureTerminalRights() {

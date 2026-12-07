@@ -1,10 +1,13 @@
 package com.otilm.core.certificate.type.cvc;
 
+import com.otilm.api.model.core.certificate.CvcTerminalType;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Names the terminal types and the access rights of a CVC, from the certificate holder authorization template of BSI
@@ -13,9 +16,9 @@ import java.util.Optional;
  */
 public final class CvcAccessRights {
 
-    public static final String INSPECTION_SYSTEM = "0.4.0.127.0.7.3.1.2.1";
-    public static final String AUTHENTICATION_TERMINAL = "0.4.0.127.0.7.3.1.2.2";
-    public static final String SIGNATURE_TERMINAL = "0.4.0.127.0.7.3.1.2.3";
+    public static final String INSPECTION_SYSTEM = CvcTerminalType.INSPECTION_SYSTEM.getCode();
+    public static final String AUTHENTICATION_TERMINAL = CvcTerminalType.AUTHENTICATION_TERMINAL.getCode();
+    public static final String SIGNATURE_TERMINAL = CvcTerminalType.SIGNATURE_TERMINAL.getCode();
 
     private static final int AUTHENTICATION_TERMINAL_BYTES = 5;
     private static final int FIRST_READ_BIT = 8;
@@ -25,9 +28,9 @@ public final class CvcAccessRights {
     private static final int PSA_BIT = 30;
     private static final int WRITE_DG22_BIT = 32;
 
-    private static final Map<String, String> TERMINAL_TYPE_NAMES = Map
-            .of(INSPECTION_SYSTEM, "Inspection system", AUTHENTICATION_TERMINAL, "Authentication terminal",
-                    SIGNATURE_TERMINAL, "Signature terminal");
+    private static final Map<String, String> TERMINAL_TYPE_NAMES = Arrays
+            .stream(CvcTerminalType.values())
+            .collect(Collectors.toUnmodifiableMap(CvcTerminalType::getCode, CvcTerminalType::getLabel));
 
     private static final Map<String, List<Right>> RIGHTS = Map
             .of(INSPECTION_SYSTEM, List.of(new Right(0, "Read DG3 (fingerprint)"), new Right(1, "Read DG4 (iris)")),
@@ -46,8 +49,8 @@ public final class CvcAccessRights {
     }
 
     /**
-     * The names of the rights a relative authorization grants, in the order of the specification's groups. Empty when
-     * the terminal type is not defined or the value is not hexadecimal of the width the terminal type defines.
+     * The names of the rights a relative authorization grants. Empty when the terminal type is not defined or the value
+     * is not hexadecimal of the width the terminal type defines.
      *
      * @param accessRights the relative authorization in hexadecimal, without the two bits that carry the role
      */

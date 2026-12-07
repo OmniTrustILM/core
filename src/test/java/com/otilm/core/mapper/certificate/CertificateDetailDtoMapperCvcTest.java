@@ -77,6 +77,24 @@ class CertificateDetailDtoMapperCvcTest {
     }
 
     @Test
+    void mapsOnlyTheTerminalTypeName_whenTheAccessRightsAreNotTheWidthOfTheTerminalType() {
+        // given
+        String authenticationTerminalOid = "0.4.0.127.0.7.3.1.2.2";
+        String oneByteForFiveByteTerminal = "03";
+        CvcCertificateEntity certificate = createCvcCertificate();
+        certificate.setTerminalType(authenticationTerminalOid);
+        certificate.setAccessRights(oneByteForFiveByteTerminal);
+
+        // when
+        CvcCertificateDetail cvc = (CvcCertificateDetail) CertificateDetailDtoMapper.toDetailDto(certificate);
+
+        // then
+        assertThat(cvc.getTerminalTypeName()).isEqualTo("Authentication terminal");
+        assertThat(cvc.getAccessRightNames()).isNull();
+        assertThat(cvc.getAccessRights()).isEqualTo(oneByteForFiveByteTerminal);
+    }
+
+    @Test
     void mapsNoNames_whenTheCertificateIsRequestedAndHasNoTerminalTypeYet() {
         // given
         CvcCertificateEntity certificate = createCvcCertificate();
