@@ -67,7 +67,7 @@ public class ComplianceCheckContext {
                         uuid -> new ComplianceCheckProfileContext(complianceProfile.getName(), complianceSubjects));
         for (ComplianceProfileRule profileRule : complianceProfile.getComplianceRules()) {
             // skip rules that do not match the resource and type
-            if (skipProfileRule(profileRule, null)) {
+            if (skipProfileRule(profileRule, null, null)) {
                 continue;
             }
 
@@ -139,7 +139,7 @@ public class ComplianceCheckContext {
             ComplianceSubject subject) throws ConnectorException, RuleException {
         for (ComplianceProfileRule profileRule : profileContext.getInternalRules()) {
             // skip rules that do not match the resource and type
-            if (skipProfileRule(profileRule, resource)) {
+            if (skipProfileRule(profileRule, resource, subject.getType())) {
                 continue;
             }
             subjectHandler.evaluateInternalRule(subject.getUuid(), profileRule);
@@ -150,7 +150,7 @@ public class ComplianceCheckContext {
             providerContext.prepareComplianceCheckRequestForSubject(subject, resource, subject.getType());
             for (ComplianceProfileRule profileRule : providerRules.getValue()) {
                 // skip rules that do not match the resource and type
-                if (skipProfileRule(profileRule, resource)
+                if (skipProfileRule(profileRule, resource, subject.getType())
                         // skip if rule was already checked for compliance check of this subject
                         || subjectHandler.wasAlreadyChecked(subject.getUuid(), providerRules.getKey(), profileRule)) {
                     continue;
@@ -174,8 +174,16 @@ public class ComplianceCheckContext {
         }
     }
 
-    private boolean skipProfileRule(ComplianceProfileRule profileRule, Resource subjectResource) {
+    /**
+     * A rule with a type applies only to subjects of that type, so a rule written for X.509 is not checked against a
+     * CVC.
+     */
+    private boolean skipProfileRule(ComplianceProfileRule profileRule, Resource subjectResource,
+            IPlatformEnum subjectType) {
         if (subjectResource != null && profileRule.getResource() != subjectResource) {
+            return true;
+        }
+        if (subjectType != null && profileRule.getType() != null && !subjectType.name().equals(profileRule.getType())) {
             return true;
         }
         return (resource != null && resource != profileRule.getResource())

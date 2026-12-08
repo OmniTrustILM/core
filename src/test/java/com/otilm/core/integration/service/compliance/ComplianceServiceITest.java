@@ -808,6 +808,34 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void doesNotCheckACvcAgainstAnX509ProviderRule_whenCheckingTheRaProfile() throws Exception {
+        // given — a profile holding a provider rule written for X.509, which would fail every certificate it parses
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var x509ProviderRule = new ComplianceProfileRule();
+        x509ProviderRule.setComplianceProfile(profile);
+        x509ProviderRule.setComplianceProfileUuid(profile.getUuid());
+        x509ProviderRule.setResource(Resource.CERTIFICATE);
+        x509ProviderRule.setType(CertificateType.X509.name());
+        x509ProviderRule.setConnectorUuid(connectorV2.getUuid());
+        x509ProviderRule.setKind(KIND_V2);
+        x509ProviderRule.setComplianceRuleUuid(complianceV2RuleUuid);
+        complianceProfileRuleRepository.save(x509ProviderRule);
+        var complianceEndpoint = WireMock
+                .postRequestedFor(WireMock.urlPathEqualTo("/v2/complianceProvider/%s/compliance".formatted(KIND_V2)));
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+        WireMock.verify(0, complianceEndpoint);
+    }
+
+    @Test
     void checksTheSupportedCertificateAndLeavesTheOther_whenOnlyOneOfTheSelectionHasAComplianceCheck()
             throws Exception {
         // given — a profile without rules, which marks every certificate it checks compliant
@@ -1048,21 +1076,6 @@ class ComplianceServiceITest extends BaseComplianceTest {
                 .findByFingerprint(CertificateUtil
                         .getThumbprint(CertificateUtil
                                 .parseCertificate(certificateChainInfo.getEndEntityCertificateBase64Encoded())))
-                .orElseThrow();
-        certificate.setRaProfileUuid(raProfileUuid);
-        certificate.setComplianceStatus(ComplianceStatus.NOK);
-        certificate.setComplianceResult(staleComplianceResult());
-        return certificateRepository.save(certificate);
-    }
-
-    private Certificate uploadCvcWithStaleResult(UUID raProfileUuid) throws Exception {
-        var content = Base64.getEncoder().encodeToString(CvcFixtures.read("cvca.cvc-der"));
-        certificateUploadedEventHandler
-                .handleEvent(CertificateUploadedEventHandler
-                        .constructEventMessage(
-                                CertificateUploadEventMessageData.builder().certificateContent(content).build()));
-        Certificate certificate = certificateRepository
-                .findByFingerprint(CertificateUtil.getThumbprint(CvcFixtures.read("cvca.cvc-der")))
                 .orElseThrow();
         certificate.setRaProfileUuid(raProfileUuid);
         certificate.setComplianceStatus(ComplianceStatus.NOK);
@@ -1314,5 +1327,20 @@ class ComplianceServiceITest extends BaseComplianceTest {
         tokenProfile.setCreated(OffsetDateTime.now());
         tokenProfile.setUpdated(OffsetDateTime.now());
         return tokenProfileRepository.save(tokenProfile);
+    }
+
+    private Certificate uploadCvcWithStaleResult(UUID raProfileUuid) throws Exception {
+        var content = Base64.getEncoder().encodeToString(CvcFixtures.read("cvca.cvc-der"));
+        certificateUploadedEventHandler
+                .handleEvent(CertificateUploadedEventHandler
+                        .constructEventMessage(
+                                CertificateUploadEventMessageData.builder().certificateContent(content).build()));
+        Certificate certificate = certificateRepository
+                .findByFingerprint(CertificateUtil.getThumbprint(CvcFixtures.read("cvca.cvc-der")))
+                .orElseThrow();
+        certificate.setRaProfileUuid(raProfileUuid);
+        certificate.setComplianceStatus(ComplianceStatus.NOK);
+        certificate.setComplianceResult(staleComplianceResult());
+        return certificateRepository.save(certificate);
     }
 }
