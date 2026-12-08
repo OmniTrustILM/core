@@ -787,7 +787,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
-        void storesAndReturnsTheAllowList_whenTheProfileBodyNamesItAllowedSigningRequestAttributes() throws Exception {
+        void returnsTheAllowList_whenTheProfileBodyNamesItAllowedSigningRequestAttributes() throws Exception {
             // given
             contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
             ObjectNode body = ObjectMapperFactory
