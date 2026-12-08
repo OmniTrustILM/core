@@ -1,12 +1,11 @@
 package com.otilm.core.integration.signing.contentsigning;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jayway.jsonpath.JsonPath;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.cryptography.key.KeyRequestType;
-import com.otilm.api.model.client.signing.nativesigning.SignDocumentItemDto;
-import com.otilm.api.model.client.signing.nativesigning.SignDocumentRequestDto;
 import com.otilm.api.model.client.signing.profile.SigningProfileDto;
 import com.otilm.api.model.client.signing.profile.SigningProfileRequestDto;
 import com.otilm.api.model.client.signing.profile.record.SigningRecordPersistenceMode;
@@ -122,13 +121,14 @@ import static com.otilm.core.util.builders.SigningRecordPolicyRequestDtoBuilder.
 import static com.otilm.core.util.builders.TimestampingWorkflowRequestDtoBuilder.aTimestampingWorkflow;
 import static com.otilm.core.util.builders.TokenInstanceRequestDtoBuilder.aTokenInstanceRequest;
 import static com.otilm.core.util.builders.TokenProfileRequestDtoBuilder.aTokenProfileRequest;
-import static com.otilm.core.util.mocks.ContentSigningFormattingMock.requestAttributeDefinition;
+import static com.otilm.core.util.mocks.ContentSigningFormattingMock.signingRequestAttributeDefinition;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
@@ -575,13 +575,13 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
-        void sendsTheProfileValueOfARequestAttribute_whenComputingTheDtbs() throws Exception {
+        void sendsTheProfileValueOfASigningRequestAttribute_whenComputingTheDtbs() throws Exception {
             // given
             var operatorsLocation = "the operator's location";
             contentSigningFormattingMock
-                    .stubComputeDtbsRequestAttributeDefinition(LOCATION_ATTRIBUTE_UUID, LOCATION_ATTRIBUTE_NAME);
+                    .stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_ATTRIBUTE_UUID, LOCATION_ATTRIBUTE_NAME);
             SigningProfileDto contentProfile = createEnabledSigningProfile(
-                    aContentSigningProfile("request-attribute-profile-value", SignatureFamilyFixtures.PADES,
+                    aContentSigningProfile("signing-request-attribute-profile-value", SignatureFamilyFixtures.PADES,
                             SignatureLevel.SIGNED, null, List.of(locationAttribute(operatorsLocation)))
                             .withStaticKeyManagedSigning(signingCertificate.getUuid()));
             byte[] document = "a document signed at the operator's location".getBytes(StandardCharsets.UTF_8);
@@ -679,10 +679,10 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         }
     }
 
-    // ── RequestAttributes ─────────────────────────────────────────────────────
+    // ── SigningRequestAttributes ──────────────────────────────────────────────
 
     @Nested
-    class RequestAttributes {
+    class SigningRequestAttributes {
 
         private static final String VISIBLE_SIGNATURE = "visibleSignature";
         private static final UUID PAGE_UUID = UUID.fromString("0000dddd-1111-2222-3333-444444444444");
@@ -691,17 +691,18 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         private static final String TEXT = "data_visibleSignatureText";
         private static final UUID LOCATION_UUID = UUID.fromString("0000ffff-1111-2222-3333-444444444444");
         private static final String LOCATION = "data_location";
-        private static final byte[] DOCUMENT = "a document signed with request attributes"
+        private static final byte[] DOCUMENT = "a document signed with signing request attributes"
                 .getBytes(StandardCharsets.UTF_8);
 
         @Test
-        void sendsTheValuesOfAnAllowedGroupToComputeDtbs_whenTheFormatterGroupsItsRequestAttributes() throws Exception {
+        void sendsTheValuesOfAnAllowedGroupToComputeDtbs_whenTheFormatterGroupsItsSigningRequestAttributes()
+                throws Exception {
             // given
             contentSigningFormattingMock
-                    .stubComputeDtbsRequestAttributeDefinitions(List
-                            .of(requestAttributeDefinition(PAGE_UUID, PAGE, VISIBLE_SIGNATURE),
-                                    requestAttributeDefinition(TEXT_UUID, TEXT, VISIBLE_SIGNATURE),
-                                    requestAttributeDefinition(LOCATION_UUID, LOCATION, null)));
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(List
+                            .of(signingRequestAttributeDefinition(PAGE_UUID, PAGE, VISIBLE_SIGNATURE),
+                                    signingRequestAttributeDefinition(TEXT_UUID, TEXT, VISIBLE_SIGNATURE),
+                                    signingRequestAttributeDefinition(LOCATION_UUID, LOCATION, null)));
             SigningProfileDto contentProfile = createProfileAllowing("allows-visible-signature", VISIBLE_SIGNATURE);
             var requestedText = "Signed by the request";
             var requested = List.of(stringValue(PAGE_UUID, PAGE, "1"), stringValue(TEXT_UUID, TEXT, requestedText));
@@ -712,7 +713,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
                             resolvedContentSigningProfile(contentProfile), SigningProtocol.CSC_API);
 
             // then
-            assertThat(contentSigningFormattingMock.requestAttributesReceivedByComputeDtbs())
+            assertThat(contentSigningFormattingMock.signingRequestAttributesReceivedByComputeDtbs())
                     .singleElement()
                     .satisfies(attributes -> {
                         assertThat(attributes.findValuesAsText("name")).containsExactly(PAGE, TEXT);
@@ -723,7 +724,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         @Test
         void sendsAnAllowedValueToComputeDtbs_whenTheFormatterDeclaresNoGroup() throws Exception {
             // given
-            contentSigningFormattingMock.stubComputeDtbsRequestAttributeDefinition(LOCATION_UUID, LOCATION);
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
             SigningProfileDto contentProfile = createProfileAllowing("allows-location", LOCATION);
             var requestedLocation = "Prague";
 
@@ -734,7 +735,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
                             SigningProtocol.CSC_API);
 
             // then
-            assertThat(contentSigningFormattingMock.requestAttributesReceivedByComputeDtbs())
+            assertThat(contentSigningFormattingMock.signingRequestAttributesReceivedByComputeDtbs())
                     .singleElement()
                     .satisfies(attributes -> {
                         assertThat(attributes.findValuesAsText("name")).containsExactly(LOCATION);
@@ -743,9 +744,9 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
-        void refusesBeforeComputeDtbs_whenTheProfileAllowsNoRequestAttribute() throws Exception {
+        void refusesBeforeComputeDtbs_whenTheProfileAllowsNoSigningRequestAttribute() throws Exception {
             // given
-            contentSigningFormattingMock.stubComputeDtbsRequestAttributeDefinition(LOCATION_UUID, LOCATION);
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
             SigningProfileDto contentProfile = createProfileAllowing("allows-nothing");
             var request = signingRequestSetting(List.of(stringValue(LOCATION_UUID, LOCATION, "Prague")));
             var resolved = resolvedContentSigningProfile(contentProfile);
@@ -759,14 +760,14 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
                 assertThat(refusal.failure()).isEqualTo(SigningEngineFailure.INVALID_INPUT);
                 assertThat(refusal.clientMessage()).contains(LOCATION);
             });
-            assertThat(contentSigningFormattingMock.requestAttributesReceivedByComputeDtbs()).isEmpty();
+            assertThat(contentSigningFormattingMock.signingRequestAttributesReceivedByComputeDtbs()).isEmpty();
         }
 
         @Test
         void refusesBeforeComputeDtbs_whenTheValueEqualsTheProfileValueTheProfileDoesNotAllowOverriding()
                 throws Exception {
             // given
-            contentSigningFormattingMock.stubComputeDtbsRequestAttributeDefinition(LOCATION_UUID, LOCATION);
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
             var profileLocation = "Prague";
             SigningProfileDto contentProfile = createProfile("sets-location",
                     List.of(stringValue(LOCATION_UUID, LOCATION, profileLocation)));
@@ -782,7 +783,52 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
                 assertThat(refusal.failure()).isEqualTo(SigningEngineFailure.INVALID_INPUT);
                 assertThat(refusal.clientMessage()).contains(LOCATION);
             });
-            assertThat(contentSigningFormattingMock.requestAttributesReceivedByComputeDtbs()).isEmpty();
+            assertThat(contentSigningFormattingMock.signingRequestAttributesReceivedByComputeDtbs()).isEmpty();
+        }
+
+        @Test
+        void returnsTheAllowList_whenTheProfileBodyNamesItAllowedSigningRequestAttributes() throws Exception {
+            // given
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
+            ObjectNode body = ObjectMapperFactory
+                    .wire()
+                    .valueToTree(profileAllowing("allows-location-over-http").build());
+            ((ObjectNode) body.path("workflow")).putArray("allowedSigningRequestAttributes").add(LOCATION);
+
+            // when
+            MockHttpServletResponse response = mockMvc
+                    .perform(post("/v1/signingProfiles")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body.toString()))
+                    .andReturn()
+                    .getResponse();
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.CREATED.value());
+            List<String> allowed = JsonPath
+                    .read(response.getContentAsString(), "$.workflow.allowedSigningRequestAttributes");
+            assertThat(allowed).containsExactly(LOCATION);
+        }
+
+        @Test
+        void listsTheFormattersSigningRequestAttributes_whenTheProfileFormDiscoversThem() throws Exception {
+            // given
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
+
+            // when
+            MockHttpServletResponse response = mockMvc
+                    .perform(get(
+                            "/v1/signingProfiles/signatureFormattingConnectors/{connectorUuid}/contentSigningAttributes",
+                            contentSigningFormattingConnector.getUuid())
+                            .param("family", SignatureFamilyFixtures.PADES)
+                            .param("level", "signed"))
+                    .andReturn()
+                    .getResponse();
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
+            List<String> names = JsonPath.read(response.getContentAsString(), "$.signingRequestAttributes[*].name");
+            assertThat(names).containsExactly(LOCATION);
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
@@ -793,24 +839,33 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
 
         private SigningProfileDto createProfile(String name, List<RequestAttribute> profileValues, String... allowed)
                 throws Exception {
+            return createEnabledSigningProfile(profileAllowing(name, profileValues, allowed));
+        }
+
+        private SigningProfileRequestDtoBuilder profileAllowing(String name, String... allowed) {
+            return profileAllowing(name, List.of(), allowed);
+        }
+
+        private SigningProfileRequestDtoBuilder profileAllowing(String name, List<RequestAttribute> profileValues,
+                String... allowed) {
             var workflow = aContentSigningWorkflow()
                     .withSignatureFormattingConnector(UUID.fromString(contentSigningFormattingConnector.getUuid()))
                     .withFamily(SignatureFamilyFixtures.PADES)
                     .withLevel(SignatureLevel.SIGNED)
                     .withSignatureFormattingConnectorAttributes(profileValues)
-                    .withAllowedRequestAttributes(allowed);
-            return createEnabledSigningProfile(aSigningProfileRequest()
+                    .withAllowedSigningRequestAttributes(allowed);
+            return aSigningProfileRequest()
                     .withName(name)
                     .withContentSigning(workflow.build())
-                    .withStaticKeyManagedSigning(signingCertificate.getUuid()));
+                    .withStaticKeyManagedSigning(signingCertificate.getUuid());
         }
 
-        private static ContentSigningRequest signingRequestSetting(List<RequestAttribute> requestAttributes)
+        private static ContentSigningRequest signingRequestSetting(List<RequestAttribute> signingRequestAttributes)
                 throws Exception {
             ContentSigningItem item = new ContentSigningItem("document-1", DOCUMENT,
                     MessageDigest.getInstance("SHA-256").digest(DOCUMENT));
             return new ContentSigningRequest(DocumentTransferMode.INLINE, DigestAlgorithm.SHA_256, List.of(item),
-                    requestAttributes);
+                    signingRequestAttributes);
         }
     }
 
@@ -1164,7 +1219,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         @Test
         void sendsTheRequestedValueToComputeDtbs_whenTheProfileAllowsIt() throws Exception {
             // given
-            contentSigningFormattingMock.stubComputeDtbsRequestAttributeDefinition(LOCATION_UUID, LOCATION);
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
             SigningProfileDto contentProfile = createIlmNativeProfileAllowing("native-location-pades", LOCATION);
             var requestedLocation = "Prague";
             String request = createInlineRequestWith(stringValue(LOCATION_UUID, LOCATION, requestedLocation));
@@ -1174,7 +1229,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
-            assertThat(contentSigningFormattingMock.requestAttributesReceivedByComputeDtbs())
+            assertThat(contentSigningFormattingMock.signingRequestAttributesReceivedByComputeDtbs())
                     .singleElement()
                     .satisfies(attributes -> {
                         assertThat(attributes.findValuesAsText("name")).containsExactly(LOCATION);
@@ -1390,7 +1445,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         @Test
         void keepsTheDocumentAndRequestValuesOutOfTheAuditRecord_whenAuditingIsVerbose() throws Exception {
             // given
-            contentSigningFormattingMock.stubComputeDtbsRequestAttributeDefinition(LOCATION_UUID, LOCATION);
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
             SigningProfileDto contentProfile = createIlmNativeProfileAllowing("native-verbose-audit-pades", LOCATION);
             var distinctiveLocation = "location-only-the-request-carries";
             String request = createInlineRequestWith(stringValue(LOCATION_UUID, LOCATION, distinctiveLocation));
@@ -1436,7 +1491,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
                     .withSignatureFormattingConnector(UUID.fromString(contentSigningFormattingConnector.getUuid()))
                     .withFamily(SignatureFamilyFixtures.PADES)
                     .withLevel(SignatureLevel.SIGNED)
-                    .withAllowedRequestAttributes(allowed);
+                    .withAllowedSigningRequestAttributes(allowed);
             SigningProfileDto contentProfile = createEnabledSigningProfile(aSigningProfileRequest()
                     .withName(name)
                     .withContentSigning(workflow.build())
@@ -1479,12 +1534,12 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
                     """.formatted(identifier, DOCUMENT_BASE64);
         }
 
-        private static String createInlineRequestWith(RequestAttribute requestAttribute) throws Exception {
-            SignDocumentRequestDto request = new SignDocumentRequestDto();
-            request.setTransferMode(DocumentTransferMode.INLINE);
-            request.setItems(List.of(new SignDocumentItemDto("contract-1", DOCUMENT, null)));
-            request.setRequestAttributes(List.of(requestAttribute));
-            return ObjectMapperFactory.wire().writeValueAsString(request);
+        private static String createInlineRequestWith(RequestAttribute signingRequestAttribute) throws Exception {
+            return """
+                    {"transferMode":"inline","items":[{"identifier":"contract-1","document":"%s"}],
+                     "signingRequestAttributes":[%s]}
+                    """
+                    .formatted(DOCUMENT_BASE64, ObjectMapperFactory.wire().writeValueAsString(signingRequestAttribute));
         }
 
         private static String encodeBase64(String text) {

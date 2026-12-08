@@ -321,15 +321,16 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
     }
 
     /**
-     * Lists one optional profile attribute on every operation, as profile save, formatting discovery and profile
-     * resolution fetch them.
+     * Lists one optional signing profile attribute on every operation, as profile save, formatting discovery and
+     * profile resolution fetch them.
      */
     public ContentSigningFormattingMock stubPerOperationFormattingAttributeDefinition(UUID attrUuid, String attrName) {
         return stubPerOperationFormattingAttributeDefinition(attrUuid, attrName, false);
     }
 
     /**
-     * Lists one profile attribute on every operation, which the per-operation aggregation merges into one definition.
+     * Lists one signing profile attribute on every operation, which the per-operation aggregation merges into one
+     * definition.
      */
     public ContentSigningFormattingMock stubPerOperationFormattingAttributeDefinition(UUID attrUuid, String attrName,
             boolean required) {
@@ -349,11 +350,11 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
     }
 
     /**
-     * Lists one encrypted, read-only STRING profile attribute whose fixed value is {@code fixedValue} on every
+     * Lists one encrypted, read-only STRING signing profile attribute whose fixed value is {@code fixedValue} on every
      * operation, as profile save fetches them.
      */
-    public ContentSigningFormattingMock stubEncryptedReadOnlyProfileAttributeDefinition(UUID attrUuid, String attrName,
-            String fixedValue) {
+    public ContentSigningFormattingMock stubEncryptedReadOnlySigningProfileAttributeDefinition(UUID attrUuid,
+            String attrName, String fixedValue) {
         DataAttributeV3 definition = aDataAttribute().withUuid(attrUuid).withName(attrName).build();
         definition.setContent(List.of(new StringAttributeContentV3(fixedValue)));
         definition.getProperties().setReadOnly(true);
@@ -392,21 +393,23 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
     }
 
     /**
-     * Declares one request attribute on computeDtbs and nothing on the other operations. It serves the profile form's
-     * attribute discovery.
+     * Declares one signing request attribute on computeDtbs and nothing on the other operations. It serves the profile
+     * form's attribute discovery.
      */
-    public ContentSigningFormattingMock stubComputeDtbsRequestAttributeDefinition(UUID attrUuid, String attrName) {
-        return stubComputeDtbsRequestAttributeDefinitions(List.of(attributeDefinition(attrUuid, attrName, false)));
+    public ContentSigningFormattingMock stubComputeDtbsSigningRequestAttributeDefinition(UUID attrUuid,
+            String attrName) {
+        return stubComputeDtbsSigningRequestAttributeDefinitions(
+                List.of(attributeDefinition(attrUuid, attrName, false)));
     }
 
     /**
-     * Declares the given request attributes on computeDtbs and nothing on the other operations. Profile save and
-     * profile resolution fetch this listing.
+     * Declares the given signing request attributes on computeDtbs and nothing on the other operations. Profile save
+     * and profile resolution fetch this listing.
      */
-    public ContentSigningFormattingMock stubComputeDtbsRequestAttributeDefinitions(
-            List<BaseAttribute> requestAttributes) {
+    public ContentSigningFormattingMock stubComputeDtbsSigningRequestAttributeDefinitions(
+            List<BaseAttribute> signingRequestAttributes) {
         try {
-            String computeDtbsListing = requestListing(requestAttributes);
+            String computeDtbsListing = requestListing(signingRequestAttributes);
             String emptyListing = profileListing(List.of());
             for (SignatureFormattingOperation operation : SignatureFormattingOperation.values()) {
                 String body = operation == SignatureFormattingOperation.COMPUTE_DTBS
@@ -464,11 +467,11 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
                 .toList();
     }
 
-    /** The {@code requestAttributes} each computeDtbs request carried, in call order. */
-    public List<JsonNode> requestAttributesReceivedByComputeDtbs() {
+    /** The {@code signingRequestAttributes} each computeDtbs request carried, in call order. */
+    public List<JsonNode> signingRequestAttributesReceivedByComputeDtbs() {
         return bodiesReceivedBy(SignatureFormattingOperation.COMPUTE_DTBS)
                 .stream()
-                .map(body -> body.path("requestAttributes"))
+                .map(body -> body.path("signingRequestAttributes"))
                 .toList();
     }
 
@@ -510,16 +513,18 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
         }
     }
 
-    private static String profileListing(List<BaseAttribute> profileAttributes) throws JsonProcessingException {
-        return OBJECT_MAPPER.writeValueAsString(new SignatureFormattingAttributesDto(profileAttributes, List.of()));
+    private static String profileListing(List<BaseAttribute> signingProfileAttributes) throws JsonProcessingException {
+        return OBJECT_MAPPER
+                .writeValueAsString(new SignatureFormattingAttributesDto(signingProfileAttributes, List.of()));
     }
 
-    private static String requestListing(List<BaseAttribute> requestAttributes) throws JsonProcessingException {
-        return OBJECT_MAPPER.writeValueAsString(new SignatureFormattingAttributesDto(List.of(), requestAttributes));
+    private static String requestListing(List<BaseAttribute> signingRequestAttributes) throws JsonProcessingException {
+        return OBJECT_MAPPER
+                .writeValueAsString(new SignatureFormattingAttributesDto(List.of(), signingRequestAttributes));
     }
 
-    /** A string request attribute in {@code group}, or ungrouped when {@code group} is {@code null}. */
-    public static DataAttributeV3 requestAttributeDefinition(UUID attrUuid, String attrName, String group) {
+    /** A string signing request attribute in {@code group}, or ungrouped when {@code group} is {@code null}. */
+    public static DataAttributeV3 signingRequestAttributeDefinition(UUID attrUuid, String attrName, String group) {
         DataAttributeV3 definition = attributeDefinition(attrUuid, attrName, false);
         definition.getProperties().setGroup(group);
         return definition;

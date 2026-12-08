@@ -30,7 +30,7 @@ public final class ResolvedManagedContentSigningProfileBuilder {
     private List<RequestAttribute> signatureFormattingConnectorAttributes = List.of();
     private final ContentSigningFormattingDefinitions formattingDefinitions = new ContentSigningFormattingDefinitions(
             List.of(), List.of());
-    private final Set<String> allowedRequestAttributes = Set.of();
+    private final Set<String> allowedSigningRequestAttributes = Set.of();
     private SignatureFamilyDeclarationDto familyDeclaration = SignatureFamilyDeclarationDtoBuilder
             .aFamilyDeclaration(SignatureFamilyFixtures.PADES)
             .build();
@@ -122,7 +122,7 @@ public final class ResolvedManagedContentSigningProfileBuilder {
 
     public ResolvedManagedContentSigningProfile build() {
         return new ResolvedManagedContentSigningProfile(uuid, name, description, version, enabled, enabledProtocols,
-                signatureFormattingConnectorAttributes, formattingDefinitions, allowedRequestAttributes,
+                signatureFormattingConnectorAttributes, formattingDefinitions, allowedSigningRequestAttributes,
                 familyDeclaration, level, timestampSourceProfileName, certificatePurpose, signatureFormattingConnector,
                 resolvedScheme);
     }

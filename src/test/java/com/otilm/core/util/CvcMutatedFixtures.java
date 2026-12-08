@@ -12,6 +12,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECPoint;
 import java.util.Arrays;
@@ -20,7 +21,8 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
 /**
- * Certificates and requests composed from parts of the samples, for structures no sample has. Signatures are dummies.
+ * Certificates and requests composed from parts of the samples, for structures no sample has. The signatures of the
+ * fixtures built with a key are made with it and verify; the others are dummies.
  */
 public final class CvcMutatedFixtures {
 
@@ -176,6 +178,88 @@ public final class CvcMutatedFixtures {
         }
     }
 
+    /** The key object of an RSA key pair, as it stands in a certificate or request. */
+    public static byte[] rsaKeyObject(String oid, KeyPair pair) {
+        try {
+            RSAPublicKey key = (RSAPublicKey) pair.getPublic();
+            return tlv(0x7F49, new ASN1ObjectIdentifier(oid).getEncoded(), tlv(0x81, unsignedBytes(key.getModulus())),
+                    tlv(0x82, unsignedBytes(key.getPublicExponent())));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The key object of an RSA key pair whose modulus and exponent carry a leading zero byte each. */
+    public static byte[] rsaKeyObjectWithLeadingZeroes(String oid, KeyPair pair) {
+        try {
+            RSAPublicKey key = (RSAPublicKey) pair.getPublic();
+            return tlv(0x7F49, new ASN1ObjectIdentifier(oid).getEncoded(),
+                    tlv(0x81, withLeadingZero(unsignedBytes(key.getModulus()))),
+                    tlv(0x82, withLeadingZero(unsignedBytes(key.getPublicExponent()))));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static byte[] withLeadingZero(byte[] number) {
+        byte[] padded = new byte[number.length + 1];
+        System.arraycopy(number, 0, padded, 1, number.length);
+        return padded;
+    }
+
+    /** The key object of an RSA key pair with the given exponent in place of its own. */
+    public static byte[] rsaKeyObjectWithExponent(String oid, KeyPair pair, byte[] exponent) {
+        try {
+            RSAPublicKey key = (RSAPublicKey) pair.getPublic();
+            return tlv(0x7F49, new ASN1ObjectIdentifier(oid).getEncoded(), tlv(0x81, unsignedBytes(key.getModulus())),
+                    tlv(0x82, exponent));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static KeyPair newRsaKeyPair(int bits) {
+        try {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA", new BouncyCastleProvider());
+            generator.initialize(bits);
+            return generator.generateKeyPair();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A CVCA certificate of an RSA key that signs itself with the given signature algorithm of BouncyCastle. */
+    public static byte[] selfSignedRsaCvca(String keyOid, String signatureAlgorithm, KeyPair pair) {
+        return rsaCertificate("SEXXXRSA00001", "SEXXXRSA00001", CVCA_AUTHORIZATION, keyOid, pair, signatureAlgorithm,
+                pair);
+    }
+
+    /** The authorization byte of a CVCA that may read the fingerprint and the iris, with the role bits of a CVCA. */
+    public static final byte CVCA_AUTHORIZATION = (byte) 0xC3;
+
+    /** The authorization byte of a domestic Document Verifier that may read the fingerprint and the iris. */
+    public static final byte DOMESTIC_DV_AUTHORIZATION = (byte) 0x83;
+
+    /**
+     * A certificate of an inspection system of an RSA key, signed by the given key with the given algorithm of
+     * BouncyCastle.
+     */
+    public static byte[] rsaCertificate(String holderReference, String authorityReference, byte authorization,
+            String keyOid, KeyPair subjectKey, String signatureAlgorithm, KeyPair signerKey) {
+        try {
+            byte[] holder = holderReference.getBytes(StandardCharsets.ISO_8859_1);
+            byte[] authority = authorityReference.getBytes(StandardCharsets.ISO_8859_1);
+            byte[] terminalType = new ASN1ObjectIdentifier("0.4.0.127.0.7.3.1.2.1").getEncoded();
+            byte[] body = tlv(0x7F4E, tlv(0x5F29, new byte[]{0}), tlv(0x42, authority),
+                    rsaKeyObject(keyOid, subjectKey), tlv(0x5F20, holder),
+                    tlv(0x7F4C, terminalType, tlv(0x53, new byte[]{authorization})),
+                    tlv(0x5F25, new byte[]{2, 6, 1, 0, 3, 0}), tlv(0x5F24, new byte[]{3, 6, 1, 0, 2, 7}));
+            return tlv(0x7F21, body, tlv(0x5F37, signRsa(signatureAlgorithm, signerKey, body)));
+        } catch (GeneralSecurityException | IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** A Document Verifier whose key names SHA-384 and a terminal with a SHA-256 key that it signed with that hash. */
     public static SignedPair terminalSignedWithSha384DocumentVerifierKey() {
         try {
@@ -193,6 +277,42 @@ public final class CvcMutatedFixtures {
         } catch (GeneralSecurityException | IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** A request that has the body fields of the sample request, with the RSA key, signed with it. */
+    public static byte[] rsaRequest(String sample, String keyOid, String signatureAlgorithm, KeyPair pair) {
+        return rsaRequest(sample, rsaKeyObject(keyOid, pair), signatureAlgorithm, pair);
+    }
+
+    /** The same request, with the modulus and the exponent of the key written with a leading zero byte. */
+    public static byte[] rsaRequestWithLeadingZeroes(String sample, String keyOid, String signatureAlgorithm,
+            KeyPair pair) {
+        return rsaRequest(sample, rsaKeyObjectWithLeadingZeroes(keyOid, pair), signatureAlgorithm, pair);
+    }
+
+    private static byte[] rsaRequest(String sample, byte[] keyObject, String signatureAlgorithm, KeyPair pair) {
+        try {
+            ByteArrayOutputStream body = new ByteArrayOutputStream();
+            for (BerTlv field : BerTlv.readSingle(CvcFixtures.request(sample).body().encoded()).children()) {
+                body.writeBytes(field.tag() == 0x7F49 ? keyObject : field.encoded());
+            }
+            byte[] bodyObject = tlv(0x7F4E, body.toByteArray());
+            return tlv(0x7F21, bodyObject, tlv(0x5F37, signRsa(signatureAlgorithm, pair, bodyObject)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static byte[] signRsa(String algorithm, KeyPair pair, byte[] data) throws GeneralSecurityException {
+        Signature signer = Signature.getInstance(algorithm, new BouncyCastleProvider());
+        signer.initSign(pair.getPrivate());
+        signer.update(data);
+        return signer.sign();
+    }
+
+    private static byte[] unsignedBytes(BigInteger value) {
+        byte[] bytes = value.toByteArray();
+        return bytes[0] == 0 ? Arrays.copyOfRange(bytes, 1, bytes.length) : bytes;
     }
 
     /** A certificate and the certificate that signed it. */

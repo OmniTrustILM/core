@@ -186,7 +186,7 @@ class ManagedContentSigningEngineTest {
         }
 
         @Test
-        void sendsEmptyRequestAttributes_whenComputingTheDtbs() throws Exception {
+        void sendsEmptySigningRequestAttributes_whenComputingTheDtbs() throws Exception {
             // given
             ResolvedManagedContentSigningProfile profile = aSignedOnlyProfile();
             stubComputeDtbs(digestOf(DOCUMENT));
@@ -199,7 +199,7 @@ class ManagedContentSigningEngineTest {
             // then
             ArgumentCaptor<ComputeDtbsRequestDto> captured = ArgumentCaptor.forClass(ComputeDtbsRequestDto.class);
             verify(formattingClient).computeDtbs(any(), captured.capture());
-            assertThat(captured.getValue().getRequestAttributes()).isNotNull().isEmpty();
+            assertThat(captured.getValue().getSigningRequestAttributes()).isNotNull().isEmpty();
         }
 
         @Test
