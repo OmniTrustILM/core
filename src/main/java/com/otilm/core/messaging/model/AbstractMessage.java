@@ -8,7 +8,7 @@ import lombok.Setter;
 import lombok.ToString;
 
 /**
- * Audit information every message Core sends through JMS carries.
+ * Audit information carried by the JMS messages that extend it: the event and notification messages.
  *
  * <p>
  * {@code eventTimestamp} is the instant the event the message stems from was created: a message produced while handling

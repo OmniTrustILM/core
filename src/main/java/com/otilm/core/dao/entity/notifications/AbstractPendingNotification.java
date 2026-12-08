@@ -5,7 +5,6 @@ import jakarta.persistence.Column;
 import jakarta.persistence.MappedSuperclass;
 import java.time.OffsetDateTime;
 import lombok.Getter;
-import lombok.Setter;
 import lombok.ToString;
 
 /**
@@ -13,11 +12,11 @@ import lombok.ToString;
  *
  * <p>
  * {@code eventCreated} is the instant the event the notification stems from was created, and {@code eventRead} the
- * instant the notification listener read the notification message from its queue. Both are null on a row recorded
- * before they existed.
+ * instant the notification listener read the notification message from its queue. When sends finish out of order, the
+ * row keeps the latest event and its read time. Both are null on a row recorded before they existed. Only
+ * {@code PendingNotificationRepository.upsertSent} writes them.
  */
 @Getter
-@Setter
 @ToString
 @MappedSuperclass
 public abstract class AbstractPendingNotification extends ResourceObjectAssociation {

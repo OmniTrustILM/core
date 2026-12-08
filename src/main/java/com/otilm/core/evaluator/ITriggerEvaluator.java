@@ -30,7 +30,9 @@ public interface ITriggerEvaluator<T> {
     }
 
     /**
-     * Evaluates the Rules of a Trigger on an Object and, when they are satisfied, performs its Actions.
+     * Evaluates the Rules of a Trigger on an Object. When they are satisfied, an action trigger performs its Actions
+     * and marks the Trigger History's {@code actionsPerformed} when none of them failed; an ignore trigger performs
+     * none and marks {@code actionsPerformed} to tell the caller to stop processing the object.
      *
      * @param trigger Trigger to evaluate
      * @param triggerAssociation association through which the Trigger applies to the event

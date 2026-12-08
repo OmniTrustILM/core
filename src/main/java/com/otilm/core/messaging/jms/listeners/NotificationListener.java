@@ -209,7 +209,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
 
         if (!proceedWithNotifying(message, notificationProfileVersion, pendingNotification)) {
             logger
-                    .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Notification event created at {}, message read at {}, sent last time at {} and was repeated {} times.",
+                    .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Last recorded notification: event created at {}, message read at {}, sent at {}, repeated {} times.",
                             pendingNotification.getResource().getLabel(), pendingNotification.getObjectUuid(),
                             notificationProfileVersion.getNotificationProfile().getName(), message.getEvent(),
                             pendingNotification.getEventCreated(), pendingNotification.getEventRead(),
@@ -482,7 +482,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
 
         OffsetDateTime recordedEventTimestamp = pendingNotification.getEventCreated();
         if (recordedEventTimestamp != null) {
-            return !recordedEventTimestamp.plus(frequency).isAfter(message.getEventTimestamp());
+            return Duration.between(recordedEventTimestamp, message.getEventTimestamp()).compareTo(frequency) >= 0;
         }
 
         return Duration.between(pendingNotification.getLastSentAt(), OffsetDateTime.now()).compareTo(frequency) > 0;

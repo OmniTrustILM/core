@@ -34,7 +34,7 @@ public class NotificationMessage extends AbstractMessage {
     /** A notification that does not stem from an event: its event timestamp is the instant it is created. */
     public NotificationMessage(ResourceEvent event, Resource resource, UUID objectUuid,
             List<UUID> notificationProfileUuids, List<NotificationRecipient> recipients, Object data) {
-        this(event, resource, objectUuid, notificationProfileUuids, recipients, data, (OffsetDateTime) null);
+        this(event, resource, objectUuid, notificationProfileUuids, recipients, data, null);
     }
 
     /**

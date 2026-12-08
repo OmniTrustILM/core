@@ -58,6 +58,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -754,7 +755,7 @@ class NotificationListenerTest {
         private static PendingNotification createPendingNotification(NotificationProfileVersion version,
                 int repetitions, OffsetDateTime lastSentAt, OffsetDateTime eventCreated) {
             PendingNotification pending = createPendingNotification(version, repetitions, lastSentAt);
-            pending.setEventCreated(eventCreated);
+            ReflectionTestUtils.setField(pending, "eventCreated", eventCreated);
             return pending;
         }
 

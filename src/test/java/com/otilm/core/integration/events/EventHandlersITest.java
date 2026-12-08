@@ -163,6 +163,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.argThat;
@@ -1811,6 +1812,7 @@ class EventHandlersITest extends BaseSpringBootTest {
         final NotificationMessage messageCertificateExpiring = new NotificationMessage(
                 ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE, certificate.getUuid(),
                 notificationProfileUuids, null, eventData);
+        var expiringProcessingStarted = OffsetDateTime.now();
         Assertions.assertDoesNotThrow(() -> notificationListener.processMessage(messageCertificateExpiring));
         Assertions.assertDoesNotThrow(() -> notificationListener.processMessage(messageCertificateExpiring));
         pendingNotification = pendingNotificationRepository
@@ -1818,6 +1820,11 @@ class EventHandlersITest extends BaseSpringBootTest {
                         Resource.CERTIFICATE, certificate.getUuid(), ResourceEvent.CERTIFICATE_EXPIRING);
         Assertions.assertNotNull(pendingNotification);
         Assertions.assertEquals(1, pendingNotification.getRepetitions(), "Second notification should be suppressed");
+        assertThat(pendingNotification.getEventCreated())
+                .isCloseTo(messageCertificateExpiring.getEventTimestamp(), within(1, ChronoUnit.MILLIS));
+        assertThat(pendingNotification.getEventRead())
+                .isAfterOrEqualTo(expiringProcessingStarted.minus(1, ChronoUnit.MILLIS))
+                .isBeforeOrEqualTo(OffsetDateTime.now());
     }
 
     private List<UUID> prepareDataAndMockServer(WireMockServer mockServer, Group group, UUID ownerUuid, UUID roleUuid)

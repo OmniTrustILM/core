@@ -8,6 +8,8 @@ import com.otilm.core.serialization.ObjectMapperFactory;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,6 +43,22 @@ class AbstractMessageTest {
 
         // then
         assertThat(read.getEventTimestamp()).isAtSameInstantAs(producerEventTimestamp);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(classes = {EventMessage.class, NotificationMessage.class})
+    void stampsTheDecodeTime_whenMessageFromAnEarlierCoreCarriesNoEventTimestamp(
+            Class<? extends AbstractMessage> messageType) throws Exception {
+        // given
+        String fromAnEarlierCore = "{\"event\":\"certificate_expiring\",\"resource\":\"certificates\",\"objectUuid\":\""
+                + UUID.randomUUID() + "\"}";
+        var decodeStarted = OffsetDateTime.now();
+
+        // when
+        AbstractMessage read = JMS_MAPPER.readValue(fromAnEarlierCore, messageType);
+
+        // then
+        assertThat(read.getEventTimestamp()).isBetween(decodeStarted, OffsetDateTime.now());
     }
 
     @Test
