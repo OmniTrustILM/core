@@ -54,7 +54,8 @@ public interface TrustedCertificateProvisioningApiClient {
 
     /**
      * Starts one tenant deployment carrying the deferred changes. An older provisioning without this endpoint answers
-     * 404; 204 means there was nothing to deploy.
+     * 405 or 404: 405 because the path matches its {@code /{uuid}} route, which takes no POST. 204 means there was
+     * nothing to deploy.
      * <p>
      * Retried only when the request cannot have reached provisioning: a pooled connection it closed while idle, which
      * answers nothing, or a refused connection. A timeout or an error status is not retried, since provisioning may
