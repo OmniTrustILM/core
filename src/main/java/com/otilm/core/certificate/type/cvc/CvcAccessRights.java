@@ -75,10 +75,7 @@ public final class CvcAccessRights {
         return RIGHTS.values().stream().flatMap(List::stream).map(Right::name).distinct().sorted().toList();
     }
 
-    /**
-     * Where a right is held: for each terminal type that defines a right of this name, the terminal type, the width of
-     * its relative authorization in bytes and the bit of the value.
-     */
+    /** Where a right of this name is held, in each terminal type that defines one. */
     public static List<RightLocation> locationsOf(String rightName) {
         return RIGHTS
                 .entrySet()
@@ -91,7 +88,12 @@ public final class CvcAccessRights {
                 .toList();
     }
 
-    /** The place of a right in the relative authorization of a terminal type. */
+    /**
+     * The place of a right in the relative authorization of a terminal type.
+     *
+     * @param bytes the width of the relative authorization in bytes
+     * @param bit the position of the right, counted from the least significant bit of the value
+     */
     public record RightLocation(String terminalType, int bytes, int bit) {
     }
 

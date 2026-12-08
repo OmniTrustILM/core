@@ -35,8 +35,6 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     private static final String AUTHENTICATION_TERMINAL = "0.4.0.127.0.7.3.1.2.2";
     private static final String SIGNATURE_TERMINAL = "0.4.0.127.0.7.3.1.2.3";
 
-    private static final String OTHER_TERMINAL_TYPE = "0.4.0.127.0.7.3.1.2.2";
-
     @Autowired
     private CertificateServiceImpl certificateService;
 
@@ -126,7 +124,7 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     void selectsTheCertificatesOfTheTerminalType_whenFilteringByIt() {
         // given — the DV is of another terminal type than the CVCA and the terminal
         var requestedTerminalType = terminal.getTerminalType();
-        dv.setTerminalType(OTHER_TERMINAL_TYPE);
+        dv.setTerminalType(AUTHENTICATION_TERMINAL);
         certificateRepository.save(dv);
 
         // when

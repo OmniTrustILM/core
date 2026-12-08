@@ -89,6 +89,7 @@ import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.certificate.type.ParsedRequest;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.certificate.type.cvc.CvcAccessRights;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.comparator.SearchFieldDataComparator;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.dao.entity.Certificate;
@@ -267,24 +268,6 @@ public class CertificateServiceImpl
             CertificateExternalService,
             CertificateInternalService,
             AttributeResourceService {
-
-    /**
-     * The terminal types a certificate filter offers: the ones with a name, then, for a caller who may see every
-     * certificate, any other the stored certificates state, so a value with no name stays selectable.
-     */
-    private List<String> terminalTypeValues(boolean storedValuesVisible) {
-        List<String> values = new ArrayList<>(
-                Arrays.stream(CvcTerminalType.values()).map(CvcTerminalType::getCode).toList());
-        if (storedValuesVisible) {
-            cvcCertificateRepository
-                    .findDistinctTerminalType()
-                    .stream()
-                    .filter(code -> !values.contains(code))
-                    .sorted()
-                    .forEach(values::add);
-        }
-        return values;
-    }
 
     private static final String UNDEFINED_CERTIFICATE_OBJECT_NAME = CertificateEventHistoryInternalService.UNDEFINED_OBJECT_NAME;
 
@@ -1411,9 +1394,7 @@ public class CertificateServiceImpl
                                         List.of(CertificateType.X509.getCode(), CertificateType.CVC.getCode())),
                         SearchHelper.prepareSearch(FilterField.HOLDER_REFERENCE),
                         SearchHelper.prepareSearch(FilterField.AUTHORITY_REFERENCE),
-                        SearchHelper
-                                .prepareSearch(FilterField.CVC_ROLE,
-                                        List.of("cvca", "dv-domestic", "dv-foreign", "terminal")),
+                        SearchHelper.prepareSearch(FilterField.CVC_ROLE, CvcCodec.ROLES),
                         SearchHelper.prepareSearch(FilterField.CVC_ACCESS_RIGHT, CvcAccessRights.allRightNames()),
                         SearchHelper
                                 .prepareSearch(FilterField.CVC_TERMINAL_TYPE, terminalTypeValues(storedValuesVisible)),
@@ -1453,6 +1434,24 @@ public class CertificateServiceImpl
 
         log.debug("Searchable Fields by Groups: {}", searchFieldDataByGroupDtos);
         return searchFieldDataByGroupDtos;
+    }
+
+    /**
+     * The terminal types a certificate filter offers: the ones with a name, then, for a caller who may see every
+     * certificate, any other the stored certificates state, so a value with no name stays selectable.
+     */
+    private List<String> terminalTypeValues(boolean storedValuesVisible) {
+        List<String> values = new ArrayList<>(
+                Arrays.stream(CvcTerminalType.values()).map(CvcTerminalType::getCode).toList());
+        if (storedValuesVisible) {
+            cvcCertificateRepository
+                    .findDistinctTerminalType()
+                    .stream()
+                    .filter(code -> !values.contains(code))
+                    .sorted()
+                    .forEach(values::add);
+        }
+        return values;
     }
 
     @Override
