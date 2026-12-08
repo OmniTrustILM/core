@@ -37,11 +37,11 @@ import org.springframework.stereotype.Service;
  * says whether the certificate is valid, not yet valid, expiring or expired, counting the whole expiration date as
  * valid, unless its signature does not verify or its chain is refused, which makes it invalid. A certificate whose
  * signature or chain could not be checked, for want of its issuer, is not valid either: it stays "not checked" unless
- * its dates already make it expired or expiring. A terminal certificate that exceeds the access rights or the validity
- * of its Document Verifier is invalid, and one that has expired stays expired when its Document Verifier has expired as
- * well. A CVCA link certificate is never expiring or expired, because chips accept it after it expired. Without this
- * validator the status stays "not checked", and a CVC is never reported as expiring or expired, and gets no expiry
- * notification.
+ * its dates already make it expired, expiring or not yet valid. A terminal certificate that exceeds the access rights
+ * or the validity of its Document Verifier is invalid, and one that has expired stays expired when its Document
+ * Verifier has expired as well. A CVCA link certificate is never expiring or expired, because chips accept it after it
+ * expired. Without this validator the status stays "not checked", and a CVC is never reported as expiring or expired,
+ * and gets no expiry notification.
  */
 @Service("CVC")
 public class CvcCertificateValidator implements ICertificateValidator {
