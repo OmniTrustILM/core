@@ -32,6 +32,7 @@ import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.api.model.core.search.SearchFieldDataDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.enums.SearchFieldTypeEnum;
 import com.otilm.core.exception.DanglingReferenceException;
@@ -81,12 +82,10 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
     /**
      * Fields the listings filter on and the rule catalogue does not offer. The contributed assets of a CBOM are a
      * predicate on the database, and the access right of a CVC is named by the listing while a rule would compare the
-     * stored hexadecimal value with the name of a right. A rule can evaluate the other four, which are held back for
-     * now.
+     * stored hexadecimal value with the name of a right.
      */
     private static final Set<FilterField> LISTING_ONLY_FIELDS = EnumSet
-            .of(FilterField.CBOM_HAS_CONTRIBUTED_ASSETS, FilterField.HOLDER_REFERENCE, FilterField.AUTHORITY_REFERENCE,
-                    FilterField.CVC_ROLE, FilterField.CVC_TERMINAL_TYPE, FilterField.CVC_ACCESS_RIGHT);
+            .of(FilterField.CBOM_HAS_CONTRIBUTED_ASSETS, FilterField.CVC_ACCESS_RIGHT);
 
     private AttributeEngine attributeEngine;
 
@@ -263,8 +262,11 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
             if (filterField.getType() != SearchFieldTypeEnum.LIST) {
                 fieldDataDtos.add(SearchHelper.prepareSearch(filterField));
             } else {
-                // Filter field has values of an Enum
-                if (filterField.getEnumClass() != null) {
+                // The roles of a CVC are the fixed identifiers its codec stores
+                if (filterField == FilterField.CVC_ROLE) {
+                    fieldDataDtos.add(SearchHelper.prepareSearch(filterField, CvcCodec.ROLES));
+                    // Filter field has values of an Enum
+                } else if (filterField.getEnumClass() != null) {
                     fieldDataDtos.add(SearchHelper.prepareSearch(filterField, filterField.getEnumValues()));
                     // Filter field has values of all objects of another entity
                 } else if (filterField.getFieldResource() != null) {

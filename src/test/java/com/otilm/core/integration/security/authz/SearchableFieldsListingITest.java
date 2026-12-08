@@ -740,7 +740,7 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     @Test
-    void offersNoCvcFieldAsARuleCondition_whenListingTheRuleFieldsOfCertificates() throws Exception {
+    void offersTheCvcFieldsExceptTheAccessRight_whenListingTheRuleFieldsOfCertificates() throws Exception {
         // given
         injectProfile(true, "[]");
 
@@ -750,10 +750,25 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
         // then
         assertThat(extractIdentifiers(fields))
-                .doesNotContain(FilterField.HOLDER_REFERENCE.name(), FilterField.AUTHORITY_REFERENCE.name(),
-                        FilterField.CVC_ROLE.name(), FilterField.CVC_TERMINAL_TYPE.name(),
-                        FilterField.CVC_ACCESS_RIGHT.name())
-                .contains(FilterField.CERTIFICATE_TYPE.name());
+                .contains(FilterField.HOLDER_REFERENCE.name(), FilterField.AUTHORITY_REFERENCE.name(),
+                        FilterField.CVC_ROLE.name(), FilterField.CVC_TERMINAL_TYPE.name())
+                .doesNotContain(FilterField.CVC_ACCESS_RIGHT.name());
+    }
+
+    @Test
+    void offersTheFixedRolesAndTheTerminalTypeEnum_whenListingTheRuleFieldsOfCertificates() throws Exception {
+        // given
+        injectProfile(true, "[]");
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.CVC_ROLE)))
+                .containsExactly("cvca", "dv-domestic", "dv-foreign", "terminal");
+        assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
+                .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
     }
 
     @Test
@@ -791,8 +806,8 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
 
         // then
-        assertThat(valuesOf(field(fields, FilterField.CVC_TERMINAL_TYPE)))
-                .containsExactly("0.4.0.127.0.7.3.1.2.1", "0.4.0.127.0.7.3.1.2.2", "0.4.0.127.0.7.3.1.2.3");
+        assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
+                .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
     }
 
     @Test
