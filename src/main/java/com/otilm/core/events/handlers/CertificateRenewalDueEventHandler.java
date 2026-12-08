@@ -7,6 +7,7 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.evaluator.CertificateTriggerEvaluator;
 import com.otilm.core.events.data.EventDataBuilder;
 import com.otilm.core.messaging.model.EventMessage;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -24,8 +25,12 @@ public class CertificateRenewalDueEventHandler extends CertificateEventsHandler 
         return EventDataBuilder.getCertificateRenewalDueEventData(object);
     }
 
-    public static EventMessage constructEventMessages(UUID renewalDueCertificateUuid) {
+    /**
+     * @param runTimestamp scheduled instant of the run raising the event, from which the notification profile's
+     * frequency counts
+     */
+    public static EventMessage constructEventMessages(UUID renewalDueCertificateUuid, OffsetDateTime runTimestamp) {
         return new EventMessage(ResourceEvent.CERTIFICATE_RENEWAL_DUE, Resource.CERTIFICATE, renewalDueCertificateUuid,
-                null);
+                null, runTimestamp);
     }
 }

@@ -52,7 +52,7 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
         int certificatesToValidate = certificateService.updateCertificatesStatusScheduled();
         int expiredApprovals = approvalService.checkApprovalsExpiration();
         int expiringCertificates = certificateService.handleExpiringCertificates(runTimestamp);
-        int renewalDueCertificates = certificateService.handleRenewalDueCertificates();
+        int renewalDueCertificates = certificateService.handleRenewalDueCertificates(runTimestamp);
         int nonCompliantReminders = certificateService.handleNonCompliantCertificatesReminders(runTimestamp);
 
         String message = "Queued %s certificates for status update.".formatted(certificatesToValidate);

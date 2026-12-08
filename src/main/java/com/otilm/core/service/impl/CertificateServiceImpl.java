@@ -3000,7 +3000,7 @@ public class CertificateServiceImpl
     }
 
     @Override
-    public int handleRenewalDueCertificates() {
+    public int handleRenewalDueCertificates(OffsetDateTime runTimestamp) {
         Instant now = Instant.now();
         List<UUID> renewalDueCertificates = certificateRepository
                 .findUuidsUsingSecurityFilter(SecurityFilter.create(), (root, cb, cr) -> cb
@@ -3011,7 +3011,7 @@ public class CertificateServiceImpl
                                 RenewalEligibility.awaitingRenewalOrLocationRenewal(root, cb, cr)),
                         null, null);
         for (UUID uuid : renewalDueCertificates) {
-            eventProducer.produceMessage(CertificateRenewalDueEventHandler.constructEventMessages(uuid));
+            eventProducer.produceMessage(CertificateRenewalDueEventHandler.constructEventMessages(uuid, runTimestamp));
         }
         return renewalDueCertificates.size();
     }

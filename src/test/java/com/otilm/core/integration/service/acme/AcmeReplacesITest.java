@@ -441,7 +441,7 @@ class AcmeReplacesITest extends BaseSpringBootTest {
 
         // when
         certificateService.handleExpiringCertificates(OffsetDateTime.now());
-        certificateService.handleRenewalDueCertificates();
+        certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertThat(certificateRepository.findByUuid(predecessor.getUuid()).orElseThrow().getState())

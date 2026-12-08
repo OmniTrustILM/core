@@ -406,8 +406,11 @@ public interface CertificateInternalService extends ResourceExtensionService {
 
     /**
      * Raise the renewal due event for certificates whose renewal window has started and that are not renewed yet
+     *
+     * @param runTimestamp scheduled instant of the run, carried by the raised events; whether a renewal window has
+     * started is still decided against the current time
      */
-    int handleRenewalDueCertificates();
+    int handleRenewalDueCertificates(OffsetDateTime runTimestamp);
 
     /**
      * Raise the not compliant event again for certificates that are still not compliant and whose notification profile
