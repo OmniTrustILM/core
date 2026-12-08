@@ -181,10 +181,10 @@ public class NativeSigningServiceImpl implements NativeSigningExternalService {
                 .map(item -> ContentSigningItem
                         .withoutAuthorizedDigest(item.getIdentifier(), transferredContent(transferMode, item)))
                 .toList();
-        List<RequestAttribute> requestAttributes = request.getRequestAttributes() == null
+        List<RequestAttribute> signingRequestAttributes = request.getSigningRequestAttributes() == null
                 ? List.of()
-                : request.getRequestAttributes();
-        return new ContentSigningRequest(transferMode, request.getDigestAlgorithm(), items, requestAttributes);
+                : request.getSigningRequestAttributes();
+        return new ContentSigningRequest(transferMode, request.getDigestAlgorithm(), items, signingRequestAttributes);
     }
 
     private static byte[] transferredContent(DocumentTransferMode transferMode, SignDocumentItemDto item) {

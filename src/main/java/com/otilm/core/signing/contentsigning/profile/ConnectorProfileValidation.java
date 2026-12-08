@@ -64,8 +64,8 @@ public class ConnectorProfileValidation {
         request.setFamily(workflow.getFamily());
         request.setFormattingAttributes(new ArrayList<>(workflow.getSignatureFormattingConnectorAttributes()));
         request
-                .setAllowedRequestAttributes(
-                        new HashSet<>(Objects.requireNonNullElse(workflow.getAllowedRequestAttributes(), Set.of())));
+                .setAllowedSigningRequestAttributes(new HashSet<>(
+                        Objects.requireNonNullElse(workflow.getAllowedSigningRequestAttributes(), Set.of())));
         return request;
     }
 

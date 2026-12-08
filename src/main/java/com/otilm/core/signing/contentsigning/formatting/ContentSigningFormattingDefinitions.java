@@ -7,18 +7,20 @@ import java.util.stream.Stream;
 
 /**
  * The attribute definitions a content-signing formatter lists for the operations a profile reaches. A signing request
- * may set only the request attributes.
+ * may set only the signing request attributes.
  */
-public record ContentSigningFormattingDefinitions(List<BaseAttribute> profileAttributes,
-        List<DataAttribute> requestAttributes) {
+public record ContentSigningFormattingDefinitions(List<BaseAttribute> signingProfileAttributes,
+        List<DataAttribute> signingRequestAttributes) {
 
     public ContentSigningFormattingDefinitions {
-        profileAttributes = List.copyOf(profileAttributes);
-        requestAttributes = List.copyOf(requestAttributes);
+        signingProfileAttributes = List.copyOf(signingProfileAttributes);
+        signingRequestAttributes = List.copyOf(signingRequestAttributes);
     }
 
     /** Both kinds of attribute, since the operator sets profile values for each. */
     public List<BaseAttribute> all() {
-        return Stream.<BaseAttribute>concat(profileAttributes.stream(), requestAttributes.stream()).toList();
+        return Stream
+                .<BaseAttribute>concat(signingProfileAttributes.stream(), signingRequestAttributes.stream())
+                .toList();
     }
 }

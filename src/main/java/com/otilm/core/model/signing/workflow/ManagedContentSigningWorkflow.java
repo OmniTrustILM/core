@@ -18,10 +18,11 @@ import java.util.UUID;
  * @param timestampSourceProfileUuid TIMESTAMPING Signing Profile that issues the embedded timestamps. Time quality is
  * gated on that profile's own configuration; a content-signing profile never names one directly.
  * @param certificatePurpose Per-profile constraints on what the signing certificate is for.
- * @param allowedRequestAttributes Names of the groups and ungrouped request attributes a signing request may set.
+ * @param allowedSigningRequestAttributes Names of the groups and ungrouped signing request attributes which a signing
+ * request may set.
  */
 public record ManagedContentSigningWorkflow(UUID signatureFormattingConnectorUuid,
         List<RequestAttribute> signatureFormattingConnectorAttributes, String family, SignatureLevel level,
         UUID timestampSourceProfileUuid, CertificatePurposeRequirements certificatePurpose,
-        Set<String> allowedRequestAttributes) implements ContentSigningWorkflow {
+        Set<String> allowedSigningRequestAttributes) implements ContentSigningWorkflow {
 }

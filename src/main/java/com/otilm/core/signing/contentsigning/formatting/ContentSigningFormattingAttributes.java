@@ -32,7 +32,6 @@ import org.springframework.stereotype.Component;
 
 /**
  * Aggregates the per-operation formatting attribute listings a content-signing profile can reach at its {@code level}.
- * Request attributes set stay apart from the signing profile attributes.
  *
  * <p>
  * Attribute names form a single namespace across the operations, so a name two operations declare must carry an
@@ -68,15 +67,15 @@ public class ContentSigningFormattingAttributes {
 
     /**
      * Fetches the {@code family}'s attribute listing for every operation {@code level} reaches and merges each kind of
-     * attribute by name. Listings that break a request-attribute rule or use a reserved group are rejected.
+     * attribute by name. Listings that break a signing request attribute rule or use a reserved group are rejected.
      */
     public ContentSigningFormattingDefinitions aggregate(ApiClientConnectorInfo connector, String family,
             SignatureLevel level) throws ConnectorException, ValidationException {
         Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings = fetchOperationListings(connector,
                 family, level);
         requireNoReservedGroup(listings);
-        List<DataAttribute> declaredRequestAttributes = validatedRequestAttributeDefinitions(listings);
-        return merged(listings, declaredRequestAttributes);
+        List<DataAttribute> declaredSigningRequestAttributes = validatedSigningRequestAttributeDefinitions(listings);
+        return merged(listings, declaredSigningRequestAttributes);
     }
 
     private Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> fetchOperationListings(
@@ -89,25 +88,25 @@ public class ContentSigningFormattingAttributes {
         return listings;
     }
 
-    /** Checks the rules that let a request attribute be named, allowed and overridden without ambiguity. */
-    private static List<DataAttribute> validatedRequestAttributeDefinitions(
+    /** Checks the rules that let a signing request attribute be named, allowed and overridden without ambiguity. */
+    private static List<DataAttribute> validatedSigningRequestAttributeDefinitions(
             Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings) {
-        requireRequestAttributesOnlyOnComputeDtbs(listings);
-        List<DataAttribute> declaredRequestDataAttributes = requireRequestAttributesAreData(listings);
-        requireProfileAndRequestNamesDistinct(listings);
-        requireNoBlankGroup(declaredRequestDataAttributes);
-        requireNoGroupNamedAsARequestAttribute(declaredRequestDataAttributes);
-        return declaredRequestDataAttributes;
+        requireSigningRequestAttributesOnlyOnComputeDtbs(listings);
+        List<DataAttribute> declaredSigningRequestDataAttributes = requireSigningRequestAttributesAreData(listings);
+        requireDistinctSigningProfileAndSigningRequestAttributeNames(listings);
+        requireNoBlankGroup(declaredSigningRequestDataAttributes);
+        requireNoGroupNamedAsASigningRequestAttribute(declaredSigningRequestDataAttributes);
+        return declaredSigningRequestDataAttributes;
     }
 
-    /** A request attribute's value travels on computeDtbs alone. */
-    private static void requireRequestAttributesOnlyOnComputeDtbs(
+    /** A signing request attribute's value travels on computeDtbs alone. */
+    private static void requireSigningRequestAttributesOnlyOnComputeDtbs(
             Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings) {
         listings.forEach((operation, listing) -> {
             if (operation != SignatureFormattingOperation.COMPUTE_DTBS
-                    && !safe(listing.getRequestAttributes()).isEmpty()) {
+                    && !safe(listing.getSigningRequestAttributes()).isEmpty()) {
                 throw new ValidationException(
-                        "Signature Formatting Provider lists request attributes for operation '%s'; only computeDtbs lists request attributes"
+                        "Signature Formatting Provider lists signing request attributes for operation '%s'; only computeDtbs lists signing request attributes"
                                 .formatted(operation.getCode()));
             }
         });
@@ -120,7 +119,8 @@ public class ContentSigningFormattingAttributes {
     private static void requireNoReservedGroup(
             Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings) {
         Stream
-                .concat(declaredProfileAttributes(listings).stream(), declaredRequestAttributes(listings).stream())
+                .concat(declaredSigningProfileAttributes(listings).stream(),
+                        declaredSigningRequestAttributes(listings).stream())
                 .flatMap(ContentSigningFormattingAttributes::withGroupContents)
                 .filter(declared -> ReservedAttributeGroups.isReserved(attributeGroupCode(declared)))
                 .findFirst()
@@ -145,13 +145,13 @@ public class ContentSigningFormattingAttributes {
     }
 
     /** A request supplies attribute content. A caller sets content only on a data attribute. */
-    private static List<DataAttribute> requireRequestAttributesAreData(
+    private static List<DataAttribute> requireSigningRequestAttributesAreData(
             Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings) {
         List<DataAttribute> declaredDataAttributes = new ArrayList<>();
-        for (BaseAttribute declared : declaredRequestAttributes(listings)) {
+        for (BaseAttribute declared : declaredSigningRequestAttributes(listings)) {
             if (!(declared instanceof DataAttribute dataAttribute)) {
                 throw new ValidationException(
-                        "Signature Formatting Provider lists request attribute '%s' of type '%s'; a request attribute must be a data attribute"
+                        "Signature Formatting Provider lists signing request attribute '%s' of type '%s'; a signing request attribute must be a data attribute"
                                 .formatted(declared.getName(), declared.getType().getCode()));
             }
             declaredDataAttributes.add(dataAttribute);
@@ -159,45 +159,47 @@ public class ContentSigningFormattingAttributes {
         return declaredDataAttributes;
     }
 
-    private static void requireProfileAndRequestNamesDistinct(
+    private static void requireDistinctSigningProfileAndSigningRequestAttributeNames(
             Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings) {
-        Set<String> profileNames = declaredProfileAttributes(listings)
+        Set<String> signingProfileNames = declaredSigningProfileAttributes(listings)
                 .stream()
                 .map(BaseAttribute::getName)
                 .collect(Collectors.toSet());
-        for (BaseAttribute declared : declaredRequestAttributes(listings)) {
-            if (profileNames.contains(declared.getName())) {
+        for (BaseAttribute declared : declaredSigningRequestAttributes(listings)) {
+            if (signingProfileNames.contains(declared.getName())) {
                 throw new ValidationException(
-                        "Signature Formatting Provider lists '%s' both as a profile and as a request attribute; a name belongs to one list only"
+                        "Signature Formatting Provider lists '%s' both as a signing profile and as a signing request attribute; a name belongs to one list only"
                                 .formatted(declared.getName()));
             }
         }
     }
 
     /**
-     * A profile allows a grouped request attribute by its group. The group therefore needs a name a profile can list.
+     * A profile allows a grouped signing request attribute by its group. The group therefore needs a name a profile can
+     * list.
      */
-    private static void requireNoBlankGroup(List<DataAttribute> declaredRequestDataAttributes) {
-        for (DataAttribute declared : declaredRequestDataAttributes) {
+    private static void requireNoBlankGroup(List<DataAttribute> declaredSigningRequestDataAttributes) {
+        for (DataAttribute declared : declaredSigningRequestDataAttributes) {
             String group = attributeGroupCode(declared);
             if (group != null && group.isBlank()) {
                 throw new ValidationException(
-                        "Signature Formatting Provider groups request attribute '%s' under a blank name; a group needs a name a Signing Profile can allow"
+                        "Signature Formatting Provider groups signing request attribute '%s' under a blank name; a group needs a name a Signing Profile can allow"
                                 .formatted(declared.getName()));
             }
         }
     }
 
-    private static void requireNoGroupNamedAsARequestAttribute(List<DataAttribute> declaredRequestDataAttributes) {
-        Set<String> requestNames = declaredRequestDataAttributes
+    private static void requireNoGroupNamedAsASigningRequestAttribute(
+            List<DataAttribute> declaredSigningRequestDataAttributes) {
+        Set<String> requestNames = declaredSigningRequestDataAttributes
                 .stream()
                 .map(BaseAttribute::getName)
                 .collect(Collectors.toSet());
-        for (DataAttribute declared : declaredRequestDataAttributes) {
+        for (DataAttribute declared : declaredSigningRequestDataAttributes) {
             String group = attributeGroupCode(declared);
             if (group != null && requestNames.contains(group)) {
                 throw new ValidationException(
-                        "Signature Formatting Provider groups request attribute '%s' under '%s', which also names a request attribute; a group and a request attribute need distinct names"
+                        "Signature Formatting Provider groups signing request attribute '%s' under '%s', which also names a signing request attribute; a group and a signing request attribute need distinct names"
                                 .formatted(declared.getName(), group));
             }
         }
@@ -219,25 +221,34 @@ public class ContentSigningFormattingAttributes {
 
     private static ContentSigningFormattingDefinitions merged(
             Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings,
-            List<DataAttribute> declaredRequestAttributes) {
-        ByName<BaseAttribute> profileAttributes = new ByName<>();
+            List<DataAttribute> declaredSigningRequestAttributes) {
+        ByName<BaseAttribute> signingProfileAttributes = new ByName<>();
         listings
-                .forEach((operation, listing) -> safe(listing.getProfileAttributes())
-                        .forEach(declared -> profileAttributes.add(declared, operation)));
-        ByName<DataAttribute> requestAttributes = new ByName<>();
-        declaredRequestAttributes
-                .forEach(declared -> requestAttributes.add(declared, SignatureFormattingOperation.COMPUTE_DTBS));
-        return new ContentSigningFormattingDefinitions(profileAttributes.attributes(), requestAttributes.attributes());
+                .forEach((operation, listing) -> safe(listing.getSigningProfileAttributes())
+                        .forEach(declared -> signingProfileAttributes.add(declared, operation)));
+        ByName<DataAttribute> signingRequestAttributes = new ByName<>();
+        declaredSigningRequestAttributes
+                .forEach(declared -> signingRequestAttributes.add(declared, SignatureFormattingOperation.COMPUTE_DTBS));
+        return new ContentSigningFormattingDefinitions(signingProfileAttributes.attributes(),
+                signingRequestAttributes.attributes());
     }
 
-    private static List<BaseAttribute> declaredProfileAttributes(
+    private static List<BaseAttribute> declaredSigningProfileAttributes(
             Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings) {
-        return listings.values().stream().flatMap(listing -> safe(listing.getProfileAttributes()).stream()).toList();
+        return listings
+                .values()
+                .stream()
+                .flatMap(listing -> safe(listing.getSigningProfileAttributes()).stream())
+                .toList();
     }
 
-    private static List<BaseAttribute> declaredRequestAttributes(
+    private static List<BaseAttribute> declaredSigningRequestAttributes(
             Map<SignatureFormattingOperation, SignatureFormattingAttributesDto> listings) {
-        return listings.values().stream().flatMap(listing -> safe(listing.getRequestAttributes()).stream()).toList();
+        return listings
+                .values()
+                .stream()
+                .flatMap(listing -> safe(listing.getSigningRequestAttributes()).stream())
+                .toList();
     }
 
     private static List<BaseAttribute> safe(List<BaseAttribute> declared) {

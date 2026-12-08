@@ -23,8 +23,9 @@ import java.util.UUID;
  * @param enabled Whether the profile is enabled.
  * @param enabledProtocols Enabled protocols.
  * @param signatureFormattingConnectorAttributes Attributes controlling DTBS construction.
- * @param formattingDefinitions The formatter's listing of profile and request attributes.
- * @param allowedRequestAttributes Names of the groups and ungrouped request attributes a signing request may set.
+ * @param formattingDefinitions The formatter's listing of signing profile and signing request attributes.
+ * @param allowedSigningRequestAttributes Names of the groups and ungrouped signing request attributes a signing request
+ * may set.
  * @param familyDeclaration The formatting connector's declaration of the family this profile produces.
  * @param level Signature level at which the profile signs every document.
  * @param timestampSourceProfileName Name of the TIMESTAMPING profile that issues embedded timestamps, or {@code null}.
@@ -35,7 +36,7 @@ import java.util.UUID;
 public record ResolvedManagedContentSigningProfile(UUID uuid, String name, String description, int version,
         boolean enabled, List<SigningProtocol> enabledProtocols,
         List<RequestAttribute> signatureFormattingConnectorAttributes,
-        ContentSigningFormattingDefinitions formattingDefinitions, Set<String> allowedRequestAttributes,
+        ContentSigningFormattingDefinitions formattingDefinitions, Set<String> allowedSigningRequestAttributes,
         SignatureFamilyDeclarationDto familyDeclaration, SignatureLevel level, String timestampSourceProfileName,
         CertificatePurposeRequirements certificatePurpose, ApiClientConnectorInfo signatureFormattingConnector,
         ResolvedManagedScheme resolvedScheme) implements ResolvedSigningProfile {
