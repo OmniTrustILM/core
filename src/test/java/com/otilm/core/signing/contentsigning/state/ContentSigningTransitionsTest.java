@@ -65,7 +65,7 @@ class ContentSigningTransitionsTest {
 
     @ParameterizedTest
     @CsvSource({"SIGNED, SIGNED", "TIMESTAMPED, TIMESTAMPED"})
-    void returnsTheCursorThatCompletesTheLevel(SignatureLevel level, ContentSigningCursor expected) {
+    void returnsTheExitCursor_whenGivenASupportedLevel(SignatureLevel level, ContentSigningCursor expected) {
         // given — the content-signing ladder
 
         // when
