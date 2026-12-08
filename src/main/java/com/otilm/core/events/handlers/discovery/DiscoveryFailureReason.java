@@ -1,6 +1,8 @@
 package com.otilm.core.events.handlers.discovery;
 
 import com.otilm.api.exception.ValidationException;
+import com.otilm.core.certificate.type.CertificateTypeHandlerException;
+import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.util.UniqueViolations;
 import java.security.cert.CertificateException;
 import org.hibernate.exception.ConstraintViolationException;
@@ -76,6 +78,12 @@ public final class DiscoveryFailureReason {
         }
         if (throwable instanceof UnexpectedRollbackException) {
             return rollbackReason;
+        }
+        if (throwable instanceof UnsupportedCertificateTypeException) {
+            return "the declared certificate type is not supported";
+        }
+        if (throwable instanceof CertificateTypeHandlerException) {
+            return "the discovered content could not be parsed as its declared certificate type";
         }
         if (throwable instanceof ValidationException) {
             return "the certificate did not pass validation";

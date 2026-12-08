@@ -598,8 +598,8 @@ public class DiscoveryProviderV1Adapter implements DiscoveryProviderAdapter {
                 // false: a v1 provider's certificate uuid names the certificate, not the occurrence, and nothing
                 // in the v1 contract promises it appears once per run.
                 certificateHandler
-                        .stageDiscoveredCertificates(String.valueOf(currentPage), discovery, discoveredCertificates,
-                                false);
+                        .stageDiscoveredCertificates(String.valueOf(currentPage), discovery,
+                                discoveredCertificates.stream().map(CertificateStagingData::fromV1).toList(), false);
                 // After the batch commits, so the write needs neither a nested transaction nor a second connection.
                 certificateHandler.reportDownloadProgress(discovery);
             } catch (InterruptedException e) {

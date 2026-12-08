@@ -34,6 +34,7 @@ import com.otilm.core.dao.repository.DiscoveryRepository;
 import com.otilm.core.events.handlers.CertificateDiscoveredEventHandler;
 import com.otilm.core.mapper.discovery.DiscoveryDtoMapper;
 import com.otilm.core.service.handler.CertificateHandler;
+import com.otilm.core.service.handler.discovery.CertificateStagingData;
 import com.otilm.core.service.handler.discovery.StagedMetadata;
 import com.otilm.core.service.writer.discovery.DiscoveryItemWriter;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -197,7 +198,8 @@ class StagedMetadataITest extends BaseSpringBootTest {
         discovered.setBase64Content(Base64.getEncoder().encodeToString(x509.getEncoded()));
         discovered.setMeta(mixedMeta());
 
-        certificateHandler.stageDiscoveredCertificates("1", discovery, List.of(discovered), false);
+        certificateHandler
+                .stageDiscoveredCertificates("1", discovery, List.of(CertificateStagingData.fromV1(discovered)), false);
 
         DiscoveryCertificate staged = discoveryCertificateRepository.findAll().getFirst();
         assertThat(names(staged.getMeta())).containsExactly("host");

@@ -1,6 +1,7 @@
 package com.otilm.core.dao.entity;
 
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.discovery.DiscoveryCertificateDto;
 import com.otilm.core.dao.converter.ReplaceOnlyMutability;
 import com.otilm.core.util.CertificateUtil;
@@ -24,6 +25,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.Mutability;
 import org.hibernate.proxy.HibernateProxy;
@@ -47,6 +49,10 @@ public class DiscoveryCertificate extends UniquelyIdentifiedAndAudited
 
     @Serial
     private static final long serialVersionUID = 9115753988094130017L;
+
+    @ColumnDefault("'X.509'")
+    @Column(name = "certificate_type", nullable = false)
+    private String certificateType = CertificateType.X509.getCode();
 
     @Column(name = "common_name")
     private String commonName;

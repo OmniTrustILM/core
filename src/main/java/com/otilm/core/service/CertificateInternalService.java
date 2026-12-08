@@ -66,6 +66,9 @@ public interface CertificateInternalService extends ResourceExtensionService {
     DiscoveredCertificateImport createDiscoveredCertificateAtomic(X509Certificate certificate)
             throws NoSuchAlgorithmException, CertificateEncodingException, NotFoundException;
 
+    /** Inserts the candidate prepared from staged content, or adopts the committed certificate with its fingerprint. */
+    DiscoveredCertificateImport storeDiscoveredCertificate(Certificate candidate) throws NotFoundException;
+
     /**
      * Creates a no-CSR placeholder certificate for a v3 authority registration: an identity-only record in state
      * REQUESTED, created before any CSR exists. A later CSR-driven issuance completes the certificate against this
