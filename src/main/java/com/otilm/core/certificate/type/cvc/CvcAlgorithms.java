@@ -5,8 +5,9 @@ import java.util.Optional;
 import org.bouncycastle.asn1.eac.EACObjectIdentifiers;
 
 /**
- * The signature algorithms of a CVC key, named by the object identifier of the key (TR-03110 Part 3, appendix A.6.2.2).
- * The SHA-1 variant is not supported: a signature made with it is not accepted.
+ * The signature algorithms of a CVC key, named by the object identifier of the key (TR-03110 Part 3 v2.21, appendix
+ * A.7.3 for RSA and A.7.4 for ECDSA). The SHA-1 variants of RSA, RSA-PSS and ECDSA are not supported, as the
+ * specification deprecates SHA-1 for all three: a signature made with it is not accepted.
  */
 final class CvcAlgorithms {
 
@@ -15,14 +16,31 @@ final class CvcAlgorithms {
     }
 
     private static final Map<String, Algorithm> SUPPORTED = Map
-            .of(EACObjectIdentifiers.id_TA_ECDSA_SHA_224.getId(),
-                    new Algorithm("SHA224withPLAIN-ECDSA", "SHA224withECDSA"),
-                    EACObjectIdentifiers.id_TA_ECDSA_SHA_256.getId(),
-                    new Algorithm("SHA256withPLAIN-ECDSA", "SHA256withECDSA"),
-                    EACObjectIdentifiers.id_TA_ECDSA_SHA_384.getId(),
-                    new Algorithm("SHA384withPLAIN-ECDSA", "SHA384withECDSA"),
-                    EACObjectIdentifiers.id_TA_ECDSA_SHA_512.getId(),
-                    new Algorithm("SHA512withPLAIN-ECDSA", "SHA512withECDSA"));
+            .ofEntries(
+                    Map
+                            .entry(EACObjectIdentifiers.id_TA_RSA_v1_5_SHA_256.getId(),
+                                    new Algorithm("SHA256withRSA", "SHA256withRSA")),
+                    Map
+                            .entry(EACObjectIdentifiers.id_TA_RSA_v1_5_SHA_512.getId(),
+                                    new Algorithm("SHA512withRSA", "SHA512withRSA")),
+                    Map
+                            .entry(EACObjectIdentifiers.id_TA_RSA_PSS_SHA_256.getId(),
+                                    new Algorithm("SHA256withRSAandMGF1", "SHA256withRSAandMGF1")),
+                    Map
+                            .entry(EACObjectIdentifiers.id_TA_RSA_PSS_SHA_512.getId(),
+                                    new Algorithm("SHA512withRSAandMGF1", "SHA512withRSAandMGF1")),
+                    Map
+                            .entry(EACObjectIdentifiers.id_TA_ECDSA_SHA_224.getId(),
+                                    new Algorithm("SHA224withPLAIN-ECDSA", "SHA224withECDSA")),
+                    Map
+                            .entry(EACObjectIdentifiers.id_TA_ECDSA_SHA_256.getId(),
+                                    new Algorithm("SHA256withPLAIN-ECDSA", "SHA256withECDSA")),
+                    Map
+                            .entry(EACObjectIdentifiers.id_TA_ECDSA_SHA_384.getId(),
+                                    new Algorithm("SHA384withPLAIN-ECDSA", "SHA384withECDSA")),
+                    Map
+                            .entry(EACObjectIdentifiers.id_TA_ECDSA_SHA_512.getId(),
+                                    new Algorithm("SHA512withPLAIN-ECDSA", "SHA512withECDSA")));
 
     private static final String RSA_KEY_PREFIX = EACObjectIdentifiers.id_TA_RSA.getId() + ".";
 
