@@ -1962,7 +1962,7 @@ public class CertificateServiceImpl
         entity.setAuthor(auditorAware.getCurrentAuditor().orElse(null));
 
         discoveryCertificateContentWriter.insertCertificate(entity);
-        // A concurrent import may have committed between staging and this insert.
+        // On a fingerprint conflict the stored row carries the winning import's UUID.
         Certificate persisted = certificateRepository
                 .findByFingerprint(entity.getFingerprint())
                 .orElseThrow(() -> new NotFoundException(Certificate.class, entity.getFingerprint()));

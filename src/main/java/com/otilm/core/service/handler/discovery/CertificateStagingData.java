@@ -6,7 +6,7 @@ import com.otilm.api.model.core.certificate.CertificateType;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-/** Certificate content and occurrence data shared by the two discovery adapters. */
+/** Certificate content and occurrence data for staging. A missing type defaults to X.509. */
 public record CertificateStagingData(String ref, String content, CertificateType type, List<MetadataAttribute> meta,
         Long sequence, OffsetDateTime discoveredAt) {
 

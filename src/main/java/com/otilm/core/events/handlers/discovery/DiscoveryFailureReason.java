@@ -82,16 +82,12 @@ public final class DiscoveryFailureReason {
         if (throwable instanceof UnsupportedCertificateTypeException) {
             return "the declared certificate type is not supported";
         }
-        if (throwable instanceof CertificateTypeHandlerException) {
-            return "the discovered content could not be parsed as its declared certificate type";
+        // Parser messages can carry JDK or BouncyCastle details, so discovery reports a shared reason.
+        if (throwable instanceof CertificateTypeHandlerException || throwable instanceof CertificateException) {
+            return "the discovered certificate could not be parsed";
         }
         if (throwable instanceof ValidationException) {
             return "the certificate did not pass validation";
-        }
-        // Parser messages come from the JDK and BouncyCastle, not from the platform, so they are classified
-        // rather than forwarded.
-        if (throwable instanceof CertificateException) {
-            return "the discovered certificate could not be parsed";
         }
         return null;
     }

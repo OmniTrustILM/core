@@ -741,7 +741,8 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
             CertificateContent content = staged.getCertificateContent();
             CertificateTypeHandler handler = typeHandlerRegistry.require(staged.getCertificateType());
             parsed = handler.readCertificateForStorage(content.getContent());
-            // Ignore triggers inspect the candidate before it reaches the inventory.
+            // Ignore triggers need the issued state and certificate fingerprint before the inventory insert.
+            // stampIssued leaves both fields unset on a new certificate.
             candidate = handler.stampIssued(handler.newCertificate(), parsed);
             candidate.setState(CertificateState.ISSUED);
             candidate.setFingerprint(parsed.properties().fingerprint());

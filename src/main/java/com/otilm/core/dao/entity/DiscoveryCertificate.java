@@ -50,6 +50,7 @@ public class DiscoveryCertificate extends UniquelyIdentifiedAndAudited
     @Serial
     private static final long serialVersionUID = 9115753988094130017L;
 
+    /** The listing query uses this wire code in the discovery payload, and the importer selects its handler by code. */
     @ColumnDefault("'X.509'")
     @Column(name = "certificate_type", nullable = false)
     private String certificateType = CertificateType.X509.getCode();
