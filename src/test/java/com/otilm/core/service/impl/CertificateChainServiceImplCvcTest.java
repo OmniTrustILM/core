@@ -5,6 +5,8 @@ import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.certificate.type.ParsedCertificate;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
@@ -13,6 +15,7 @@ import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.CertificateChainWriter;
 import com.otilm.core.util.CvcMutatedFixtures;
+import com.otilm.core.util.CvcMutatedFixtures.SignedPair;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -25,6 +28,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -33,7 +37,9 @@ import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificat
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -85,6 +91,56 @@ class CertificateChainServiceImplCvcTest {
         // then
         verify(chainWriter).applyIssuerReference(terminal.getUuid(), dv.getUuid());
         assertThat(terminal.getIssuerCertificateUuid()).isEqualTo(dv.getUuid());
+    }
+
+    @Test
+    void setsTheSignatureAlgorithmOfTheIssuer_whenTheTerminalIsLinked() throws Exception {
+        // given
+        CvcCertificateEntity terminal = createStoredCvc("terminal-p384-00005.cvc-der");
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
+        stubTheIssuersOf("SEILMDV00001", dv);
+        String algorithmOfTheDvKey = CvcCrypto
+                .signatureAlgorithmOf(CvcCodec.parseCertificate(read("dv.cvc-der")).body().publicKey());
+
+        // when
+        service.updateCertificateChain(terminal);
+
+        // then
+        verify(chainWriter).applySignatureAlgorithm(terminal.getUuid(), algorithmOfTheDvKey);
+        assertThat(terminal.getSignatureAlgorithm()).isEqualTo(algorithmOfTheDvKey);
+    }
+
+    @Test
+    void writesTheSignatureAlgorithmBeforeTheLink_whenTheTerminalIsLinked() throws Exception {
+        // given — the link is the last write, so that a failure of the first is retried at the next validation
+        CvcCertificateEntity terminal = createStoredCvc("terminal-p384-00005.cvc-der");
+        CvcCertificateEntity dv = createStoredCvc("dv.cvc-der");
+        stubTheIssuersOf("SEILMDV00001", dv);
+
+        // when
+        service.updateCertificateChain(terminal);
+
+        // then
+        InOrder writes = inOrder(chainWriter);
+        writes.verify(chainWriter).applySignatureAlgorithm(eq(terminal.getUuid()), anyString());
+        writes.verify(chainWriter).applyIssuerReference(terminal.getUuid(), dv.getUuid());
+    }
+
+    @Test
+    void setsTheSignatureAlgorithmOfTheIssuerKeyAndNotOfItsOwn_whenTheTerminalKeyUsesAnotherHash() throws Exception {
+        // given
+        SignedPair signed = CvcMutatedFixtures.terminalSignedWithSha384DocumentVerifierKey();
+        String hashOfTheIssuerKey = "SHA384withECDSA";
+        CvcCertificateEntity terminal = createStoredCvc(signed.certificate());
+        CvcCertificateEntity verifier = createStoredCvc(signed.issuer());
+        stubTheIssuersOf(verifier.getHolderReference(), verifier);
+
+        // when
+        service.updateCertificateChain(terminal);
+
+        // then
+        verify(chainWriter).applySignatureAlgorithm(terminal.getUuid(), hashOfTheIssuerKey);
+        assertThat(terminal.getSignatureAlgorithm()).isEqualTo(hashOfTheIssuerKey);
     }
 
     @Test

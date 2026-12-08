@@ -38,6 +38,7 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
         Certificate cvca = uploadSample("cvca.cvc-der");
         Certificate dv = uploadSample("dv.cvc-der");
         Certificate terminal = uploadSample("terminal-00001.cvc-der");
+        String algorithmOfTheDvKey = "SHA256withECDSA";
         detachFromThePersistenceContext();
 
         // when
@@ -54,6 +55,8 @@ class CvcIssuerLinkITest extends BaseSpringBootTest {
         assertThat(certificateRepository.findByUuid(dv.getUuid()).orElseThrow().getIssuerCertificateUuid())
                 .isEqualTo(cvca.getUuid());
         assertThat(certificateRepository.findByUuid(cvca.getUuid()).orElseThrow().getIssuerCertificateUuid()).isNull();
+        assertThat(certificateRepository.findByUuid(terminal.getUuid()).orElseThrow().getSignatureAlgorithm())
+                .isEqualTo(algorithmOfTheDvKey);
     }
 
     @Test
