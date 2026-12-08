@@ -66,6 +66,7 @@ import com.otilm.core.service.compliance.BaseComplianceTest;
 import com.otilm.core.service.impl.ComplianceServiceImpl;
 import com.otilm.core.service.v2.ClientOperationExternalService;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.builders.CertificateBuilder;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
@@ -791,6 +792,22 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void marksACvcCompliant_whenCheckingTheRaProfileOfAProfileWithoutRules() throws Exception {
+        // given — a profile without rules, which marks every certificate it checks compliant
+        ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
     void checksTheSupportedCertificateAndLeavesTheOther_whenOnlyOneOfTheSelectionHasAComplianceCheck()
             throws Exception {
         // given — a profile without rules, which marks every certificate it checks compliant
@@ -1031,6 +1048,21 @@ class ComplianceServiceITest extends BaseComplianceTest {
                 .findByFingerprint(CertificateUtil
                         .getThumbprint(CertificateUtil
                                 .parseCertificate(certificateChainInfo.getEndEntityCertificateBase64Encoded())))
+                .orElseThrow();
+        certificate.setRaProfileUuid(raProfileUuid);
+        certificate.setComplianceStatus(ComplianceStatus.NOK);
+        certificate.setComplianceResult(staleComplianceResult());
+        return certificateRepository.save(certificate);
+    }
+
+    private Certificate uploadCvcWithStaleResult(UUID raProfileUuid) throws Exception {
+        var content = Base64.getEncoder().encodeToString(CvcFixtures.read("cvca.cvc-der"));
+        certificateUploadedEventHandler
+                .handleEvent(CertificateUploadedEventHandler
+                        .constructEventMessage(
+                                CertificateUploadEventMessageData.builder().certificateContent(content).build()));
+        Certificate certificate = certificateRepository
+                .findByFingerprint(CertificateUtil.getThumbprint(CvcFixtures.read("cvca.cvc-der")))
                 .orElseThrow();
         certificate.setRaProfileUuid(raProfileUuid);
         certificate.setComplianceStatus(ComplianceStatus.NOK);
