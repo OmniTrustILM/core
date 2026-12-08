@@ -252,6 +252,16 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     @Override
+    public Optional<String> signatureAlgorithmOf(ParsedCertificate issuer) {
+        try {
+            return Optional
+                    .of(CvcCrypto.signatureAlgorithmOf(CvcCodec.parseCertificate(issuer.encoded()).body().publicKey()));
+        } catch (CvcFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
     public boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer) {
         try {
             CvcCertificate subject = CvcCodec.parseCertificate(certificate.encoded());
@@ -406,7 +416,8 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     @Override
     public Certificate stampIssued(Certificate certificate, ParsedCertificate issued) {
         CvcCertificateEntity entity = CvcCertificateEntity.from(certificate);
-        CvcBody body = CvcCodec.parseCertificate(issued.encoded()).body();
+        CvcCertificate parsed = CvcCodec.parseCertificate(issued.encoded());
+        CvcBody body = parsed.body();
         entity.setComplianceStatus(ComplianceStatus.NOT_CHECKED);
         entity.setValidationStatus(CertificateValidationStatus.NOT_CHECKED);
         entity.applyValidity(issued.properties().validity());
@@ -421,7 +432,10 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         // the holder reference is what names a CVC, as the common name names an X.509 certificate
         entity.setCommonName(body.holderReference());
         entity.setIssuerCommonName(body.authorityReference());
-        entity.setSubjectType(subjectTypeOf(CvcCodec.parseCertificate(issued.encoded())));
+        entity.setSubjectType(subjectTypeOf(parsed));
+        if (isSelfSigned(parsed)) {
+            entity.setSignatureAlgorithm(CvcCrypto.signatureAlgorithmOf(body.publicKey()));
+        }
         return entity;
     }
 
