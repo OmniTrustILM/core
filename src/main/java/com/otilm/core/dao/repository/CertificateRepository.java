@@ -643,4 +643,16 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     /** Whether key-generating locations renewed the certificate, or are renewing it. */
     @Query("SELECT COUNT(r) > 0 FROM CertificateRenewalLocation r WHERE r.certificateUuid = :certificateUuid")
     boolean hasLocationRenewals(@Param("certificateUuid") UUID certificateUuid);
+
+    /** Sets the issuer of a certificate of any type, for a type whose issuer is told by its reference alone. */
+    @Modifying
+    @Query("UPDATE #{#entityName} c SET c.issuerCertificateUuid = :issuerUuid, c.updated = CURRENT_TIMESTAMP "
+            + "WHERE c.uuid = :uuid")
+    void updateIssuerCertificate(@Param("uuid") UUID uuid, @Param("issuerUuid") UUID issuerUuid);
+
+    /** Sets the signature algorithm of a certificate of any type. */
+    @Modifying
+    @Query("UPDATE #{#entityName} c SET c.signatureAlgorithm = :signatureAlgorithm, c.updated = CURRENT_TIMESTAMP "
+            + "WHERE c.uuid = :uuid")
+    void updateSignatureAlgorithm(@Param("uuid") UUID uuid, @Param("signatureAlgorithm") String signatureAlgorithm);
 }

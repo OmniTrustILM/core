@@ -57,6 +57,14 @@ public final class CvcMutatedFixtures {
         return field(sample, 0x7F49);
     }
 
+    /** The sample certificate with one bit of its signature flipped, so the signature no longer verifies. */
+    public static byte[] certificateWithDamagedSignature(String sample) {
+        CvcCertificate certificate = CvcFixtures.certificate(sample);
+        byte[] signature = certificate.signature().clone();
+        signature[signature.length - 1] ^= 0x01;
+        return tlv(0x7F21, certificate.body().encoded(), tlv(0x5F37, signature));
+    }
+
     /** A certificate that has the body fields of the sample, the key replaced where one is given. */
     public static byte[] certificateWithKey(String sample, byte[] key) {
         CvcCertificate certificate = CvcFixtures.certificate(sample);
@@ -149,30 +157,80 @@ public final class CvcMutatedFixtures {
 
     /** A CVCA certificate with a valid signature of its own key, which carries no domain parameters. */
     public static byte[] selfSignedCvcaWithoutParameters() {
+        return selfSigned("SEXXXCVCA00001", (byte) 0xC3);
+    }
+
+    /** A certificate of a Document Verifier that is signed with its own key, which no authority issues. */
+    public static byte[] selfSignedDocumentVerifier() {
+        return selfSigned("SEXXXDV00001", (byte) 0x83);
+    }
+
+    private static byte[] selfSigned(String holderReference, byte authorization) {
         try {
             BouncyCastleProvider provider = new BouncyCastleProvider();
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", provider);
-            generator.initialize(new ECGenParameterSpec("secp256r1"));
-            KeyPair pair = generator.generateKeyPair();
-            ECPoint w = ((ECPublicKey) pair.getPublic()).getW();
-            byte[] point = new byte[65];
-            point[0] = 0x04;
-            copyUnsigned(w.getAffineX(), point, 1);
-            copyUnsigned(w.getAffineY(), point, 33);
-            byte[] keyOid = new ASN1ObjectIdentifier("0.4.0.127.0.7.2.2.2.2.3").getEncoded();
-            byte[] terminalType = new ASN1ObjectIdentifier("0.4.0.127.0.7.3.1.2.1").getEncoded();
-            byte[] reference = "SEXXXCVCA00001".getBytes(StandardCharsets.ISO_8859_1);
-            byte[] body = tlv(0x7F4E, tlv(0x5F29, new byte[]{0}), tlv(0x42, reference),
-                    tlv(0x7F49, keyOid, tlv(0x86, point)), tlv(0x5F20, reference),
-                    tlv(0x7F4C, terminalType, tlv(0x53, new byte[]{(byte) 0xC3})),
-                    tlv(0x5F25, new byte[]{2, 6, 1, 0, 3, 0}), tlv(0x5F24, new byte[]{3, 6, 1, 0, 2, 7}));
-            Signature signer = Signature.getInstance("SHA256withPLAIN-ECDSA", provider);
-            signer.initSign(pair.getPrivate());
-            signer.update(body);
-            return tlv(0x7F21, body, tlv(0x5F37, signer.sign()));
+            KeyPair pair = newKeyPair(provider);
+            byte[] body = certificateBody(holderReference, holderReference, pair, KEY_OID_SHA256, authorization);
+            return tlv(0x7F21, body, tlv(0x5F37, sign("SHA256withPLAIN-ECDSA", provider, pair, body)));
         } catch (GeneralSecurityException | IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** A Document Verifier whose key names SHA-384 and a terminal with a SHA-256 key that it signed with that hash. */
+    public static SignedPair terminalSignedWithSha384DocumentVerifierKey() {
+        try {
+            BouncyCastleProvider provider = new BouncyCastleProvider();
+            KeyPair verifierPair = newKeyPair(provider);
+            byte[] verifierBody = certificateBody("SEXXXDV00001", "SEXXXDV00001", verifierPair, KEY_OID_SHA384,
+                    (byte) 0x83);
+            byte[] verifier = tlv(0x7F21, verifierBody,
+                    tlv(0x5F37, sign("SHA384withPLAIN-ECDSA", provider, verifierPair, verifierBody)));
+            byte[] terminalBody = certificateBody("SEXXXTERM0001", "SEXXXDV00001", newKeyPair(provider), KEY_OID_SHA256,
+                    (byte) 0x01);
+            byte[] terminal = tlv(0x7F21, terminalBody,
+                    tlv(0x5F37, sign("SHA384withPLAIN-ECDSA", provider, verifierPair, terminalBody)));
+            return new SignedPair(verifier, terminal);
+        } catch (GeneralSecurityException | IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A certificate and the certificate that signed it. */
+    public record SignedPair(byte[] issuer, byte[] certificate) {
+    }
+
+    private static final String KEY_OID_SHA256 = "0.4.0.127.0.7.2.2.2.2.3";
+    private static final String KEY_OID_SHA384 = "0.4.0.127.0.7.2.2.2.2.4";
+
+    private static KeyPair newKeyPair(BouncyCastleProvider provider) throws GeneralSecurityException {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", provider);
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        return generator.generateKeyPair();
+    }
+
+    private static byte[] certificateBody(String holderReference, String authorityReference, KeyPair pair,
+            String keyOidValue, byte authorization) throws IOException {
+        ECPoint w = ((ECPublicKey) pair.getPublic()).getW();
+        byte[] point = new byte[65];
+        point[0] = 0x04;
+        copyUnsigned(w.getAffineX(), point, 1);
+        copyUnsigned(w.getAffineY(), point, 33);
+        byte[] keyOid = new ASN1ObjectIdentifier(keyOidValue).getEncoded();
+        byte[] terminalType = new ASN1ObjectIdentifier("0.4.0.127.0.7.3.1.2.1").getEncoded();
+        return tlv(0x7F4E, tlv(0x5F29, new byte[]{0}),
+                tlv(0x42, authorityReference.getBytes(StandardCharsets.ISO_8859_1)),
+                tlv(0x7F49, keyOid, tlv(0x86, point)),
+                tlv(0x5F20, holderReference.getBytes(StandardCharsets.ISO_8859_1)),
+                tlv(0x7F4C, terminalType, tlv(0x53, new byte[]{authorization})),
+                tlv(0x5F25, new byte[]{2, 6, 1, 0, 3, 0}), tlv(0x5F24, new byte[]{3, 6, 1, 0, 2, 7}));
+    }
+
+    private static byte[] sign(String algorithm, BouncyCastleProvider provider, KeyPair pair, byte[] body)
+            throws GeneralSecurityException {
+        Signature signer = Signature.getInstance(algorithm, provider);
+        signer.initSign(pair.getPrivate());
+        signer.update(body);
+        return signer.sign();
     }
 
     private static void copyUnsigned(BigInteger value, byte[] target, int offset) {

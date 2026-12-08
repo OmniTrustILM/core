@@ -77,4 +77,41 @@ class CvcValidityCheckTest {
         // then
         assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.EXPIRED);
     }
+
+    @Test
+    void isValidAfterTheEnd_whenTheCertificateIsALinkCertificate() {
+        // given
+        Instant afterTheEnd = Instant.parse("2027-03-01T00:00:00Z");
+
+        // when
+        CertificateValidationCheckDto check = CvcValidityCheck.checkLinkCertificate(EFFECTIVE_DAY, afterTheEnd);
+
+        // then
+        assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
+    void isValidNearTheEnd_whenTheCertificateIsALinkCertificate() {
+        // given
+        Instant lastDay = Instant.parse("2027-01-28T12:00:00Z");
+
+        // when
+        CertificateValidationCheckDto check = CvcValidityCheck.checkLinkCertificate(EFFECTIVE_DAY, lastDay);
+
+        // then
+        assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
+    void isInactive_whenALinkCertificateIsNotEffectiveYet() {
+        // given
+        Instant beforeTheEffectiveDay = Instant.parse("2026-10-29T23:59:59Z");
+
+        // when
+        CertificateValidationCheckDto check = CvcValidityCheck
+                .checkLinkCertificate(EFFECTIVE_DAY, beforeTheEffectiveDay);
+
+        // then
+        assertThat(check.getStatus()).isEqualTo(CertificateValidationStatus.INACTIVE);
+    }
 }

@@ -18,6 +18,14 @@ public class NotificationRecipient {
 
     private UUID recipientUuid;
 
+    /**
+     * Leaves the recipients to the listener, which resolves the event's default audience when it consumes the message,
+     * so a recipient stored after the message was published is still found.
+     */
+    public static List<NotificationRecipient> buildDefaultNotificationRecipients() {
+        return List.of(new NotificationRecipient(RecipientType.DEFAULT, null));
+    }
+
     public static List<NotificationRecipient> buildUserNotificationRecipient(UUID userUuid) {
         return userUuid != null ? List.of(new NotificationRecipient(RecipientType.USER, userUuid)) : null;
     }

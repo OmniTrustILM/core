@@ -10,8 +10,10 @@ import com.github.tomakehurst.wiremock.http.Request;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
+import com.otilm.api.model.client.connector.v2.attribute.AttributeDefinitionsDto;
 import com.otilm.api.model.client.cryptography.key.KeyRequestType;
 import com.otilm.api.model.common.attribute.common.AttributeType;
+import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
@@ -62,6 +64,7 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
     private static final String DESTROY_KEY = "/v2/cryptographyProvider/keys/destroy";
     private static final String LIST_KEYS = "/v2/cryptographyProvider/keys/list";
     private static final String RESOLVE_KEYS = "/v2/cryptographyProvider/keys/resolve";
+    private static final String ATTRIBUTE_REGISTRY = "/v2/attributes";
 
     private static final String CREATE_KEY = "/v2/cryptographyProvider/keys";
     private static final String CREATE_KEY_ATTRIBUTES = "/v2/cryptographyProvider/keys/create/attributes";
@@ -695,6 +698,20 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
                         .withRequestBody(WireMock.equalToJson(expectedRequestJson, true, true)));
     }
 
+    /**
+     * The connector's attribute registry publishes the definitions. Onboarding reads it for a definition Core lacks.
+     */
+    public CryptographyProviderV2ConnectorMock stubAttributeRegistry(BaseAttribute... definitions)
+            throws JsonProcessingException {
+        AttributeDefinitionsDto published = new AttributeDefinitionsDto();
+        published.setDefinitions(List.of(definitions));
+        server
+                .stubFor(WireMock
+                        .get(WireMock.urlPathEqualTo(ATTRIBUTE_REGISTRY))
+                        .willReturn(WireMock.okJson(ObjectMapperFactory.wire().writeValueAsString(published))));
+        return this;
+    }
+
     /** Answers every key resolution with the answer, whatever it asks for. */
     public CryptographyProviderV2ConnectorMock stubKeyResolution(ResolveKeysResponseV2Dto answer)
             throws JsonProcessingException {
@@ -702,6 +719,28 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
                 .stubFor(WireMock
                         .post(WireMock.urlPathEqualTo(RESOLVE_KEYS))
                         .willReturn(WireMock.okJson(ObjectMapperFactory.wire().writeValueAsString(answer))));
+        return this;
+    }
+
+    /** The connector's attribute registry cannot be reached. Onboarding reads it for a definition Core lacks. */
+    public CryptographyProviderV2ConnectorMock failAttributeRegistry() {
+        server
+                .stubFor(WireMock
+                        .get(WireMock.urlPathEqualTo(ATTRIBUTE_REGISTRY))
+                        .willReturn(WireMock.aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+        return this;
+    }
+
+    public void verifyAttributeRegistryRequests(int count) {
+        server.verify(count, WireMock.getRequestedFor(WireMock.urlPathEqualTo(ATTRIBUTE_REGISTRY)));
+    }
+
+    /** Answers every key resolution with the JSON as written, for an answer such as an explicit null that DTOs omit. */
+    public CryptographyProviderV2ConnectorMock stubKeyResolution(JsonNode answer) {
+        server
+                .stubFor(WireMock
+                        .post(WireMock.urlPathEqualTo(RESOLVE_KEYS))
+                        .willReturn(WireMock.okJson(answer.toString())));
         return this;
     }
 

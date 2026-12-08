@@ -87,6 +87,7 @@ import com.otilm.core.model.signing.SigningProfileModel;
 import com.otilm.core.model.signing.TspProfileModel;
 import com.otilm.core.model.signing.resolved.ResolvedManagedScheme;
 import com.otilm.core.model.signing.resolved.ResolvedStaticKeyManagedSigning;
+import com.otilm.core.model.signing.scheme.ManagedSigning;
 import com.otilm.core.model.signing.scheme.SigningSchemeModel;
 import com.otilm.core.model.signing.scheme.StaticKeyManagedSigning;
 import com.otilm.core.model.signing.workflow.SigningWorkflow;
@@ -386,13 +387,8 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 .orElseThrow(() -> new IllegalStateException(
                         "Signing Profile '" + name + "' has no row for latestVersion " + profile.getLatestVersion()));
 
-        List<RequestAttribute> signingOperationAttributes = attributeEngine
-                .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
-                        .builder(Resource.SIGNING_PROFILE, profile.getUuid())
-                        .connector(signingAttributeOwner(currentVersion))
-                        .operation(AttributeOperation.SIGN)
-                        .version(currentVersion.getVersion())
-                        .build());
+        List<RequestAttribute> signingOperationAttributes = signingOperationAttributesOf(profile.getUuid(),
+                currentVersion);
         List<RequestAttribute> signatureFormattingConnectorAttributes = attributeEngine
                 .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
                         .builder(Resource.SIGNING_PROFILE, profile.getUuid())
@@ -411,6 +407,27 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
             case RAW_SIGNING ->
                 SigningProfileMapper.toManagedRawSigningModel(profile, currentVersion, signingOperationAttributes);
         };
+    }
+
+    @Override
+    @Transactional(readOnly = true, noRollbackFor = NotFoundException.class)
+    public ManagedSigning managedSchemeOf(UUID profileUuid, int version) throws NotFoundException {
+        SigningProfileVersion signingProfileVersion = signingProfileVersionRepository
+                .findBySigningProfileUuidAndVersion(profileUuid, version)
+                .orElseThrow(() -> versionNotFound(version));
+        List<RequestAttribute> signingOperationAttributes = signingOperationAttributesOf(profileUuid,
+                signingProfileVersion);
+        return SigningProfileMapper.buildManagedSchemeModel(signingProfileVersion, signingOperationAttributes);
+    }
+
+    private List<RequestAttribute> signingOperationAttributesOf(UUID profileUuid, SigningProfileVersion version) {
+        return attributeEngine
+                .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(Resource.SIGNING_PROFILE, profileUuid)
+                        .connector(signingAttributeOwner(version))
+                        .operation(AttributeOperation.SIGN)
+                        .version(version.getVersion())
+                        .build());
     }
 
     @Override
@@ -457,7 +474,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         if (version != null) {
             SigningProfileVersion spv = signingProfileVersionRepository
                     .findBySigningProfileUuidAndVersion(profile.getUuid(), version)
-                    .orElseThrow(() -> new NotFoundException("Signing Profile version " + version + " not found"));
+                    .orElseThrow(() -> versionNotFound(version));
             return buildDtoFromVersion(profile, spv);
         } else {
             return buildDtoFromProfile(profile);
@@ -541,13 +558,20 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 request.getSigningScheme().getSigningScheme());
         AttributesWithOwner signingSchema = fetchValidatedSigningOperationSchema(request.getSigningScheme());
         Set<DocumentTransferMode> transferModes = validateWithFormattingConnector(request, formattingDefinitions);
-        return self.persistUpdate(uuid, request, formattingDefinitions, signingSchema, transferModes);
+        SignatureAlgorithm timestampSignatureAlgorithm = timestampSignatureAlgorithmOf(request);
+        return self
+                .persistUpdate(uuid, request, formattingDefinitions, signingSchema, transferModes,
+                        timestampSignatureAlgorithm);
     }
 
+    /**
+     * @param timestampSignatureAlgorithm the algorithm a timestamping update would sign tokens with; {@code null} for
+     * another workflow or an algorithm that cannot be resolved
+     */
     @Transactional(rollbackFor = Exception.class)
     SigningProfileDto persistUpdate(SecuredUUID uuid, SigningProfileRequestDto request,
             List<BaseAttribute> formattingDefinitions, AttributesWithOwner signingSchema,
-            Set<DocumentTransferMode> transferModes)
+            Set<DocumentTransferMode> transferModes, @Nullable SignatureAlgorithm timestampSignatureAlgorithm)
             throws AlreadyExistException, AttributeException, NotFoundException {
         Objects.requireNonNull(uuid, "uuid must not be null");
         Objects.requireNonNull(request, "request must not be null");
@@ -571,7 +595,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         int latestVersion = profile.getLatestVersion();
         SigningProfileVersion currentVersion = signingProfileVersionRepository
                 .findBySigningProfileUuidAndVersion(profile.getUuid(), latestVersion)
-                .orElseThrow(() -> new NotFoundException("Signing Profile version " + latestVersion + " not found"));
+                .orElseThrow(() -> versionNotFound(latestVersion));
         boolean bump = updateKeepsVersion(profile.getUuid(), currentVersion, request);
 
         SigningProfileVersion version;
@@ -591,6 +615,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         dropProtocolsTheConfigurationCannotCarry(profile);
         applyRecordPolicyToVersion(version, request.getRecordPolicy());
         refuseLeavingTimestampSourceUnusable(uuid.getValue(), oldName, version);
+        refuseLeavingTimestampsUnembeddable(uuid.getValue(), oldName, version, timestampSignatureAlgorithm);
         profile = signingProfileRepository.save(profile);
         signingProfileVersionRepository.save(version);
 
@@ -682,9 +707,20 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
 
     /** A refusal names only the profiles its caller may list and counts the rest, so it reveals no other name. */
     private String listableNames(List<SigningProfile> profiles) {
+        return namesOf(listable(profiles));
+    }
+
+    private SecuredList<SigningProfile> listable(List<SigningProfile> profiles) {
         SecurityFilter listFilter = SecurityFilter.create();
         listFilter.setResourceFilter(authHelper.loadObjectPermissions(Resource.SIGNING_PROFILE, ResourceAction.LIST));
-        SecuredList<SigningProfile> securedProfiles = SecuredList.fromFilter(listFilter, profiles);
+        return SecuredList.fromFilter(listFilter, profiles);
+    }
+
+    private static NotFoundException versionNotFound(int version) {
+        return new NotFoundException("Signing Profile version " + version + " not found");
+    }
+
+    private static String namesOf(SecuredList<SigningProfile> securedProfiles) {
         List<String> names = new ArrayList<>(
                 securedProfiles.getAllowed().stream().map(SigningProfile::getName).toList());
         int hiddenCount = securedProfiles.getForbidden().size();
@@ -941,6 +977,63 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     }
 
     /**
+     * A content-signing profile's formatter embeds its source's timestamps on every signing request. An update that
+     * leaves the formatter unable to embed them fails that profile's next request.
+     */
+    private void refuseLeavingTimestampsUnembeddable(UUID sourceUuid, String sourceName, SigningProfileVersion version,
+            @Nullable SignatureAlgorithm timestampSignatureAlgorithm) {
+        if (version.getWorkflowType() != SigningWorkflowType.TIMESTAMPING) {
+            return;
+        }
+        Map<String, List<SigningProfile>> unableByReason = contentSigningWorkflowValidator
+                .profilesUnableToEmbed(sourceUuid, timestampSignatureAlgorithm,
+                        SigningProfileMapper.timestampingDigestAlgorithms(version));
+        if (unableByReason.isEmpty()) {
+            return;
+        }
+        List<String> refusals = new ArrayList<>();
+        int unlistableCount = 0;
+        for (Map.Entry<String, List<SigningProfile>> unable : unableByReason.entrySet()) {
+            SecuredList<SigningProfile> group = listable(unable.getValue());
+            unlistableCount += group.getForbidden().size();
+            if (!group.getAllowed().isEmpty()) {
+                refusals
+                        .add("%s, so these Signing Profile(s) could not embed its timestamps: %s"
+                                .formatted(unable.getKey(), String
+                                        .join(", ",
+                                                group.getAllowed().stream().map(SigningProfile::getName).toList())));
+            }
+        }
+        if (unlistableCount > 0) {
+            refusals
+                    .add("%d Signing Profile(s) you lack permission to list could not embed its timestamps"
+                            .formatted(unlistableCount));
+        }
+        throw new ValidationException(
+                "Cannot update Signing Profile '%s': %s".formatted(sourceName, String.join("; ", refusals)));
+    }
+
+    /**
+     * Resolved before the update takes the source's lock, so the key lookup runs outside it. When the algorithm cannot
+     * be resolved, only a family that restricts the algorithm refuses the update.
+     */
+    private @Nullable SignatureAlgorithm timestampSignatureAlgorithmOf(SigningProfileRequestDto request) {
+        if (!(request.getWorkflow() instanceof TimestampingWorkflowRequestDto)
+                || !(request.getSigningScheme() instanceof StaticKeyManagedSigningRequestDto scheme)) {
+            return null;
+        }
+        try {
+            return signerFactory
+                    .signatureAlgorithm(managedSchemeResolver.resolve(request.getName(), staticKeySigningOf(scheme)));
+        } catch (SigningEngineException e) {
+            log
+                    .info("Signing Profile '{}' cannot resolve its signature algorithm: {}", request.getName(),
+                            e.operatorMessage());
+            return null;
+        }
+    }
+
+    /**
      * Signing refuses a disabled timestamp source. A disabled referencing profile counts too, because it can be enabled
      * at any time, and only its latest version counts, because signing uses that one.
      */
@@ -1174,13 +1267,16 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     }
 
     private ResolvedManagedScheme resolveSigningScheme(String profileName, StaticKeyManagedSigningRequestDto scheme) {
-        var signing = new StaticKeyManagedSigning(scheme.getCertificateUuid(),
-                Objects.requireNonNullElse(scheme.getSigningOperationAttributes(), List.of()));
         try {
-            return managedSchemeResolver.resolve(profileName, signing);
+            return managedSchemeResolver.resolve(profileName, staticKeySigningOf(scheme));
         } catch (SigningEngineException e) {
             throw unresolvableSignatureAlgorithm(profileName, scheme.getCertificateUuid(), e);
         }
+    }
+
+    private static StaticKeyManagedSigning staticKeySigningOf(StaticKeyManagedSigningRequestDto scheme) {
+        return new StaticKeyManagedSigning(scheme.getCertificateUuid(),
+                Objects.requireNonNullElse(scheme.getSigningOperationAttributes(), List.of()));
     }
 
     private SignatureAlgorithm signatureAlgorithmOf(String profileName, UUID certificateUuid,

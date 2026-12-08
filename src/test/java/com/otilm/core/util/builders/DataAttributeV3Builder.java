@@ -11,6 +11,7 @@ public final class DataAttributeV3Builder {
 
     private UUID uuid = UUID.randomUUID();
     private String name = "test-token-attribute";
+    private AttributeContentType contentType = AttributeContentType.STRING;
 
     public static DataAttributeV3Builder aDataAttribute() {
         return new DataAttributeV3Builder();
@@ -26,12 +27,17 @@ public final class DataAttributeV3Builder {
         return this;
     }
 
+    public DataAttributeV3Builder withContentType(AttributeContentType contentType) {
+        this.contentType = contentType;
+        return this;
+    }
+
     public DataAttributeV3 build() {
         DataAttributeV3 attribute = new DataAttributeV3();
         attribute.setUuid(uuid.toString());
         attribute.setName(name);
         attribute.setType(AttributeType.DATA);
-        attribute.setContentType(AttributeContentType.STRING);
+        attribute.setContentType(contentType);
         DataAttributeProperties properties = new DataAttributeProperties();
         properties.setLabel(name);
         attribute.setProperties(properties);

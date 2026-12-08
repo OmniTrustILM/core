@@ -29,6 +29,7 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.ReferenceAccessDeniedException;
 import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
 import com.otilm.core.dao.CryptoAssetConstraintTranslator;
+import com.otilm.core.exception.CertificateNotUploadedException;
 import com.otilm.core.exception.DanglingReferenceException;
 import com.otilm.core.exception.PreconditionFailedException;
 import com.otilm.core.exception.UnsupportedAuthorityVersionException;
@@ -37,6 +38,7 @@ import com.otilm.core.exception.UnsupportedDiscoveryVersionException;
 import com.otilm.core.logging.RedactedFailure;
 import com.otilm.core.security.authn.PlatformAuthenticationException;
 import com.otilm.core.security.exception.AuthenticationServiceException;
+import com.otilm.core.service.trust.PlatformTrustImportPendingException;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BeautificationUtil;
 import jakarta.validation.ConstraintViolationException;
@@ -343,6 +345,14 @@ public class ExceptionHandlingAdvice {
         return ErrorMessageDto.getInstance(ex.getMessage());
     }
 
+    /** Handler for {@link PlatformTrustImportPendingException}: a fixed message, safe to return. */
+    @ExceptionHandler(PlatformTrustImportPendingException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ErrorMessageDto handlePlatformTrustImportPendingException(PlatformTrustImportPendingException ex) {
+        LOG.info("HTTP 503: {}", ex.getMessage());
+        return ErrorMessageDto.getInstance(ex.getMessage());
+    }
+
     /**
      * Handler for {@link ConnectorCommunicationException}.
      *
@@ -632,6 +642,14 @@ public class ExceptionHandlingAdvice {
 
         LOG.info("HTTP 400: {}", messageBuilder);
         return ErrorMessageDto.getInstance(messageBuilder.toString());
+    }
+
+    /** The upload event discarded the certificate or failed to store it; the event history says which. */
+    @ExceptionHandler(CertificateNotUploadedException.class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+    public List<String> handleCertificateNotUploadedException(CertificateNotUploadedException ex) {
+        LOG.info("HTTP 422: {}", ex.getMessage());
+        return List.of(ex.getMessage());
     }
 
     @ExceptionHandler(CertificateException.class)

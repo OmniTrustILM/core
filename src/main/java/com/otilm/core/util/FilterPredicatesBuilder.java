@@ -615,8 +615,12 @@ public class FilterPredicatesBuilder {
                                     0);
                 } else if (isJsonArray) {
                     predicate = criteriaBuilder
-                            .isTrue(getJsonArrayEqualsExpression(criteriaBuilder, expression,
-                                    filterValues.getFirst().toString()));
+                            .or(filterValues
+                                    .stream()
+                                    .map(value -> criteriaBuilder
+                                            .isTrue(getJsonArrayEqualsExpression(criteriaBuilder, finalExpression,
+                                                    value.toString())))
+                                    .toArray(Predicate[]::new));
                 } else if (filterField.isNativeArrayField()) {
                     predicate = getNativeArrayEqualsExpression(criteriaBuilder, filterValues, finalExpression);
                 } else {
@@ -631,8 +635,12 @@ public class FilterPredicatesBuilder {
                             .equal(getBitwiseEqualExpression(filterValues.getFirst(), expression, criteriaBuilder), 0);
                 } else if (isJsonArray) {
                     predicate = criteriaBuilder
-                            .isFalse(getJsonArrayEqualsExpression(criteriaBuilder, expression,
-                                    filterValues.getFirst().toString()));
+                            .and(filterValues
+                                    .stream()
+                                    .map(value -> criteriaBuilder
+                                            .isFalse(getJsonArrayEqualsExpression(criteriaBuilder, finalExpression,
+                                                    value.toString())))
+                                    .toArray(Predicate[]::new));
                 } else if (filterField.isNativeArrayField()) {
                     predicate = filterField.getJoinAttributes().isEmpty()
                             ? getNativeArrayNotEqualsExpression(criteriaBuilder, filterValues, finalExpression,
@@ -917,7 +925,7 @@ public class FilterPredicatesBuilder {
             Expression expression, String filterValue) {
         return criteriaBuilder
                 .function(PostgresFunctionContributor.JSONB_CONTAINS, Boolean.class, expression,
-                        criteriaBuilder.literal("[\"%s\"]".formatted(filterValue)));
+                        criteriaBuilder.literal(SerializationUtil.serialize(List.of(filterValue))));
     }
 
     private static Predicate getNativeArrayEqualsExpression(CriteriaBuilder criteriaBuilder, List<Object> filterValues,

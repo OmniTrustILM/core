@@ -17,8 +17,11 @@ import com.otilm.api.model.core.logging.enums.Module;
 import com.otilm.api.model.core.logging.enums.Operation;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.core.aop.AuditLogged;
+import com.otilm.core.aop.AuditOperationDataOverride;
 import com.otilm.core.logging.LogResource;
+import com.otilm.core.model.trust.TrustedCertificateAddAuditData;
 import com.otilm.core.security.authz.SecuredUUID;
+import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.v2.TrustedCertificateExternalService;
 import java.util.List;
 import java.util.UUID;
@@ -30,18 +33,19 @@ import org.springframework.web.bind.annotation.RestController;
 public class TrustedCertificateControllerImpl implements TrustedCertificateController {
 
     private final TrustedCertificateExternalService trustedCertificateService;
-
-    @Override
-    @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.LIST)
-    public PaginationResponseDto<TrustedCertificateListDto> listTrustedCertificates(SearchRequestDto request) {
-        return trustedCertificateService.listTrustedCertificates(request);
-    }
+    private final AuditOperationDataOverride auditOperationDataOverride;
 
     @Override
     @AuditLogged(module = Module.CORE, resource = Resource.SEARCH_FILTER,
             affiliatedResource = Resource.TRUSTED_CERTIFICATE, operation = Operation.LIST)
     public List<SearchFieldDataByGroupDto> listTrustedCertificateSearchableFields() {
-        return trustedCertificateService.getSearchableFieldInformationByGroup();
+        return trustedCertificateService.getSearchableFieldInformation();
+    }
+
+    @Override
+    @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.LIST)
+    public PaginationResponseDto<TrustedCertificateListDto> listTrustedCertificates(SearchRequestDto request) {
+        return trustedCertificateService.listTrustedCertificates(request, SecurityFilter.create());
     }
 
     @Override
@@ -51,28 +55,37 @@ public class TrustedCertificateControllerImpl implements TrustedCertificateContr
     }
 
     @Override
+    @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.CREATE)
     public TrustedCertificateBulkResultDto addTrustedCertificates(TrustedCertificateAddRequestDto request) {
-        return trustedCertificateService.addTrustedCertificates(request);
+        // The trust rows do not exist before the call, and an uploaded certificate has no uuid in the request, so the
+        // record keeps what was requested and, once the call returns, which certificates it trusted.
+        auditOperationDataOverride.set(TrustedCertificateAddAuditData.requested(request));
+        TrustedCertificateBulkResultDto result = trustedCertificateService.addTrustedCertificates(request);
+        auditOperationDataOverride.set(TrustedCertificateAddAuditData.of(request, result));
+        return result;
     }
 
     @Override
+    @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.UPDATE)
     public TrustedCertificateBulkResultDto updateTrustedCertificates(TrustedCertificateUpdateRequestDto request) {
         return trustedCertificateService.updateTrustedCertificates(request);
     }
 
     @Override
+    @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.DELETE)
     public TrustedCertificateBulkResultDto removeTrustedCertificates(TrustedCertificateRemoveRequestDto request) {
         return trustedCertificateService.removeTrustedCertificates(request);
     }
 
     @Override
+    @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.UPDATE)
     public TrustedCertificateBulkResultDto applyTrustedCertificates(TrustedCertificateApplyRequestDto request) {
         return trustedCertificateService.applyTrustedCertificates(request);
     }
 
     @Override
+    @AuditLogged(module = Module.CORE, resource = Resource.TRUSTED_CERTIFICATE, operation = Operation.LIST)
     public TrustedCertificatePlatformDto getPlatformTrust() {
         return trustedCertificateService.getPlatformTrust();
     }
-
 }

@@ -145,7 +145,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
 
         if (message.getNotificationProfileUuids() == null) {
             try {
-                InternalNotificationOutcome outcome = sendInternalNotifications(message.getRecipients(),
+                InternalNotificationOutcome outcome = sendInternalNotifications(recipientsOf(message),
                         getInternalNotificationData(message), message.getResource(), message.getObjectUuid());
                 reportInternalNotificationGap(outcome,
                         "Event %s on %s %s"
@@ -169,6 +169,17 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         }
 
         logger.debug("Notification message handled");
+    }
+
+    // A message that asks for the default recipients gets them when it is consumed, not when it was published.
+    private List<NotificationRecipient> recipientsOf(NotificationMessage message) {
+        List<NotificationRecipient> recipients = message.getRecipients();
+        boolean wantsDefaults = recipients != null
+                && recipients.stream().anyMatch(recipient -> recipient.getRecipientType() == RecipientType.DEFAULT);
+        return wantsDefaults
+                ? getDefaultRecipients(message.getEvent(), message.getData(), message.getResource(),
+                        message.getObjectUuid())
+                : recipients;
     }
 
     private void sendByNotificationProfile(UUID notificationProfileUuid, NotificationMessage message)

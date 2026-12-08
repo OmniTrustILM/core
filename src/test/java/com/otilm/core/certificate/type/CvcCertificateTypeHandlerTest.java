@@ -10,6 +10,8 @@ import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
@@ -46,15 +48,16 @@ class CvcCertificateTypeHandlerTest {
 
     @Test
     void declaresValidationRenewalAndRekey_whenAskedForTheSupportedOperations() {
-        // given — a handler for a type that is validated, renewed and rekeyed with a request of the client, not revoked
+        // given — a handler for a type that is validated with its chain, renewed and rekeyed with a request of the
+        // client, not revoked
 
         // when
         Set<CertificateOperation> operations = handler.supportedOperations();
 
         // then
         assertThat(operations)
-                .containsExactlyInAnyOrder(CertificateOperation.VALIDATE, CertificateOperation.RENEW,
-                        CertificateOperation.REKEY);
+                .containsExactlyInAnyOrder(CertificateOperation.VALIDATE, CertificateOperation.VALIDATE_CHAIN,
+                        CertificateOperation.RENEW, CertificateOperation.REKEY);
     }
 
     @Test
@@ -710,6 +713,32 @@ class CvcCertificateTypeHandlerTest {
         }
 
         @Test
+        void takesACvcaForItsOwnIssuer_whenItIsSignedWithItsOwnKey() {
+            // given
+            ParsedCertificate cvca = parseCertificate("cvca.cvc-der");
+
+            // when
+            boolean issuedByItself = handler.isIssuedBy(cvca, cvca);
+
+            // then
+            assertThat(issuedByItself).isTrue();
+        }
+
+        @Test
+        void doesNotTakeADocumentVerifierForItsOwnIssuer_whenItIsSignedWithItsOwnKey() {
+            // given
+            ParsedCertificate dv = handler
+                    .parseCertificate(CvcMutatedFixtures.selfSignedDocumentVerifier())
+                    .orElseThrow();
+
+            // when
+            boolean issuedByItself = handler.isIssuedBy(dv, dv);
+
+            // then
+            assertThat(issuedByItself).isFalse();
+        }
+
+        @Test
         void asksForTheChainOfTheAuthority_whenRequestsAreCheckedAgainstIt() {
             // given — the CVC handler, with nothing else to set up
 
@@ -1032,6 +1061,66 @@ class CvcCertificateTypeHandlerTest {
 
             // then
             assertThat(stamped.getSubjectType()).isEqualTo(CertificateSubjectType.ROOT_CA);
+        }
+
+        @Test
+        void setsTheSignatureAlgorithmOfItsOwnKey_whenASelfSignedCvcaIsIssued() {
+            // given
+            ParsedCertificate cvca = parseCertificate("cvca.cvc-der");
+            String algorithmOfTheCvcaKey = CvcCrypto
+                    .signatureAlgorithmOf(CvcCodec.parseCertificate(cvca.encoded()).body().publicKey());
+
+            // when
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler.stampIssued(new CvcCertificateEntity(), cvca);
+
+            // then
+            assertThat(stamped.getSignatureAlgorithm()).isEqualTo(algorithmOfTheCvcaKey);
+        }
+
+        @Test
+        void setsTheSignatureAlgorithmOfItsOwnKey_whenASelfSignedDocumentVerifierIsIssued() {
+            // given
+            ParsedCertificate selfSignedDv = handler
+                    .parseCertificate(CvcMutatedFixtures.selfSignedDocumentVerifier())
+                    .orElseThrow();
+            String algorithmOfTheDvKey = CvcCrypto
+                    .signatureAlgorithmOf(CvcCodec.parseCertificate(selfSignedDv.encoded()).body().publicKey());
+
+            // when
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler
+                    .stampIssued(new CvcCertificateEntity(), selfSignedDv);
+
+            // then
+            assertThat(stamped.getSignatureAlgorithm()).isEqualTo(algorithmOfTheDvKey);
+        }
+
+        @Test
+        void tellsTheSignatureAlgorithmOfTheKeyOfTheIssuer_whenAskedForACertificateItSigned() {
+            // given — a DV whose key names SHA-384
+            String sha384KeyOid = "0.4.0.127.0.7.2.2.2.2.4";
+            String expectedAlgorithm = "SHA384withECDSA";
+            byte[] dvWithSha384 = CvcMutatedFixtures
+                    .certificateWithKey("dv.cvc-der", CvcMutatedFixtures.keyWithOid("dv.cvc-der", sha384KeyOid));
+            ParsedCertificate issuer = handler.parseCertificate(dvWithSha384).orElseThrow();
+
+            // when
+            Optional<String> algorithm = handler.signatureAlgorithmOf(issuer);
+
+            // then
+            assertThat(algorithm).contains(expectedAlgorithm);
+        }
+
+        @Test
+        void leavesTheSignatureAlgorithmUnset_whenACvcThatIsNotSelfSignedIsIssued() {
+            // given
+            ParsedCertificate terminal = parseCertificate(TERMINAL);
+
+            // when
+            CvcCertificateEntity stamped = (CvcCertificateEntity) handler
+                    .stampIssued(new CvcCertificateEntity(), terminal);
+
+            // then
+            assertThat(stamped.getSignatureAlgorithm()).isNull();
         }
 
         @Test

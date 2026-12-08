@@ -1959,6 +1959,42 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
     }
 
     @Test
+    void matchesRecordsContainingAnyValue_whenResourceNameEqualsSeveralValues() {
+        // given
+        AuditLog first = createAuditLog(List.of(new ResourceObjectIdentity("ca-a", UUID.randomUUID())));
+        AuditLog second = createAuditLog(List.of(new ResourceObjectIdentity("ca-b", UUID.randomUUID())));
+        createAuditLog(List.of(new ResourceObjectIdentity("ca-c", UUID.randomUUID())));
+        var severalNames = (Serializable) List.of("ca-a", "ca-b");
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+        searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, severalNames)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).containsExactlyInAnyOrder(first.getId(), second.getId());
+    }
+
+    @Test
+    void excludesRecordsContainingAnyValue_whenResourceNameNotEqualsSeveralValues() {
+        // given
+        createAuditLog(List.of(new ResourceObjectIdentity("ca-a", UUID.randomUUID())));
+        createAuditLog(List.of(new ResourceObjectIdentity("ca-b", UUID.randomUUID())));
+        AuditLog other = createAuditLog(List.of(new ResourceObjectIdentity("ca-c", UUID.randomUUID())));
+        AuditLog withoutResources = createAuditLog(List.of());
+        var severalNames = (Serializable) List.of("ca-a", "ca-b");
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+        searchRequestDto
+                .setFilters(List.of(aPropertyNotEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, severalNames)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).containsExactlyInAnyOrder(other.getId(), withoutResources.getId());
+    }
+
+    @Test
     void testAuditLogSourceFilters_twoSegmentJsonPath() {
         AuditLog localCall = createAuditLog(List.of(),
                 SourceRecord.builder().method("GET").path("/v1/certificates").ipAddress("127.0.0.1").build());
@@ -1982,6 +2018,43 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
         Assertions
                 .assertEquals(Set.of(withoutSource.getId()),
                         extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto)));
+    }
+
+    @Test
+    void matchesNameLiterally_whenResourceNameContainsQuotesAndBackslash() {
+        // given
+        var nameWithJsonSpecialCharacters = "ca \"test\" \\ path";
+        AuditLog matching = createAuditLog(
+                List.of(new ResourceObjectIdentity(nameWithJsonSpecialCharacters, UUID.randomUUID())));
+        createAuditLog(List.of(new ResourceObjectIdentity("ca test path", UUID.randomUUID())));
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+        searchRequestDto
+                .setFilters(List
+                        .of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, nameWithJsonSpecialCharacters)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).containsExactly(matching.getId());
+    }
+
+    @Test
+    void matchesNothing_whenResourceNameIsShapedLikeTwoArrayElements() {
+        // given
+        createAuditLog(List
+                .of(new ResourceObjectIdentity("ca-a", UUID.randomUUID()),
+                        new ResourceObjectIdentity("ca-b", UUID.randomUUID())));
+        var arrayShapedName = "ca-a\", \"ca-b";
+        SearchRequestDto searchRequestDto = new SearchRequestDto();
+        searchRequestDto
+                .setFilters(List.of(aPropertyEqualsFilter(FilterField.AUDIT_LOG_RESOURCE_NAME, arrayShapedName)));
+
+        // when
+        Set<Long> ids = extractIdsFromAuditLogResponse(auditLogService.listAuditLogs(searchRequestDto));
+
+        // then
+        assertThat(ids).isEmpty();
     }
 
     @Test

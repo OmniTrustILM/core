@@ -24,6 +24,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
@@ -34,10 +35,14 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -46,10 +51,10 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * A CVC has no serial number, is not revoked, and has no certificate chain in the sense of a path built from issuer
- * names; a certificate names its issuer by the holder reference of the issuer. A CVC is validated, renewed for the same
- * key and rekeyed for a new one, in both cases from a request that the client sends. A CVC is never renewed
- * automatically: the platform builds no CV request, and the stored request cannot be replayed, since the request for a
- * successor carries the outer signature of the previous key.
+ * names; a certificate names its issuer by the holder reference of the issuer. A CVC is validated, together with the
+ * chain its issuers form, renewed for the same key and rekeyed for a new one, in both cases from a request that the
+ * client sends. A CVC is never renewed automatically: the platform builds no CV request, and the stored request cannot
+ * be replayed, since the request for a successor carries the outer signature of the previous key.
  */
 @Component
 public class CvcCertificateTypeHandler implements CertificateTypeHandler {
@@ -69,6 +74,13 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         this.clock = clock;
     }
 
+    private CvcCertificateRepository cvcCertificateRepository;
+
+    @Autowired
+    public void setCvcCertificateRepository(CvcCertificateRepository cvcCertificateRepository) {
+        this.cvcCertificateRepository = cvcCertificateRepository;
+    }
+
     @Override
     public String typeCode() {
         return CertificateType.CVC.getCode();
@@ -76,7 +88,9 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public Set<CertificateOperation> supportedOperations() {
-        return EnumSet.of(CertificateOperation.VALIDATE, CertificateOperation.RENEW, CertificateOperation.REKEY);
+        return EnumSet
+                .of(CertificateOperation.VALIDATE, CertificateOperation.VALIDATE_CHAIN, CertificateOperation.RENEW,
+                        CertificateOperation.REKEY);
     }
 
     /** A CVC is renewed from a request of its holder, which the platform cannot build, so never by itself. */
@@ -238,20 +252,80 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     }
 
     @Override
+    public Optional<String> signatureAlgorithmOf(ParsedCertificate issuer) {
+        try {
+            return Optional
+                    .of(CvcCrypto.signatureAlgorithmOf(CvcCodec.parseCertificate(issuer.encoded()).body().publicKey()));
+        } catch (CvcFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
     public boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer) {
         try {
             CvcCertificate subject = CvcCodec.parseCertificate(certificate.encoded());
             CvcBody signer = CvcCodec.parseCertificate(issuer.encoded()).body();
             return signer.holderReference().equals(subject.body().authorityReference())
-                    && CvcCrypto.verify(subject, signer.publicKey());
+                    && CvcCrypto.verify(subject, signer.publicKey())
+                    && (!isSignedWithOwnKey(subject, signer) || "cvca".equals(signer.authorization().role()));
         } catch (CvcFormatException e) {
             return false;
         }
     }
 
+    /** Only a CVCA issues itself; a Document Verifier or a terminal that signs itself has no issuer. */
+    private static boolean isSignedWithOwnKey(CvcCertificate subject, CvcBody signer) {
+        return subject.body().holderReference().equals(signer.holderReference())
+                && Arrays.equals(subject.body().publicKey().point(), signer.publicKey().point());
+    }
+
     @Override
     public boolean reusesStoredRequest() {
         return false;
+    }
+
+    @Override
+    public List<Certificate> issuerCandidates(Certificate certificate) {
+        String authorityReference = CvcCertificateEntity.from(certificate).getAuthorityReference();
+        if (authorityReference == null) {
+            return List.of();
+        }
+        List<CvcCertificateEntity> candidates = cvcCertificateRepository.findByHolderReference(authorityReference);
+        Instant now = clock.instant();
+        Set<UUID> roots = candidates
+                .stream()
+                .filter(CvcCertificateTypeHandler::isSelfSignedCvca)
+                .map(Certificate::getUuid)
+                .collect(Collectors.toSet());
+        return candidates
+                .stream()
+                .sorted(Comparator
+                        .comparing((CvcCertificateEntity candidate) -> !roots.contains(candidate.getUuid()))
+                        .thenComparing(candidate -> isNotEffectiveYet(candidate, now))
+                        .thenComparing(Certificate::getNotAfter, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(Certificate::getUuid))
+                .map(Certificate.class::cast)
+                .toList();
+    }
+
+    private static boolean isNotEffectiveYet(CvcCertificateEntity candidate, Instant now) {
+        return candidate.getNotBefore() != null && candidate.getNotBefore().toInstant().isAfter(now);
+    }
+
+    private static boolean isSelfSignedCvca(CvcCertificateEntity candidate) {
+        if (candidate.getCertificateContent() == null) {
+            return false;
+        }
+        try {
+            CvcCertificate certificate = CvcCodec
+                    .parseCertificate(Base64.getDecoder().decode(candidate.getCertificateContent().getContent()));
+            return ROLE_CVCA.equals(certificate.body().authorization().role())
+                    && certificate.body().holderReference().equals(certificate.body().authorityReference())
+                    && CvcCrypto.verify(certificate, certificate.body().publicKey());
+        } catch (IllegalArgumentException | CvcFormatException e) {
+            return false;
+        }
     }
 
     @Override
@@ -342,7 +416,8 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     @Override
     public Certificate stampIssued(Certificate certificate, ParsedCertificate issued) {
         CvcCertificateEntity entity = CvcCertificateEntity.from(certificate);
-        CvcBody body = CvcCodec.parseCertificate(issued.encoded()).body();
+        CvcCertificate parsed = CvcCodec.parseCertificate(issued.encoded());
+        CvcBody body = parsed.body();
         entity.setComplianceStatus(ComplianceStatus.NOT_CHECKED);
         entity.setValidationStatus(CertificateValidationStatus.NOT_CHECKED);
         entity.applyValidity(issued.properties().validity());
@@ -357,7 +432,10 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         // the holder reference is what names a CVC, as the common name names an X.509 certificate
         entity.setCommonName(body.holderReference());
         entity.setIssuerCommonName(body.authorityReference());
-        entity.setSubjectType(subjectTypeOf(CvcCodec.parseCertificate(issued.encoded())));
+        entity.setSubjectType(subjectTypeOf(parsed));
+        if (isSelfSigned(parsed)) {
+            entity.setSignatureAlgorithm(CvcCrypto.signatureAlgorithmOf(body.publicKey()));
+        }
         return entity;
     }
 

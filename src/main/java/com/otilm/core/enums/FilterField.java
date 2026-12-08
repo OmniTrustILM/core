@@ -6,6 +6,8 @@ import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import com.otilm.api.model.common.enums.IPlatformEnum;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyFormat;
@@ -70,6 +72,7 @@ import com.otilm.core.dao.entity.Secret2SyncVaultProfile_;
 import com.otilm.core.dao.entity.Secret_;
 import com.otilm.core.dao.entity.TokenInstanceReference_;
 import com.otilm.core.dao.entity.TokenProfile_;
+import com.otilm.core.dao.entity.TrustedCertificate_;
 import com.otilm.core.dao.entity.VaultInstance_;
 import com.otilm.core.dao.entity.VaultProfile_;
 import com.otilm.core.dao.entity.X509CertificateEntity_;
@@ -101,7 +104,7 @@ public enum FilterField {
 
     // Certificate
     COMMON_NAME(Resource.CERTIFICATE, null, null, Certificate_.commonName, "Common Name", SearchFieldTypeEnum.STRING),
-    SERIAL_NUMBER(Resource.CERTIFICATE, null, null, Certificate_.serialNumber, "Serial Number",
+    SERIAL_NUMBER(Resource.CERTIFICATE, null, null, Certificate_.serialNumber, Constants.SERIAL_NUMBER,
             SearchFieldTypeEnum.STRING),
     RA_PROFILE_NAME(Resource.CERTIFICATE, Resource.RA_PROFILE, List.of(Certificate_.raProfile), RaProfile_.name,
             "RA Profile", SearchFieldTypeEnum.LIST, null, null, true, null),
@@ -142,7 +145,7 @@ public enum FilterField {
             CertificateSubjectType.class),
     SUBJECT_ALTERNATIVE_NAMES(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectAlternativeNames,
             "Subject Alternative Name", SearchFieldTypeEnum.STRING),
-    SUBJECTDN(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectDn, "Subject DN",
+    SUBJECTDN(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectDn, Constants.SUBJECT_DN,
             SearchFieldTypeEnum.STRING),
     ISSUERDN(Resource.CERTIFICATE, null, null, X509CertificateEntity_.issuerDn, "Issuer DN",
             SearchFieldTypeEnum.STRING),
@@ -162,6 +165,9 @@ public enum FilterField {
             false, null),
     TRUSTED_CA(Resource.CERTIFICATE, null, null, X509CertificateEntity_.trustedCa, "Trusted CA",
             SearchFieldTypeEnum.BOOLEAN),
+    /** The purposes the certificate's trust row holds; a certificate without a trust row holds none. */
+    TRUSTED_FOR(Resource.CERTIFICATE, null, List.of(Certificate_.trust), TrustedCertificate_.purposes, "Trusted for",
+            SearchFieldTypeEnum.NATIVE_ARRAY, TrustedCertificatePurpose.class),
     CERTIFICATE_PROTOCOL(Resource.CERTIFICATE, null, List.of(Certificate_.protocolAssociation),
             CertificateProtocolAssociation_.protocol, "Certificate Protocol", SearchFieldTypeEnum.LIST,
             CertificateProtocol.class),
@@ -204,7 +210,7 @@ public enum FilterField {
     CERT_REQUEST_FORMAT(Resource.CERTIFICATE_REQUEST, null, null, CertificateRequestEntity_.certificateRequestFormat,
             "Format", SearchFieldTypeEnum.LIST, CertificateRequestFormat.class),
     CERT_REQUEST_SUBJECT_DN(Resource.CERTIFICATE_REQUEST, null, null, X509CertificateRequestEntity_.subjectDn,
-            "Subject DN", SearchFieldTypeEnum.STRING),
+            Constants.SUBJECT_DN, SearchFieldTypeEnum.STRING),
     CERT_REQUEST_PUBLIC_KEY_ALGORITHM(Resource.CERTIFICATE_REQUEST, null, null,
             CertificateRequestEntity_.publicKeyAlgorithm, "Public Key Algorithm", SearchFieldTypeEnum.LIST),
     CERT_REQUEST_ALT_PUBLIC_KEY_ALGORITHM(Resource.CERTIFICATE_REQUEST, null, null,
@@ -412,7 +418,8 @@ public enum FilterField {
             "Sync Vault Profile", SearchFieldTypeEnum.LIST),
 
     // CBOM
-    CBOM_SERIAL_NUMBER(Resource.CBOM, null, null, Cbom_.serialNumber, "Serial Number", SearchFieldTypeEnum.STRING),
+    CBOM_SERIAL_NUMBER(Resource.CBOM, null, null, Cbom_.serialNumber, Constants.SERIAL_NUMBER,
+            SearchFieldTypeEnum.STRING),
     CBOM_VERSION(Resource.CBOM, null, null, Cbom_.version, "Version", SearchFieldTypeEnum.NUMBER),
     CBOM_TIMESTAMP(Resource.CBOM, null, null, Cbom_.timestamp, "Timestamp", SearchFieldTypeEnum.DATETIME),
     CBOM_SOURCE(Resource.CBOM, null, null, Cbom_.source, "Source", SearchFieldTypeEnum.STRING),
@@ -523,7 +530,26 @@ public enum FilterField {
     SIGNING_RECORD_SIGNED_DOCUMENT_RETRIEVED_AT(Resource.SIGNING_RECORD, null, null,
             SigningRecord_.signedDocumentRetrievedAt, "Signed Document Retrieved At", SearchFieldTypeEnum.DATETIME),
     SIGNING_RECORD_CREATED(Resource.SIGNING_RECORD, null, null, Audited_.created, Constants.CREATED_AT,
-            SearchFieldTypeEnum.DATETIME);
+            SearchFieldTypeEnum.DATETIME),
+
+    // Trusted Certificate. A trust row joins the inventory certificate it trusts.
+    TRUSTED_CERTIFICATE_SUBJECT_DN(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            X509CertificateEntity_.subjectDn, Constants.SUBJECT_DN, SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_ISSUER_DN(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            X509CertificateEntity_.issuerDn, "Issuer DN", SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_SERIAL_NUMBER(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.serialNumber, Constants.SERIAL_NUMBER, SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_FINGERPRINT(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.fingerprint, "Fingerprint", SearchFieldTypeEnum.STRING),
+    /** The row's purposes, from the column the database derives from its two purpose flags. */
+    TRUSTED_CERTIFICATE_PURPOSE(Resource.TRUSTED_CERTIFICATE, null, null, TrustedCertificate_.purposes, "Purpose",
+            SearchFieldTypeEnum.NATIVE_ARRAY, TrustedCertificatePurpose.class),
+    TRUSTED_CERTIFICATE_PLATFORM_STATE(Resource.TRUSTED_CERTIFICATE, null, null, TrustedCertificate_.platformState,
+            "Platform State", SearchFieldTypeEnum.LIST, TrustedCertificatePlatformState.class),
+    TRUSTED_CERTIFICATE_ARCHIVED(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.archived, "Archived", SearchFieldTypeEnum.BOOLEAN),
+    TRUSTED_CERTIFICATE_EXPIRES(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.notAfter, "Expires At", SearchFieldTypeEnum.DATETIME);
 
     private static final FilterField[] VALUES;
 
@@ -621,6 +647,8 @@ public enum FilterField {
         public static final String ENABLED = "Enabled";
         public static final String STATUS = "Status";
         public static final String CREATED_AT = "Created At";
+        public static final String SERIAL_NUMBER = "Serial Number";
+        public static final String SUBJECT_DN = "Subject DN";
     }
 
 }

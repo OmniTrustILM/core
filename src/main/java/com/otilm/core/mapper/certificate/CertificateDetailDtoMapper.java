@@ -22,6 +22,7 @@ import com.otilm.api.model.core.certificate.X509CertificateRequestDetail;
 import com.otilm.api.model.core.cryptography.key.KeyDto;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
+import com.otilm.core.certificate.type.cvc.CvcAccessRights;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRenewalInfo;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
@@ -283,7 +284,12 @@ public class CertificateDetailDtoMapper {
         dto.setAuthorityReference(certificate.getAuthorityReference());
         dto.setRole(certificate.getRole());
         dto.setTerminalType(certificate.getTerminalType());
+        dto.setTerminalTypeName(CvcAccessRights.terminalTypeName(certificate.getTerminalType()).orElse(null));
         dto.setAccessRights(certificate.getAccessRights());
+        dto
+                .setAccessRightNames(CvcAccessRights
+                        .rightNames(certificate.getTerminalType(), certificate.getAccessRights())
+                        .orElse(null));
         dto.setEffectiveDate(certificate.getEffectiveDate());
         dto.setExpirationDate(certificate.getExpirationDate());
     }

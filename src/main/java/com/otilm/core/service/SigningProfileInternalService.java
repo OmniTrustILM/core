@@ -4,6 +4,7 @@ import com.otilm.api.exception.NotFoundException;
 import com.otilm.core.dao.entity.signing.SigningProfile;
 import com.otilm.core.model.signing.SigningProfileModel;
 import com.otilm.core.model.signing.TspProfileModel;
+import com.otilm.core.model.signing.scheme.ManagedSigning;
 import com.otilm.core.model.signing.scheme.SigningSchemeModel;
 import com.otilm.core.model.signing.workflow.SigningWorkflow;
 import com.otilm.core.security.authz.SecuredUUID;
@@ -12,6 +13,7 @@ import com.otilm.core.service.model.SecuredList;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface SigningProfileInternalService extends ResourceExtensionService {
 
@@ -49,6 +51,16 @@ public interface SigningProfileInternalService extends ResourceExtensionService 
      */
     @SuppressWarnings("java:S1452") // wildcards for the same reason as SigningRecordInputSource#signingProfile
     SigningProfileModel<?, ?> loadSigningProfileModel(String name) throws NotFoundException;
+
+    /**
+     * Returns the managed signing scheme of one version of a signing profile, read from the database, so it matches the
+     * rest of that version.
+     *
+     * @throws NotFoundException if the profile has no such version
+     * @throws IllegalStateException if the version declares a managed scheme but its {@code managedSigningType} is
+     * {@code null}
+     */
+    ManagedSigning managedSchemeOf(UUID profileUuid, int version) throws NotFoundException;
 
     /**
      * Resolves the governing TSP profile for a request targeting the indirect signing profile-based route, without any

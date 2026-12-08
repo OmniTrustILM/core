@@ -8,9 +8,6 @@ import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationCheck;
 import com.otilm.api.model.core.certificate.CertificateValidationCheckDto;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
-import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
-import com.otilm.api.model.core.settings.PlatformSettingsDto;
-import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.core.certificate.type.X509CertificateTypeHandler;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CrlEntry;
@@ -20,7 +17,6 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.CrlService;
 import com.otilm.core.service.writer.CertificateValidationWriter;
-import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.OcspUtil;
 import java.io.IOException;
@@ -254,13 +250,16 @@ public class X509CertificateValidator implements ICertificateValidator {
         Date currentUtcDate = Date.from(Instant.now());
         Date notAfterDate = certificate.getNotAfter();
         Date notBeforeDate = certificate.getNotBefore();
+        Integer expiringThresholdDays = CertificateExpiry
+                .expiringThresholdDays(raProfile, CertificateExpiry.platformValidationSettings());
         if (notBeforeDate.after(currentUtcDate)) {
             return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_VALIDITY,
                     CertificateValidationStatus.INACTIVE, "Certificate is inactive (not valid yet).");
         } else if (currentUtcDate.after(notAfterDate)) {
             return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_VALIDITY,
                     CertificateValidationStatus.EXPIRED, "Certificate is expired.");
-        } else if (isExpiring(notAfterDate, raProfile)) {
+        } else if (CertificateExpiry
+                .isExpiring(notAfterDate.toInstant(), currentUtcDate.toInstant(), expiringThresholdDays)) {
             return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_VALIDITY,
                     CertificateValidationStatus.EXPIRING, "Certificate will expire in "
                             + convertMillisecondsToTimeString(notAfterDate.getTime() - currentUtcDate.getTime()));
@@ -268,19 +267,6 @@ public class X509CertificateValidator implements ICertificateValidator {
             return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_VALIDITY,
                     CertificateValidationStatus.VALID, "Certificate is valid.");
         }
-    }
-
-    private boolean isExpiring(Date notAfterDate, RaProfile raProfile) {
-        int expiringThreshold;
-        if (raProfile == null || raProfile.getValidationEnabled() == null) {
-            PlatformSettingsDto platformSettings = SettingsCache.getSettings(SettingsSection.PLATFORM);
-            CertificateValidationSettingsDto validationSettings = platformSettings.getCertificates().getValidation();
-            expiringThreshold = validationSettings.getExpiringThreshold();
-        } else {
-            expiringThreshold = raProfile.getExpiringThreshold();
-        }
-        return (notAfterDate.getTime() - Date.from(Instant.now()).getTime()) < TimeUnit.DAYS
-                .toMillis(expiringThreshold);
     }
 
     private CertificateValidationCheckDto checkOcspRevocationStatus(X509Certificate certificate,
