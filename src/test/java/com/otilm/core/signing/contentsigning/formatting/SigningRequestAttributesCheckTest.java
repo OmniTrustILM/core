@@ -108,6 +108,23 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
+        void refusesAnAttributeWithoutAName_whenAGroupedDefinitionLacksOneToo() {
+            // given
+            var unnamedDefinition = aDataAttribute().withUuid(uuidOf(PAGE)).withName(null).build();
+            unnamedDefinition.getProperties().setGroup(VISIBLE_SIGNATURE);
+            var definitions = new ContentSigningFormattingDefinitions(List.of(), List.of(unnamedDefinition));
+            var requested = List
+                    .<RequestAttribute>of(aCustomAttribute().withUuid(uuidOf(PAGE)).withStringContent("1").build());
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, definitions, Set.of(VISIBLE_SIGNATURE), requested);
+
+            // then
+            assertRefusalSays(check, "without a name");
+        }
+
+        @Test
         void refusesAnAttributeSentTwice() {
             // given
             var requested = List.of(value(LOCATION, "Prague"), value(LOCATION, "Brno"));
@@ -134,16 +151,50 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
-        void refusesAGroupedAttribute_whenTheProfileAllowsOnlyItsOwnName() {
+        void acceptsAGroupedAttribute_whenTheProfileAllowsItsOwnName() {
             // given
+            var allowed = Set.of(PAGE);
             var requested = List.of(value(PAGE, "1"));
 
             // when
             ThrowingCallable check = () -> SigningRequestAttributesCheck
-                    .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(PAGE), requested);
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, allowed, requested);
 
             // then
-            assertRefusalSays(check, PAGE, VISIBLE_SIGNATURE);
+            assertThatCode(check).doesNotThrowAnyException();
+        }
+
+        @Test
+        void refusesTheRestOfAGroup_whenTheProfileAllowsOnlyOneOfItsAttributes() {
+            // given
+            var allowedSibling = Set.of(PAGE);
+            var requested = List.of(value(PAGE, "1"), value(TEXT, "Signed"));
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, allowedSibling, requested);
+
+            // then
+            assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
+                assertThat(refusal.clientMessage())
+                        .contains("'%s' is not allowed by the Signing Profile, nor is its group '%s'"
+                                .formatted(TEXT, VISIBLE_SIGNATURE));
+                assertThat(refusal.clientMessage()).doesNotContain("'" + PAGE + "'");
+            });
+        }
+
+        @Test
+        void acceptsAGroupedAttribute_whenTheProfileAllowsBothItsNameAndItsGroup() {
+            // given
+            var allowed = Set.of(PAGE, VISIBLE_SIGNATURE);
+            var requested = List.of(value(PAGE, "1"), value(TEXT, "Signed"));
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, allowed, requested);
+
+            // then
+            assertThatCode(check).doesNotThrowAnyException();
         }
 
         @Test
@@ -430,7 +481,7 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
-        void returnsAGroupedAttributesOwnName() {
+        void returnsNothing_whenANameIsAGroupedSigningRequestAttribute() {
             // given
             var allowed = Set.of(PAGE);
 
@@ -438,7 +489,19 @@ class SigningRequestAttributesCheckTest {
             List<String> undeclared = SigningRequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, allowed);
 
             // then
-            assertThat(undeclared).containsExactly(PAGE);
+            assertThat(undeclared).isEmpty();
+        }
+
+        @Test
+        void returnsNothing_whenAGroupedSigningRequestAttributeIsListedBesideItsGroup() {
+            // given
+            var allowed = Set.of(PAGE, VISIBLE_SIGNATURE);
+
+            // when
+            List<String> undeclared = SigningRequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, allowed);
+
+            // then
+            assertThat(undeclared).isEmpty();
         }
 
         @Test

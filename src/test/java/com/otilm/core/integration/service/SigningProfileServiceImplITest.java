@@ -1889,7 +1889,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void refusesTheProfile_whenAnAllowedNameIsAGroupedAttributesOwnName() {
+        void storesAGroupedAttributesOwnName_whenTheProfileAllowsItAlone() throws Exception {
             // given
             var groupedAttribute = "visibleSignaturePage";
             contentSigningFormattingMock
@@ -1898,7 +1898,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                                     "visibleSignature")));
 
             // when
-            ThrowableAssert.ThrowingCallable create = () -> signingProfileService
+            SigningProfileDto created = signingProfileService
                     .createSigningProfile(aManagedContentSigningProfile("ct-allowed-grouped-attribute-by-name")
                             .withContentSigning(aManagedContentSigningWorkflow()
                                     .withAllowedSigningRequestAttributes(groupedAttribute)
@@ -1906,7 +1906,8 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                             .build());
 
             // then
-            assertThatThrownBy(create).isInstanceOf(ValidationException.class).hasMessageContaining(groupedAttribute);
+            assertThat(persistedVersion(created.getUuid(), created.getVersion()).getAllowedSigningRequestAttributes())
+                    .containsExactly(groupedAttribute);
         }
 
         @Test
@@ -2398,7 +2399,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void refusesTheUpdate_whenAnAllowedNameIsAGroupedAttributesOwnName() throws Exception {
+        void storesAGroupedAttributesOwnName_whenTheUpdateAllowsItInPlaceOfItsGroup() throws Exception {
             // given
             var group = "visibleSignature";
             var groupedAttribute = "visibleSignaturePage";
@@ -2417,12 +2418,11 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .build();
 
             // when
-            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
-                    .updateSigningProfile(profileUuid, allowingTheOwnName);
+            SigningProfileDto updated = signingProfileService.updateSigningProfile(profileUuid, allowingTheOwnName);
 
             // then
-            assertThatThrownBy(update).isInstanceOf(ValidationException.class).hasMessageContaining(groupedAttribute);
-            assertThat(signingProfileService.getSigningProfile(profileUuid, null)).isEqualTo(existing);
+            assertThat(persistedVersion(updated.getUuid(), updated.getVersion()).getAllowedSigningRequestAttributes())
+                    .containsExactly(groupedAttribute);
         }
 
         @Test
