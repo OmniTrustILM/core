@@ -165,7 +165,7 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
-    void isValid_whenAnExpiredLinkCertificateIsValidatedWithoutTheCvcaItFollows() throws Exception {
+    void isNotChecked_whenAnExpiredLinkCertificateIsValidatedWithoutTheCvcaItFollows() throws Exception {
         // given — the link names another authority than itself, and the inventory holds no certificate of that one
         CvcCertificateEntity link = createStoredCvc("rollover-link.cvc-der", 400, -1);
 
@@ -173,7 +173,7 @@ class CvcCertificateValidatorTest {
         CertificateValidationStatus status = validator.validateCertificate(List.of(link), false);
 
         // then
-        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(status).isEqualTo(CertificateValidationStatus.NOT_CHECKED);
     }
 
     @Test
@@ -219,7 +219,7 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
-    void keepsTheStatusOfTheDates_whenTheOnlyCertificateWithTheAuthorityReferenceIsTheLinkItself() throws Exception {
+    void isNotChecked_whenTheOnlyCertificateWithTheAuthorityReferenceIsTheLinkItself() throws Exception {
         // given — the link kept the holder reference of the CVCA it follows, which is not in the inventory yet
         CvcCertificateEntity link = createStoredCvc("link-same-reference.cvc-der", FAR_PAST, FAR_FUTURE);
         when(cvcCertificateRepository.findByHolderReference(link.getAuthorityReference())).thenReturn(List.of(link));
@@ -228,11 +228,11 @@ class CvcCertificateValidatorTest {
         CertificateValidationStatus status = validator.validateCertificate(List.of(link), false);
 
         // then
-        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(status).isEqualTo(CertificateValidationStatus.NOT_CHECKED);
     }
 
     @Test
-    void keepsTheStatusOfTheDates_whenTheInventoryHoldsNoCertificateThatNamesTheIssuer() throws Exception {
+    void isNotChecked_whenTheInventoryHoldsNoCertificateThatNamesTheIssuer() throws Exception {
         // given
         CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
 
@@ -240,10 +240,47 @@ class CvcCertificateValidatorTest {
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
 
         // then
-        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(status).isEqualTo(CertificateValidationStatus.NOT_CHECKED);
         verify(validationWriter)
-                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.VALID), any(),
+                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.NOT_CHECKED), any(),
                         contains("not in the inventory"));
+    }
+
+    @Test
+    void isExpired_whenTheIssuerIsNotInTheInventoryAndTheTerminalHasExpired() throws Exception {
+        // given
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", 400, -1);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.EXPIRED);
+    }
+
+    @Test
+    void isExpiring_whenTheIssuerIsNotInTheInventoryAndTheTerminalExpiresWithinTheThreshold() throws Exception {
+        // given
+        int daysLeftBelowTheThreshold = 10;
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, daysLeftBelowTheThreshold);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.EXPIRING);
+    }
+
+    @Test
+    void isValid_whenTheCertificateIsASelfSignedCvca() throws Exception {
+        // given
+        CvcCertificateEntity root = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(root), true);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
     }
 
     @Test
@@ -318,7 +355,7 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
-    void isValid_whenTheIssuerIsNotInTheInventoryYet() throws Exception {
+    void isNotChecked_whenTheIssuerIsNotInTheInventoryYet() throws Exception {
         // given
         CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
 
@@ -326,9 +363,9 @@ class CvcCertificateValidatorTest {
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
 
         // then
-        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(status).isEqualTo(CertificateValidationStatus.NOT_CHECKED);
         verify(validationWriter)
-                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.VALID), any(),
+                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.NOT_CHECKED), any(),
                         contains("incomplete"));
     }
 
@@ -348,7 +385,7 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
-    void reportsTheChainIncomplete_whenTheCvcaAboveTheDvOfTheTerminalIsNotInTheInventory() throws Exception {
+    void isNotChecked_whenTheCvcaAboveTheDvOfTheTerminalIsNotInTheInventory() throws Exception {
         // given
         CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
         CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
@@ -357,15 +394,14 @@ class CvcCertificateValidatorTest {
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal, dv), false);
 
         // then
-        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(status).isEqualTo(CertificateValidationStatus.NOT_CHECKED);
         verify(validationWriter)
-                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.VALID), any(),
+                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.NOT_CHECKED), any(),
                         contains("incomplete"));
     }
 
     @Test
-    void keepsTheStatusOfTheDates_whenTheOnlyCertificateWithTheAuthorityReferenceIsARequestWithoutContent()
-            throws Exception {
+    void isNotChecked_whenTheOnlyCertificateWithTheAuthorityReferenceIsARequestWithoutContent() throws Exception {
         // given
         CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
         CvcCertificateEntity pendingIssuer = new CvcCertificateEntity();
@@ -378,12 +414,11 @@ class CvcCertificateValidatorTest {
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
 
         // then
-        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(status).isEqualTo(CertificateValidationStatus.NOT_CHECKED);
     }
 
     @Test
-    void keepsTheStatusOfTheDates_whenAnIssuerThatVerifiesTheSignatureWasStoredAfterTheChainWasBuilt()
-            throws Exception {
+    void isNotChecked_whenAnIssuerThatVerifiesTheSignatureWasStoredAfterTheChainWasBuilt() throws Exception {
         // given
         CvcCertificateEntity dv = createStoredCvc("dv.cvc-der", FAR_PAST, FAR_FUTURE);
         CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", FAR_PAST, 300);
@@ -393,7 +428,7 @@ class CvcCertificateValidatorTest {
         CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
 
         // then
-        assertThat(status).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(status).isEqualTo(CertificateValidationStatus.NOT_CHECKED);
     }
 
     @Test

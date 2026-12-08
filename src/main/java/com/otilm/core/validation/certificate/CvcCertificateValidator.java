@@ -35,11 +35,13 @@ import org.springframework.stereotype.Service;
 /**
  * Sets the validation status of a CVC from its dates, its signature and its chain. A CVC is not revoked, so the status
  * says whether the certificate is valid, not yet valid, expiring or expired, counting the whole expiration date as
- * valid, unless its signature does not verify or its chain is refused, which makes it invalid. A terminal certificate
- * that exceeds the access rights or the validity of its Document Verifier is invalid, and one that has expired stays
- * expired when its Document Verifier has expired as well. A CVCA link certificate is never expiring or expired, because
- * chips accept it after it expired. Without this validator the status stays "not checked", and a CVC is never reported
- * as expiring or expired, and gets no expiry notification.
+ * valid, unless its signature does not verify or its chain is refused, which makes it invalid. A certificate whose
+ * signature or chain could not be checked, for want of its issuer, is not valid either: it stays "not checked" unless
+ * its dates already make it expired or expiring. A terminal certificate that exceeds the access rights or the validity
+ * of its Document Verifier is invalid, and one that has expired stays expired when its Document Verifier has expired as
+ * well. A CVCA link certificate is never expiring or expired, because chips accept it after it expired. Without this
+ * validator the status stays "not checked", and a CVC is never reported as expiring or expired, and gets no expiry
+ * notification.
  */
 @Service("CVC")
 public class CvcCertificateValidator implements ICertificateValidator {
@@ -113,6 +115,8 @@ public class CvcCertificateValidator implements ICertificateValidator {
         } else if (authorization != null && authorization.getStatus() == CertificateValidationStatus.INVALID
                 && !expired) {
             check = authorization;
+        } else if (validity.getStatus() == CertificateValidationStatus.VALID) {
+            check = firstNotChecked(signature, chain, validity);
         }
         String resultJson;
         try {
@@ -186,6 +190,15 @@ public class CvcCertificateValidator implements ICertificateValidator {
             }
         }
         return signature;
+    }
+
+    /** The check that could not be made, since dates alone do not make a certificate valid without its issuer. */
+    private static CertificateValidationCheckDto firstNotChecked(CertificateValidationCheckDto signature,
+            CertificateValidationCheckDto chain, CertificateValidationCheckDto validity) {
+        if (signature.getStatus() == CertificateValidationStatus.NOT_CHECKED) {
+            return signature;
+        }
+        return chain.getStatus() == CertificateValidationStatus.NOT_CHECKED ? chain : validity;
     }
 
     private static CertificateValidationCheckDto authorizationCheck(CvcCertificateEntity subject,
