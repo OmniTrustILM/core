@@ -23,7 +23,7 @@ import java.util.UUID;
  * @param enabled Whether the profile is enabled.
  * @param enabledProtocols Enabled protocols.
  * @param signatureFormattingConnectorAttributes Attributes controlling DTBS construction.
- * @param formattingDefinitions The formatter's listing of profile and signing request attributes.
+ * @param formattingDefinitions The formatter's listing of signing profile and signing request attributes.
  * @param allowedSigningRequestAttributes Names of the groups and ungrouped signing request attributes a signing request
  * may set.
  * @param familyDeclaration The formatting connector's declaration of the family this profile produces.
