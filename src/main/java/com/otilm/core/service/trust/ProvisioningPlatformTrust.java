@@ -103,7 +103,7 @@ public class ProvisioningPlatformTrust implements PlatformTrustManager {
             return deployment == null
                     ? PlatformApplyResult.nothingToApply()
                     : PlatformApplyResult.deploying(deployment);
-        } catch (HttpClientErrorException.NotFound e) {
+        } catch (HttpClientErrorException.NotFound | HttpClientErrorException.MethodNotAllowed e) {
             return PlatformApplyResult.notSupported();
         } catch (RestClientException e) {
             throw new ProvisioningException("Failed to apply platform trust", e);

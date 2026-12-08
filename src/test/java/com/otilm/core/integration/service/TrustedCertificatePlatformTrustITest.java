@@ -20,10 +20,14 @@ import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -38,6 +42,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
 
 class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
 
@@ -144,10 +149,11 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
         assertThat(adopted.state()).isEqualTo(TrustedCertificatePlatformState.APPLIED);
     }
 
-    @Test
-    void reportsApplyAsNotSupported_whenOlderProvisioningHasNoApply() {
+    @ParameterizedTest
+    @MethodSource("statusesOfProvisioningWithoutApply")
+    void reportsApplyAsNotSupportedWithoutRetry_whenOlderProvisioningHasNoApply(int status) {
         // given
-        wireMockServer.stubFor(post(urlPathEqualTo(BASE_PATH + "/apply")).willReturn(aResponse().withStatus(404)));
+        wireMockServer.stubFor(post(urlPathEqualTo(BASE_PATH + "/apply")).willReturn(aResponse().withStatus(status)));
 
         // when
         PlatformApplyResult result = manager.apply();
@@ -155,6 +161,7 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
         // then
         assertThat(result.outcome()).isEqualTo(PlatformApplyResult.Outcome.NOT_SUPPORTED);
         assertThat(result.deployment()).isNull();
+        wireMockServer.verify(1, postRequestedFor(urlPathEqualTo(BASE_PATH + "/apply")));
     }
 
     @Test
@@ -315,5 +322,9 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
 
     private String buildListItemJson(String uuid, String state) {
         return "{\"uuid\":\"%s\",\"certificateContent\":\"%s\",\"state\":\"%s\"}".formatted(uuid, contentBase64, state);
+    }
+
+    private static Stream<Named<Integer>> statusesOfProvisioningWithoutApply() {
+        return Stream.of(named("no route matches the path", 404), named("the path matches a route without POST", 405));
     }
 }

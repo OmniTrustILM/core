@@ -536,7 +536,8 @@ class CvcCodecTest {
                                 CvcMutatedFixtures.certificateWithout(sample, 0x5F20))),
                         arguments(
                                 named("has no effective date", CvcMutatedFixtures.certificateWithout(sample, 0x5F25))),
-                        arguments(named("has an RSA key", CvcMutatedFixtures.certificateWithKey(sample, rsaKey))),
+                        arguments(named("has an RSA key without a modulus and an exponent",
+                                CvcMutatedFixtures.certificateWithKey(sample, rsaKey))),
                         arguments(named("has a key of another algorithm",
                                 CvcMutatedFixtures.certificateWithKey(sample, otherKey))),
                         arguments(named("has a date with a character that is no digit",
