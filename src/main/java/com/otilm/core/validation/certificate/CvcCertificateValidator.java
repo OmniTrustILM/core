@@ -21,7 +21,6 @@ import com.otilm.core.settings.SettingsCache;
 import java.security.cert.CertificateException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -154,7 +153,7 @@ public class CvcCertificateValidator implements ICertificateValidator {
             return false;
         }
         boolean signedByAnotherKey = parsedIssuer != null
-                && !Arrays.equals(parsedIssuer.body().publicKey().point(), parsed.body().publicKey().point());
+                && !parsedIssuer.body().publicKey().sameKeyAs(parsed.body().publicKey());
         return certificate.getIssuerCertificateUuid() != null || signedByAnotherKey
                 || !Objects.equals(certificate.getHolderReference(), certificate.getAuthorityReference());
     }
