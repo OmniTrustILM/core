@@ -12,12 +12,18 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
+@ExtendWith(MockitoExtension.class)
 class MessageReadTimestampAspectTest {
+
+    @Mock
+    private AuthHelper authHelper;
 
     @Test
     void stampsReadTime_beforeEventListenerProcessesMessage() throws Exception {
@@ -25,7 +31,7 @@ class MessageReadTimestampAspectTest {
         var readTimeSeenByHandler = new AtomicReference<OffsetDateTime>();
         IEventHandler handler = eventMessage -> readTimeSeenByHandler.set(eventMessage.getReadTimestamp());
         var event = ResourceEvent.CERTIFICATE_EXPIRING;
-        var listener = proxied(new EventListener(mock(AuthHelper.class), Map.of(event.getCode(), handler)));
+        var listener = proxied(new EventListener(authHelper, Map.of(event.getCode(), handler)));
         var message = new EventMessage(event, Resource.CERTIFICATE, UUID.randomUUID(), null);
         var beforeProcessing = OffsetDateTime.now();
 
