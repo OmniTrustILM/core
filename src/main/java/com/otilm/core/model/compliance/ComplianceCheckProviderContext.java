@@ -99,10 +99,12 @@ public class ComplianceCheckProviderContext {
      * Adds a provider compliance profile rule to the compliance check request.
      *
      * @param profileRule Compliance profile rule to be added to check request
+     * @param subjectType Type of the compliance subject, null if not applicable; the rules of a group that are of
+     * another type are left out of a request that lists the rules of a group
      * @return null if the rule/group was added successfully ComplianceRuleStatus.NA if the rule is not applicable (e.g.
      * resource/type do not match) ComplianceRuleStatus.NOT_AVAILABLE if the rule/group is not available in the provider
      */
-    public ComplianceRuleStatus addProviderRuleToCheck(ComplianceProfileRule profileRule) {
+    public ComplianceRuleStatus addProviderRuleToCheck(ComplianceProfileRule profileRule, IPlatformEnum subjectType) {
         if (profileRule.getComplianceRuleUuid() != null) {
             ComplianceRuleResponseDto providerRule = rulesGroupsBatchDto
                     .getRules()
@@ -140,6 +142,10 @@ public class ComplianceCheckProviderContext {
 
         if (functionGroup == FunctionGroupCode.COMPLIANCE_PROVIDER) {
             for (ComplianceRuleResponseDto providerRule : providerGroup.getRules()) {
+                if (subjectType != null && providerRule.getType() != null
+                        && !providerRule.getType().equals(subjectType.getCode())) {
+                    continue;
+                }
                 ComplianceRequestRulesDto providerRuleRequest = new ComplianceRequestRulesDto();
                 providerRuleRequest.setUuid(providerRule.getUuid().toString());
                 complianceRequestDtoV1.getRules().add(providerRuleRequest);

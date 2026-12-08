@@ -836,6 +836,83 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void doesNotFailACvc_whenTheProviderOfAnX509RuleIsUnavailable() throws Exception {
+        // given — the only rule of the provider is written for X.509, and the provider cannot be asked about its rules
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var x509ProviderRule = new ComplianceProfileRule();
+        x509ProviderRule.setComplianceProfile(profile);
+        x509ProviderRule.setComplianceProfileUuid(profile.getUuid());
+        x509ProviderRule.setResource(Resource.CERTIFICATE);
+        x509ProviderRule.setType(CertificateType.X509.name());
+        x509ProviderRule.setConnectorUuid(connectorV2.getUuid());
+        x509ProviderRule.setKind(KIND_V2);
+        x509ProviderRule.setComplianceRuleUuid(complianceV2RuleUuid);
+        complianceProfileRuleRepository.save(x509ProviderRule);
+        WireMock
+                .stubFor(WireMock
+                        .post(WireMock.urlPathEqualTo("/v2/complianceProvider/%s/rules".formatted(KIND_V2)))
+                        .willReturn(WireMock.aResponse().withStatus(503)));
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
+    void doesNotCheckACvcAgainstTheX509RulesOfAProviderGroup_whenCheckingTheRaProfile() throws Exception {
+        // given — a v1 provider group, which carries no type itself and holds a rule written for X.509
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var groupAssociation = new ComplianceProfileRule();
+        groupAssociation.setComplianceProfile(profile);
+        groupAssociation.setComplianceProfileUuid(profile.getUuid());
+        groupAssociation.setResource(Resource.CERTIFICATE);
+        groupAssociation.setConnectorUuid(connectorV1.getUuid());
+        groupAssociation.setKind(KIND_V1);
+        groupAssociation.setComplianceGroupUuid(complianceV1GroupUuid);
+        complianceProfileRuleRepository.save(groupAssociation);
+        var complianceEndpoint = WireMock
+                .postRequestedFor(WireMock.urlPathEqualTo("/v1/complianceProvider/%s/compliance".formatted(KIND_V1)));
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+        WireMock.verify(0, complianceEndpoint);
+    }
+
+    @Test
+    void leavesACvcAsItIs_whenOnlyTheX509TypeIsChecked() throws Exception {
+        // given — a profile without rules, which marks every certificate it checks compliant
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        Certificate x509 = uploadCertificateWithStaleResult("CN=Test-Typed-X509", unassociatedRaProfileUuid);
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService
+                .checkCompliance(List.of(SecuredUUID.fromUUID(profile.getUuid())), Resource.CERTIFICATE,
+                        CertificateType.X509.getCode());
+
+        // then
+        assertThat(certificateRepository.findByUuid(x509.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.NOK);
+    }
+
+    @Test
     void checksTheSupportedCertificateAndLeavesTheOther_whenOnlyOneOfTheSelectionHasAComplianceCheck()
             throws Exception {
         // given — a profile without rules, which marks every certificate it checks compliant

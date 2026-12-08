@@ -17,6 +17,7 @@ import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.service.handler.ComplianceProfileRuleHandler;
 import com.otilm.core.service.handler.ComplianceSubjectHandler;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -101,6 +102,9 @@ public class ComplianceCheckContext {
                 ComplianceSubjectHandler<? extends ComplianceSubject> subjectHandler = subjectHandlers
                         .get(resourceObjects.getKey());
                 for (var subject : resourceObjects.getValue()) {
+                    if (isOutsideRequestedType(subject)) {
+                        continue;
+                    }
                     try {
                         subjectHandler.initSubjectComplianceResult(subject);
                         performSubjectComplianceCheck(profileContext, subjectHandler, resourceObjects.getKey(),
@@ -146,19 +150,25 @@ public class ComplianceCheckContext {
         }
 
         for (var providerRules : profileContext.getProviderRulesMapping().entrySet()) {
+            // skip rules that do not match the resource and type of the subject, and rules already checked for it
+            List<ComplianceProfileRule> rulesToCheck = providerRules
+                    .getValue()
+                    .stream()
+                    .filter(profileRule -> !skipProfileRule(profileRule, resource, subject.getType()) && !subjectHandler
+                            .wasAlreadyChecked(subject.getUuid(), providerRules.getKey(), profileRule))
+                    .toList();
+            // a provider none of whose rules applies is not asked, so its failure does not fail the subject
+            if (rulesToCheck.isEmpty()) {
+                continue;
+            }
+
             ComplianceCheckProviderContext providerContext = providersContextMap.get(providerRules.getKey());
             providerContext.prepareComplianceCheckRequestForSubject(subject, resource, subject.getType());
-            for (ComplianceProfileRule profileRule : providerRules.getValue()) {
-                // skip rules that do not match the resource and type
-                if (skipProfileRule(profileRule, resource, subject.getType())
-                        // skip if rule was already checked for compliance check of this subject
-                        || subjectHandler.wasAlreadyChecked(subject.getUuid(), providerRules.getKey(), profileRule)) {
-                    continue;
-                }
-
+            for (ComplianceProfileRule profileRule : rulesToCheck) {
                 // add rule to compliance check request, if returns non-null status, it means the rule is not available
                 // or not applicable. In case of null, the rule will be checked by the provider.
-                ComplianceRuleStatus ruleStatus = providerContext.addProviderRuleToCheck(profileRule);
+                ComplianceRuleStatus ruleStatus = providerContext
+                        .addProviderRuleToCheck(profileRule, subject.getType());
                 subjectHandler
                         .addProviderRuleResult(subject.getUuid(), providerRules.getKey(),
                                 providerContext.getConnectorUuid(), providerContext.getKind(),
@@ -175,9 +185,13 @@ public class ComplianceCheckContext {
     }
 
     /**
-     * A rule with a type applies only to subjects of that type, so a rule written for X.509 is not checked against a
-     * CVC.
+     * A check of one type leaves the subjects of another type as they are: they are not initialised, so they are not
+     * finalised either.
      */
+    private boolean isOutsideRequestedType(ComplianceSubject subject) {
+        return typeEnum != null && subject.getType() != null && !typeEnum.name().equals(subject.getType().name());
+    }
+
     private boolean skipProfileRule(ComplianceProfileRule profileRule, Resource subjectResource,
             IPlatformEnum subjectType) {
         if (subjectResource != null && profileRule.getResource() != subjectResource) {
