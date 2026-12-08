@@ -23,9 +23,11 @@ public interface PendingNotificationRepository extends SecurityFilterRepository<
      * conflicting send increments the count and refreshes {@code last_sent_at}. The pinned profile {@code version} is
      * deliberately never updated on conflict -- it anchors monitoring-stream continuity. {@code event_created} and
      * {@code event_read} take the creation time of the event the recorded notification stems from and the time the
-     * notification listener read its message. The frequency check counts from {@code event_created}, which the clock of
-     * the node that created the event wrote, and falls back to {@code last_sent_at} only on a row without it.
-     * {@code last_sent_at} is therefore bound by the caller from the application clock, not database time, so the
+     * notification listener read its message. A send recorded after one for a later event, as when concurrent consumers
+     * finish out of order, keeps the later event and its read time ({@code GREATEST}), so the frequency baseline never
+     * moves back while the count still includes the send. The frequency check counts from {@code event_created}, which
+     * the clock of the node that created the event wrote, and falls back to {@code last_sent_at} only on a row without
+     * it. {@code last_sent_at} is therefore bound by the caller from the application clock, not database time, so the
      * fallback compares two application times. In a cluster, both instants may come from another node than the one
      * deciding, so the nodes' clock skew shifts the suppression window either way.
      */
@@ -35,7 +37,13 @@ public interface PendingNotificationRepository extends SecurityFilterRepository<
             VALUES (:uuid, :profileUuid, :resource, :objectUuid, :event, :version, 1, :lastSentAt, :eventCreated, :eventRead)
             ON CONFLICT (notification_profile_uuid, resource, object_uuid, event)
             DO UPDATE SET repetitions = pending_notification.repetitions + 1, last_sent_at = EXCLUDED.last_sent_at,
-                          event_created = EXCLUDED.event_created, event_read = EXCLUDED.event_read
+                          event_created = GREATEST(pending_notification.event_created, EXCLUDED.event_created),
+                          event_read = CASE
+                              WHEN pending_notification.event_created IS NULL
+                                   OR EXCLUDED.event_created >= pending_notification.event_created
+                              THEN EXCLUDED.event_read
+                              ELSE pending_notification.event_read
+                          END
             """,
             nativeQuery = true)
     void upsertSent(@Param("uuid") UUID uuid, @Param("profileUuid") UUID profileUuid,

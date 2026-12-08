@@ -132,6 +132,29 @@ class PendingNotificationConcurrentUpsertITest extends BaseSpringBootTest {
         assertThat(row.getEventRead()).isAtSameInstantAs(laterEventRead);
     }
 
+    @Test
+    void keepsTheLaterEventTimestamps_whenSendForAnEarlierEventFinishesLast() {
+        // given
+        var laterEventCreated = OffsetDateTime.parse("2026-12-07T11:00:00Z");
+        var laterEventRead = laterEventCreated.plusSeconds(2);
+        pendingNotificationWriter
+                .recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1, laterEventCreated, laterEventRead);
+        var earlierEventCreated = laterEventCreated.minusHours(1);
+
+        // when
+        pendingNotificationWriter
+                .recordSent(profileUuid, RESOURCE, objectUuid, EVENT, 1, earlierEventCreated,
+                        earlierEventCreated.plusSeconds(1));
+
+        // then
+        PendingNotification row = pendingNotificationRepository
+                .findByNotificationProfileUuidAndResourceAndObjectUuidAndEvent(profileUuid, RESOURCE, objectUuid,
+                        EVENT);
+        assertThat(row.getEventCreated()).isAtSameInstantAs(laterEventCreated);
+        assertThat(row.getEventRead()).isAtSameInstantAs(laterEventRead);
+        assertThat(row.getRepetitions()).isEqualTo(2);
+    }
+
     private Runnable raceWorker(CountDownLatch ready, CountDownLatch fire, AtomicReference<Throwable> failure) {
         // The security context does not propagate to pool threads; each worker re-injects it.
         var authentication = SecurityContextHolder.getContext().getAuthentication();
