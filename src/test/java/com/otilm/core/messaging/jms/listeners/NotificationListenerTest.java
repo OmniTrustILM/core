@@ -633,6 +633,24 @@ class NotificationListenerTest {
         }
 
         @Test
+        void suppressesReminder_whenDelayedEventWasRaisedWithinTheFrequencyOfTheRecordedOne() {
+            // given
+            NotificationProfileVersion version = createVersion(Duration.ofHours(2), null);
+            var recordedEventCreated = OffsetDateTime.now().minusHours(4);
+            var delayedEventTimestamp = recordedEventCreated.plusHours(1);
+            stubExistingRow(version, createPendingNotification(version, 1, recordedEventCreated, recordedEventCreated));
+            NotificationMessage delayedMessage = new NotificationMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT,
+                    Resource.CERTIFICATE, UUID.randomUUID(), List.of(version.getNotificationProfileUuid()), List.of(),
+                    null, UUID.randomUUID(), null, delayedEventTimestamp);
+
+            // when
+            listener.processMessage(delayedMessage);
+
+            // then
+            verifyNoInteractions(instanceRefRepository, apiClient, writer);
+        }
+
+        @Test
         void recordsTheEventTimestamp_whenReminderIsSent() throws Exception {
             // given
             NotificationProfileVersion version = createVersion(null, 3);

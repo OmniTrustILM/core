@@ -207,7 +207,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
             return;
         }
 
-        if (!proceedWithNotifying(message.getEvent(), notificationProfileVersion, pendingNotification)) {
+        if (!proceedWithNotifying(message, notificationProfileVersion, pendingNotification)) {
             logger
                     .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Notification event created at {}, message read at {}, sent last time at {} and was repeated {} times.",
                             pendingNotification.getResource().getLabel(), pendingNotification.getObjectUuid(),
@@ -450,31 +450,42 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         return pendingNotification;
     }
 
-    private boolean proceedWithNotifying(ResourceEvent event, NotificationProfileVersion notificationProfileVersion,
-            PendingNotification pendingNotification) {
+    private boolean proceedWithNotifying(NotificationMessage message,
+            NotificationProfileVersion notificationProfileVersion, PendingNotification pendingNotification) {
         if (pendingNotification == null) {
             return true;
         }
 
-        if (event.isSingleNotificationWithoutReminders() && notificationProfileVersion.getFrequency() == null
+        if (message.getEvent().isSingleNotificationWithoutReminders()
+                && notificationProfileVersion.getFrequency() == null
                 && notificationProfileVersion.getRepetitions() == null) {
             return pendingNotification.getRepetitions() < 1;
         }
 
-        // Counts from the creation time of the event whose notification was last recorded; a row recorded before that
-        // time was kept falls back to the time of its last send. findNonCompliantCertificatesWithReminders applies the
-        // same
-        // rule, so a reminder it selects is not suppressed here.
-        OffsetDateTime eventCreatedOrLastNotifiedAt = pendingNotification.getEventCreated() != null
-                ? pendingNotification.getEventCreated()
-                : pendingNotification.getLastSentAt();
-        OffsetDateTime now = OffsetDateTime.now();
-        return (notificationProfileVersion.getFrequency() == null || pendingNotification.getLastSentAt() == null
-                || Duration
-                        .between(eventCreatedOrLastNotifiedAt, now)
-                        .compareTo(notificationProfileVersion.getFrequency()) > 0)
+        return frequencyElapsed(message, notificationProfileVersion.getFrequency(), pendingNotification)
                 && (notificationProfileVersion.getRepetitions() == null
                         || pendingNotification.getRepetitions() < notificationProfileVersion.getRepetitions());
+    }
+
+    /**
+     * Whether the profile's frequency has passed since the last recorded notification. A row that kept the time of its
+     * event is compared event to event: the incoming event is due once it was raised a whole frequency or more after
+     * the recorded one, as the reminder sweep decides, so an event that waited in the queues is judged by when it was
+     * raised, not by when it is handled. A row recorded before the event time was kept falls back to the time of its
+     * last send against now.
+     */
+    private static boolean frequencyElapsed(NotificationMessage message, Duration frequency,
+            PendingNotification pendingNotification) {
+        if (frequency == null || pendingNotification.getLastSentAt() == null) {
+            return true;
+        }
+
+        OffsetDateTime recordedEventTimestamp = pendingNotification.getEventCreated();
+        if (recordedEventTimestamp != null) {
+            return !recordedEventTimestamp.plus(frequency).isAfter(message.getEventTimestamp());
+        }
+
+        return Duration.between(pendingNotification.getLastSentAt(), OffsetDateTime.now()).compareTo(frequency) > 0;
     }
 
     private List<NotificationRecipient> getRecipients(RecipientType recipientType, List<UUID> recipientUuids,
