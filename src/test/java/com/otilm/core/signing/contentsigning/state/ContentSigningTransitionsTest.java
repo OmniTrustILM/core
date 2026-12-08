@@ -5,28 +5,32 @@ import com.otilm.core.signing.engine.state.TransitionGuard;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ContentSigningTransitionsTest {
 
-    @Test
-    void guardPermitsEveryEdgeOfTheLadderInOrder() {
+    @ParameterizedTest
+    @CsvSource({
+            "DTBS_COMPUTED, SIGNATURE_ACQUIRED",
+            "SIGNATURE_ACQUIRED, SIGNED",
+            "SIGNED, SIG_TIMESTAMP_ACQUIRED",
+            "SIG_TIMESTAMP_ACQUIRED, TIMESTAMPED"})
+    void permitsTheTransition_whenItClimbsOneRung(ContentSigningCursor from, ContentSigningCursor to) {
         // given
         TransitionGuard<ContentSigningCursor> guard = ContentSigningTransitions.guard();
 
-        // when / then
-        assertThat(guard.canTransition(ContentSigningCursor.DTBS_COMPUTED, ContentSigningCursor.SIGNATURE_ACQUIRED))
-                .isTrue();
-        assertThat(guard.canTransition(ContentSigningCursor.SIGNATURE_ACQUIRED, ContentSigningCursor.SIGNED)).isTrue();
-        assertThat(guard.canTransition(ContentSigningCursor.SIGNED, ContentSigningCursor.SIG_TIMESTAMP_ACQUIRED))
-                .isTrue();
-        assertThat(guard.canTransition(ContentSigningCursor.SIG_TIMESTAMP_ACQUIRED, ContentSigningCursor.TIMESTAMPED))
-                .isTrue();
+        // when
+        boolean permitted = guard.canTransition(from, to);
+
+        // then
+        assertThat(permitted).isTrue();
     }
 
     @Test
-    void refusesEveryTransition_fromTimestamped() {
+    void refusesEveryTransition_whenStartingFromTimestamped() {
         // given
         TransitionGuard<ContentSigningCursor> guard = ContentSigningTransitions.guard();
 
@@ -59,12 +63,15 @@ class ContentSigningTransitionsTest {
         assertThat(guard.canTransition(ContentSigningCursor.SIGNED, ContentSigningCursor.DTBS_COMPUTED)).isFalse();
     }
 
-    @Test
-    void exitCursorNamesTheCursorThatCompletesEachLevel() {
-        // when / then
-        assertThat(ContentSigningTransitions.exitCursorFor(SignatureLevel.SIGNED))
-                .isEqualTo(ContentSigningCursor.SIGNED);
-        assertThat(ContentSigningTransitions.exitCursorFor(SignatureLevel.TIMESTAMPED))
-                .isEqualTo(ContentSigningCursor.TIMESTAMPED);
+    @ParameterizedTest
+    @CsvSource({"SIGNED, SIGNED", "TIMESTAMPED, TIMESTAMPED"})
+    void returnsTheCursorThatCompletesTheLevel(SignatureLevel level, ContentSigningCursor expected) {
+        // given — the content-signing ladder
+
+        // when
+        ContentSigningCursor exitCursor = ContentSigningTransitions.exitCursorFor(level);
+
+        // then
+        assertThat(exitCursor).isEqualTo(expected);
     }
 }
