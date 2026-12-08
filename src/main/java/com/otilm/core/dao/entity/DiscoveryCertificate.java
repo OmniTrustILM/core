@@ -122,6 +122,7 @@ public class DiscoveryCertificate extends UniquelyIdentifiedAndAudited
     public DiscoveryCertificateDto mapToDto() {
         DiscoveryCertificateDto dto = new DiscoveryCertificateDto();
         dto.setUuid(uuid.toString());
+        dto.setCertificateType(CertificateType.fromCode(certificateType));
         dto.setCommonName(CertificateUtil.formatCommonName(this.commonName));
         dto.setSerialNumber(serialNumber);
         dto.setIssuerCommonName(issuerCommonName);

@@ -55,8 +55,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.domain.Pageable;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -64,11 +69,16 @@ import static com.otilm.core.util.TestPublicKeys.rsaPublicKey;
 import static com.otilm.core.util.TestPublicKeys.spkiBase64;
 import static com.otilm.core.util.builders.DiscoveredKeyDtoBuilder.aPublicKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Ingestion behaviour against real PostgreSQL: what a drain page stages and where the cursor lands. The cursor rules
  * are the point — every one of them is a way to silently lose or re-import discovered data.
  */
+@AutoConfigureMockMvc
 @Transactional
 class DiscoveryEventIngestorITest extends BaseSpringBootTest {
 
@@ -76,6 +86,8 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
 
     private static final String POSITION_ATTRIBUTE_UUID = "5f3c1d6e-0a4b-4e8f-9c2d-7b1a3e5f9d20";
 
+    @Autowired
+    private MockMvc mockMvc;
     @Autowired
     private DiscoveryEventIngestor ingestor;
     @Autowired
@@ -102,6 +114,35 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
     private AttributeEngine attributeEngine;
     @PersistenceContext
     private EntityManager entityManager;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void listsCertificateTypes_whenFilteringByNewlyDiscovered(boolean newlyDiscovered) throws Exception {
+        // given
+        Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
+        byte[] cvc = CvcFixtures.read("terminal-00001.cvc-der");
+        if (!newlyDiscovered) {
+            certificateService.createCertificate(CERTIFICATE_DATA, CertificateType.X509);
+            certificateService.createCertificate(Base64.getEncoder().encodeToString(cvc), CertificateType.CVC);
+        }
+        ingestor
+                .applyDrainPage(run.getUuid(), page(2L, false, certificateItem(1, "legacy"),
+                        typedCertificate(2, "cvc", CertificateType.CVC, cvc)), 0L, run.getDeliveryMode());
+
+        // when
+        ResultActions response = mockMvc
+                .perform(get("/v1/discoveries/{uuid}/certificates", run.getUuid())
+                        .param("newlyDiscovered", Boolean.toString(newlyDiscovered)));
+
+        // then
+        response
+                .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(2),
+                        jsonPath("$.certificates[?(@.commonName == 'testcert.cz')].certificateType")
+                                .value(contains("X.509")),
+                        jsonPath("$.certificates[?(@.commonName == 'SEILMTERM00001')].certificateType")
+                                .value(contains("CVC")));
+    }
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
