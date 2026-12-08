@@ -291,6 +291,7 @@ class CvcAccessRightsTest {
         }
     }
 
+    // ── AllRightNames ────────────────────────────────────────────────────────
     @Nested
     class AllRightNames {
 

@@ -230,6 +230,47 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
         assertThat(found).containsExactlyInAnyOrder(readUuid(x509), readUuid(cvca), readUuid(terminal));
     }
 
+    @Test
+    void selectsTheCertificatesGrantingAnyOfTheRights_whenFilteringByRightsOfDifferentTerminalTypes() {
+        // given — the CVCA grants the fingerprint right of an inspection system, the terminal the privileged terminal
+        // right of an authentication terminal, and the DV neither
+        var fingerprintRight = "Read DG3 (fingerprint)";
+        var privilegedTerminalRight = "Privileged terminal";
+        var fingerprintRightOnly = "01";
+        var noRight = "00";
+        var privilegedTerminalOnly = "0000000008";
+        grant(cvca, INSPECTION_SYSTEM, fingerprintRightOnly);
+        grant(dv, INSPECTION_SYSTEM, noRight);
+        grant(terminal, AUTHENTICATION_TERMINAL, privilegedTerminalOnly);
+
+        // when
+        Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, FilterConditionOperator.EQUALS,
+                List.of(fingerprintRight, privilegedTerminalRight));
+
+        // then
+        assertThat(found).containsExactlyInAnyOrder(readUuid(cvca), readUuid(terminal));
+    }
+
+    @Test
+    void selectsTheCertificatesGrantingNoneOfTheRights_whenExcludingRightsOfDifferentTerminalTypes() {
+        // given — the same arrangement: the DV and the X.509 certificate grant neither right
+        var fingerprintRight = "Read DG3 (fingerprint)";
+        var privilegedTerminalRight = "Privileged terminal";
+        var fingerprintRightOnly = "01";
+        var noRight = "00";
+        var privilegedTerminalOnly = "0000000008";
+        grant(cvca, INSPECTION_SYSTEM, fingerprintRightOnly);
+        grant(dv, INSPECTION_SYSTEM, noRight);
+        grant(terminal, AUTHENTICATION_TERMINAL, privilegedTerminalOnly);
+
+        // when
+        Set<String> found = search(FilterField.CVC_ACCESS_RIGHT, FilterConditionOperator.NOT_EQUALS,
+                List.of(fingerprintRight, privilegedTerminalRight));
+
+        // then
+        assertThat(found).containsExactlyInAnyOrder(readUuid(x509), readUuid(dv));
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private void grant(CvcCertificateEntity certificate, String terminalType, String accessRights) {
@@ -243,10 +284,14 @@ class CertificateCvcFilterITest extends BaseSpringBootTest {
     }
 
     private Set<String> search(FilterField field, FilterConditionOperator operator, String value) {
+        return search(field, operator, List.of(value));
+    }
+
+    private Set<String> search(FilterField field, FilterConditionOperator operator, List<String> values) {
         CertificateSearchRequestDto request = new CertificateSearchRequestDto();
         request.setPageNumber(1);
         request.setItemsPerPage(50);
-        request.setFilters(List.of(aPropertyFilter(field, operator, new ArrayList<>(List.of(value)))));
+        request.setFilters(List.of(aPropertyFilter(field, operator, new ArrayList<>(values))));
         return certificateService
                 .listCertificates(SecurityFilter.create(), request)
                 .getCertificates()

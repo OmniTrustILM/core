@@ -68,8 +68,9 @@ class CvcConditionEvaluationITest extends BaseSpringBootTest {
 
         // when
         ThrowingCallable evaluating = () -> certificateRequestTriggerEvaluator
-                .evaluateConditionItem(condition(FilterField.CERT_REQUEST_KEY_USAGE, FilterConditionOperator.EQUALS,
-                        List.of("digitalSignature")), request, Resource.CERTIFICATE_REQUEST);
+                .evaluateConditionItem(createCondition(FilterField.CERT_REQUEST_KEY_USAGE,
+                        FilterConditionOperator.EQUALS, List.of("digitalSignature")), request,
+                        Resource.CERTIFICATE_REQUEST);
 
         // then
         assertThatThrownBy(evaluating)
@@ -83,10 +84,10 @@ class CvcConditionEvaluationITest extends BaseSpringBootTest {
     private boolean evaluate(Certificate certificate, FilterField field, FilterConditionOperator operator, Object value)
             throws RuleException {
         return certificateTriggerEvaluator
-                .evaluateConditionItem(condition(field, operator, value), certificate, Resource.CERTIFICATE);
+                .evaluateConditionItem(createCondition(field, operator, value), certificate, Resource.CERTIFICATE);
     }
 
-    private static ConditionItem condition(FilterField field, FilterConditionOperator operator, Object value) {
+    private static ConditionItem createCondition(FilterField field, FilterConditionOperator operator, Object value) {
         ConditionItem condition = new ConditionItem();
         condition.setFieldSource(FilterFieldSource.PROPERTY);
         condition.setFieldIdentifier(field.name());

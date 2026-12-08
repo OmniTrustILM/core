@@ -749,7 +749,7 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
                 .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
 
         // then
-        assertThat(identifiersOf(fields))
+        assertThat(extractIdentifiers(fields))
                 .doesNotContain(FilterField.HOLDER_REFERENCE.name(), FilterField.AUTHORITY_REFERENCE.name(),
                         FilterField.CVC_ROLE.name(), FilterField.CVC_TERMINAL_TYPE.name(),
                         FilterField.CVC_ACCESS_RIGHT.name())
@@ -1047,7 +1047,7 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
                 .orElseThrow(() -> new AssertionError(filterField.name() + " missing from the catalogue"));
     }
 
-    private static List<String> identifiersOf(List<SearchFieldDataByGroupDto> groups) {
+    private static List<String> extractIdentifiers(List<SearchFieldDataByGroupDto> groups) {
         return groups
                 .stream()
                 .flatMap(group -> group.getSearchFieldData().stream())
