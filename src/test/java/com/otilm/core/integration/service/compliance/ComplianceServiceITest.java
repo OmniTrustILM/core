@@ -1156,6 +1156,27 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void checksACvcAgainstAnInternalRule_whenOnlyTheCvcTypeIsChecked() throws Exception {
+        // given — a rule on the key size, which is stored without a type and which the CVC does not satisfy
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        associateInternalRule(profile, internalCertificateRuleUuid);
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+        cvc.setComplianceStatus(ComplianceStatus.OK);
+        certificateRepository.save(cvc);
+
+        // when
+        complianceService
+                .checkCompliance(List.of(SecuredUUID.fromUUID(profile.getUuid())), Resource.CERTIFICATE,
+                        CertificateType.CVC.getCode());
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.NOK);
+    }
+
+    @Test
     void leavesACvcAsItIs_whenOnlyTheX509TypeIsChecked() throws Exception {
         // given — a profile without rules, which marks every certificate it checks compliant
         var profile = ComplianceProfileFixtures

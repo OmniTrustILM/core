@@ -249,8 +249,7 @@ public class ComplianceCheckContext {
         if (isOfAnotherType(profileRule, subjectType)) {
             return true;
         }
-        return (resource != null && resource != profileRule.getResource())
-                || (typeEnum != null && !typeEnum.name().equals(profileRule.getType()));
+        return (resource != null && resource != profileRule.getResource()) || isOfAnotherType(profileRule, typeEnum);
     }
 
 }
