@@ -359,7 +359,7 @@ class CryptographyUtilTest {
         String result = CryptographyUtil.resolveSignatureAlgorithmName(keyAlgorithm, publicKey, List.of());
 
         // then
-        assertEquals(expected, SignatureAlgorithm.findByCode(result));
+        assertThat(SignatureAlgorithm.lookupByCode(result)).contains(expected);
     }
 
     static Stream<Arguments> postQuantumParameterSets() {
