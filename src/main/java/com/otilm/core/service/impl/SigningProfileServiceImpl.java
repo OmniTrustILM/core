@@ -112,7 +112,7 @@ import com.otilm.core.service.writer.SigningProfileWriter;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import com.otilm.core.signing.contentsigning.formatting.ContentSigningFormattingAttributes;
 import com.otilm.core.signing.contentsigning.formatting.ContentSigningFormattingDefinitions;
-import com.otilm.core.signing.contentsigning.formatting.RequestAttributesCheck;
+import com.otilm.core.signing.contentsigning.formatting.SigningRequestAttributesCheck;
 import com.otilm.core.signing.contentsigning.profile.ConnectorProfileValidation;
 import com.otilm.core.signing.contentsigning.profile.ContentSigningWorkflowValidator;
 import com.otilm.core.signing.contentsigning.profile.TimestampSourceEligibility;
@@ -333,8 +333,8 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 .requireConnectorServes(connectorService.getConnectorEntity(SecuredUUID.fromUUID(connectorUuid)),
                         family, level);
         ContentSigningFormattingDefinitions definitions = fetchContentSigningDefinitions(connectorUuid, family, level);
-        return new SignatureFormattingAttributesDto(definitions.profileAttributes(),
-                List.copyOf(definitions.requestAttributes()));
+        return new SignatureFormattingAttributesDto(definitions.signingProfileAttributes(),
+                List.copyOf(definitions.signingRequestAttributes()));
     }
 
     @Override
@@ -1175,7 +1175,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         version.setTimestampSourceProfileUuid(null);
         version.setRequireNonRepudiation(false);
         version.setRequiredExtendedKeyUsageOids(new ArrayList<>());
-        version.setAllowedRequestAttributes(new ArrayList<>());
+        version.setAllowedSigningRequestAttributes(new ArrayList<>());
         version.setTransferModes(new ArrayList<>());
         version.setQualifiedTimestamp(null);
         version.setDefaultPolicyId(null);
@@ -1244,7 +1244,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         if (request.getSigningScheme().getSigningScheme() != SigningScheme.MANAGED) {
             requireNoSignatureFormattingConnector(w);
             requireNoLevelLadder(w);
-            requireNoAllowedRequestAttributes(w);
+            requireNoAllowedSigningRequestAttributes(w);
             return;
         }
         StaticKeyManagedSigningRequestDto scheme = requireStaticKeyManagedSigning(request.getSigningScheme());
@@ -1421,8 +1421,8 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 .setRequiredExtendedKeyUsageOids(
                         new ArrayList<>(Objects.requireNonNullElse(w.getRequiredExtendedKeyUsageOids(), Set.of())));
         version
-                .setAllowedRequestAttributes(
-                        new ArrayList<>(Objects.requireNonNullElse(w.getAllowedRequestAttributes(), Set.of())));
+                .setAllowedSigningRequestAttributes(
+                        new ArrayList<>(Objects.requireNonNullElse(w.getAllowedSigningRequestAttributes(), Set.of())));
         List<DocumentTransferMode> modesInDeclarationOrder = transferModes
                 .stream()
                 .sorted()
@@ -1458,13 +1458,13 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     }
 
     /**
-     * Allowed request attributes name a formatting connector's declarations. The signer connector formats a delegated
-     * signature itself.
+     * Allowed signing request attributes name a formatting connector's declarations. The signer connector formats a
+     * delegated signature itself.
      */
-    private static void requireNoAllowedRequestAttributes(ContentSigningWorkflowRequestDto w) {
-        if (w.getAllowedRequestAttributes() != null && !w.getAllowedRequestAttributes().isEmpty()) {
+    private static void requireNoAllowedSigningRequestAttributes(ContentSigningWorkflowRequestDto w) {
+        if (w.getAllowedSigningRequestAttributes() != null && !w.getAllowedSigningRequestAttributes().isEmpty()) {
             throw new ValidationException(
-                    "allowedRequestAttributes must be omitted for delegated content signing: the signer connector formats the signature itself");
+                    "allowedSigningRequestAttributes must be omitted for delegated content signing: the signer connector formats the signature itself");
         }
     }
 
@@ -1723,7 +1723,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
             throws ConnectorException, NotFoundException {
         ContentSigningFormattingDefinitions definitions = fetchContentSigningDefinitions(
                 w.getSignatureFormattingConnectorUuid(), w.getFamily(), w.getLevel());
-        requireDeclaredAllowedNames(definitions, w.getAllowedRequestAttributes());
+        requireDeclaredAllowedNames(definitions, w.getAllowedSigningRequestAttributes());
         return definitions.all();
     }
 
@@ -1748,11 +1748,11 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
 
     private static void requireDeclaredAllowedNames(ContentSigningFormattingDefinitions definitions,
             Set<String> allowed) {
-        List<String> undeclared = RequestAttributesCheck
+        List<String> undeclared = SigningRequestAttributesCheck
                 .undeclaredAllowedNames(definitions, Objects.requireNonNullElse(allowed, Set.of()));
         if (!undeclared.isEmpty()) {
             throw new ValidationException(ValidationError
-                    .create("Allowed request attributes name neither a declared group nor an ungrouped request attribute: {}",
+                    .create("Allowed signing request attributes name neither a declared group nor an ungrouped signing request attribute: {}",
                             undeclared));
         }
     }

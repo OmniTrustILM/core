@@ -123,9 +123,9 @@ public class SigningProfileVersion extends UniquelyIdentifiedAndAudited {
     @JdbcTypeCode(SqlTypes.ARRAY)
     private List<String> requiredExtendedKeyUsageOids = new ArrayList<>();
 
-    @Column(name = "allowed_request_attributes", nullable = false)
+    @Column(name = "allowed_signing_request_attributes", nullable = false)
     @JdbcTypeCode(SqlTypes.ARRAY)
-    private List<String> allowedRequestAttributes = new ArrayList<>();
+    private List<String> allowedSigningRequestAttributes = new ArrayList<>();
 
     /**
      * Transfer modes the formatting connector's profile validation allowed when this version was saved; empty for a
