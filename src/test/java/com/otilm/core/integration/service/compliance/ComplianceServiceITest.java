@@ -1122,6 +1122,53 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void marksACertificateCompliant_whenTheProviderListsAGroupAgainThatWasMissingInTheStoredResult() throws Exception {
+        // given — a stored result that holds the group as not available, which the provider lists again
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        stubV1GroupOfAnX509AndACvcRule(UUID.randomUUID());
+        var groupAssociation = new ComplianceProfileRule();
+        groupAssociation.setComplianceProfile(profile);
+        groupAssociation.setComplianceProfileUuid(profile.getUuid());
+        groupAssociation.setResource(Resource.CERTIFICATE);
+        groupAssociation.setConnectorUuid(connectorV1.getUuid());
+        groupAssociation.setKind(KIND_V1);
+        groupAssociation.setComplianceGroupUuid(complianceV1GroupUuid);
+        complianceProfileRuleRepository.save(groupAssociation);
+        Certificate x509 = uploadCertificateWithStaleResult("CN=Test-Group-Back", unassociatedRaProfileUuid);
+        x509.setComplianceResult(createStoredResultWithUnavailableGroup(complianceV1GroupUuid));
+        certificateRepository.save(x509);
+
+        // when
+        complianceService.checkCompliance(List.of(SecuredUUID.fromUUID(profile.getUuid())), Resource.CERTIFICATE, null);
+
+        // then
+        assertThat(certificateRepository.findByUuid(x509.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
+    void dropsTheStoredFailureOfAnInternalRule_whenTheEditedRuleNoLongerAppliesToTheCvc() throws Exception {
+        // given — a CVC that failed the rule while it read a shared field, and the rule now reads an X.509-only one
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        UUID editedRuleUuid = createInternalRule(FilterField.KEY_USAGE, List.of("DIGITAL_SIGNATURE"));
+        associateInternalRule(profile, editedRuleUuid);
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+        cvc.setComplianceResult(createStoredFailureOfInternalRule(editedRuleUuid));
+        certificateRepository.save(cvc);
+
+        // when
+        complianceService.checkCompliance(List.of(SecuredUUID.fromUUID(profile.getUuid())), Resource.CERTIFICATE, null);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
     void doesNotFailACvc_whenAnInternalRuleReadsAnX509OnlyField() throws Exception {
         // given — a rule on the key usage of an X.509 certificate, which a CVC does not have
         var profile = ComplianceProfileFixtures
@@ -1139,7 +1186,7 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
-    void checksACvcAgainstAnInternalRuleOnAFieldEveryCertificateHas() throws Exception {
+    void marksACvcNotCompliant_whenAnInternalRuleOnAFieldEveryCertificateHasFailsIt() throws Exception {
         // given — a rule on the key size, which every certificate has, that the CVC does not satisfy
         var profile = ComplianceProfileFixtures
                 .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
@@ -1816,6 +1863,32 @@ class ComplianceServiceITest extends BaseComplianceTest {
         result.setStatus(ComplianceStatus.NOK);
         result.setTimestamp(OffsetDateTime.now());
         result.setProviderRules(List.of(provider));
+        return result;
+    }
+
+    private ComplianceResultDto createStoredResultWithUnavailableGroup(UUID groupUuid) {
+        var provider = new ComplianceResultProviderRulesDto();
+        provider.setConnectorUuid(connectorV1.getUuid());
+        provider.setKind(KIND_V1);
+        provider.setNotCompliant(new HashSet<>());
+        provider.setNotApplicable(new HashSet<>());
+        provider.setNotAvailable(new HashSet<>(List.of(groupUuid)));
+        var result = new ComplianceResultDto();
+        result.setStatus(ComplianceStatus.NOK);
+        result.setTimestamp(OffsetDateTime.now());
+        result.setProviderRules(List.of(provider));
+        return result;
+    }
+
+    private static ComplianceResultDto createStoredFailureOfInternalRule(UUID internalRuleUuid) {
+        var internal = new ComplianceResultRulesDto();
+        internal.setNotCompliant(new HashSet<>(List.of(internalRuleUuid)));
+        internal.setNotApplicable(new HashSet<>());
+        internal.setNotAvailable(new HashSet<>());
+        var result = new ComplianceResultDto();
+        result.setStatus(ComplianceStatus.NOK);
+        result.setTimestamp(OffsetDateTime.now());
+        result.setInternalRules(internal);
         return result;
     }
 }

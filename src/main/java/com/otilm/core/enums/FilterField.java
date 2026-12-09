@@ -623,7 +623,6 @@ public enum FilterField {
         this.expectedValue = expectedValue;
     }
 
-    /** The values a list field backed by an enum offers: the subset it declares, or every constant otherwise. */
     /**
      * Whether the field exists on the given subject. A field declared by a subtype of an entity hierarchy, such as the
      * key usage of an X.509 certificate, does not exist on a subject of a sibling subtype; every other field does.
@@ -649,6 +648,7 @@ public enum FilterField {
         return false;
     }
 
+    /** The values a list field backed by an enum offers: the subset it declares, or every constant otherwise. */
     public IPlatformEnum[] getEnumValues() {
         return enumValues != null ? enumValues : enumClass.getEnumConstants();
     }

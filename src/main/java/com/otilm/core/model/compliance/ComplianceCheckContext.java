@@ -154,8 +154,11 @@ public class ComplianceCheckContext {
                 continue;
             }
             // skip rules that do not match the resource and type
-            if (skipProfileRule(profileRule, resource, subject.getType())
-                    || readsFieldsMissingOn(profileRule.getInternalRule(), subject)) {
+            if (skipProfileRule(profileRule, resource, subject.getType())) {
+                continue;
+            }
+            if (readsFieldsMissingOn(profileRule.getInternalRule(), subject)) {
+                subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule);
                 continue;
             }
             subjectHandler.evaluateInternalRule(subject.getUuid(), profileRule);

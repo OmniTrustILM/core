@@ -168,6 +168,10 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
                     .computeIfAbsent(providerKey, k -> new HashSet<>())
                     .add(ruleUUid);
         }
+        if (ruleStatus == null && groupUuid != null && checkByProfiles) {
+            // a group the provider lists again no longer holds the outcome stored while it was missing
+            removeProviderOutcome(subjectContext.getComplianceResult(), connectorUuid, kind, groupUuid);
+        }
         if (ruleStatus == null || (ruleStatus == ComplianceRuleStatus.OK && !checkByProfiles)) {
             // rule will be checked by the provider, do not update compliance result
             return;
@@ -209,24 +213,41 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
 
     /**
      * Drops the outcome an earlier check stored for a rule that does not apply to the subject, so a check by profile
-     * does not keep it. Other checks keep what they stored.
+     * does not keep it. An outcome recorded in this check, and the outcomes other checks stored, stay.
      */
     public void removeStoredOutcome(UUID subjectUuid, ComplianceProfileRule profileRule) {
         if (!checkByProfiles) {
             return;
         }
-        ComplianceResultDto complianceResultDto = subjectContexts.get(subjectUuid).getComplianceResult();
-        if (profileRule.getInternalRuleUuid() != null && complianceResultDto.getInternalRules() != null) {
-            removeOutcome(complianceResultDto.getInternalRules(), profileRule.getInternalRuleUuid());
+        ComplianceCheckSubjectContext<T> subjectContext = subjectContexts.get(subjectUuid);
+        ComplianceResultDto complianceResultDto = subjectContext.getComplianceResult();
+        UUID internalRuleUuid = profileRule.getInternalRuleUuid();
+        if (internalRuleUuid != null && complianceResultDto.getInternalRules() != null
+                && !subjectContext.getCheckedInternalRules().contains(internalRuleUuid)) {
+            removeOutcome(complianceResultDto.getInternalRules(), internalRuleUuid);
         }
-        if (profileRule.getComplianceRuleUuid() != null && complianceResultDto.getProviderRules() != null) {
-            complianceResultDto
-                    .getProviderRules()
-                    .stream()
-                    .filter(provider -> provider.getConnectorUuid().equals(profileRule.getConnectorUuid())
-                            && provider.getKind().equals(profileRule.getKind()))
-                    .forEach(provider -> removeOutcome(provider, profileRule.getComplianceRuleUuid()));
+        UUID providerRuleUuid = profileRule.getComplianceRuleUuid();
+        if (providerRuleUuid != null && subjectContext
+                .getCheckedProviderRulesMap()
+                .values()
+                .stream()
+                .noneMatch(checked -> checked.contains(providerRuleUuid))) {
+            removeProviderOutcome(complianceResultDto, profileRule.getConnectorUuid(), profileRule.getKind(),
+                    providerRuleUuid);
         }
+    }
+
+    private static void removeProviderOutcome(ComplianceResultDto complianceResultDto, UUID connectorUuid, String kind,
+            UUID ruleUuid) {
+        if (complianceResultDto.getProviderRules() == null) {
+            return;
+        }
+        complianceResultDto
+                .getProviderRules()
+                .stream()
+                .filter(provider -> provider.getConnectorUuid().equals(connectorUuid)
+                        && provider.getKind().equals(kind))
+                .forEach(provider -> removeOutcome(provider, ruleUuid));
     }
 
     private static void removeOutcome(ComplianceResultRulesDto rules, UUID ruleUuid) {
