@@ -21,6 +21,8 @@ import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.compliance.v2.ComplianceCheckResultDto;
 import com.otilm.api.model.core.compliance.v2.ComplianceCheckRuleDto;
 import com.otilm.api.model.core.cryptography.key.KeyState;
+import com.otilm.api.model.core.search.FilterConditionOperator;
+import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.secret.SecretState;
 import com.otilm.api.model.core.v2.ClientCertificateRenewRequestDto;
 import com.otilm.api.model.core.workflows.ConditionItemDto;
@@ -48,6 +50,7 @@ import com.otilm.core.dao.repository.SecretVersionRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.VaultProfileRepository;
+import com.otilm.core.enums.FilterField;
 import com.otilm.core.events.handlers.CertificateUploadedEventHandler;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.model.CertificateUploadEventMessageData;
@@ -892,6 +895,40 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void doesNotFailACvc_whenAnInternalRuleReadsAnX509OnlyField() throws Exception {
+        // given — a rule on the key usage of an X.509 certificate, which a CVC does not have
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        associateInternalRule(profile, createInternalRule(FilterField.KEY_USAGE, List.of("DIGITAL_SIGNATURE")));
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
+    void checksACvcAgainstAnInternalRuleOnAFieldEveryCertificateHas() throws Exception {
+        // given — a rule on the key size, which every certificate has, that the CVC does not satisfy
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        associateInternalRule(profile, internalCertificateRuleUuid);
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.NOK);
+    }
+
+    @Test
     void leavesACvcAsItIs_whenOnlyTheX509TypeIsChecked() throws Exception {
         // given — a profile without rules, which marks every certificate it checks compliant
         var profile = ComplianceProfileFixtures
@@ -1419,5 +1456,27 @@ class ComplianceServiceITest extends BaseComplianceTest {
         certificate.setComplianceStatus(ComplianceStatus.NOK);
         certificate.setComplianceResult(staleComplianceResult());
         return certificateRepository.save(certificate);
+    }
+
+    private UUID createInternalRule(FilterField field, Object value) throws Exception {
+        var condition = new ConditionItemRequestDto();
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(field.name());
+        condition.setOperator(FilterConditionOperator.CONTAINS);
+        condition.setValue(value);
+        var request = new ComplianceInternalRuleRequestDto();
+        request.setName("Internal rule on " + field.name());
+        request.setResource(Resource.CERTIFICATE);
+        request.setConditionItems(List.of(condition));
+        return complianceProfileService.createComplianceInternalRule(request).getUuid();
+    }
+
+    private void associateInternalRule(ComplianceProfile profile, UUID internalRuleUuid) {
+        var association = new ComplianceProfileRule();
+        association.setComplianceProfile(profile);
+        association.setComplianceProfileUuid(profile.getUuid());
+        association.setResource(Resource.CERTIFICATE);
+        association.setInternalRuleUuid(internalRuleUuid);
+        complianceProfileRuleRepository.save(association);
     }
 }

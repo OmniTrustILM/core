@@ -91,6 +91,7 @@ import com.otilm.core.dao.entity.signing.TimeQualityConfiguration_;
 import com.otilm.core.dao.entity.signing.TspProfile_;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
+import jakarta.persistence.Entity;
 import jakarta.persistence.metamodel.Attribute;
 import java.util.Arrays;
 import java.util.Collection;
@@ -98,6 +99,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import lombok.Getter;
+import org.hibernate.Hibernate;
 
 @Getter
 public enum FilterField {
@@ -622,6 +624,31 @@ public enum FilterField {
     }
 
     /** The values a list field backed by an enum offers: the subset it declares, or every constant otherwise. */
+    /**
+     * Whether the field exists on the given subject. A field declared by a subtype of an entity hierarchy, such as the
+     * key usage of an X.509 certificate, does not exist on a subject of a sibling subtype; every other field does.
+     */
+    public boolean appliesTo(Object subject) {
+        Attribute<?, ?> rootAttribute = joinAttributes != null && !joinAttributes.isEmpty()
+                ? joinAttributes.getFirst()
+                : fieldAttribute;
+        if (subject == null || rootAttribute == null || rootAttribute.getDeclaringType() == null) {
+            return true;
+        }
+        Class<?> declaringClass = rootAttribute.getDeclaringType().getJavaType();
+        Class<?> subjectClass = Hibernate.getClass(subject);
+        return declaringClass.isAssignableFrom(subjectClass) || !sharesEntityHierarchy(declaringClass, subjectClass);
+    }
+
+    private static boolean sharesEntityHierarchy(Class<?> declaringClass, Class<?> subjectClass) {
+        for (Class<?> type = declaringClass; type != null; type = type.getSuperclass()) {
+            if (type.isAnnotationPresent(Entity.class) && type.isAssignableFrom(subjectClass)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public IPlatformEnum[] getEnumValues() {
         return enumValues != null ? enumValues : enumClass.getEnumConstants();
     }

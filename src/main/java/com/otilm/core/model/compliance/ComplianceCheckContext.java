@@ -8,10 +8,14 @@ import com.otilm.api.model.connector.compliance.v2.ComplianceResponseRuleDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.compliance.ComplianceRuleStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
+import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.client.ConnectorApiFactory;
+import com.otilm.core.dao.entity.ComplianceInternalRule;
 import com.otilm.core.dao.entity.ComplianceProfile;
 import com.otilm.core.dao.entity.ComplianceProfileRule;
 import com.otilm.core.dao.entity.ComplianceSubject;
+import com.otilm.core.dao.entity.workflows.ConditionItem;
+import com.otilm.core.enums.FilterField;
 import com.otilm.core.events.handlers.CertificateNotCompliantEventHandler;
 import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.service.handler.ComplianceProfileRuleHandler;
@@ -143,7 +147,8 @@ public class ComplianceCheckContext {
             ComplianceSubject subject) throws ConnectorException, RuleException {
         for (ComplianceProfileRule profileRule : profileContext.getInternalRules()) {
             // skip rules that do not match the resource and type
-            if (skipProfileRule(profileRule, resource, subject.getType())) {
+            if (skipProfileRule(profileRule, resource, subject.getType())
+                    || readsFieldsMissingOn(profileRule.getInternalRule(), subject)) {
                 continue;
             }
             subjectHandler.evaluateInternalRule(subject.getUuid(), profileRule);
@@ -182,6 +187,26 @@ public class ComplianceCheckContext {
                                 null, responseRule.getStatus());
             }
         }
+    }
+
+    /**
+     * An internal rule is stored without a type, so it reaches subjects of every type. A rule that reads a property its
+     * subject does not have, such as the key usage of an X.509 certificate on a CVC, does not apply to it.
+     */
+    private static boolean readsFieldsMissingOn(ComplianceInternalRule internalRule, ComplianceSubject subject) {
+        for (ConditionItem conditionItem : internalRule.getConditionItems()) {
+            if (conditionItem.getFieldSource() != FilterFieldSource.PROPERTY) {
+                continue;
+            }
+            try {
+                if (!FilterField.valueOf(conditionItem.getFieldIdentifier()).appliesTo(subject)) {
+                    return true;
+                }
+            } catch (IllegalArgumentException e) {
+                // an unknown field is reported when the rule is evaluated
+            }
+        }
+        return false;
     }
 
     /**
