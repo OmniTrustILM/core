@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PendingNotificationEventAuditMigrationITest extends BaseMigrationTest {
 
-    private static final String MIGRATION_RESOURCE = "db/migration/V202612071200__pending_notification_event_audit.sql";
+    private static final String MIGRATION_RESOURCE = "db/migration/V202612071300__pending_notification_event_audit.sql";
 
     private static final UUID PROFILE_UUID = UUID.randomUUID();
     private static final UUID OBJECT_UUID = UUID.randomUUID();
