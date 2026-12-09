@@ -162,6 +162,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -1832,20 +1833,19 @@ class EventHandlersITest extends BaseSpringBootTest {
         WireMock.configureFor("localhost", mockServer.port());
         UUID ownerUuid = UUID.randomUUID();
         List<UUID> notificationProfileUuids = prepareDataAndMockServer(mockServer, group, ownerUuid, UUID.randomUUID());
-        CertificateContent certificateContent = new CertificateContent();
-        certificateContent.setContent("timestamps");
-        certificateContent = certificateContentRepository.save(certificateContent);
-        X509CertificateEntity certificate = aCertificate()
-                .withSubjectDn("CN=timestamps")
-                .withIssuerDn("CN=timestamps-issuer")
-                .withSerialNumber("2918")
-                .withNotBefore(Date.from(Instant.now().minus(100, ChronoUnit.DAYS)))
-                .withNotAfter(Date.from(Instant.now().plus(10, ChronoUnit.DAYS)))
-                .build();
-        certificate.setState(CertificateState.ISSUED);
-        certificate.setCertificateContent(certificateContent);
-        certificate.setCertificateContentId(certificateContent.getId());
-        certificateRepository.save(certificate);
+        CertificateContent certificateContent = certificateContentRepository
+                .save(aCertificateContent().withContent("timestamps").build());
+        X509CertificateEntity certificate = certificateRepository
+                .save(aCertificate()
+                        .withSubjectDn("CN=timestamps")
+                        .withIssuerDn("CN=timestamps-issuer")
+                        .withSerialNumber("2918")
+                        .withNotBefore(Date.from(Instant.now().minus(100, ChronoUnit.DAYS)))
+                        .withNotAfter(Date.from(Instant.now().plus(10, ChronoUnit.DAYS)))
+                        .withState(CertificateState.ISSUED)
+                        .withCertificateContent(certificateContent)
+                        .withCertificateContentId(certificateContent.getId())
+                        .build());
         associationService.setOwner(Resource.CERTIFICATE, certificate.getUuid(), ownerUuid);
         var eventTimestamp = OffsetDateTime.parse("2026-12-07T11:00:00Z");
         NotificationMessage expiring = new NotificationMessage(ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE,
