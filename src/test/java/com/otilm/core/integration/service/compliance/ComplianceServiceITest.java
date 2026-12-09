@@ -1001,6 +1001,127 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void leavesAnIssuedCvcAsItIs_whenOnlyCertificateRequestsAreChecked() throws Exception {
+        // given — a profile without rules, which marks every certificate it checks compliant
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService
+                .checkCompliance(List.of(SecuredUUID.fromUUID(profile.getUuid())), Resource.CERTIFICATE_REQUEST,
+                        CertificateType.CVC.getCode());
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.NOK);
+    }
+
+    @Test
+    void marksACertificateNotCompliant_whenTheProviderNoLongerListsTheGroupOfTheProfile() throws Exception {
+        // given
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var groupAssociation = new ComplianceProfileRule();
+        groupAssociation.setComplianceProfile(profile);
+        groupAssociation.setComplianceProfileUuid(profile.getUuid());
+        groupAssociation.setResource(Resource.CERTIFICATE);
+        groupAssociation.setConnectorUuid(connectorV1.getUuid());
+        groupAssociation.setKind(KIND_V1);
+        groupAssociation.setComplianceGroupUuid(UUID.randomUUID());
+        complianceProfileRuleRepository.save(groupAssociation);
+        Certificate x509 = uploadCertificateWithStaleResult("CN=Test-Unlisted-Group", unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(x509.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.NOK);
+    }
+
+    @Test
+    void doesNotSendAnUntypedProviderRuleToACvc_whenTheProviderRestrictsItToX509() throws Exception {
+        // given — the profile stores no type for the rule, while the provider now offers it for X.509 only
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var untypedRule = new ComplianceProfileRule();
+        untypedRule.setComplianceProfile(profile);
+        untypedRule.setComplianceProfileUuid(profile.getUuid());
+        untypedRule.setResource(Resource.CERTIFICATE);
+        untypedRule.setConnectorUuid(connectorV2.getUuid());
+        untypedRule.setKind(KIND_V2);
+        untypedRule.setComplianceRuleUuid(complianceV2RuleUuid);
+        complianceProfileRuleRepository.save(untypedRule);
+        var complianceEndpoint = WireMock
+                .postRequestedFor(WireMock.urlPathEqualTo("/v2/complianceProvider/%s/compliance".formatted(KIND_V2)));
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.NA);
+        WireMock.verify(0, complianceEndpoint);
+    }
+
+    @Test
+    void checksACvc_whenTheKindOfAnX509RuleIsNoLongerOfferedByItsConnector() throws Exception {
+        // given — the connector was reconnected without the kind the rule was written for
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var retiredKindRule = new ComplianceProfileRule();
+        retiredKindRule.setComplianceProfile(profile);
+        retiredKindRule.setComplianceProfileUuid(profile.getUuid());
+        retiredKindRule.setResource(Resource.CERTIFICATE);
+        retiredKindRule.setType(CertificateType.X509.name());
+        retiredKindRule.setConnectorUuid(connectorV2.getUuid());
+        retiredKindRule.setKind("retiredKind");
+        retiredKindRule.setComplianceRuleUuid(complianceV2RuleUuid);
+        complianceProfileRuleRepository.save(retiredKindRule);
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
+    void dropsTheStoredFailureOfARuleOfAnotherType_whenAProfileIsChecked() throws Exception {
+        // given — an X.509 certificate that holds a failure stored for a rule written for CVCs
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var cvcRule = new ComplianceProfileRule();
+        cvcRule.setComplianceProfile(profile);
+        cvcRule.setComplianceProfileUuid(profile.getUuid());
+        cvcRule.setResource(Resource.CERTIFICATE);
+        cvcRule.setType(CertificateType.CVC.name());
+        cvcRule.setConnectorUuid(connectorV2.getUuid());
+        cvcRule.setKind(KIND_V2);
+        cvcRule.setComplianceRuleUuid(complianceV2RuleUuid);
+        complianceProfileRuleRepository.save(cvcRule);
+        Certificate x509 = uploadCertificateWithStaleResult("CN=Test-Stored-Failure", unassociatedRaProfileUuid);
+        x509.setComplianceResult(storedFailureOfProviderRule(complianceV2RuleUuid));
+        certificateRepository.save(x509);
+
+        // when
+        complianceService.checkCompliance(List.of(SecuredUUID.fromUUID(profile.getUuid())), Resource.CERTIFICATE, null);
+
+        // then
+        assertThat(certificateRepository.findByUuid(x509.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
     void doesNotFailACvc_whenAnInternalRuleReadsAnX509OnlyField() throws Exception {
         // given — a rule on the key usage of an X.509 certificate, which a CVC does not have
         var profile = ComplianceProfileFixtures
@@ -1661,5 +1782,19 @@ class ComplianceServiceITest extends BaseComplianceTest {
                                           "rules": []
                                         }
                                         """)));
+    }
+
+    private ComplianceResultDto storedFailureOfProviderRule(UUID ruleUuid) {
+        var provider = new ComplianceResultProviderRulesDto();
+        provider.setConnectorUuid(connectorV2.getUuid());
+        provider.setKind(KIND_V2);
+        provider.setNotCompliant(new HashSet<>(List.of(ruleUuid)));
+        provider.setNotApplicable(new HashSet<>());
+        provider.setNotAvailable(new HashSet<>());
+        var result = new ComplianceResultDto();
+        result.setStatus(ComplianceStatus.NOK);
+        result.setTimestamp(OffsetDateTime.now());
+        result.setProviderRules(List.of(provider));
+        return result;
     }
 }

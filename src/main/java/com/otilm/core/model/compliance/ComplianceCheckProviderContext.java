@@ -35,7 +35,7 @@ public class ComplianceCheckProviderContext {
     private final UUID connectorUuid;
     private final ConnectorDto connectorDto;
     private final String kind;
-    private final FunctionGroupCode functionGroup;
+    private FunctionGroupCode functionGroup;
 
     private final ComplianceProfileRuleHandler ruleHandler;
     private final ConnectorApiFactory connectorApiFactory;
@@ -54,8 +54,6 @@ public class ComplianceCheckProviderContext {
         this.kind = kind;
         this.ruleHandler = ruleHandler;
         this.connectorApiFactory = connectorApiFactory;
-        this.functionGroup = ComplianceProfileRuleHandler.validateComplianceProvider(connectorDto, kind);
-        this.rulesBatchRequestDto.setWithGroupRules(functionGroup == FunctionGroupCode.COMPLIANCE_PROVIDER);
     }
 
     /**
@@ -73,6 +71,8 @@ public class ComplianceCheckProviderContext {
                 throw failedStatusException;
             }
             try {
+                functionGroup = ComplianceProfileRuleHandler.validateComplianceProvider(connectorDto, kind);
+                rulesBatchRequestDto.setWithGroupRules(functionGroup == FunctionGroupCode.COMPLIANCE_PROVIDER);
                 rulesGroupsBatchDto = ruleHandler
                         .getComplianceProviderRulesBatch(connectorUuid, kind, rulesBatchRequestDto.getRuleUuids(),
                                 rulesBatchRequestDto.getGroupUuids(), rulesBatchRequestDto.isWithGroupRules());
@@ -115,6 +115,10 @@ public class ComplianceCheckProviderContext {
                 return availabilityStatus == ComplianceRuleAvailabilityStatus.NOT_AVAILABLE
                         ? ComplianceRuleStatus.NOT_AVAILABLE
                         : ComplianceRuleStatus.NA;
+            }
+            if (subjectType != null && providerRule.getType() != null
+                    && !providerRule.getType().equals(subjectType.getCode())) {
+                return ComplianceRuleStatus.NA;
             }
 
             if (functionGroup == FunctionGroupCode.COMPLIANCE_PROVIDER) {

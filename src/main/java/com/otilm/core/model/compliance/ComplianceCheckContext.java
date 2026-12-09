@@ -103,6 +103,9 @@ public class ComplianceCheckContext {
             for (Map.Entry<Resource, Set<ComplianceSubject>> resourceObjects : profileContext
                     .getComplianceSubjects()
                     .entrySet()) {
+                if (resource != null && resourceObjects.getKey() != resource) {
+                    continue;
+                }
                 ComplianceSubjectHandler<? extends ComplianceSubject> subjectHandler = subjectHandlers
                         .get(resourceObjects.getKey());
                 for (var subject : resourceObjects.getValue()) {
@@ -146,6 +149,10 @@ public class ComplianceCheckContext {
             ComplianceSubjectHandler<? extends ComplianceSubject> subjectHandler, Resource resource,
             ComplianceSubject subject) throws ConnectorException, RuleException {
         for (ComplianceProfileRule profileRule : profileContext.getInternalRules()) {
+            if (isOfAnotherType(profileRule, subject.getType())) {
+                subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule);
+                continue;
+            }
             // skip rules that do not match the resource and type
             if (skipProfileRule(profileRule, resource, subject.getType())
                     || readsFieldsMissingOn(profileRule.getInternalRule(), subject)) {
@@ -155,6 +162,11 @@ public class ComplianceCheckContext {
         }
 
         for (var providerRules : profileContext.getProviderRulesMapping().entrySet()) {
+            providerRules
+                    .getValue()
+                    .stream()
+                    .filter(profileRule -> isOfAnotherType(profileRule, subject.getType()))
+                    .forEach(profileRule -> subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule));
             List<ComplianceProfileRule> rulesToCheck = providerRules
                     .getValue()
                     .stream()
@@ -221,12 +233,20 @@ public class ComplianceCheckContext {
         return typeEnum != null && subject.getType() != null && !typeEnum.name().equals(subject.getType().name());
     }
 
+    /**
+     * A rule of another type never applies to the subject, so an outcome a check stored for it earlier is dropped.
+     */
+    private static boolean isOfAnotherType(ComplianceProfileRule profileRule, IPlatformEnum subjectType) {
+        return subjectType != null && profileRule.getType() != null
+                && !subjectType.name().equals(profileRule.getType());
+    }
+
     private boolean skipProfileRule(ComplianceProfileRule profileRule, Resource subjectResource,
             IPlatformEnum subjectType) {
         if (subjectResource != null && profileRule.getResource() != subjectResource) {
             return true;
         }
-        if (subjectType != null && profileRule.getType() != null && !subjectType.name().equals(profileRule.getType())) {
+        if (isOfAnotherType(profileRule, subjectType)) {
             return true;
         }
         return (resource != null && resource != profileRule.getResource())
