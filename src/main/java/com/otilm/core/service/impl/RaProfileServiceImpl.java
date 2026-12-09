@@ -27,6 +27,7 @@ import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.SupportedCertificateTypeDto;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateValidationSettingsUpdateDto;
@@ -490,6 +491,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate ACME protocol for RA profile without associated authority and its connector"));
         }
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
         AcmeProfile acmeProfile = acmeProfileRepository
                 .findByUuid(acmeProfileUuid)
                 .orElseThrow(() -> new NotFoundException(AcmeProfile.class, acmeProfileUuid));
@@ -551,6 +553,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate SCEP protocol for RA profile without associated authority and its connector"));
         }
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
 
@@ -617,6 +620,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate CMP protocol for RA profile without associated authority and its connector"));
         }
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
@@ -714,6 +718,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         transactionTemplate.executeWithoutResult(status -> requireNameFreeAsEstLabel(raProfile.getName()));
         EstProfile estProfile = resolveEstProfile(estProfileUuid);
         UUID connectorUuid = requireConnectorUuid(raProfile);
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         List<RequestAttribute> issueAttributes = Objects
                 .requireNonNullElse(request.getIssueCertificateAttributes(), List.of());
