@@ -1110,7 +1110,7 @@ class ComplianceServiceITest extends BaseComplianceTest {
         cvcRule.setComplianceRuleUuid(complianceV2RuleUuid);
         complianceProfileRuleRepository.save(cvcRule);
         Certificate x509 = uploadCertificateWithStaleResult("CN=Test-Stored-Failure", unassociatedRaProfileUuid);
-        x509.setComplianceResult(storedFailureOfProviderRule(complianceV2RuleUuid));
+        x509.setComplianceResult(createStoredFailureOfProviderRule(complianceV2RuleUuid));
         certificateRepository.save(x509);
 
         // when
@@ -1784,7 +1784,7 @@ class ComplianceServiceITest extends BaseComplianceTest {
                                         """)));
     }
 
-    private ComplianceResultDto storedFailureOfProviderRule(UUID ruleUuid) {
+    private ComplianceResultDto createStoredFailureOfProviderRule(UUID ruleUuid) {
         var provider = new ComplianceResultProviderRulesDto();
         provider.setConnectorUuid(connectorV2.getUuid());
         provider.setKind(KIND_V2);
