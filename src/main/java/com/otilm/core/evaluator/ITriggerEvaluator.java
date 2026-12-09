@@ -30,9 +30,8 @@ public interface ITriggerEvaluator<T> {
     }
 
     /**
-     * Evaluates the Rules of a Trigger on an Object. When they are satisfied, an action trigger performs its Actions
-     * and marks the Trigger History's {@code actionsPerformed} when none of them failed; an ignore trigger performs
-     * none and marks {@code actionsPerformed} to tell the caller to stop processing the object.
+     * Evaluates a Trigger's Rules on an Object. If they match, an action trigger performs its Actions; an ignore
+     * trigger performs none and sets {@code actionsPerformed} so the caller stops processing the object.
      *
      * @param trigger Trigger to evaluate
      * @param triggerAssociation association through which the Trigger applies to the event
@@ -41,8 +40,7 @@ public interface ITriggerEvaluator<T> {
      * @param data Data associated with event associated with trigger
      * @param eventHistory Event History the Trigger History belongs to
      * @param pendingCustomAttributes custom attributes not yet stored on the Object, if any
-     * @param eventTimestamp Timestamp of the event that triggers the evaluation; a notification the Trigger sends
-     * carries it, so a notification profile's frequency counts from the event
+     * @param eventTimestamp timestamp of the triggering event, carried by any notification the Trigger sends
      * @return Trigger History of the evaluation
      */
     TriggerHistory evaluateTrigger(Trigger trigger, TriggerAssociation triggerAssociation, T object,
@@ -95,7 +93,7 @@ public interface ITriggerEvaluator<T> {
      * @param triggerHistory Trigger History to fill action results records for
      * @param object Object to perform Actions in Trigger on
      * @param data Data associated with event associated with trigger
-     * @param eventTimestamp Timestamp of the event that triggers the Actions, carried by a notification they send
+     * @param eventTimestamp timestamp of the triggering event, carried by any notification the Actions send
      */
     void performActions(Trigger trigger, TriggerHistory triggerHistory, T object, Object data,
             OffsetDateTime eventTimestamp) throws RuleException;

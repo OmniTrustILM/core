@@ -26,7 +26,7 @@ class MessageReadTimestampAspectTest {
     private AuthHelper authHelper;
 
     @Test
-    void stampsReadTime_beforeEventListenerProcessesMessage() throws Exception {
+    void stampsReadTime_whenEventListenerProcessesMessage() throws Exception {
         // given
         var readTimeSeenByHandler = new AtomicReference<OffsetDateTime>();
         IEventHandler handler = eventMessage -> readTimeSeenByHandler.set(eventMessage.getReadTimestamp());

@@ -26,8 +26,7 @@ public class CertificateRenewalDueEventHandler extends CertificateEventsHandler 
     }
 
     /**
-     * @param runTimestamp scheduled instant of the run raising the event, from which the notification profile's
-     * frequency counts
+     * @param runTimestamp run timestamp, from which the notification profile's frequency counts
      */
     public static EventMessage constructEventMessages(UUID renewalDueCertificateUuid, OffsetDateTime runTimestamp) {
         return new EventMessage(ResourceEvent.CERTIFICATE_RENEWAL_DUE, Resource.CERTIFICATE, renewalDueCertificateUuid,

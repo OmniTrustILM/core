@@ -22,23 +22,13 @@ public interface PendingNotificationRepository extends SecurityFilterRepository<
      * Records a successful send atomically: the first send inserts the suppression row with one repetition, every
      * conflicting send increments the count and refreshes {@code last_sent_at}.
      *
-     * <p>
-     * <b>Version pinning.</b> The pinned profile {@code version} is never updated on conflict: it anchors
-     * monitoring-stream continuity.
-     *
-     * <p>
-     * <b>Audit fields.</b> {@code event_created} is the creation time of the event the recorded notification stems
-     * from, and {@code event_read} the time the notification listener read its message. A send for an earlier event
-     * that finishes after one for a later event, as concurrent consumers can, keeps the later pair ({@code GREATEST}),
-     * so the frequency baseline never moves back while the count still includes the send.
-     *
-     * <p>
-     * <b>{@code last_sent_at}.</b> Bound by the caller from the application clock, not database time: a row without
-     * {@code event_created} falls back to it, and the fallback compares it against the application clock.
-     *
-     * <p>
-     * Frequency eligibility is decided by {@code NotificationListener} and
-     * {@link com.otilm.core.dao.repository.CertificateRepository#findNonCompliantCertificatesWithReminders}.
+     * <ul>
+     * <li>The pinned profile {@code version} is never updated on conflict.</li>
+     * <li>{@code event_created}/{@code event_read} keep the latest event ({@code GREATEST}), so concurrent consumers
+     * finishing out of order never move the frequency baseline back.</li>
+     * <li>{@code last_sent_at} comes from the application clock, which the fallback for rows without
+     * {@code event_created} compares it against.</li>
+     * </ul>
      */
     @Modifying
     @Query(value = """

@@ -401,12 +401,9 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     List<UUID> findExpiringCertificatesWithoutRenewal();
 
     /**
-     * The not compliant certificates with a reminder due at {@code now}, the scheduled instant of the run, for at least
-     * one of their notification profiles. The frequency counts from the baseline the notification listener uses: the
-     * creation time of the event whose notification was last recorded ({@code event_created}), which for a reminder is
-     * the scheduled instant of the run that raised it, or the time of that send ({@code last_sent_at}) on a row
-     * recorded before the event time was kept. Two runs a period apart are exactly a period apart, so a reminder is due
-     * once that much or more has passed ({@code <=}). The listener still checks each profile on its own.
+     * Not compliant certificates with a reminder due at {@code now} (the run timestamp) for at least one profile. The
+     * frequency counts from {@code event_created}, falling back to {@code last_sent_at}, and is inclusive because runs
+     * a period apart are exactly a period apart. The listener still checks each profile.
      */
     @Query(value = """
             SELECT DISTINCT c.uuid

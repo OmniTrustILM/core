@@ -468,11 +468,9 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
     }
 
     /**
-     * Whether the profile's frequency has passed since the last recorded notification. A row that kept the time of its
-     * event is compared event to event: the incoming event is due once it was raised a whole frequency or more after
-     * the recorded one, as the reminder sweep decides, so an event that waited in the queues is judged by when it was
-     * raised, not by when it is handled. A row recorded before the event time was kept falls back to the time of its
-     * last send against now.
+     * Whether the frequency has passed since the last recorded notification. Compares the two events' timestamps, so a
+     * message delayed in the queues is judged by when its event was raised. Rows without {@code event_created} fall
+     * back to {@code last_sent_at} against now.
      */
     private static boolean frequencyElapsed(NotificationMessage message, Duration frequency,
             PendingNotification pendingNotification) {

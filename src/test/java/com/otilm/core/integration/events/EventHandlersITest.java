@@ -163,7 +163,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.argThat;
@@ -1812,7 +1811,6 @@ class EventHandlersITest extends BaseSpringBootTest {
         final NotificationMessage messageCertificateExpiring = new NotificationMessage(
                 ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE, certificate.getUuid(),
                 notificationProfileUuids, null, eventData);
-        var expiringProcessingStarted = OffsetDateTime.now();
         Assertions.assertDoesNotThrow(() -> notificationListener.processMessage(messageCertificateExpiring));
         Assertions.assertDoesNotThrow(() -> notificationListener.processMessage(messageCertificateExpiring));
         pendingNotification = pendingNotificationRepository
@@ -1820,11 +1818,50 @@ class EventHandlersITest extends BaseSpringBootTest {
                         Resource.CERTIFICATE, certificate.getUuid(), ResourceEvent.CERTIFICATE_EXPIRING);
         Assertions.assertNotNull(pendingNotification);
         Assertions.assertEquals(1, pendingNotification.getRepetitions(), "Second notification should be suppressed");
-        assertThat(pendingNotification.getEventCreated())
-                .isCloseTo(messageCertificateExpiring.getEventTimestamp(), within(1, ChronoUnit.MILLIS));
-        assertThat(pendingNotification.getEventRead())
-                .isAfterOrEqualTo(expiringProcessingStarted.minus(1, ChronoUnit.MILLIS))
-                .isBeforeOrEqualTo(OffsetDateTime.now());
+    }
+
+    @Test
+    void recordsTheEventAndReadTimestamps_whenExpiringNotificationIsSent() throws Exception {
+        // given
+        Group group = new Group();
+        group.setName("TimestampsGroup");
+        group.setEmail("timestamps@example.com");
+        group = groupRepository.save(group);
+        mockServer = new WireMockServer(WireMockPorts.AUTH_SERVICE);
+        mockServer.start();
+        WireMock.configureFor("localhost", mockServer.port());
+        UUID ownerUuid = UUID.randomUUID();
+        List<UUID> notificationProfileUuids = prepareDataAndMockServer(mockServer, group, ownerUuid, UUID.randomUUID());
+        CertificateContent certificateContent = new CertificateContent();
+        certificateContent.setContent("timestamps");
+        certificateContent = certificateContentRepository.save(certificateContent);
+        X509CertificateEntity certificate = aCertificate()
+                .withSubjectDn("CN=timestamps")
+                .withIssuerDn("CN=timestamps-issuer")
+                .withSerialNumber("2918")
+                .withNotBefore(Date.from(Instant.now().minus(100, ChronoUnit.DAYS)))
+                .withNotAfter(Date.from(Instant.now().plus(10, ChronoUnit.DAYS)))
+                .build();
+        certificate.setState(CertificateState.ISSUED);
+        certificate.setCertificateContent(certificateContent);
+        certificate.setCertificateContentId(certificateContent.getId());
+        certificateRepository.save(certificate);
+        associationService.setOwner(Resource.CERTIFICATE, certificate.getUuid(), ownerUuid);
+        var eventTimestamp = OffsetDateTime.parse("2026-12-07T11:00:00Z");
+        NotificationMessage expiring = new NotificationMessage(ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE,
+                certificate.getUuid(), notificationProfileUuids, null,
+                EventDataBuilder.getCertificateExpiringEventData(certificate), null, null, eventTimestamp);
+        var processingStarted = OffsetDateTime.now();
+
+        // when
+        notificationListener.processMessage(expiring);
+
+        // then
+        PendingNotification recorded = pendingNotificationRepository
+                .findByNotificationProfileUuidAndResourceAndObjectUuidAndEvent(notificationProfileUuids.getLast(),
+                        Resource.CERTIFICATE, certificate.getUuid(), ResourceEvent.CERTIFICATE_EXPIRING);
+        assertThat(recorded.getEventCreated()).isAtSameInstantAs(eventTimestamp);
+        assertThat(recorded.getEventRead()).isBetween(processingStarted, OffsetDateTime.now());
     }
 
     private List<UUID> prepareDataAndMockServer(WireMockServer mockServer, Group group, UUID ownerUuid, UUID roleUuid)

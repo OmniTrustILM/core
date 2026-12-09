@@ -8,9 +8,8 @@ import org.aspectj.lang.annotation.Before;
 import org.springframework.stereotype.Component;
 
 /**
- * Stamps {@link AbstractMessage#getReadTimestamp()} with the instant a {@link ReadTimestamped} method starts processing
- * a message read from its queue. The endpoint deserializes the message again for every retry attempt, so each attempt
- * carries its own read instant.
+ * Sets {@link AbstractMessage#getReadTimestamp()} when a {@link ReadTimestamped} method starts. Each retry attempt gets
+ * a freshly deserialized message, so each carries its own read time.
  */
 @Aspect
 @Component

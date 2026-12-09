@@ -49,8 +49,7 @@ public class CertificateNotCompliantEventHandler extends CertificateEventsHandle
     }
 
     /**
-     * @param runTimestamp scheduled instant of the run raising the reminder, from which the notification profile's
-     * frequency counts
+     * @param runTimestamp run timestamp, from which the notification profile's frequency counts
      */
     public static EventMessage constructReminderEventMessage(UUID objectUuid, OffsetDateTime runTimestamp) {
         return new EventMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, Resource.CERTIFICATE, objectUuid,

@@ -400,15 +400,14 @@ public interface CertificateInternalService extends ResourceExtensionService {
     /**
      * Find certificates which are expiring and not renewed and trigger event handling these certificates
      *
-     * @param runTimestamp scheduled instant of the run, carried by the raised events
+     * @param runTimestamp run timestamp carried by the raised events
      */
     int handleExpiringCertificates(OffsetDateTime runTimestamp);
 
     /**
      * Raise the renewal due event for certificates whose renewal window has started and that are not renewed yet
      *
-     * @param runTimestamp scheduled instant of the run, carried by the raised events; whether a renewal window has
-     * started is still decided against the current time
+     * @param runTimestamp run timestamp carried by the raised events; renewal windows are still checked against now
      */
     int handleRenewalDueCertificates(OffsetDateTime runTimestamp);
 
@@ -416,8 +415,7 @@ public interface CertificateInternalService extends ResourceExtensionService {
      * Raise the not compliant event again for certificates that are still not compliant and whose notification profile
      * is set to remind
      *
-     * @param runTimestamp scheduled instant of the run: the reminder frequency is due against it, and the raised events
-     * carry it
+     * @param runTimestamp run timestamp the reminder frequency is checked against and the raised events carry
      */
     int handleNonCompliantCertificatesReminders(OffsetDateTime runTimestamp);
 

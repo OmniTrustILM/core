@@ -8,21 +8,14 @@ import lombok.Setter;
 import lombok.ToString;
 
 /**
- * Audit information carried by the JMS messages that extend it: the event and notification messages.
+ * Audit timestamps of the event and notification messages, left out of {@code equals}/{@code hashCode}.
  *
  * <p>
- * {@code eventTimestamp} is the instant the event the message stems from was created: a message produced while handling
- * an event, such as a {@link NotificationMessage} raised by a trigger, carries the instant of that event, and every
- * other message the instant it was itself created. It travels with the message, and a listener reads the producer's
- * instant. A message published by a Core version without this field carries the instant it was read at.
+ * {@code eventTimestamp} is when the originating event was created, or the message itself when there is none. It
+ * travels with the message; a message from a Core version without it gets the time it was read.
  *
  * <p>
- * {@code readTimestamp} is the instant a listener read the message from its queue.
- *
- * <p>
- * Both fields are audit information, not part of what a message asks for: a subclass that defines
- * {@code equals}/{@code hashCode} leaves them out ({@code @EqualsAndHashCode(callSuper = false)}), so two messages
- * requesting the same work are equal whenever they were created or read.
+ * {@code readTimestamp} is when a listener read the message from its queue.
  */
 @Getter
 @ToString

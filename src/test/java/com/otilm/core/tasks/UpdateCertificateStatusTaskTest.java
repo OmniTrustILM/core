@@ -3,17 +3,20 @@ package com.otilm.core.tasks;
 import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateInternalService;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.temporal.ChronoUnit;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class UpdateCertificateStatusTaskTest {
@@ -36,25 +39,53 @@ class UpdateCertificateStatusTaskTest {
     }
 
     @Test
-    void passesOneMinuteAlignedRunTimestampToEverySweep_whenJobRuns() {
+    void passesTheMinuteTheJobStartedInToEverySweep_whenTheClockCrossesAMinuteDuringTheJob() {
         // given
-        var startedNoEarlierThan = OffsetDateTime.now().truncatedTo(ChronoUnit.MINUTES);
+        var clock = new SteppingClock(Instant.parse("2026-12-07T10:59:59.900Z"));
+        task.setClock(clock);
+        when(certificateService.updateCertificatesStatusScheduled()).thenAnswer(invocation -> {
+            clock.advance(Duration.ofMillis(200));
+            return 0;
+        });
+        var minuteTheJobStartedIn = OffsetDateTime.parse("2026-12-07T10:59:00Z");
 
         // when
         task.performJob(null, null);
 
         // then
-        var expiring = ArgumentCaptor.forClass(OffsetDateTime.class);
-        var renewalDue = ArgumentCaptor.forClass(OffsetDateTime.class);
-        var reminders = ArgumentCaptor.forClass(OffsetDateTime.class);
-        verify(certificateService).handleExpiringCertificates(expiring.capture());
-        verify(certificateService).handleRenewalDueCertificates(renewalDue.capture());
-        verify(certificateService).handleNonCompliantCertificatesReminders(reminders.capture());
-        OffsetDateTime runTimestamp = expiring.getValue();
-        assertThat(runTimestamp.getSecond()).isZero();
-        assertThat(runTimestamp.getNano()).isZero();
-        assertThat(runTimestamp).isBetween(startedNoEarlierThan, OffsetDateTime.now());
-        assertThat(renewalDue.getValue()).isSameAs(runTimestamp);
-        assertThat(reminders.getValue()).isSameAs(runTimestamp);
+        verify(certificateService).handleExpiringCertificates(minuteTheJobStartedIn);
+        verify(certificateService).handleRenewalDueCertificates(minuteTheJobStartedIn);
+        verify(certificateService).handleNonCompliantCertificatesReminders(minuteTheJobStartedIn);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** A UTC clock that stands still until the test moves it on. */
+    private static final class SteppingClock extends Clock {
+
+        private Instant now;
+
+        private SteppingClock(Instant start) {
+            this.now = start;
+        }
+
+        private void advance(Duration step) {
+            now = now.plus(step);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 }

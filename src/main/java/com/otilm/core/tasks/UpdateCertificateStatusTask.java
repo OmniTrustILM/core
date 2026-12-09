@@ -6,6 +6,7 @@ import com.otilm.core.model.ScheduledTaskResult;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import jakarta.transaction.Transactional;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
@@ -27,6 +28,7 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
     private ApprovalInternalService approvalService;
     private CertificateInternalService certificateService;
     private AcmeNonceRepository acmeNonceRepository;
+    private Clock clock = Clock.systemDefaultZone();
 
     public String getDefaultJobName() {
         return JOB_NAME;
@@ -45,10 +47,8 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
     }
 
     public ScheduledTaskResult performJob(final ScheduledJobInfo scheduledJobInfo, final Object taskData) {
-        // The scheduled instant of this run: cron fires on whole minutes, so two runs a period apart are exactly a
-        // period apart however late each started within its minute or however long the steps before took. Reminders
-        // count their frequency from it, so a run a whole period after the last notified one is never skipped.
-        OffsetDateTime runTimestamp = OffsetDateTime.now().truncatedTo(ChronoUnit.MINUTES);
+        // Cron fires on whole minutes, so runs a period apart get run timestamps exactly a period apart.
+        OffsetDateTime runTimestamp = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MINUTES);
         int certificatesToValidate = certificateService.updateCertificatesStatusScheduled();
         int expiredApprovals = approvalService.checkApprovalsExpiration();
         int expiringCertificates = certificateService.handleExpiringCertificates(runTimestamp);
@@ -96,5 +96,10 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
     @Autowired
     public void setAcmeNonceRepository(AcmeNonceRepository acmeNonceRepository) {
         this.acmeNonceRepository = acmeNonceRepository;
+    }
+
+    /** Replaces the clock the run timestamp is read from, for tests. */
+    void setClock(Clock clock) {
+        this.clock = clock;
     }
 }

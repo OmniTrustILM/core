@@ -31,15 +31,14 @@ public class NotificationMessage extends AbstractMessage {
 
     private Object data;
 
-    /** A notification that does not stem from an event: its event timestamp is the instant it is created. */
+    /** A notification without an originating event; its event timestamp is its creation time. */
     public NotificationMessage(ResourceEvent event, Resource resource, UUID objectUuid,
             List<UUID> notificationProfileUuids, List<NotificationRecipient> recipients, Object data) {
         this(event, resource, objectUuid, notificationProfileUuids, recipients, data, null);
     }
 
     /**
-     * A notification raised while handling an event created at {@code eventTimestamp}, so the frequency of a
-     * notification profile counts from the event rather than from when this message was created.
+     * A notification for an event created at {@code eventTimestamp}, from which profile frequencies count.
      */
     public NotificationMessage(ResourceEvent event, Resource resource, UUID objectUuid,
             List<UUID> notificationProfileUuids, List<NotificationRecipient> recipients, Object data,

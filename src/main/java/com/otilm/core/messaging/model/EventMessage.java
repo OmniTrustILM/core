@@ -31,8 +31,7 @@ public class EventMessage extends AbstractMessage {
     }
 
     /**
-     * An event that counts as raised at {@code eventTimestamp} rather than when this message is created, such as one
-     * raised by a scheduled run on behalf of the run's scheduled instant.
+     * An event raised as of {@code eventTimestamp}, such as a scheduled run's events carrying the run timestamp.
      */
     public EventMessage(ResourceEvent event, Resource resource, UUID objectUuid, Object data,
             OffsetDateTime eventTimestamp) {

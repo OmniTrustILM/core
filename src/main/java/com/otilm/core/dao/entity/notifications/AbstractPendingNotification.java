@@ -8,13 +8,8 @@ import lombok.Getter;
 import lombok.ToString;
 
 /**
- * Audit information of the notification whose send a suppression row last recorded.
- *
- * <p>
- * {@code eventCreated} is the instant the event the notification stems from was created, and {@code eventRead} the
- * instant the notification listener read the notification message from its queue. When sends finish out of order, the
- * row keeps the latest event and its read time. Both are null on a row recorded before they existed. Only
- * {@code PendingNotificationRepository.upsertSent} writes them.
+ * Audit timestamps of the last recorded notification: when its event was created and when the listener read its
+ * message. Null on rows recorded before they existed; written only by {@code PendingNotificationRepository.upsertSent}.
  */
 @Getter
 @ToString

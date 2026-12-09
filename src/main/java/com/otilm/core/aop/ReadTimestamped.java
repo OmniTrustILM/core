@@ -6,9 +6,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks a method that processes a message read from a JMS queue. Before the method runs,
- * {@link MessageReadTimestampAspect} sets the read timestamp of every
- * {@link com.otilm.core.messaging.model.AbstractMessage} it receives to the current instant.
+ * Marks a JMS message handler; {@link MessageReadTimestampAspect} sets the read timestamp of every
+ * {@link com.otilm.core.messaging.model.AbstractMessage} argument before it runs.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

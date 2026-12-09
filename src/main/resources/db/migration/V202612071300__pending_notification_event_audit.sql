@@ -1,12 +1,5 @@
--- Audit information of the notification whose send a suppression row last recorded:
---   event_created: when the event the notification stems from was created. An event raised by a scheduled run carries
---                  the run's scheduled instant (its start truncated to the minute). The frequency check in the
---                  notification listener and the reminder sweep count from it.
---   event_read:    when the notification listener read the notification message from its queue. Audit only, no
---                  decision reads it.
--- Nullable: rows recorded before these columns existed keep none, and the frequency check falls back to last_sent_at
--- for them.
--- Same type as last_sent_at (TIMESTAMP without time zone): the frequency check and the reminder sweep take whichever of
--- event_created and last_sent_at is set, so both must be stored and read back the same way.
+-- Audit timestamps of the last recorded notification: when its event was created (a scheduled run's events carry the
+-- run timestamp) and when the listener read its message. Frequency checks count from event_created and fall back to
+-- last_sent_at on rows without it, so both columns share last_sent_at's type (TIMESTAMP without time zone).
 ALTER TABLE "pending_notification" ADD COLUMN "event_created" TIMESTAMP NULL;
 ALTER TABLE "pending_notification" ADD COLUMN "event_read" TIMESTAMP NULL;
