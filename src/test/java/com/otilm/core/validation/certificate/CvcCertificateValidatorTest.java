@@ -274,6 +274,21 @@ class CvcCertificateValidatorTest {
     }
 
     @Test
+    void isInactive_whenTheIssuerIsNotInTheInventoryAndTheTerminalIsNotEffectiveYet() throws Exception {
+        // given
+        int effectiveInTenDays = -10;
+        CvcCertificateEntity terminal = createStoredCvc("terminal-00001.cvc-der", effectiveInTenDays, 300);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(terminal), false);
+
+        // then
+        assertThat(status).isEqualTo(CertificateValidationStatus.INACTIVE);
+        verify(validationWriter)
+                .applyValidationResult(eq(terminal.getUuid()), eq(CertificateValidationStatus.INACTIVE), any(), any());
+    }
+
+    @Test
     void isValid_whenTheCertificateIsASelfSignedCvca() throws Exception {
         // given
         CvcCertificateEntity root = createStoredCvc("cvca.cvc-der", FAR_PAST, FAR_FUTURE);
