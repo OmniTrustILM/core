@@ -21,7 +21,7 @@ public class ContentSigningWorkflowRequestDtoBuilder {
     private TimestampSourceRequestDto timestampSource = null;
     private Boolean requireNonRepudiation;
     private Set<String> requiredExtendedKeyUsageOids = new LinkedHashSet<>();
-    private Set<String> allowedRequestAttributes = new LinkedHashSet<>();
+    private Set<String> allowedSigningRequestAttributes = new LinkedHashSet<>();
 
     public static ContentSigningWorkflowRequestDtoBuilder aContentSigningWorkflow() {
         return new ContentSigningWorkflowRequestDtoBuilder();
@@ -63,8 +63,8 @@ public class ContentSigningWorkflowRequestDtoBuilder {
         return this;
     }
 
-    public ContentSigningWorkflowRequestDtoBuilder withAllowedRequestAttributes(String... names) {
-        this.allowedRequestAttributes = new LinkedHashSet<>(List.of(names));
+    public ContentSigningWorkflowRequestDtoBuilder withAllowedSigningRequestAttributes(String... names) {
+        this.allowedSigningRequestAttributes = new LinkedHashSet<>(List.of(names));
         return this;
     }
 
@@ -77,7 +77,7 @@ public class ContentSigningWorkflowRequestDtoBuilder {
         dto.setTimestampSource(timestampSource);
         dto.setRequireNonRepudiation(requireNonRepudiation);
         dto.setRequiredExtendedKeyUsageOids(requiredExtendedKeyUsageOids);
-        dto.setAllowedRequestAttributes(allowedRequestAttributes);
+        dto.setAllowedSigningRequestAttributes(allowedSigningRequestAttributes);
         return dto;
     }
 }
