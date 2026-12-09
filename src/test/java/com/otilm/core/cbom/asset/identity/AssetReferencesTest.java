@@ -38,6 +38,35 @@ class AssetReferencesTest {
                 .containsExactly(tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "sig"));
     }
 
+    @Test
+    void aRelatedAlgorithmNamesTheCertificateSignatureWhenNoExplicitTypeIsPresent() {
+        assertThat(AssetReferences
+                .of(certificate("\"relatedCryptographicAssets\":["
+                        + "{\"type\":\"algorithm\",\"ref\":\"sig\"},{\"type\":\"publicKey\",\"ref\":\"key\"}]")))
+                .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
+                .containsExactly(tuple(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, "key"),
+                        tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "sig"));
+    }
+
+    @Test
+    void aDedicatedSignatureReferenceTakesPriorityOverAGenericAlgorithm() {
+        assertThat(AssetReferences
+                .of(certificate("\"signatureAlgorithmRef\":\"legacy\",\"relatedCryptographicAssets\":["
+                        + "{\"type\":\"algorithm\",\"ref\":\"generic\"}]")))
+                .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
+                .containsExactly(tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "legacy"));
+    }
+
+    @Test
+    void twoRelatedAlgorithmsLeaveTheCertificateSignatureAmbiguous() {
+        assertThat(AssetReferences
+                .of(certificate("\"relatedCryptographicAssets\":["
+                        + "{\"type\":\"algorithm\",\"ref\":\"sig\"},{\"type\":\"algorithm\"}]")))
+                .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
+                .containsExactly(tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "sig"),
+                        tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, AssetReferences.UNUSABLE_REF));
+    }
+
     /**
      * Counted the way the certificate tier's key slot counts: a typed entry states the kind whatever its ref looks
      * like, so the deprecated field is not consulted, and two entries stay ambiguous even when one ref is unusable.
