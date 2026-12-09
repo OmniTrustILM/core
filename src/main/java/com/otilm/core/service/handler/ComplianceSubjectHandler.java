@@ -195,6 +195,9 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
 
         switch (ruleStatus) {
             case ComplianceRuleStatus.NOK -> providerResult.getNotCompliant().add(ruleUUid);
+            case ComplianceRuleStatus.OK -> {
+                // a passing rule is recorded by leaving it out of the other lists
+            }
             case ComplianceRuleStatus.NA -> providerResult.getNotApplicable().add(ruleUUid);
             default -> providerResult.getNotAvailable().add(ruleUUid);
         }

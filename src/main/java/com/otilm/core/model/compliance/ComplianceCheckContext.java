@@ -155,7 +155,6 @@ public class ComplianceCheckContext {
         }
 
         for (var providerRules : profileContext.getProviderRulesMapping().entrySet()) {
-            // skip rules that do not match the resource and type of the subject, and rules already checked for it
             List<ComplianceProfileRule> rulesToCheck = providerRules
                     .getValue()
                     .stream()
@@ -170,8 +169,13 @@ public class ComplianceCheckContext {
             ComplianceCheckProviderContext providerContext = providersContextMap.get(providerRules.getKey());
             providerContext.prepareComplianceCheckRequestForSubject(subject, resource, subject.getType());
             for (ComplianceProfileRule profileRule : rulesToCheck) {
+                // a profile update can save the same rule more than once, and only the first is sent
+                if (subjectHandler.wasAlreadyChecked(subject.getUuid(), providerRules.getKey(), profileRule)) {
+                    continue;
+                }
                 // add rule to compliance check request, if returns non-null status, it means the rule is not available
-                // or not applicable. In case of null, the rule will be checked by the provider.
+                // or not applicable. In case of null, the rule is checked by the provider, or none of its group
+                // members applies to the subject and the request has nothing to check.
                 ComplianceRuleStatus ruleStatus = providerContext
                         .addProviderRuleToCheck(profileRule, subject.getType());
                 subjectHandler

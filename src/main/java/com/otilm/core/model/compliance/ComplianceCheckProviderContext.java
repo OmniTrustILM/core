@@ -101,8 +101,9 @@ public class ComplianceCheckProviderContext {
      * @param profileRule Compliance profile rule to be added to check request
      * @param subjectType Type of the compliance subject, null if not applicable; the rules of a group that are of
      * another type are left out of a request that lists the rules of a group
-     * @return null if the rule/group was added successfully ComplianceRuleStatus.NA if the rule is not applicable (e.g.
-     * resource/type do not match) ComplianceRuleStatus.NOT_AVAILABLE if the rule/group is not available in the provider
+     * @return null if the rule/group was added to the request, or, for a v1 group, if no member of it applies to the
+     * subject type and nothing was added ComplianceRuleStatus.NA if the rule is not applicable (e.g. resource/type do
+     * not match) ComplianceRuleStatus.NOT_AVAILABLE if the rule/group is not available in the provider
      */
     public ComplianceRuleStatus addProviderRuleToCheck(ComplianceProfileRule profileRule, IPlatformEnum subjectType) {
         if (profileRule.getComplianceRuleUuid() != null) {

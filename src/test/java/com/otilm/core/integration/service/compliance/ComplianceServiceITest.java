@@ -1,6 +1,7 @@
 package com.otilm.core.integration.service.compliance;
 
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
@@ -895,6 +896,111 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void sendsATypedProviderRuleOnlyForTheX509Certificate_whenAnRaProfileHoldsACertificateAndACvc() throws Exception {
+        // given
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        associateX509ProviderRule(profile);
+        stubV2ComplianceCheck("ok");
+        var complianceEndpoint = WireMock
+                .postRequestedFor(WireMock.urlPathEqualTo("/v2/complianceProvider/%s/compliance".formatted(KIND_V2)));
+        Certificate x509 = uploadCertificateWithStaleResult("CN=Test-Typed-Rule-X509", unassociatedRaProfileUuid);
+        Certificate cvc = uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        assertThat(certificateRepository.findByUuid(x509.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+        assertThat(certificateRepository.findByUuid(cvc.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+        WireMock.verify(1, complianceEndpoint);
+        WireMock.verify(1, complianceEndpoint.withRequestBody(WireMock.containing(complianceV2RuleUuid.toString())));
+    }
+
+    @Test
+    void sendsOnlyTheMembersOfAV1GroupThatMatchTheType_whenAnRaProfileHoldsACertificateAndACvc() throws Exception {
+        // given — a v1 group of one X.509 rule and one CVC rule
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var cvcMemberUuid = UUID.randomUUID();
+        stubV1GroupOfAnX509AndACvcRule(cvcMemberUuid);
+        var groupAssociation = new ComplianceProfileRule();
+        groupAssociation.setComplianceProfile(profile);
+        groupAssociation.setComplianceProfileUuid(profile.getUuid());
+        groupAssociation.setResource(Resource.CERTIFICATE);
+        groupAssociation.setConnectorUuid(connectorV1.getUuid());
+        groupAssociation.setKind(KIND_V1);
+        groupAssociation.setComplianceGroupUuid(complianceV1GroupUuid);
+        complianceProfileRuleRepository.save(groupAssociation);
+        var complianceEndpoint = WireMock
+                .postRequestedFor(WireMock.urlPathEqualTo("/v1/complianceProvider/%s/compliance".formatted(KIND_V1)));
+        uploadCertificateWithStaleResult("CN=Test-V1-Group-X509", unassociatedRaProfileUuid);
+        uploadCvcWithStaleResult(unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        List<String> requestBodies = WireMock
+                .findAll(complianceEndpoint)
+                .stream()
+                .map(LoggedRequest::getBodyAsString)
+                .toList();
+        assertThat(requestBodies).hasSize(2);
+        assertThat(requestBodies)
+                .anySatisfy(body -> assertThat(body)
+                        .contains(complianceV1Rule2Uuid.toString())
+                        .doesNotContain(cvcMemberUuid.toString()));
+        assertThat(requestBodies)
+                .anySatisfy(body -> assertThat(body)
+                        .contains(cvcMemberUuid.toString())
+                        .doesNotContain(complianceV1Rule2Uuid.toString()));
+    }
+
+    @Test
+    void sendsAProviderRuleOnce_whenTheProfileHoldsItTwice() throws Exception {
+        // given
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        associateX509ProviderRule(profile);
+        associateX509ProviderRule(profile);
+        stubV2ComplianceCheck("ok");
+        var complianceEndpoint = WireMock
+                .postRequestedFor(WireMock.urlPathEqualTo("/v2/complianceProvider/%s/compliance".formatted(KIND_V2)));
+        uploadCertificateWithStaleResult("CN=Test-Duplicate-Rule", unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        String requestBody = WireMock.findAll(complianceEndpoint).getFirst().getBodyAsString();
+        assertThat(requestBody.split(complianceV2RuleUuid.toString(), -1)).hasSize(2);
+    }
+
+    @Test
+    void marksACertificateCompliant_whenTheProviderReportsItsRuleAsPassedInACheckOfTheProfile() throws Exception {
+        // given
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        associateX509ProviderRule(profile);
+        stubV2ComplianceCheck("ok");
+        Certificate x509 = uploadCertificateWithStaleResult("CN=Test-Passed-Rule", unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkCompliance(List.of(SecuredUUID.fromUUID(profile.getUuid())), Resource.CERTIFICATE, null);
+
+        // then
+        assertThat(certificateRepository.findByUuid(x509.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
     void doesNotFailACvc_whenAnInternalRuleReadsAnX509OnlyField() throws Exception {
         // given — a rule on the key usage of an X.509 certificate, which a CVC does not have
         var profile = ComplianceProfileFixtures
@@ -1478,5 +1584,82 @@ class ComplianceServiceITest extends BaseComplianceTest {
         association.setResource(Resource.CERTIFICATE);
         association.setInternalRuleUuid(internalRuleUuid);
         complianceProfileRuleRepository.save(association);
+    }
+
+    private void associateX509ProviderRule(ComplianceProfile profile) {
+        var rule = new ComplianceProfileRule();
+        rule.setComplianceProfile(profile);
+        rule.setComplianceProfileUuid(profile.getUuid());
+        rule.setResource(Resource.CERTIFICATE);
+        rule.setType(CertificateType.X509.name());
+        rule.setConnectorUuid(connectorV2.getUuid());
+        rule.setKind(KIND_V2);
+        rule.setComplianceRuleUuid(complianceV2RuleUuid);
+        complianceProfileRuleRepository.save(rule);
+    }
+
+    private void stubV2ComplianceCheck(String ruleStatus) {
+        WireMock
+                .stubFor(WireMock
+                        .post(WireMock.urlPathEqualTo("/v2/complianceProvider/%s/compliance".formatted(KIND_V2)))
+                        .willReturn(WireMock
+                                .aResponse()
+                                .withStatus(200)
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("""
+                                        {
+                                          "rules": [
+                                            {
+                                              "uuid": "%s",
+                                              "name": "Rule1",
+                                              "status": "%s"
+                                            }
+                                          ]
+                                        }
+                                        """.formatted(complianceV2RuleUuid, ruleStatus))));
+    }
+
+    private void stubV1GroupOfAnX509AndACvcRule(UUID cvcMemberUuid) {
+        WireMock
+                .stubFor(WireMock
+                        .get(WireMock.urlPathEqualTo("/v1/complianceProvider/%s/rules".formatted(KIND_V1)))
+                        .willReturn(WireMock
+                                .aResponse()
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("""
+                                        [
+                                          {
+                                            "uuid": "%s",
+                                            "name": "X509-member",
+                                            "description": "Description",
+                                            "groupUuid": "%s",
+                                            "certificateType": "X.509",
+                                            "attributes": []
+                                          },
+                                          {
+                                            "uuid": "%s",
+                                            "name": "Cvc-member",
+                                            "description": "Description",
+                                            "groupUuid": "%s",
+                                            "certificateType": "CVC",
+                                            "attributes": []
+                                          }
+                                        ]
+                                        """
+                                        .formatted(complianceV1Rule2Uuid, complianceV1GroupUuid, cvcMemberUuid,
+                                                complianceV1GroupUuid))));
+        WireMock
+                .stubFor(WireMock
+                        .post(WireMock.urlPathEqualTo("/v1/complianceProvider/%s/compliance".formatted(KIND_V1)))
+                        .willReturn(WireMock
+                                .aResponse()
+                                .withStatus(200)
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("""
+                                        {
+                                          "status": "ok",
+                                          "rules": []
+                                        }
+                                        """)));
     }
 }
