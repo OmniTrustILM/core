@@ -4,7 +4,6 @@ import com.otilm.api.model.client.signing.profile.scheme.ManagedSigningType;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.core.dao.entity.signing.SigningProfileVersion;
-import com.otilm.core.signing.record.SigningRecordFloor;
 import com.otilm.core.signing.tsa.EffectiveTimestampPolicy;
 import java.util.Optional;
 
@@ -36,11 +35,6 @@ public final class TimestampSourceEligibility {
             return Optional
                     .of("its managed signing type is %s, and only %s resolves for issuance"
                             .formatted(version.getManagedSigningType(), ManagedSigningType.STATIC_KEY));
-        }
-        Optional<String> floorViolation = SigningRecordFloor
-                .violation(version.isRecordingEnabled(), version.getPersistenceMode());
-        if (floorViolation.isPresent()) {
-            return Optional.of("it does not meet the signing-record floor: " + floorViolation.get());
         }
         if (EffectiveTimestampPolicy.usable(version.getDefaultPolicyId()).isEmpty()) {
             return Optional.of("it has no default policy ID, and content signing's timestamp requests name no policy");
