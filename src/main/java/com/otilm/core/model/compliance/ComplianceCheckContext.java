@@ -150,7 +150,7 @@ public class ComplianceCheckContext {
             ComplianceSubject subject) throws ConnectorException, RuleException {
         for (ComplianceProfileRule profileRule : profileContext.getInternalRules()) {
             if (isOfAnotherType(profileRule, subject.getType())) {
-                subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule);
+                subjectHandler.removeStoredOutcome(subject.getUuid(), null, profileRule);
                 continue;
             }
             // skip rules that do not match the resource and type
@@ -158,7 +158,7 @@ public class ComplianceCheckContext {
                 continue;
             }
             if (readsFieldsMissingOn(profileRule.getInternalRule(), subject)) {
-                subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule);
+                subjectHandler.removeStoredOutcome(subject.getUuid(), null, profileRule);
                 continue;
             }
             subjectHandler.evaluateInternalRule(subject.getUuid(), profileRule);
@@ -169,7 +169,8 @@ public class ComplianceCheckContext {
                     .getValue()
                     .stream()
                     .filter(profileRule -> isOfAnotherType(profileRule, subject.getType()))
-                    .forEach(profileRule -> subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule));
+                    .forEach(profileRule -> subjectHandler
+                            .removeStoredOutcome(subject.getUuid(), providerRules.getKey(), profileRule));
             List<ComplianceProfileRule> rulesToCheck = providerRules
                     .getValue()
                     .stream()

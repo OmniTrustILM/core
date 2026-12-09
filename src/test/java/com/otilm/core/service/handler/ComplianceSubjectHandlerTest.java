@@ -10,6 +10,7 @@ import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto;
 import com.otilm.core.service.writer.ComplianceSubjectWriter;
 import jakarta.persistence.EntityManager;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
@@ -57,7 +58,7 @@ class ComplianceSubjectHandlerTest {
         ComplianceProfileRule ruleOfAnotherType = createProviderProfileRule(connectorUuid, sharedRuleUuid);
 
         // when
-        handler.removeStoredOutcome(subjectUuid, ruleOfAnotherType);
+        handler.removeStoredOutcome(subjectUuid, PROVIDER_KEY, ruleOfAnotherType);
 
         // then
         ComplianceResultDto result = handler.getSubjectContexts().get(subjectUuid).getComplianceResult();
@@ -77,12 +78,46 @@ class ComplianceSubjectHandlerTest {
         ComplianceProfileRule ruleOfAnotherType = createProviderProfileRule(connectorUuid, ruleUuid);
 
         // when
-        handler.removeStoredOutcome(subjectUuid, ruleOfAnotherType);
+        handler.removeStoredOutcome(subjectUuid, PROVIDER_KEY, ruleOfAnotherType);
 
         // then
         ComplianceResultDto result = handler.getSubjectContexts().get(subjectUuid).getComplianceResult();
         assertThat(result.getProviderRules().getFirst().getNotCompliant()).isEmpty();
     }
+
+    @Test
+    void dropsTheStoredFailureOfAnotherConnector_whenThisCheckRecordedTheSameRuleUuidForAConnector() {
+        // given
+        UUID subjectUuid = UUID.randomUUID();
+        UUID checkedConnectorUuid = UUID.randomUUID();
+        UUID storedConnectorUuid = UUID.randomUUID();
+        UUID sharedRuleUuid = UUID.randomUUID();
+        when(subject.getUuid()).thenReturn(subjectUuid);
+        when(subject.getComplianceResult())
+                .thenReturn(createResultWithStoredFailure(storedConnectorUuid, sharedRuleUuid));
+        ComplianceSubjectHandler<ComplianceSubject> handler = createHandlerCheckingByProfiles();
+        handler.initSubjectComplianceResult(subject);
+        handler
+                .addProviderRuleResult(subjectUuid, "checked-provider", checkedConnectorUuid, KIND, sharedRuleUuid,
+                        null, ComplianceRuleStatus.NOK);
+        ComplianceProfileRule ruleOfAnotherType = createProviderProfileRule(storedConnectorUuid, sharedRuleUuid);
+
+        // when
+        handler.removeStoredOutcome(subjectUuid, "stored-provider", ruleOfAnotherType);
+
+        // then
+        ComplianceResultDto result = handler.getSubjectContexts().get(subjectUuid).getComplianceResult();
+        assertThat(result.getProviderRules())
+                .filteredOn(provider -> provider.getConnectorUuid().equals(storedConnectorUuid))
+                .singleElement()
+                .satisfies(provider -> assertThat(provider.getNotCompliant()).isEmpty());
+        assertThat(result.getProviderRules())
+                .filteredOn(provider -> provider.getConnectorUuid().equals(checkedConnectorUuid))
+                .singleElement()
+                .satisfies(provider -> assertThat(provider.getNotCompliant()).containsExactly(sharedRuleUuid));
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private ComplianceSubjectHandler<ComplianceSubject> createHandlerCheckingByProfiles() {
         return new ComplianceSubjectHandler<>(true, Resource.CERTIFICATE, triggerEvaluator, repository,
@@ -105,7 +140,7 @@ class ComplianceSubjectHandlerTest {
         provider.setNotApplicable(new HashSet<>());
         provider.setNotAvailable(new HashSet<>());
         ComplianceResultDto result = new ComplianceResultDto();
-        result.setProviderRules(List.of(provider));
+        result.setProviderRules(new ArrayList<>(List.of(provider)));
         return result;
     }
 }

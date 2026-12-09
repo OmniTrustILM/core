@@ -1753,6 +1753,8 @@ class ComplianceServiceITest extends BaseComplianceTest {
         return certificateRepository.save(certificate);
     }
 
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
     private UUID createInternalRule(FilterField field, Object value) throws Exception {
         var condition = new ConditionItemRequestDto();
         condition.setFieldSource(FilterFieldSource.PROPERTY);

@@ -215,7 +215,7 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
      * Drops the outcome an earlier check stored for a rule that does not apply to the subject, so a check by profile
      * does not keep it. An outcome recorded in this check, and the outcomes other checks stored, stay.
      */
-    public void removeStoredOutcome(UUID subjectUuid, ComplianceProfileRule profileRule) {
+    public void removeStoredOutcome(UUID subjectUuid, String providerKey, ComplianceProfileRule profileRule) {
         if (!checkByProfiles) {
             return;
         }
@@ -227,11 +227,10 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
             removeOutcome(complianceResultDto.getInternalRules(), internalRuleUuid);
         }
         UUID providerRuleUuid = profileRule.getComplianceRuleUuid();
-        if (providerRuleUuid != null && subjectContext
+        Set<UUID> checkedProviderRules = subjectContext
                 .getCheckedProviderRulesMap()
-                .values()
-                .stream()
-                .noneMatch(checked -> checked.contains(providerRuleUuid))) {
+                .getOrDefault(providerKey, Set.of());
+        if (providerRuleUuid != null && !checkedProviderRules.contains(providerRuleUuid)) {
             removeProviderOutcome(complianceResultDto, profileRule.getConnectorUuid(), profileRule.getKind(),
                     providerRuleUuid);
         }
