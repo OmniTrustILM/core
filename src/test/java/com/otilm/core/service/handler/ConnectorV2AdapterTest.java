@@ -188,7 +188,7 @@ class ConnectorV2AdapterTest {
         }
 
         @Test
-        void namesALevelTheConnectorLeftUnnamed() throws Exception {
+        void composesTheLevelName_whenTheConnectorLeftItUnnamed() throws Exception {
             // given
             SignatureFormattingDeclarationDto declared = aFamilyDeclaration()
                     .withHighestLevel(SignatureLevel.SIGNED)

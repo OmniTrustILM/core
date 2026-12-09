@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SignatureLevelNamesTest {
 
     @Test
-    void keepsTheNamesTheConnectorGave() {
+    void keepsTheDeclaredNames_whenTheConnectorNamedEveryLevel() {
         // given
         var named = aFamilyDeclaration().withHighestLevel(SignatureLevel.TIMESTAMPED).buildDeclaration();
 
@@ -20,7 +20,7 @@ class SignatureLevelNamesTest {
         SignatureFormattingDeclarationDto result = SignatureLevelNames.withEveryLevelNamed(named);
 
         // then
-        assertThat(levelNamesOf(result)).containsExactly("PAdES-B-B", "PAdES-B-T");
+        assertThat(extractLevelNames(result)).containsExactly("PAdES-B-B", "PAdES-B-T");
     }
 
     @Test
@@ -35,7 +35,7 @@ class SignatureLevelNamesTest {
         SignatureFormattingDeclarationDto result = SignatureLevelNames.withEveryLevelNamed(soleUnnamedLevel);
 
         // then
-        assertThat(levelNamesOf(result)).containsExactly("PAdES");
+        assertThat(extractLevelNames(result)).containsExactly("PAdES");
     }
 
     @Test
@@ -50,11 +50,11 @@ class SignatureLevelNamesTest {
         SignatureFormattingDeclarationDto result = SignatureLevelNames.withEveryLevelNamed(unnamedTimestampedLevel);
 
         // then
-        assertThat(levelNamesOf(result)).containsExactly("PAdES-B-B", "PAdES Timestamped");
+        assertThat(extractLevelNames(result)).containsExactly("PAdES-B-B", "PAdES Timestamped");
     }
 
     @Test
-    void leavesTheDeclaredLevelsUnchanged() {
+    void leavesTheDeclaredLevelsUnchanged_whenItComposesAName() {
         // given
         var stored = aFamilyDeclaration()
                 .withHighestLevel(SignatureLevel.SIGNED)
@@ -65,12 +65,12 @@ class SignatureLevelNamesTest {
         SignatureLevelNames.withEveryLevelNamed(stored);
 
         // then
-        assertThat(levelNamesOf(stored)).containsExactly((String) null);
+        assertThat(extractLevelNames(stored)).containsExactly((String) null);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static List<String> levelNamesOf(SignatureFormattingDeclarationDto declaration) {
+    private static List<String> extractLevelNames(SignatureFormattingDeclarationDto declaration) {
         return declaration
                 .getFamilies()
                 .getFirst()

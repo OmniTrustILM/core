@@ -165,7 +165,7 @@ class InternalTimestampSourceTest {
     }
 
     @Test
-    void issuesATokenFromAProfileThatRecordsNothing() throws Exception {
+    void issuesAToken_whenTheProfileRecordsNothing() throws Exception {
         // given
         var recordingOff = aSigningProfile()
                 .withName(PROFILE_NAME)
@@ -182,7 +182,7 @@ class InternalTimestampSourceTest {
     }
 
     @Test
-    void issuesATokenFromAProfileThatRecordsOnABestEffortBasis() throws Exception {
+    void issuesAToken_whenTheProfileRecordsOnABestEffortBasis() throws Exception {
         // given
         var bestEffortRecording = aSigningProfile()
                 .withName(PROFILE_NAME)

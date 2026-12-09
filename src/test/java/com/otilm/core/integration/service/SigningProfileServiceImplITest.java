@@ -5706,7 +5706,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void namesALevelTheConnectorLeftUnnamed() throws Exception {
+        void composesTheLevelName_whenTheConnectorLeftItUnnamed() throws Exception {
             // given
             var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
             declarationRepository
