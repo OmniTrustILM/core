@@ -37,8 +37,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
 import static com.otilm.core.util.builders.SignatureFamilyDeclarationDtoBuilder.aFamilyDeclaration;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -405,12 +407,12 @@ class ContentSigningWorkflowValidatorTest {
             stubTimestampingProfile(recordingOff, SigningRecordPersistenceMode.DEFERRED_DURABLE, false);
 
             // when
-            ThrowingCallable validate = () -> validator
+            Throwable thrown = catchThrowable(() -> validator
                     .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, recordingOff),
-                            connector, SIGNATURE_ALGORITHM, null);
+                            connector, SIGNATURE_ALGORITHM, null));
 
             // then
-            assertThatCode(validate).doesNotThrowAnyException();
+            assertThat(thrown).isNull();
         }
 
         @Test
@@ -421,12 +423,12 @@ class ContentSigningWorkflowValidatorTest {
             stubTimestampingProfile(bestEffortRecording, SigningRecordPersistenceMode.BEST_EFFORT, true);
 
             // when
-            ThrowingCallable validate = () -> validator
+            Throwable thrown = catchThrowable(() -> validator
                     .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, bestEffortRecording),
-                            connector, SIGNATURE_ALGORITHM, null);
+                            connector, SIGNATURE_ALGORITHM, null));
 
             // then
-            assertThatCode(validate).doesNotThrowAnyException();
+            assertThat(thrown).isNull();
         }
 
         @Test

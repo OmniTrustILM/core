@@ -184,11 +184,11 @@ class ConnectorV2AdapterTest {
             ConnectInfoV2 connectInfo = adapter.checkConnection(connectorInfo);
 
             // then
-            assertThat(connectInfo.getSignatureFormattingDeclaration()).usingRecursiveComparison().isEqualTo(declared);
+            assertThat(connectInfo.getSignatureFormattingDeclaration()).isSameAs(declared);
         }
 
         @Test
-        void composesTheLevelName_whenTheConnectorLeftItUnnamed() throws Exception {
+        void keepsTheLevelUnnamed_whenTheConnectorLeftItUnnamed() throws Exception {
             // given
             SignatureFormattingDeclarationDto declared = aFamilyDeclaration()
                     .withHighestLevel(SignatureLevel.SIGNED)
@@ -205,7 +205,7 @@ class ConnectorV2AdapterTest {
             // then
             assertThat(connectInfo.getSignatureFormattingDeclaration().getFamilies().getFirst().getLevels())
                     .extracting(SignatureLevelDeclarationDto::getName)
-                    .containsExactly("PAdES");
+                    .containsOnlyNulls();
         }
 
         @ParameterizedTest

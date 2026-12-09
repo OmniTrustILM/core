@@ -12,6 +12,7 @@ import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttributeV3;
+import com.otilm.api.model.client.connector.ConnectRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
@@ -60,11 +61,15 @@ import com.otilm.api.model.connector.cryptography.v2.operations.SignatureAlgorit
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
+import com.otilm.api.model.core.connector.AuthType;
 import com.otilm.api.model.core.connector.ConnectorStatus;
+import com.otilm.api.model.core.connector.v2.ConnectInfo;
+import com.otilm.api.model.core.connector.v2.ConnectInfoV2;
 import com.otilm.api.model.core.connector.v2.ConnectorDetailDto;
 import com.otilm.api.model.core.cryptography.key.KeyDetailDto;
 import com.otilm.api.model.core.cryptography.key.KeyState;
@@ -5727,6 +5732,56 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
+        void storesTheLevelUnnamed_whenTheConnectorLeftItUnnamed() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            contentSigningFormattingMock.stubDeclaration(padesWithAnUnnamedSignedLevel());
+
+            // when
+            connectorService.reconnect(SecuredUUID.fromUUID(connectorUuid));
+
+            // then
+            SignatureFormattingDeclarationDto stored = declarationRepository
+                    .findById(connectorUuid)
+                    .orElseThrow()
+                    .getDeclaration();
+            assertThat(stored.getFamilies().getFirst().getLevels())
+                    .extracting(SignatureLevelDeclarationDto::getName)
+                    .containsOnlyNulls();
+        }
+
+        @Test
+        void namesTheLevelInTheReconnectAnswer_whenTheConnectorLeftItUnnamed() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            contentSigningFormattingMock.stubDeclaration(padesWithAnUnnamedSignedLevel());
+
+            // when
+            ConnectInfo reconnected = connectorService.reconnect(SecuredUUID.fromUUID(connectorUuid));
+
+            // then
+            assertThat(extractLevelNames(reconnected)).containsExactly("PAdES");
+        }
+
+        @Test
+        void namesTheLevelInTheConnectAnswer_whenTheConnectorLeftItUnnamed() throws Exception {
+            // given
+            contentSigningFormattingMock.stubDeclaration(padesWithAnUnnamedSignedLevel());
+            var request = new ConnectRequestDto();
+            request.setUrl(contentSigningFormattingMock.getUrl());
+            request.setAuthType(AuthType.NONE);
+
+            // when
+            List<ConnectInfo> answers = connectorService.connect(request);
+
+            // then
+            assertThat(answers)
+                    .filteredOn(ConnectInfoV2.class::isInstance)
+                    .singleElement()
+                    .satisfies(answer -> assertThat(extractLevelNames(answer)).containsExactly("PAdES"));
+        }
+
+        @Test
         void returnsNothing_whenTheConnectorServesNoContentSigning() throws Exception {
             // given — the timestamping formatting connector declares no content-signing family
 
@@ -5750,6 +5805,27 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
             // then
             assertThatThrownBy(listDeclarations).isInstanceOf(NotFoundException.class);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────────
+
+        private static SignatureFormattingDeclarationDto padesWithAnUnnamedSignedLevel() {
+            return aFamilyDeclaration(SignatureFamilyFixtures.PADES)
+                    .withHighestLevel(SignatureLevel.SIGNED)
+                    .withLevelName(SignatureLevel.SIGNED, null)
+                    .buildDeclaration();
+        }
+
+        private static List<String> extractLevelNames(ConnectInfo answer) {
+            SignatureFormattingDeclarationDto declaration = ((ConnectInfoV2) answer)
+                    .getSignatureFormattingDeclaration();
+            return declaration
+                    .getFamilies()
+                    .getFirst()
+                    .getLevels()
+                    .stream()
+                    .map(SignatureLevelDeclarationDto::getName)
+                    .toList();
         }
     }
 
