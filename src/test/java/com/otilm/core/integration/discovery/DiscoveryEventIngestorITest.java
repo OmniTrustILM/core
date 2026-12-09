@@ -1,5 +1,6 @@
 package com.otilm.core.integration.discovery;
 
+import com.otilm.api.model.client.metadata.ResponseMetadata;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
@@ -220,12 +221,12 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
                 .getMappedMetadataContent(
                         ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, uploaded.getUuid()).build()))
                 .flatExtracting(group -> group.getItems())
-                .extracting(attribute -> attribute.getName())
+                .extracting(ResponseMetadata::getName)
                 .contains("position");
     }
 
     @Test
-    void stagesOnlyTheValidCertificate_whenItemsDeclareAnIncorrectOrUnsupportedType() throws Exception {
+    void stagesOnlyTheValidCertificate_whenItemsDeclareAnIncorrectOrUnsupportedType() {
         // given
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
         byte[] x509 = Base64.getDecoder().decode(CERTIFICATE_DATA);
@@ -252,8 +253,8 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
         String wirePage = """
                 {"highestSequence": 3, "more": false, "items": [
                   {"sequence": 1, "uniqueRef": "first", "payload": {"resource":"certificates","certificateData":"%s"}},
-                  {"sequence": 2, "uniqueRef": "last", "payload": {"resource":"certificates","certificateData":"%s"}},
-                  {"sequence": 3, "uniqueRef": "future", "payload": {"resource":"futureResource"}}
+                  {"sequence": 2, "uniqueRef": "future", "payload": {"resource":"futureResource"}},
+                  {"sequence": 3, "uniqueRef": "last", "payload": {"resource":"certificates","certificateData":"%s"}}
                 ]}
                 """.formatted(CERTIFICATE_DATA, CERTIFICATE_DATA);
         DiscoveryResultsResponseDto page = ObjectMapperFactory
@@ -750,14 +751,14 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
         return item(sequence, uniqueRef, payload);
     }
 
-    private DiscoveredItemDto typedCertificate(long sequence, String ref, CertificateType type, byte[] content) {
+    private static DiscoveredItemDto typedCertificate(long sequence, String ref, CertificateType type, byte[] content) {
         DiscoveredCertificateDto payload = new DiscoveredCertificateDto();
         payload.setCertificateType(type);
         payload.setCertificateData(Base64.getEncoder().encodeToString(content));
         return item(sequence, ref, payload);
     }
 
-    private DiscoveredItemDto item(long sequence, String uniqueRef, DiscoveredItemPayloadDto payload) {
+    private static DiscoveredItemDto item(long sequence, String uniqueRef, DiscoveredItemPayloadDto payload) {
         DiscoveredItemDto item = new DiscoveredItemDto();
         item.setSequence(sequence);
         item.setUniqueRef(uniqueRef);

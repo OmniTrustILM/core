@@ -1948,12 +1948,16 @@ public class CertificateServiceImpl
         entity.setFingerprint(fingerprint);
         entity.setCertificateContent(content);
         CertificateUtil.prepareIssuedCertificate(entity, certificate);
-        return storeDiscoveredCertificate(entity);
+        return insertDiscovered(entity);
     }
 
     @Override
     @Transactional(noRollbackFor = NotFoundException.class)
     public DiscoveredCertificateImport storeDiscoveredCertificate(Certificate entity) throws NotFoundException {
+        return insertDiscovered(entity);
+    }
+
+    private DiscoveredCertificateImport insertDiscovered(Certificate entity) throws NotFoundException {
         // The native insert bypasses @PrePersist and the auditing listener.
         OffsetDateTime now = OffsetDateTime.now();
         entity.setUuid(UUID.randomUUID());
