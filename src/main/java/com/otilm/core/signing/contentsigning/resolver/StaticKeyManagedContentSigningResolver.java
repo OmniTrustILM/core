@@ -50,8 +50,8 @@ public class StaticKeyManagedContentSigningResolver implements SigningProfileRes
     }
 
     /**
-     * Checks the saved profile values against the cached formatter listing. The engine checks request attributes
-     * against the same listing.
+     * Checks the saved profile values against the cached formatter listing. The engine checks signing request
+     * attributes against the same listing.
      */
     @Override
     public ResolvedManagedContentSigningProfile resolve(SigningProfileModel<?, ?> model) throws SigningEngineException {
@@ -71,8 +71,8 @@ public class StaticKeyManagedContentSigningResolver implements SigningProfileRes
         return new ResolvedManagedContentSigningProfile(model.uuid(), model.name(), model.description(),
                 model.version(), model.enabled(), model.enabledProtocols(),
                 workflow.signatureFormattingConnectorAttributes(), formattingDefinitions,
-                workflow.allowedRequestAttributes(), familyDeclaration, workflow.level(), timestampSourceProfileName,
-                workflow.certificatePurpose(), connector, resolvedScheme);
+                workflow.allowedSigningRequestAttributes(), familyDeclaration, workflow.level(),
+                timestampSourceProfileName, workflow.certificatePurpose(), connector, resolvedScheme);
     }
 
     private ApiClientConnectorInfo resolveFormattingConnector(UUID connectorUuid) throws SigningEngineException {

@@ -177,13 +177,14 @@ class FormattingAttributeDefinitionsTest {
     class Store {
 
         @Test
-        void storesTheRequestAttributesWithTheProfileAttributes_whenTheProfileSignsContent() throws Exception {
+        void storesTheSigningRequestAttributesWithTheSigningProfileAttributes_whenTheProfileSignsContent()
+                throws Exception {
             // given
-            BaseAttribute profileAttribute = aDataAttribute().withName("data_formattingPolicy").build();
-            DataAttributeV3 requestAttribute = aDataAttribute().withName("data_formattingLocation").build();
+            BaseAttribute signingProfileAttribute = aDataAttribute().withName("data_formattingPolicy").build();
+            DataAttributeV3 signingRequestAttribute = aDataAttribute().withName("data_formattingLocation").build();
             when(contentSigningFormattingAttributes.aggregate(any(), any(), any()))
-                    .thenReturn(new ContentSigningFormattingDefinitions(List.of(profileAttribute),
-                            List.of(requestAttribute)));
+                    .thenReturn(new ContentSigningFormattingDefinitions(List.of(signingProfileAttribute),
+                            List.of(signingRequestAttribute)));
 
             // when
             definitions.forContentSigning(formatter, contentSigningWorkflowAt(SignatureLevel.SIGNED));
@@ -195,7 +196,7 @@ class FormattingAttributeDefinitionsTest {
                             stored.capture());
             assertThat(stored.getValue())
                     .extracting(BaseAttribute::getName)
-                    .containsExactly(profileAttribute.getName(), requestAttribute.getName());
+                    .containsExactly(signingProfileAttribute.getName(), signingRequestAttribute.getName());
         }
     }
 

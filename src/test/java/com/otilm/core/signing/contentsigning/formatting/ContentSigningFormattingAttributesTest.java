@@ -129,7 +129,7 @@ class ContentSigningFormattingAttributesTest {
                     .aggregate(connector, FAMILY, SignatureLevel.SIGNED);
 
             // then
-            assertThat(aggregated.profileAttributes())
+            assertThat(aggregated.signingProfileAttributes())
                     .extracting(BaseAttribute::getName)
                     .containsExactlyInAnyOrder("reason", "padding");
             verify(apiClient, never())
@@ -138,14 +138,14 @@ class ContentSigningFormattingAttributesTest {
         }
 
         @Test
-        void returnsRequestAttributesApart_whenComputeDtbsListsThem() throws Exception {
+        void returnsSigningRequestAttributesApart_whenComputeDtbsListsThem() throws Exception {
             // given
-            var requestAttribute = attribute("reason");
-            var profileAttribute = attribute("padding");
+            var signingRequestAttribute = attribute("reason");
+            var signingProfileAttribute = attribute("padding");
             when(connectorApiFactory.getSignatureFormattingApiClientV2(connector)).thenReturn(apiClient);
             when(apiClient.listFormattingAttributes(connector, SignatureFormattingOperation.COMPUTE_DTBS, FAMILY))
-                    .thenReturn(
-                            new SignatureFormattingAttributesDto(List.of(profileAttribute), List.of(requestAttribute)));
+                    .thenReturn(new SignatureFormattingAttributesDto(List.of(signingProfileAttribute),
+                            List.of(signingRequestAttribute)));
             when(apiClient
                     .listFormattingAttributes(connector, SignatureFormattingOperation.EMBED_SIGNATURE_VALUE, FAMILY))
                     .thenReturn(createProfileListing());
@@ -155,8 +155,8 @@ class ContentSigningFormattingAttributesTest {
                     .aggregate(connector, FAMILY, SignatureLevel.SIGNED);
 
             // then
-            assertThat(aggregated.requestAttributes()).containsExactly(requestAttribute);
-            assertThat(aggregated.profileAttributes()).containsExactly(profileAttribute);
+            assertThat(aggregated.signingRequestAttributes()).containsExactly(signingRequestAttribute);
+            assertThat(aggregated.signingProfileAttributes()).containsExactly(signingProfileAttribute);
         }
 
         @Test
@@ -189,7 +189,7 @@ class ContentSigningFormattingAttributesTest {
                     .aggregate(connector, FAMILY, SignatureLevel.SIGNED);
 
             // then
-            assertThat(aggregated.profileAttributes()).hasSize(1);
+            assertThat(aggregated.signingProfileAttributes()).hasSize(1);
         }
 
         @Test
@@ -208,7 +208,9 @@ class ContentSigningFormattingAttributesTest {
                     .aggregate(connector, FAMILY, SignatureLevel.SIGNED);
 
             // then: no rejection, and only one copy survives the merge
-            assertThat(aggregated.profileAttributes()).extracting(BaseAttribute::getName).containsExactly("reason");
+            assertThat(aggregated.signingProfileAttributes())
+                    .extracting(BaseAttribute::getName)
+                    .containsExactly("reason");
         }
 
         @Test
@@ -287,7 +289,9 @@ class ContentSigningFormattingAttributesTest {
                     .aggregate(connector, FAMILY, SignatureLevel.SIGNED);
 
             // then
-            assertThat(aggregated.profileAttributes()).extracting(BaseAttribute::getName).containsExactly("padding");
+            assertThat(aggregated.signingProfileAttributes())
+                    .extracting(BaseAttribute::getName)
+                    .containsExactly("padding");
         }
 
         @Test
@@ -306,10 +310,10 @@ class ContentSigningFormattingAttributesTest {
     }
 
     @Nested
-    class RequestAttributeRules {
+    class SigningRequestAttributeRules {
 
         @Test
-        void rejectsTheListing_whenAnOperationOtherThanComputeDtbsListsRequestAttributes() throws Exception {
+        void rejectsTheListing_whenAnOperationOtherThanComputeDtbsListsSigningRequestAttributes() throws Exception {
             // given
             var listedOnEmbed = createRequestListing(attribute("reason"));
             stubListings(createProfileListing(), listedOnEmbed);
@@ -321,11 +325,11 @@ class ContentSigningFormattingAttributesTest {
             assertThatThrownBy(aggregate)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining(SignatureFormattingOperation.EMBED_SIGNATURE_VALUE.getCode())
-                    .hasMessageContaining("only computeDtbs lists request attributes");
+                    .hasMessageContaining("only computeDtbs lists signing request attributes");
         }
 
         @Test
-        void rejectsTheListing_whenARequestAttributeIsNotADataAttribute() throws Exception {
+        void rejectsTheListing_whenASigningRequestAttributeIsNotADataAttribute() throws Exception {
             // given
             var infoAttribute = new InfoAttributeV3();
             infoAttribute.setName("notice");
@@ -338,11 +342,11 @@ class ContentSigningFormattingAttributesTest {
             assertThatThrownBy(aggregate)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining(infoAttribute.getName())
-                    .hasMessageContaining("a request attribute must be a data attribute");
+                    .hasMessageContaining("a signing request attribute must be a data attribute");
         }
 
         @Test
-        void rejectsTheListing_whenANameIsBothAProfileAndARequestAttribute() throws Exception {
+        void rejectsTheListing_whenANameIsBothASigningProfileAndASigningRequestAttribute() throws Exception {
             // given
             var sharedName = "reason";
             stubListings(createRequestListing(attribute(sharedName)), createProfileListing(attribute(sharedName)));
@@ -358,7 +362,7 @@ class ContentSigningFormattingAttributesTest {
         }
 
         @Test
-        void rejectsTheListing_whenAGroupSharesARequestAttributesName() throws Exception {
+        void rejectsTheListing_whenAGroupSharesASigningRequestAttributesName() throws Exception {
             // given
             var sharedName = "reason";
             var grouped = attribute("location");
@@ -372,11 +376,11 @@ class ContentSigningFormattingAttributesTest {
             assertThatThrownBy(aggregate)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("'%s'".formatted(sharedName))
-                    .hasMessageContaining("a group and a request attribute need distinct names");
+                    .hasMessageContaining("a group and a signing request attribute need distinct names");
         }
 
         @Test
-        void rejectsTheListing_whenAGroupSharesAGroupedRequestAttributesName() throws Exception {
+        void rejectsTheListing_whenAGroupSharesAGroupedSigningRequestAttributesName() throws Exception {
             // given
             var sharedName = "reason";
             var groupedUnderAnother = attribute(sharedName);
@@ -392,11 +396,11 @@ class ContentSigningFormattingAttributesTest {
             assertThatThrownBy(aggregate)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("'%s'".formatted(sharedName))
-                    .hasMessageContaining("a group and a request attribute need distinct names");
+                    .hasMessageContaining("a group and a signing request attribute need distinct names");
         }
 
         @Test
-        void rejectsTheListing_whenARequestAttributesGroupIsBlank() throws Exception {
+        void rejectsTheListing_whenASigningRequestAttributesGroupIsBlank() throws Exception {
             // given
             var underABlankGroup = attribute("location");
             underABlankGroup.getProperties().setGroup(" ");
@@ -413,7 +417,7 @@ class ContentSigningFormattingAttributesTest {
         }
 
         @Test
-        void rejectsTheListing_whenARequestAttributeTakesAReservedGroup() throws Exception {
+        void rejectsTheListing_whenASigningRequestAttributeTakesAReservedGroup() throws Exception {
             // given
             var reservedGroup = ReservedAttributeGroups.PREFIX + "signer";
             var underAReservedGroup = attribute("location");
@@ -431,7 +435,7 @@ class ContentSigningFormattingAttributesTest {
         }
 
         @Test
-        void rejectsTheListing_whenAProfileAttributeTakesAReservedGroup() throws Exception {
+        void rejectsTheListing_whenASigningProfileAttributeTakesAReservedGroup() throws Exception {
             // given
             var reservedGroup = ReservedAttributeGroups.PREFIX + "signer";
             var underAReservedGroup = attribute("reason");
@@ -517,11 +521,11 @@ class ContentSigningFormattingAttributesTest {
                     .aggregate(connector, FAMILY, SignatureLevel.SIGNED);
 
             // then
-            assertThat(aggregated.profileAttributes()).containsExactly(underAnOrdinaryGroup);
+            assertThat(aggregated.signingProfileAttributes()).containsExactly(underAnOrdinaryGroup);
         }
 
         @Test
-        void rejectsTheListing_whenItDeclaresARequestAttributeTwiceDifferently() throws Exception {
+        void rejectsTheListing_whenItDeclaresASigningRequestAttributeTwiceDifferently() throws Exception {
             // given
             var location = attribute("location");
             var divergentLocation = attribute("location");
@@ -562,12 +566,12 @@ class ContentSigningFormattingAttributesTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static SignatureFormattingAttributesDto createRequestListing(BaseAttribute... requestAttributes) {
-        return new SignatureFormattingAttributesDto(List.of(), List.of(requestAttributes));
+    private static SignatureFormattingAttributesDto createRequestListing(BaseAttribute... signingRequestAttributes) {
+        return new SignatureFormattingAttributesDto(List.of(), List.of(signingRequestAttributes));
     }
 
-    private static SignatureFormattingAttributesDto createProfileListing(BaseAttribute... profileAttributes) {
-        return new SignatureFormattingAttributesDto(List.of(profileAttributes), List.of());
+    private static SignatureFormattingAttributesDto createProfileListing(BaseAttribute... signingProfileAttributes) {
+        return new SignatureFormattingAttributesDto(List.of(signingProfileAttributes), List.of());
     }
 
     private static InfoAttributeV3 createInfoAttributeInGroup(String name, String group) {
