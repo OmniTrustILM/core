@@ -964,6 +964,8 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
                                         rowUuids));
             }
         } catch (CertificateException | IOException | NoSuchAlgorithmException | InvalidKeySpecException e) {
+            // Losing this silently is how a run reported clean with the alternative key absent, so the
+            // failure travels as an entry the key phase can report rather than only a log line.
             logger
                     .error("Could not parse alternative public key of certificate {}: {}", certificate.getUuid(),
                             e.getMessage());
