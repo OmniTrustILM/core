@@ -1795,6 +1795,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             var typeWithoutAnEntity = CertificateType.SSH;
             CertificateTypeHandler handlerWithoutAnEntity = mock(CertificateTypeHandler.class);
             when(handlerWithoutAnEntity.typeCode()).thenReturn(typeWithoutAnEntity.getCode());
+            when(handlerWithoutAnEntity.readCertificateForStorage(any())).thenCallRealMethod();
             certificateService
                     .setTypeHandlerRegistry(new CertificateTypeHandlerRegistry(List.of(handlerWithoutAnEntity)));
 
