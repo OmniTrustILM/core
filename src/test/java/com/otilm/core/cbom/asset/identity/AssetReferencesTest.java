@@ -3,6 +3,7 @@ package com.otilm.core.cbom.asset.identity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,31 +40,62 @@ class AssetReferencesTest {
     }
 
     @Test
-    void aRelatedAlgorithmNamesTheCertificateSignatureWhenNoExplicitTypeIsPresent() {
-        assertThat(AssetReferences
-                .of(certificate("\"relatedCryptographicAssets\":["
-                        + "{\"type\":\"algorithm\",\"ref\":\"sig\"},{\"type\":\"publicKey\",\"ref\":\"key\"}]")))
+    void usesGenericAlgorithmAsSignature_whenNoDedicatedReferenceExists() {
+        // given
+        var signatureRef = "sig";
+        var publicKeyRef = "key";
+        var certificate = certificate("""
+                "relatedCryptographicAssets": [
+                    {"type": "algorithm", "ref": "%s"},
+                    {"type": "publicKey", "ref": "%s"}
+                ]""".formatted(signatureRef, publicKeyRef));
+
+        // when
+        List<AssetReferences.Reference> references = AssetReferences.of(certificate);
+
+        // then
+        assertThat(references)
                 .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
-                .containsExactly(tuple(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, "key"),
-                        tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "sig"));
+                .containsExactly(tuple(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, publicKeyRef),
+                        tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, signatureRef));
     }
 
     @Test
-    void aDedicatedSignatureReferenceTakesPriorityOverAGenericAlgorithm() {
-        assertThat(AssetReferences
-                .of(certificate("\"signatureAlgorithmRef\":\"legacy\",\"relatedCryptographicAssets\":["
-                        + "{\"type\":\"algorithm\",\"ref\":\"generic\"}]")))
+    void prefersLegacySignatureReference_whenGenericAlgorithmIsAlsoPresent() {
+        // given
+        var legacySignatureRef = "legacy";
+        var genericAlgorithmRef = "generic";
+        var certificate = certificate("""
+                "signatureAlgorithmRef": "%s",
+                "relatedCryptographicAssets": [{"type": "algorithm", "ref": "%s"}]"""
+                .formatted(legacySignatureRef, genericAlgorithmRef));
+
+        // when
+        List<AssetReferences.Reference> references = AssetReferences.of(certificate);
+
+        // then
+        assertThat(references)
                 .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
-                .containsExactly(tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "legacy"));
+                .containsExactly(tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, legacySignatureRef));
     }
 
     @Test
-    void twoRelatedAlgorithmsLeaveTheCertificateSignatureAmbiguous() {
-        assertThat(AssetReferences
-                .of(certificate("\"relatedCryptographicAssets\":["
-                        + "{\"type\":\"algorithm\",\"ref\":\"sig\"},{\"type\":\"algorithm\"}]")))
+    void recordsAmbiguousSignatureReferences_whenOneOfTwoGenericAlgorithmsHasNoRef() {
+        // given
+        var signatureRef = "sig";
+        var certificate = certificate("""
+                "relatedCryptographicAssets": [
+                    {"type": "algorithm", "ref": "%s"},
+                    {"type": "algorithm"}
+                ]""".formatted(signatureRef));
+
+        // when
+        List<AssetReferences.Reference> references = AssetReferences.of(certificate);
+
+        // then
+        assertThat(references)
                 .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
-                .containsExactly(tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "sig"),
+                .containsExactly(tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, signatureRef),
                         tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, AssetReferences.UNUSABLE_REF));
     }
 
