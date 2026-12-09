@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Builds a family declaration the way a connector serving the family would send it, by default PAdES up to ARCHIVAL
+ * Builds a family declaration the way a connector serving the family would send it, by default PAdES up to TIMESTAMPED
  * with no algorithm list, which accepts every algorithm. An AdES family carries its ETSI label and baseline level
  * names, and PAdES accepts only the document itself where other families also accept its digest.
  */
@@ -28,11 +28,10 @@ public final class SignatureFamilyDeclarationDtoBuilder {
                     SignatureFamilyFixtures.CADES, "CAdES", SignatureFamilyFixtures.JADES, "JAdES");
 
     private static final Map<SignatureLevel, String> BASELINE_SUFFIXES = Map
-            .of(SignatureLevel.SIGNED, "B", SignatureLevel.TIMESTAMPED, "T", SignatureLevel.LONG_TERM, "LT",
-                    SignatureLevel.ARCHIVAL, "LTA");
+            .of(SignatureLevel.SIGNED, "B", SignatureLevel.TIMESTAMPED, "T");
 
     private String code = SignatureFamilyFixtures.PADES;
-    private SignatureLevel highestLevel = SignatureLevel.ARCHIVAL;
+    private SignatureLevel highestLevel = SignatureLevel.TIMESTAMPED;
     private Set<DocumentTransferMode> transferModes;
     private Set<SignatureAlgorithm> signatureAlgorithms;
     private Set<SignatureAlgorithm> timestampSignatureAlgorithms;
