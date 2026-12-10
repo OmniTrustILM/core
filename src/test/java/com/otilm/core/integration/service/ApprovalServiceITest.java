@@ -30,10 +30,13 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ApprovalServiceITest extends ApprovalProfileData {
 
@@ -261,6 +264,20 @@ class ApprovalServiceITest extends ApprovalProfileData {
         Assertions
                 .assertDoesNotThrow(() -> approvalInternalService
                         .evaluatePermissionChain(SecuredUUID.fromUUID(approval.getUuid())));
+    }
+
+    @Test
+    void throwsNotFoundNamingApproval_whenApprovalDoesNotExist() {
+        // given
+        var unknownApprovalUuid = UUID.randomUUID().toString();
+
+        // when
+        ThrowingCallable getApprovalDetail = () -> approvalService.getApprovalDetail(unknownApprovalUuid);
+
+        // then
+        assertThatThrownBy(getApprovalDetail)
+                .isInstanceOf(NotFoundException.class)
+                .hasMessage("Object of type 'Approval' identified by " + unknownApprovalUuid + " is not found.");
     }
 
     // SETTERs
