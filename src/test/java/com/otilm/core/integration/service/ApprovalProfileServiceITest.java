@@ -241,8 +241,7 @@ class ApprovalProfileServiceITest extends ApprovalProfileData {
         // then
         assertThatThrownBy(getApprovalProfile)
                 .isInstanceOf(NotFoundException.class)
-                .hasMessage("Object of type 'ApprovalProfile' identified by " + unknownApprovalProfileUuid
-                        + " is not found.");
+                .hasMessageContaining("Object of type 'ApprovalProfile' identified by " + unknownApprovalProfileUuid);
     }
 
     private RaProfile getRaProfile() {

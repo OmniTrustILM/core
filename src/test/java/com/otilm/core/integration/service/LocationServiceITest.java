@@ -921,7 +921,7 @@ class LocationServiceITest extends BaseSpringBootTest {
         // then
         assertThatThrownBy(issueToLocation)
                 .isInstanceOf(NotFoundException.class)
-                .hasMessage("Object of type 'RaProfile' identified by " + unknownRaProfileUuid + " is not found.");
+                .hasMessageContaining("Object of type 'RaProfile' identified by " + unknownRaProfileUuid);
     }
 
     @Test

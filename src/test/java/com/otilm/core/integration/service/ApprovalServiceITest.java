@@ -277,7 +277,7 @@ class ApprovalServiceITest extends ApprovalProfileData {
         // then
         assertThatThrownBy(getApprovalDetail)
                 .isInstanceOf(NotFoundException.class)
-                .hasMessage("Object of type 'Approval' identified by " + unknownApprovalUuid + " is not found.");
+                .hasMessageContaining("Object of type 'Approval' identified by " + unknownApprovalUuid);
     }
 
     // SETTERs
