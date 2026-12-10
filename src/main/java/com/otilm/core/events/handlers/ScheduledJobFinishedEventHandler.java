@@ -41,7 +41,8 @@ public class ScheduledJobFinishedEventHandler extends EventHandler<ScheduledJob>
 
             NotificationMessage notificationMessage = new NotificationMessage(eventContext.getEvent(),
                     Resource.SCHEDULED_JOB, scheduledJob.getUuid(), null,
-                    NotificationRecipient.buildUserNotificationRecipient(scheduledJob.getUserUuid()), eventData);
+                    NotificationRecipient.buildUserNotificationRecipient(scheduledJob.getUserUuid()), eventData,
+                    eventContext.getEventTimestamp());
             applicationEventPublisher.publishEvent(notificationMessage);
         }
     }
