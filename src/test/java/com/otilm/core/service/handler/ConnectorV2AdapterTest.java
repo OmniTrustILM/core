@@ -12,7 +12,9 @@ import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.ConnectorInterfaceInfo;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.connector.v2.InfoResponse;
+import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.api.model.core.connector.v2.ConnectInfoV2;
 import com.otilm.core.client.ConnectorApiFactory;
 import com.otilm.core.dao.entity.Connector;
@@ -183,6 +185,27 @@ class ConnectorV2AdapterTest {
 
             // then
             assertThat(connectInfo.getSignatureFormattingDeclaration()).isSameAs(declared);
+        }
+
+        @Test
+        void keepsTheLevelUnnamed_whenTheConnectorLeftItUnnamed() throws Exception {
+            // given
+            SignatureFormattingDeclarationDto declared = aFamilyDeclaration()
+                    .withHighestLevel(SignatureLevel.SIGNED)
+                    .withLevelName(SignatureLevel.SIGNED, null)
+                    .buildDeclaration();
+            ApiClientConnectorInfo connectorInfo = mock(ApiClientConnectorInfo.class);
+            adapter
+                    .setConnectorApiFactory(apiFactoryAnswering(connectorInfo,
+                            infoResponse(createContentSigningInterface()), declared));
+
+            // when
+            ConnectInfoV2 connectInfo = adapter.checkConnection(connectorInfo);
+
+            // then
+            assertThat(connectInfo.getSignatureFormattingDeclaration().getFamilies().getFirst().getLevels())
+                    .extracting(SignatureLevelDeclarationDto::getName)
+                    .containsOnlyNulls();
         }
 
         @ParameterizedTest
