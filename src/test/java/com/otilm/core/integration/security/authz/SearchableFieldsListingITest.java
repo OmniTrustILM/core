@@ -806,6 +806,8 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
         List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
 
         // then
+        assertThat(valuesOf(field(fields, FilterField.CVC_TERMINAL_TYPE)))
+                .containsExactly("0.4.0.127.0.7.3.1.2.1", "0.4.0.127.0.7.3.1.2.2", "0.4.0.127.0.7.3.1.2.3");
         assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
                 .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
     }
