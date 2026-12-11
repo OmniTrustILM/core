@@ -99,7 +99,6 @@ import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.builders.DataAttributeV3Builder;
@@ -3390,8 +3389,7 @@ class AttributeEngineITest extends BaseSpringBootTest {
             // then
             AttributeDefinition reloaded = inNewTransaction(
                     () -> attributeDefinitionRepository.findByAttributeUuid(attributeUuid).orElseThrow());
-            String storedPlaintext = SecretsUtil
-                    .decodeAndDecryptSecretString(reloaded.getEncryptedData().getFirst(), SecretEncodingVersion.V1);
+            String storedPlaintext = SecretsUtil.decodeAndDecryptSecretString(reloaded.getEncryptedData().getFirst());
             assertThat(updates).isEqualTo(1);
             assertThat(storedPlaintext).isEqualTo(secretDefault);
         }

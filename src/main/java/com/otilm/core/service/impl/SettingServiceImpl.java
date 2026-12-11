@@ -62,7 +62,6 @@ import com.otilm.core.service.renewal.refresh.RenewalInfoSettings;
 import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.settings.branding.BrandingSettingsValidator;
 import com.otilm.core.util.AttributeDefinitionUtils;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import jakarta.annotation.PostConstruct;
 import jakarta.validation.Validator;
@@ -1086,9 +1085,7 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
 
         // if request does not contain client secret, keep old one
         if (settingsDto.getClientSecret() != null && !settingsDto.getClientSecret().isEmpty()) {
-            settingsDto
-                    .setClientSecret(SecretsUtil
-                            .encryptAndEncodeSecretString(settingsDto.getClientSecret(), SecretEncodingVersion.V1));
+            settingsDto.setClientSecret(SecretsUtil.encryptAndEncodeSecretString(settingsDto.getClientSecret()));
         } else if (!isNewProvider) {
             OAuth2ProviderSettingsDto storedProviderSettings;
             try {

@@ -4,7 +4,6 @@ import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.settings.authentication.AuthenticationSettingsDto;
 import com.otilm.api.model.core.settings.authentication.OAuth2ProviderSettingsDto;
 import com.otilm.core.settings.SettingsCache;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import java.util.HashMap;
 import java.util.Map;
@@ -46,8 +45,7 @@ public class PlatformClientRegistrationRepository implements ClientRegistrationR
         return ClientRegistration
                 .withRegistrationId(registrationId)
                 .clientId(clientSettings.getClientId())
-                .clientSecret(SecretsUtil
-                        .decodeAndDecryptSecretString(clientSettings.getClientSecret(), SecretEncodingVersion.V1))
+                .clientSecret(SecretsUtil.decodeAndDecryptSecretString(clientSettings.getClientSecret()))
                 .authorizationGrantType(new AuthorizationGrantType("authorization_code"))
                 .redirectUri("{baseUrl}/login/oauth2/code/{registrationId}")
                 .scope(clientSettings.getScope())
