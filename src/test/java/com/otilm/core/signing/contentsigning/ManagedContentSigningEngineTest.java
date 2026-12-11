@@ -182,10 +182,11 @@ class ManagedContentSigningEngineTest {
             assertThat(captured.getValue().getFormattingAttributes())
                     .isEqualTo(profile.signatureFormattingConnectorAttributes());
             assertThat(captured.getValue().getSignerCertificateChain()).isNotEmpty();
+            assertThat(captured.getValue().getTargetLevel()).isEqualTo(SignatureLevel.SIGNED);
         }
 
         @Test
-        void sendsEmptyRequestAttributes_whenComputingTheDtbs() throws Exception {
+        void sendsEmptySigningRequestAttributes_whenComputingTheDtbs() throws Exception {
             // given
             ResolvedManagedContentSigningProfile profile = aSignedOnlyProfile();
             stubComputeDtbs(digestOf(DOCUMENT));
@@ -198,7 +199,7 @@ class ManagedContentSigningEngineTest {
             // then
             ArgumentCaptor<ComputeDtbsRequestDto> captured = ArgumentCaptor.forClass(ComputeDtbsRequestDto.class);
             verify(formattingClient).computeDtbs(any(), captured.capture());
-            assertThat(captured.getValue().getRequestAttributes()).isNotNull().isEmpty();
+            assertThat(captured.getValue().getSigningRequestAttributes()).isNotNull().isEmpty();
         }
 
         @Test
@@ -537,6 +538,27 @@ class ManagedContentSigningEngineTest {
             assertThat(signed.output()).isEqualTo(timestampedDocument);
             assertThat(signed.level()).isEqualTo(SignatureLevel.TIMESTAMPED);
             assertThat(signed.timestampSerials()).containsExactly(issuedSerial);
+        }
+
+        /** The target level lets the connector prepare the signature for the steps that follow. */
+        @Test
+        void passesTheTimestampedLevelToComputeDtbs() throws Exception {
+            // given
+            ResolvedManagedContentSigningProfile profile = aTimestampingProfile();
+            stubComputeDtbs(digestOf(DOCUMENT));
+            when(acquisitions.signDtbs(any(), any())).thenReturn(List.of("signature".getBytes()));
+            stubEmbedSignatureValue("signed document".getBytes());
+            stubSignatureTimestampImprint(new byte[32]);
+            stubIssuedTimestamp(BigInteger.ONE);
+            stubEmbedSignatureTimestamp("timestamped document".getBytes());
+
+            // when
+            engine.sign(request(), aSigningProfile().build(), profile, SigningProtocol.CSC_API);
+
+            // then
+            ArgumentCaptor<ComputeDtbsRequestDto> captured = ArgumentCaptor.forClass(ComputeDtbsRequestDto.class);
+            verify(formattingClient).computeDtbs(any(), captured.capture());
+            assertThat(captured.getValue().getTargetLevel()).isEqualTo(SignatureLevel.TIMESTAMPED);
         }
 
         @Test

@@ -24,6 +24,7 @@ import com.otilm.core.util.mockbeans.ProducerMocks;
 import com.otilm.core.util.seeders.AutoRenewalSeeder;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.List;
@@ -74,9 +75,10 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         // given
         Certificate due = seedCertificate(CertificateState.ISSUED, VALIDITY_LEFT, false);
         forceWindow(due, Duration.ofDays(-1));
+        var runTimestamp = OffsetDateTime.now().truncatedTo(ChronoUnit.MINUTES);
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(runTimestamp);
 
         // then
         assertThat(handled).isEqualTo(1);
@@ -86,6 +88,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         assertThat(message.getEvent()).isEqualTo(ResourceEvent.CERTIFICATE_RENEWAL_DUE);
         assertThat(message.getResource()).isEqualTo(Resource.CERTIFICATE);
         assertThat(message.getObjectUuid()).isEqualTo(due.getUuid());
+        assertThat(message.getEventTimestamp()).isEqualTo(runTimestamp);
     }
 
     @Test
@@ -97,7 +100,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         seedRenewal(renewed, successor);
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertNothingRaised(handled);
@@ -111,7 +114,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         seedLocationRenewals(renewedInOneLocation, null);
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertThat(handled).isEqualTo(1);
@@ -128,7 +131,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         seedLocationRenewals(renewedEverywhere, Instant.now());
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertNothingRaised(handled);
@@ -143,7 +146,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         certificateRepository.save(revoked);
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertNothingRaised(handled);
@@ -157,7 +160,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         forceWindow(expired, Duration.ofDays(-1));
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertNothingRaised(handled);
@@ -170,7 +173,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         forceWindow(archived, Duration.ofDays(-1));
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertNothingRaised(handled);
@@ -182,7 +185,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         seedCertificate(CertificateState.ISSUED, VALIDITY_LEFT, false);
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertNothingRaised(handled);
@@ -199,7 +202,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         renewalWindowWriter.write(windowRemoved.getUuid(), new WindowWrite.Policy(null));
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertNothingRaised(handled);
@@ -212,7 +215,7 @@ class CertificateRenewalDueITest extends BaseSpringBootTest {
         forceWindow(notYetDue, Duration.ofDays(1));
 
         // when
-        int handled = certificateService.handleRenewalDueCertificates();
+        int handled = certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertNothingRaised(handled);

@@ -24,43 +24,44 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Checks the request attributes set by a signing request against its Signing Profile and the formatter's listing. A
- * profile allows a grouped request attribute by its group and an ungrouped one by its own name.
+ * Checks the signing request attributes set by a signing request against its Signing Profile and the formatter's
+ * listing. A profile allows a grouped signing request attribute by its group and an ungrouped one by its own name.
  */
-public final class RequestAttributesCheck {
+public final class SigningRequestAttributesCheck {
 
-    private RequestAttributesCheck() {
+    private SigningRequestAttributesCheck() {
     }
 
     /**
-     * Refuses the request, naming every attribute that is a profile attribute, undeclared, sent twice, not allowed by
-     * the profile, or refused by its definition. The refusal leaves out each value, which may be personal data.
+     * Refuses the request, naming every attribute that is a signing profile attribute, undeclared, sent twice, not
+     * allowed by the profile, or refused by its definition. The refusal leaves out each value, which may be personal
+     * data.
      */
     public static void requireAccepted(String profileName, ContentSigningFormattingDefinitions definitions,
             Set<String> allowed, List<RequestAttribute> requested) throws SigningEngineException {
         Set<String> problems = problems(definitions, allowed, requested);
         if (!problems.isEmpty()) {
-            String refusal = "Request attributes refused: " + String.join("; ", problems);
+            String refusal = "Signing request attributes refused: " + String.join("; ", problems);
             throw new SigningEngineException(SigningEngineFailure.INVALID_INPUT,
                     "Signing Profile '%s' refuses the request. %s".formatted(profileName, refusal), refusal);
         }
     }
 
-    /** The allowed names outside the declared groups and ungrouped request attributes. */
+    /** The allowed names outside the declared groups and ungrouped signing request attributes. */
     public static List<String> undeclaredAllowedNames(ContentSigningFormattingDefinitions definitions,
             Set<String> allowed) {
         Set<String> permissionNames = definitions
-                .requestAttributes()
+                .signingRequestAttributes()
                 .stream()
-                .map(RequestAttributesCheck::permissionName)
+                .map(SigningRequestAttributesCheck::permissionName)
                 .collect(Collectors.toSet());
         return allowed.stream().filter(name -> !permissionNames.contains(name)).toList();
     }
 
     private static Set<String> problems(ContentSigningFormattingDefinitions definitions, Set<String> allowed,
             List<RequestAttribute> requested) {
-        Set<String> profileNames = definitions
-                .profileAttributes()
+        Set<String> signingProfileNames = definitions
+                .signingProfileAttributes()
                 .stream()
                 .map(BaseAttribute::getName)
                 .collect(Collectors.toSet());
@@ -73,10 +74,12 @@ public final class RequestAttributesCheck {
                 problems.add("'%s' is sent %d times".formatted(name, copies.size()));
             }
             DataAttribute definition = declared.get(name);
-            if (profileNames.contains(name)) {
-                problems.add("'%s' is a profile attribute, which only the Signing Profile sets".formatted(name));
+            if (signingProfileNames.contains(name)) {
+                problems
+                        .add("'%s' is a signing profile attribute, which only the Signing Profile sets"
+                                .formatted(name));
             } else if (definition == null) {
-                problems.add("'%s' is not a request attribute the formatter declares".formatted(name));
+                problems.add("'%s' is not a signing request attribute the formatter declares".formatted(name));
             } else if (!isAllowed(definition, allowed)) {
                 problems.add(notAllowedReason(definition));
             } else {
@@ -122,7 +125,7 @@ public final class RequestAttributesCheck {
         if (items.stream().anyMatch(item -> item == null || item.getData() == null)) {
             return Optional.of("'%s' carries an item without data".formatted(name));
         }
-        if (items.stream().anyMatch(RequestAttributesCheck::hasIncompleteData)) {
+        if (items.stream().anyMatch(SigningRequestAttributesCheck::hasIncompleteData)) {
             return Optional.of("'%s' carries incomplete content data".formatted(name));
         }
         DataAttributeProperties properties = propertiesOf(definition);
@@ -182,7 +185,7 @@ public final class RequestAttributesCheck {
     private static Map<String, DataAttribute> requestDefinitionsByName(
             ContentSigningFormattingDefinitions definitions) {
         return definitions
-                .requestAttributes()
+                .signingRequestAttributes()
                 .stream()
                 .collect(Collectors.toMap(DataAttribute::getName, Function.identity()));
     }

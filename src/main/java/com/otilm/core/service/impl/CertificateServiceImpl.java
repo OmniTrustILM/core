@@ -3028,16 +3028,16 @@ public class CertificateServiceImpl
     }
 
     @Override
-    public int handleExpiringCertificates() {
+    public int handleExpiringCertificates(OffsetDateTime runTimestamp) {
         List<UUID> expiringCertificates = certificateRepository.findExpiringCertificatesWithoutRenewal();
         for (UUID uuid : expiringCertificates) {
-            eventProducer.produceMessage(CertificateExpiringEventHandler.constructEventMessages(uuid));
+            eventProducer.produceMessage(CertificateExpiringEventHandler.constructEventMessages(uuid, runTimestamp));
         }
         return expiringCertificates.size();
     }
 
     @Override
-    public int handleRenewalDueCertificates() {
+    public int handleRenewalDueCertificates(OffsetDateTime runTimestamp) {
         Instant now = Instant.now();
         List<UUID> renewalDueCertificates = certificateRepository
                 .findUuidsUsingSecurityFilter(SecurityFilter.create(), (root, cb, cr) -> cb
@@ -3048,16 +3048,18 @@ public class CertificateServiceImpl
                                 RenewalEligibility.awaitingRenewalOrLocationRenewal(root, cb, cr)),
                         null, null);
         for (UUID uuid : renewalDueCertificates) {
-            eventProducer.produceMessage(CertificateRenewalDueEventHandler.constructEventMessages(uuid));
+            eventProducer.produceMessage(CertificateRenewalDueEventHandler.constructEventMessages(uuid, runTimestamp));
         }
         return renewalDueCertificates.size();
     }
 
     @Override
-    public int handleNonCompliantCertificatesReminders() {
-        List<UUID> certificates = certificateRepository.findNonCompliantCertificatesWithReminders(OffsetDateTime.now());
+    public int handleNonCompliantCertificatesReminders(OffsetDateTime runTimestamp) {
+        List<UUID> certificates = certificateRepository.findNonCompliantCertificatesWithReminders(runTimestamp);
         for (UUID uuid : certificates) {
-            eventProducer.produceMessage(CertificateNotCompliantEventHandler.constructReminderEventMessage(uuid));
+            eventProducer
+                    .produceMessage(
+                            CertificateNotCompliantEventHandler.constructReminderEventMessage(uuid, runTimestamp));
         }
         return certificates.size();
     }

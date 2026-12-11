@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class RequestAttributesCheckTest {
+class SigningRequestAttributesCheckTest {
 
     private static final String PROFILE_NAME = "pades-profile";
     private static final String SUB_FILTER = "data_subFilter";
@@ -59,7 +59,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(PAGE, "1"), value(TEXT, "Signed"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, allowed, requested);
 
             // then
@@ -73,7 +73,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(LOCATION, "Prague"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, allowed, requested);
 
             // then
@@ -81,16 +81,16 @@ class RequestAttributesCheckTest {
         }
 
         @Test
-        void refusesAProfileAttribute() {
+        void refusesASigningProfileAttribute() {
             // given
             var requested = List.of(value(SUB_FILTER, "ETSI.CAdES.detached"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
 
             // then
-            assertRefusalSays(check, SUB_FILTER, "profile attribute");
+            assertRefusalSays(check, SUB_FILTER, "signing profile attribute");
         }
 
         @Test
@@ -100,7 +100,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(undeclared, "someone"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(undeclared), requested);
 
             // then
@@ -113,7 +113,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(LOCATION, "Prague"), value(LOCATION, "Brno"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
 
             // then
@@ -126,7 +126,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(PAGE, "1"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
 
             // then
@@ -139,7 +139,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(PAGE, "1"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(PAGE), requested);
 
             // then
@@ -152,7 +152,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(REASON, "Approval"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
 
             // then
@@ -160,12 +160,12 @@ class RequestAttributesCheckTest {
         }
 
         @Test
-        void refusesEveryRequestAttribute_whenTheAllowedListIsEmpty() {
+        void refusesEverySigningRequestAttribute_whenTheAllowedListIsEmpty() {
             // given
             var requested = List.of(value(LOCATION, "Prague"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(), requested);
 
             // then
@@ -179,7 +179,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(LOCATION, notLettersOnly));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
 
             // then
@@ -192,7 +192,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(v2Value(LOCATION, "Prague"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
 
             // then
@@ -210,7 +210,7 @@ class RequestAttributesCheckTest {
             integerTypedString.setContentType(AttributeContentType.INTEGER);
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), List.of(integerTypedString));
 
             // then
@@ -223,7 +223,7 @@ class RequestAttributesCheckTest {
             var withoutContent = attributeCarrying(LOCATION, null);
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), List.of(withoutContent));
 
             // then
@@ -236,7 +236,7 @@ class RequestAttributesCheckTest {
             var withEmptyContent = attributeCarrying(LOCATION, List.of());
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), List.of(withEmptyContent));
 
             // then
@@ -249,7 +249,7 @@ class RequestAttributesCheckTest {
             var withNullItem = attributeCarrying(LOCATION, Collections.singletonList(null));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), List.of(withNullItem));
 
             // then
@@ -262,7 +262,7 @@ class RequestAttributesCheckTest {
             var withoutData = attributeCarrying(LOCATION, List.of(new StringAttributeContentV3()));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), List.of(withoutData));
 
             // then
@@ -283,7 +283,7 @@ class RequestAttributesCheckTest {
             image.setContent(List.of(new FileAttributeContentV3(null, withoutFileName)));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, definitions, Set.of(SIGNER_IMAGE), List.of(image));
 
             // then
@@ -297,7 +297,7 @@ class RequestAttributesCheckTest {
                     List.of(new StringAttributeContentV3("Approval"), new StringAttributeContentV3("Review")));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(REASON), List.of(twoReasons));
 
             // then
@@ -310,7 +310,7 @@ class RequestAttributesCheckTest {
             var labelInsteadOfCode = "Revision";
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(SCOPE),
                             List.of(value(SCOPE, labelInsteadOfCode)));
 
@@ -324,7 +324,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(SCOPE, "revision"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(SCOPE), requested);
 
             // then
@@ -340,7 +340,7 @@ class RequestAttributesCheckTest {
             var notAnOption = "amendment";
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, definitions, Set.of(SCOPE), List.of(value(SCOPE, notAnOption)));
 
             // then
@@ -356,7 +356,7 @@ class RequestAttributesCheckTest {
             var notTheDefault = "amendment";
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, definitions, Set.of(SCOPE), List.of(value(SCOPE, notTheDefault)));
 
             // then
@@ -370,7 +370,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(LOCATION, notLettersOnly));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
 
             // then
@@ -386,7 +386,7 @@ class RequestAttributesCheckTest {
             var requested = List.of(value(PAGE, "1"), value(PAGE, "2"));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
 
             // then
@@ -404,7 +404,7 @@ class RequestAttributesCheckTest {
                             value(LOCATION, notLettersOnly));
 
             // when
-            ThrowingCallable check = () -> RequestAttributesCheck
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
                     .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION, REASON), requested);
 
             // then
@@ -418,12 +418,12 @@ class RequestAttributesCheckTest {
     class UndeclaredAllowedNames {
 
         @Test
-        void returnsNothing_whenEachNameIsADeclaredGroupOrAnUngroupedRequestAttribute() {
+        void returnsNothing_whenEachNameIsADeclaredGroupOrAnUngroupedSigningRequestAttribute() {
             // given
             var allowed = Set.of(VISIBLE_SIGNATURE, LOCATION);
 
             // when
-            List<String> undeclared = RequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, allowed);
+            List<String> undeclared = SigningRequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, allowed);
 
             // then
             assertThat(undeclared).isEmpty();
@@ -435,19 +435,19 @@ class RequestAttributesCheckTest {
             var allowed = Set.of(PAGE);
 
             // when
-            List<String> undeclared = RequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, allowed);
+            List<String> undeclared = SigningRequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, allowed);
 
             // then
             assertThat(undeclared).containsExactly(PAGE);
         }
 
         @Test
-        void returnsAProfileAttributesName() {
+        void returnsASigningProfileAttributesName() {
             // given
             var allowed = Set.of(SUB_FILTER);
 
             // when
-            List<String> undeclared = RequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, allowed);
+            List<String> undeclared = SigningRequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, allowed);
 
             // then
             assertThat(undeclared).containsExactly(SUB_FILTER);
@@ -459,7 +459,8 @@ class RequestAttributesCheckTest {
             var unknown = "data_contactInfo";
 
             // when
-            List<String> undeclared = RequestAttributesCheck.undeclaredAllowedNames(DEFINITIONS, Set.of(unknown));
+            List<String> undeclared = SigningRequestAttributesCheck
+                    .undeclaredAllowedNames(DEFINITIONS, Set.of(unknown));
 
             // then
             assertThat(undeclared).containsExactly(unknown);

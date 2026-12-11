@@ -12,6 +12,7 @@ import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttributeV3;
+import com.otilm.api.model.client.connector.ConnectRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
@@ -60,10 +61,15 @@ import com.otilm.api.model.connector.cryptography.v2.operations.SignatureAlgorit
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
+import com.otilm.api.model.core.connector.AuthType;
 import com.otilm.api.model.core.connector.ConnectorStatus;
+import com.otilm.api.model.core.connector.v2.ConnectInfo;
+import com.otilm.api.model.core.connector.v2.ConnectInfoV2;
 import com.otilm.api.model.core.connector.v2.ConnectorDetailDto;
 import com.otilm.api.model.core.cryptography.key.KeyDetailDto;
 import com.otilm.api.model.core.cryptography.key.KeyState;
@@ -200,7 +206,7 @@ import static com.otilm.core.util.builders.TimestampingWorkflowRequestDtoBuilder
 import static com.otilm.core.util.builders.TokenInstanceRequestDtoBuilder.aTokenInstanceRequest;
 import static com.otilm.core.util.builders.TokenProfileRequestDtoBuilder.aTokenProfileRequest;
 import static com.otilm.core.util.builders.TspProfileRequestDtoBuilder.aTspProfileRequest;
-import static com.otilm.core.util.mocks.ContentSigningFormattingMock.requestAttributeDefinition;
+import static com.otilm.core.util.mocks.ContentSigningFormattingMock.signingRequestAttributeDefinition;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -1848,35 +1854,37 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void storesTheAllowedRequestAttributes_whenAManagedContentSigningProfileIsCreated() throws Exception {
+        void storesTheAllowedSigningRequestAttributes_whenAManagedContentSigningProfileIsCreated() throws Exception {
             // given
             var allowedGroup = "visibleSignature";
             var allowedUngroupedAttribute = "reason";
             contentSigningFormattingMock
-                    .stubComputeDtbsRequestAttributeDefinitions(List
-                            .of(requestAttributeDefinition(UUID.randomUUID(), "visibleSignaturePage", allowedGroup),
-                                    requestAttributeDefinition(UUID.randomUUID(), allowedUngroupedAttribute, null)));
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(List
+                            .of(signingRequestAttributeDefinition(UUID.randomUUID(), "visibleSignaturePage",
+                                    allowedGroup),
+                                    signingRequestAttributeDefinition(UUID.randomUUID(), allowedUngroupedAttribute,
+                                            null)));
 
             // when
             SigningProfileDto created = signingProfileService
                     .createSigningProfile(aSigningProfileRequest()
-                            .withName("ct-managed-content-allowed-request-attributes")
+                            .withName("ct-managed-content-allowed-signing-request-attributes")
                             .withStaticKeyManagedSigning(defaultSigningCertificate.getUuid())
                             .withContentSigning(aContentSigningWorkflow()
                                     .withSignatureFormattingConnector(
                                             UUID.fromString(contentSigningFormattingConnector.getUuid()))
                                     .withFamily(SignatureFamilyFixtures.PADES)
                                     .withLevel(SignatureLevel.SIGNED)
-                                    .withAllowedRequestAttributes(allowedGroup, allowedUngroupedAttribute)
+                                    .withAllowedSigningRequestAttributes(allowedGroup, allowedUngroupedAttribute)
                                     .build())
                             .build());
 
             // then
-            assertThat(persistedVersion(created.getUuid(), created.getVersion()).getAllowedRequestAttributes())
+            assertThat(persistedVersion(created.getUuid(), created.getVersion()).getAllowedSigningRequestAttributes())
                     .containsExactlyInAnyOrder(allowedGroup, allowedUngroupedAttribute);
             assertThat(created.getWorkflow())
                     .isInstanceOfSatisfying(ContentSigningWorkflowDto.class,
-                            workflow -> assertThat(workflow.getAllowedRequestAttributes())
+                            workflow -> assertThat(workflow.getAllowedSigningRequestAttributes())
                                     .containsExactlyInAnyOrder(allowedGroup, allowedUngroupedAttribute));
         }
 
@@ -1885,14 +1893,15 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // given
             var groupedAttribute = "visibleSignaturePage";
             contentSigningFormattingMock
-                    .stubComputeDtbsRequestAttributeDefinitions(List
-                            .of(requestAttributeDefinition(UUID.randomUUID(), groupedAttribute, "visibleSignature")));
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(List
+                            .of(signingRequestAttributeDefinition(UUID.randomUUID(), groupedAttribute,
+                                    "visibleSignature")));
 
             // when
             ThrowableAssert.ThrowingCallable create = () -> signingProfileService
                     .createSigningProfile(aManagedContentSigningProfile("ct-allowed-grouped-attribute-by-name")
                             .withContentSigning(aManagedContentSigningWorkflow()
-                                    .withAllowedRequestAttributes(groupedAttribute)
+                                    .withAllowedSigningRequestAttributes(groupedAttribute)
                                     .build())
                             .build());
 
@@ -1901,23 +1910,23 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void refusesTheProfile_whenItsValueOfARequestAttributeBreaksTheDefinitionsConstraint() {
+        void refusesTheProfile_whenItsValueOfASigningRequestAttributeBreaksTheDefinitionsConstraint() {
             // given
             var location = "location";
             var locationUuid = UUID.randomUUID();
-            DataAttributeV3 lettersOnly = requestAttributeDefinition(locationUuid, location, null);
+            DataAttributeV3 lettersOnly = signingRequestAttributeDefinition(locationUuid, location, null);
             lettersOnly
                     .setConstraints(List
                             .of(new RegexpAttributeConstraint("Letters only", "Location must hold letters only",
                                     "^[A-Za-z ]+$")));
-            contentSigningFormattingMock.stubComputeDtbsRequestAttributeDefinitions(List.of(lettersOnly));
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinitions(List.of(lettersOnly));
             var notLettersOnly = "Prague 1";
 
             // when
             ThrowableAssert.ThrowingCallable create = () -> signingProfileService
-                    .createSigningProfile(aManagedContentSigningProfile("ct-request-attribute-value-refused")
+                    .createSigningProfile(aManagedContentSigningProfile("ct-signing-request-attribute-value-refused")
                             .withContentSigning(aManagedContentSigningWorkflow()
-                                    .withAllowedRequestAttributes(location)
+                                    .withAllowedSigningRequestAttributes(location)
                                     .withSignatureFormattingConnectorAttributes(
                                             List.of(aStringAttribute(locationUuid, location, notLettersOnly)))
                                     .build())
@@ -2021,21 +2030,21 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
         @Test
         void rejectsTheAllowList_whenTheContentSigningIsDelegated() {
-            // given — a delegated profile request naming allowed request attributes
+            // given — a delegated profile request naming allowed signing request attributes
 
             // when
             ThrowableAssert.ThrowingCallable create = () -> signingProfileService
                     .createSigningProfile(aSigningProfileRequest()
-                            .withName("ct-delegated-content-with-allowed-request-attributes")
+                            .withName("ct-delegated-content-with-allowed-signing-request-attributes")
                             .withDelegatedSigning(signerConnector.getUuid())
                             .withContentSigning(
-                                    aContentSigningWorkflow().withAllowedRequestAttributes("reason").build())
+                                    aContentSigningWorkflow().withAllowedSigningRequestAttributes("reason").build())
                             .build());
 
             // then
             assertThatThrownBy(create)
                     .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining("allowedRequestAttributes")
+                    .hasMessageContaining("allowedSigningRequestAttributes")
                     .hasMessageContaining("delegated");
         }
 
@@ -2353,25 +2362,25 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void clearsTheAllowedRequestAttributes_whenTheWorkflowSwitchesFromManagedContentSigningToRaw()
+        void clearsTheAllowedSigningRequestAttributes_whenTheWorkflowSwitchesFromManagedContentSigningToRaw()
                 throws Exception {
             // given
             contentSigningFormattingMock
-                    .stubComputeDtbsRequestAttributeDefinitions(
-                            List.of(requestAttributeDefinition(UUID.randomUUID(), "reason", null)));
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(
+                            List.of(signingRequestAttributeDefinition(UUID.randomUUID(), "reason", null)));
             SigningProfileDto profile = signingProfileService
                     .createSigningProfile(aSigningProfileRequest()
-                            .withName("allowed-request-attributes-cleared-on-workflow-switch")
+                            .withName("allowed-signing-request-attributes-cleared-on-workflow-switch")
                             .withStaticKeyManagedSigning(defaultSigningCertificate.getUuid())
                             .withContentSigning(aContentSigningWorkflow()
                                     .withSignatureFormattingConnector(
                                             UUID.fromString(contentSigningFormattingConnector.getUuid()))
                                     .withFamily(SignatureFamilyFixtures.PADES)
                                     .withLevel(SignatureLevel.SIGNED)
-                                    .withAllowedRequestAttributes("reason")
+                                    .withAllowedSigningRequestAttributes("reason")
                                     .build())
                             .build());
-            assertThat(persistedVersion(profile.getUuid(), profile.getVersion()).getAllowedRequestAttributes())
+            assertThat(persistedVersion(profile.getUuid(), profile.getVersion()).getAllowedSigningRequestAttributes())
                     .containsExactly("reason");
 
             // when — a raw profile may not sign with a key a content version used, so it moves to the raw key
@@ -2384,7 +2393,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                                     .build());
 
             // then
-            assertThat(persistedVersion(updated.getUuid(), updated.getVersion()).getAllowedRequestAttributes())
+            assertThat(persistedVersion(updated.getUuid(), updated.getVersion()).getAllowedSigningRequestAttributes())
                     .isEmpty();
         }
 
@@ -2394,8 +2403,8 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             var group = "visibleSignature";
             var groupedAttribute = "visibleSignaturePage";
             contentSigningFormattingMock
-                    .stubComputeDtbsRequestAttributeDefinitions(
-                            List.of(requestAttributeDefinition(UUID.randomUUID(), groupedAttribute, group)));
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(
+                            List.of(signingRequestAttributeDefinition(UUID.randomUUID(), groupedAttribute, group)));
             SigningProfileDto existing = signingProfileService
                     .createSigningProfile(aSigningProfileRequest()
                             .withName("update-allowed-grouped-attribute-by-name")
@@ -2610,7 +2619,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .withSignatureFormattingConnector(UUID.fromString(contentSigningFormattingConnector.getUuid()))
                     .withFamily(SignatureFamilyFixtures.PADES)
                     .withLevel(SignatureLevel.SIGNED)
-                    .withAllowedRequestAttributes(allowedName)
+                    .withAllowedSigningRequestAttributes(allowedName)
                     .build();
         }
     }
@@ -2667,7 +2676,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void refusesUpdate_whenTheSourceWouldStopRecording() throws Exception {
+        void updatesTheSource_whenItStopsRecording() throws Exception {
             // given
             SigningProfileRequestDto withoutRecording = aSigningProfileRequestFromExistingProfile(
                     defaultTimestampingProfile)
@@ -2675,16 +2684,11 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .build();
 
             // when
-            ThrowableAssert.ThrowingCallable update = () -> signingProfileService
-                    .updateSigningProfile(sourceUuid, withoutRecording);
+            signingProfileService.updateSigningProfile(sourceUuid, withoutRecording);
 
             // then
-            assertThatThrownBy(update)
-                    .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining(REFERENCING_PROFILE_NAME)
-                    .hasMessageContaining("signing-record floor");
             assertThat(signingProfileService.getSigningProfile(sourceUuid, null).getRecordPolicy().isRecordingEnabled())
-                    .isTrue();
+                    .isFalse();
         }
 
         @Test
@@ -2764,14 +2768,17 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // given
             forbidObjectAccess(Resource.SIGNING_PROFILE, ResourceAction.LIST,
                     List.of(UUID.fromString(referencing.getUuid())));
-            SigningProfileRequestDto withoutRecording = aSigningProfileRequestFromExistingProfile(
+            SigningProfileRequestDto withoutDefaultPolicyId = aSigningProfileRequestFromExistingProfile(
                     defaultTimestampingProfile)
-                    .withRecordPolicy(aSigningRecordPolicyRequest().withRecordingEnabled(false).build())
+                    .withTimestamping(aTimestampingWorkflow()
+                            .withSignatureFormattingConnector(
+                                    UUID.fromString(timestampingFormattingConnector.getUuid()))
+                            .build())
                     .build();
 
             // when
             ThrowableAssert.ThrowingCallable update = () -> signingProfileService
-                    .updateSigningProfile(sourceUuid, withoutRecording);
+                    .updateSigningProfile(sourceUuid, withoutDefaultPolicyId);
 
             // then
             assertThatThrownBy(update)
@@ -3174,14 +3181,14 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             var locationUuid = UUID.randomUUID();
             var city = "Prague";
             contentSigningFormattingMock
-                    .stubComputeDtbsRequestAttributeDefinitions(
-                            List.of(requestAttributeDefinition(locationUuid, location, null)));
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(
+                            List.of(signingRequestAttributeDefinition(locationUuid, location, null)));
 
             // when
             signingProfileService
                     .createSigningProfile(aManagedContentSigningProfile("ct-validate-sends-profile")
                             .withContentSigning(aManagedContentSigningWorkflow()
-                                    .withAllowedRequestAttributes(location)
+                                    .withAllowedSigningRequestAttributes(location)
                                     .withSignatureFormattingConnectorAttributes(
                                             List.of(aStringAttribute(locationUuid, location, city)))
                                     .build())
@@ -3192,7 +3199,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                 assertThat(sent.path("family").asText()).isEqualTo(SignatureFamilyFixtures.PADES);
                 assertThat(sent.path("formattingAttributes").findValuesAsText("name")).containsExactly(location);
                 assertThat(sent.path("formattingAttributes").findValuesAsText("data")).containsExactly(city);
-                assertThat(sent.path("allowedRequestAttributes"))
+                assertThat(sent.path("allowedSigningRequestAttributes"))
                         .extracting(JsonNode::asText)
                         .containsExactly(location);
             });
@@ -3200,11 +3207,11 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
         @ParameterizedTest
         @NullAndEmptySource
-        void sendsAnEmptyAllowedSet_whenTheProfileAllowsNoRequestAttribute(Set<String> noAllowedNames)
+        void sendsAnEmptyAllowedSet_whenTheProfileAllowsNoSigningRequestAttribute(Set<String> noAllowedNames)
                 throws Exception {
             // given
             var workflow = aManagedContentSigningWorkflow().build();
-            workflow.setAllowedRequestAttributes(noAllowedNames);
+            workflow.setAllowedSigningRequestAttributes(noAllowedNames);
 
             // when
             signingProfileService
@@ -3214,8 +3221,8 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
             // then
             assertThat(contentSigningFormattingMock.validateProfileRequests()).singleElement().satisfies(sent -> {
-                assertThat(sent.path("allowedRequestAttributes").isArray()).isTrue();
-                assertThat(sent.path("allowedRequestAttributes")).isEmpty();
+                assertThat(sent.path("allowedSigningRequestAttributes").isArray()).isTrue();
+                assertThat(sent.path("allowedSigningRequestAttributes")).isEmpty();
             });
         }
 
@@ -3326,12 +3333,12 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // given
             var location = "location";
             var locationUuid = UUID.randomUUID();
-            DataAttributeV3 lettersOnly = requestAttributeDefinition(locationUuid, location, null);
+            DataAttributeV3 lettersOnly = signingRequestAttributeDefinition(locationUuid, location, null);
             lettersOnly
                     .setConstraints(List
                             .of(new RegexpAttributeConstraint("Letters only", "Location must hold letters only",
                                     "^[A-Za-z ]+$")));
-            contentSigningFormattingMock.stubComputeDtbsRequestAttributeDefinitions(List.of(lettersOnly));
+            contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinitions(List.of(lettersOnly));
             var locationContainingADigit = "Prague 1";
 
             // when
@@ -3435,7 +3442,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         void savesTheProfile_whenTheConnectorPublishesAnEncryptedDefault() throws Exception {
             // given
             contentSigningFormattingMock
-                    .stubEncryptedReadOnlyProfileAttributeDefinition(UUID.randomUUID(), "issuerName", "Acme");
+                    .stubEncryptedReadOnlySigningProfileAttributeDefinition(UUID.randomUUID(), "issuerName", "Acme");
             var name = "ct-validate-encrypted-default";
 
             // when
@@ -5504,10 +5511,12 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                             SignatureLevel.SIGNED, SecuredUUID.fromUUID(null));
 
             // then: the operations declaring one shared name merge into one entry
-            assertThat(discovered.getProfileAttributes()).extracting(BaseAttribute::getName).containsExactly(attrName);
+            assertThat(discovered.getSigningProfileAttributes())
+                    .extracting(BaseAttribute::getName)
+                    .containsExactly(attrName);
 
             // when: a profile is built from that answer, which is the whole contract of the endpoint
-            BaseAttribute discoveredAttribute = discovered.getProfileAttributes().getFirst();
+            BaseAttribute discoveredAttribute = discovered.getSigningProfileAttributes().getFirst();
             SigningProfileDto created = signingProfileService
                     .createSigningProfile(aSigningProfileRequest()
                             .withName("profile-built-from-discovery")
@@ -5532,12 +5541,12 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void returnsTheRequestAttributesApart_whenComputeDtbsListsThem() throws Exception {
+        void returnsTheSigningRequestAttributesApart_whenComputeDtbsListsThem() throws Exception {
             // given
-            var requestAttributeName = "data_requestSettableAttr";
+            var signingRequestAttributeName = "data_requestSettableAttr";
             contentSigningFormattingMock
-                    .stubComputeDtbsRequestAttributeDefinition(UUID.fromString("0000abcd-1111-2222-3333-444444444444"),
-                            requestAttributeName);
+                    .stubComputeDtbsSigningRequestAttributeDefinition(
+                            UUID.fromString("0000abcd-1111-2222-3333-444444444444"), signingRequestAttributeName);
 
             // when
             SignatureFormattingAttributesDto discovered = signingProfileService
@@ -5546,10 +5555,10 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                             SignatureLevel.SIGNED, SecuredUUID.fromUUID(null));
 
             // then
-            assertThat(discovered.getRequestAttributes())
+            assertThat(discovered.getSigningRequestAttributes())
                     .extracting(BaseAttribute::getName)
-                    .containsExactly(requestAttributeName);
-            assertThat(discovered.getProfileAttributes()).isEmpty();
+                    .containsExactly(signingRequestAttributeName);
+            assertThat(discovered.getSigningProfileAttributes()).isEmpty();
         }
 
         @Test
@@ -5645,7 +5654,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                                 SignatureLevel.TIMESTAMPED, SecuredUUID.fromUUID(null));
 
                 // then: the aggregate carries the name only a timestamp operation declares
-                assertThat(discovered.getProfileAttributes())
+                assertThat(discovered.getSigningProfileAttributes())
                         .extracting(BaseAttribute::getName)
                         .containsExactlyInAnyOrder(baselineAttr, timestampOnlyAttr);
             } finally {
@@ -5702,6 +5711,77 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
+        void composesTheLevelName_whenTheConnectorLeftItUnnamed() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            declarationRepository
+                    .save(new ConnectorContentSigningDeclaration(connectorUuid,
+                            aFamilyDeclaration(SignatureFamilyFixtures.PADES)
+                                    .withHighestLevel(SignatureLevel.SIGNED)
+                                    .withLevelName(SignatureLevel.SIGNED, null)
+                                    .buildDeclaration()));
+
+            // when
+            List<SignatureFamilyDeclarationDto> declared = signingProfileService
+                    .listSignatureFormattingConnectorDeclarations(connectorUuid, SecuredUUID.fromUUID(null));
+
+            // then
+            assertThat(declared.getFirst().getLevels())
+                    .extracting(SignatureLevelDeclarationDto::getName)
+                    .containsExactly("PAdES");
+        }
+
+        @Test
+        void storesTheLevelUnnamed_whenTheConnectorLeftItUnnamed() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            contentSigningFormattingMock.stubDeclaration(padesWithAnUnnamedSignedLevel());
+
+            // when
+            connectorService.reconnect(SecuredUUID.fromUUID(connectorUuid));
+
+            // then
+            SignatureFormattingDeclarationDto stored = declarationRepository
+                    .findById(connectorUuid)
+                    .orElseThrow()
+                    .getDeclaration();
+            assertThat(stored.getFamilies().getFirst().getLevels())
+                    .extracting(SignatureLevelDeclarationDto::getName)
+                    .containsOnlyNulls();
+        }
+
+        @Test
+        void namesTheLevelInTheReconnectAnswer_whenTheConnectorLeftItUnnamed() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            contentSigningFormattingMock.stubDeclaration(padesWithAnUnnamedSignedLevel());
+
+            // when
+            ConnectInfo reconnected = connectorService.reconnect(SecuredUUID.fromUUID(connectorUuid));
+
+            // then
+            assertThat(extractLevelNames(reconnected)).containsExactly("PAdES");
+        }
+
+        @Test
+        void namesTheLevelInTheConnectAnswer_whenTheConnectorLeftItUnnamed() throws Exception {
+            // given
+            contentSigningFormattingMock.stubDeclaration(padesWithAnUnnamedSignedLevel());
+            var request = new ConnectRequestDto();
+            request.setUrl(contentSigningFormattingMock.getUrl());
+            request.setAuthType(AuthType.NONE);
+
+            // when
+            List<ConnectInfo> answers = connectorService.connect(request);
+
+            // then
+            assertThat(answers)
+                    .filteredOn(ConnectInfoV2.class::isInstance)
+                    .singleElement()
+                    .satisfies(answer -> assertThat(extractLevelNames(answer)).containsExactly("PAdES"));
+        }
+
+        @Test
         void returnsNothing_whenTheConnectorServesNoContentSigning() throws Exception {
             // given — the timestamping formatting connector declares no content-signing family
 
@@ -5725,6 +5805,27 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
             // then
             assertThatThrownBy(listDeclarations).isInstanceOf(NotFoundException.class);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────────
+
+        private static SignatureFormattingDeclarationDto padesWithAnUnnamedSignedLevel() {
+            return aFamilyDeclaration(SignatureFamilyFixtures.PADES)
+                    .withHighestLevel(SignatureLevel.SIGNED)
+                    .withLevelName(SignatureLevel.SIGNED, null)
+                    .buildDeclaration();
+        }
+
+        private static List<String> extractLevelNames(ConnectInfo answer) {
+            SignatureFormattingDeclarationDto declaration = ((ConnectInfoV2) answer)
+                    .getSignatureFormattingDeclaration();
+            return declaration
+                    .getFamilies()
+                    .getFirst()
+                    .getLevels()
+                    .stream()
+                    .map(SignatureLevelDeclarationDto::getName)
+                    .toList();
         }
     }
 
