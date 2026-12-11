@@ -22,10 +22,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Checks the signing request attributes set by a signing request against its Signing Profile and the formatter's
- * listing. A profile allows a grouped signing request attribute by its group and an ungrouped one by its own name.
+ * listing. A profile allows a signing request attribute by its own name or by its group.
  */
 public final class SigningRequestAttributesCheck {
 
@@ -47,15 +48,15 @@ public final class SigningRequestAttributesCheck {
         }
     }
 
-    /** The allowed names outside the declared groups and ungrouped signing request attributes. */
+    /** The profile's allowed entries the formatter's listing does not declare. */
     public static List<String> undeclaredAllowedNames(ContentSigningFormattingDefinitions definitions,
             Set<String> allowed) {
-        Set<String> permissionNames = definitions
+        Set<String> declaredPermissionNames = definitions
                 .signingRequestAttributes()
                 .stream()
-                .map(SigningRequestAttributesCheck::permissionName)
+                .flatMap(SigningRequestAttributesCheck::permissionNames)
                 .collect(Collectors.toSet());
-        return allowed.stream().filter(name -> !permissionNames.contains(name)).toList();
+        return allowed.stream().filter(name -> !declaredPermissionNames.contains(name)).toList();
     }
 
     private static Set<String> problems(ContentSigningFormattingDefinitions definitions, Set<String> allowed,
@@ -74,7 +75,9 @@ public final class SigningRequestAttributesCheck {
                 problems.add("'%s' is sent %d times".formatted(name, copies.size()));
             }
             DataAttribute definition = declared.get(name);
-            if (signingProfileNames.contains(name)) {
+            if (name == null) {
+                problems.add("an attribute is sent without a name");
+            } else if (signingProfileNames.contains(name)) {
                 problems
                         .add("'%s' is a signing profile attribute, which only the Signing Profile sets"
                                 .formatted(name));
@@ -90,15 +93,13 @@ public final class SigningRequestAttributesCheck {
     }
 
     private static boolean isAllowed(DataAttribute definition, Set<String> allowed) {
-        return allowed.contains(permissionName(definition));
+        return permissionNames(definition).anyMatch(allowed::contains);
     }
 
     private static String notAllowedReason(DataAttribute definition) {
         String group = ContentSigningFormattingAttributes.attributeGroupCode(definition);
-        return group == null
-                ? "'%s' is not allowed by the Signing Profile".formatted(definition.getName())
-                : "'%s' belongs to group '%s', which the Signing Profile does not allow"
-                        .formatted(definition.getName(), group);
+        String refusal = "'%s' is not allowed by the Signing Profile".formatted(definition.getName());
+        return group == null ? refusal : refusal + ", nor is its group '%s'".formatted(group);
     }
 
     /**
@@ -177,9 +178,9 @@ public final class SigningRequestAttributesCheck {
         return contentType == null ? "unset" : contentType.getCode();
     }
 
-    private static String permissionName(DataAttribute definition) {
+    private static Stream<String> permissionNames(DataAttribute definition) {
         String group = ContentSigningFormattingAttributes.attributeGroupCode(definition);
-        return group == null ? definition.getName() : group;
+        return group == null ? Stream.of(definition.getName()) : Stream.of(definition.getName(), group);
     }
 
     private static Map<String, DataAttribute> requestDefinitionsByName(

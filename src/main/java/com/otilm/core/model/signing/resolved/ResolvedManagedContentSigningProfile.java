@@ -24,8 +24,8 @@ import java.util.UUID;
  * @param enabledProtocols Enabled protocols.
  * @param signatureFormattingConnectorAttributes Attributes controlling DTBS construction.
  * @param formattingDefinitions The formatter's listing of signing profile and signing request attributes.
- * @param allowedSigningRequestAttributes Names of the groups and ungrouped signing request attributes a signing request
- * may set.
+ * @param allowedSigningRequestAttributes Names of the permission groups and signing request attributes allowed by the
+ * Signing Profile.
  * @param familyDeclaration The formatting connector's declaration of the family this profile produces.
  * @param level Signature level at which the profile signs every document.
  * @param timestampSourceProfileName Name of the TIMESTAMPING profile that issues embedded timestamps, or {@code null}.
