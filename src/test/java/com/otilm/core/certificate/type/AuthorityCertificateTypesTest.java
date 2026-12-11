@@ -1,5 +1,6 @@
 package com.otilm.core.certificate.type;
 
+import com.otilm.api.exception.ConnectorCommunicationException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.certificate.CertificateType;
@@ -127,6 +128,23 @@ class AuthorityCertificateTypesTest {
                 .hasMessageContaining(RA_PROFILE_NAME)
                 .hasMessageNotContaining(connectorFailure.getMessage())
                 .hasCause(connectorFailure);
+    }
+
+    @Test
+    void refusesAsUnreachable_whenTheConnectorCannotBeReached() throws Exception {
+        // given
+        var unreachable = new ConnectorCommunicationException("connection refused", null);
+        when(adapter.listCertificateTypes(raProfile.getAuthorityInstanceReference(), raProfile)).thenThrow(unreachable);
+
+        // when
+        ThrowingCallable check = () -> authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
+
+        // then
+        assertThatThrownBy(check)
+                .isInstanceOf(CertificateTypesConnectorUnreachableException.class)
+                .hasMessageContaining(RA_PROFILE_NAME)
+                .hasMessageNotContaining(unreachable.getMessage())
+                .hasCause(unreachable);
     }
 
     @Test

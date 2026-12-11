@@ -2,11 +2,13 @@ package com.otilm.core.integration.service;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.raprofile.ActivateAcmeForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateCmpForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateEstForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateScepForRaProfileRequestDto;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
+import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.entity.cmp.CmpProfile;
 import com.otilm.core.dao.entity.scep.ScepProfile;
@@ -26,9 +28,12 @@ import com.otilm.core.service.RaProfileExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.builders.AuthorityFixtures;
+import java.util.List;
+import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +42,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.otilm.core.util.builders.EstProfileBuilder.anEstProfile;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTest {
@@ -114,13 +120,100 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
                 .hasMessageContaining("X.509");
     }
 
+    @ParameterizedTest
+    @EnumSource(Protocol.class)
+    void activates_whenTheAuthorityOfTheRaProfileIssuesX509AndCvcCertificates(Protocol protocol) throws Exception {
+        // given
+        connectorServer
+                .stubFor(post(urlEqualTo(CERTIFICATE_TYPES_PATH))
+                        .willReturn(okJson("[{\"certificateType\":\"X.509\"},{\"certificateType\":\"CVC\"}]")));
+        stubNoCertificateAttributes();
+
+        // when
+        activateWithoutAttributes(protocol);
+
+        // then
+        assertThat(isActivated(protocol)).isTrue();
+    }
+
+    @Test
+    void throwsNotFound_whenTheAcmeProfileDoesNotExistAndTheAuthorityIssuesNoX509Certificates() {
+        // given
+        SecuredUUID unknownAcmeProfile = SecuredUUID.fromUUID(UUID.randomUUID());
+
+        // when
+        ThrowingCallable activate = () -> raProfileService
+                .activateAcmeForRaProfile(authority.authority().getSecuredParentUuid(),
+                        authority.raProfile().getSecuredUuid(), unknownAcmeProfile,
+                        new ActivateAcmeForRaProfileRequestDto());
+
+        // then
+        assertThatThrownBy(activate).isInstanceOf(NotFoundException.class);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void stubNoCertificateAttributes() {
+        for (String operation : List.of("issue", "revoke")) {
+            connectorServer
+                    .stubFor(post(urlEqualTo("/v3/authorityProvider/certificates/" + operation + "/attributes"))
+                            .willReturn(okJson("[]")));
+            connectorServer
+                    .stubFor(
+                            post(urlEqualTo("/v3/authorityProvider/certificates/" + operation + "/attributes/validate"))
+                                    .willReturn(okJson("true")));
+        }
+    }
+
+    private boolean isActivated(Protocol protocol) {
+        RaProfile raProfile = raProfileRepository.findByUuid(authority.raProfile().getSecuredUuid()).orElseThrow();
+        return switch (protocol) {
+            case ACME -> raProfile.getAcmeProfile() != null;
+            case SCEP -> raProfile.getScepProfile() != null;
+            case CMP -> raProfile.getCmpProfile() != null;
+            case EST -> raProfile.getEstProfile() != null;
+        };
+    }
 
     private enum Protocol {
         ACME,
         SCEP,
         CMP,
         EST
+    }
+
+    private void activateWithoutAttributes(Protocol protocol) throws Exception {
+        SecuredParentUUID authorityUuid = authority.authority().getSecuredParentUuid();
+        SecuredUUID raProfileUuid = authority.raProfile().getSecuredUuid();
+        switch (protocol) {
+            case ACME -> {
+                ActivateAcmeForRaProfileRequestDto request = new ActivateAcmeForRaProfileRequestDto();
+                request.setIssueCertificateAttributes(List.of());
+                request.setRevokeCertificateAttributes(List.of());
+                raProfileService
+                        .activateAcmeForRaProfile(authorityUuid, raProfileUuid,
+                                acmeProfileRepository.save(new AcmeProfile()).getSecuredUuid(), request);
+            }
+            case SCEP -> {
+                ActivateScepForRaProfileRequestDto request = new ActivateScepForRaProfileRequestDto();
+                request.setIssueCertificateAttributes(List.of());
+                raProfileService
+                        .activateScepForRaProfile(authorityUuid, raProfileUuid,
+                                scepProfileRepository.save(new ScepProfile()).getSecuredUuid(), request);
+            }
+            case CMP -> {
+                ActivateCmpForRaProfileRequestDto request = new ActivateCmpForRaProfileRequestDto();
+                request.setIssueCertificateAttributes(List.of());
+                request.setRevokeCertificateAttributes(List.of());
+                raProfileService
+                        .activateCmpForRaProfile(authorityUuid, raProfileUuid,
+                                cmpProfileRepository.save(new CmpProfile()).getSecuredUuid(), request);
+            }
+            case EST -> raProfileService
+                    .activateEstForRaProfile(authorityUuid, raProfileUuid,
+                            estProfileRepository.save(anEstProfile().build()).getUuid(),
+                            new ActivateEstForRaProfileRequestDto(), ORIGIN);
+        }
     }
 
     private void activate(Protocol protocol) throws Exception {

@@ -1,5 +1,6 @@
 package com.otilm.core.certificate.type;
 
+import com.otilm.api.exception.ConnectorCommunicationException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.common.ErrorMessageDto;
@@ -74,5 +75,24 @@ class CertificateTypeHandlerExceptionMappingTest {
                 .contains(raProfileName, connector.getName(), connector.getUuid().toString())
                 .doesNotContain(connectorText);
         assertThat(handlerMethod.getAnnotation(ResponseStatus.class).value()).isEqualTo(HttpStatus.BAD_GATEWAY);
+    }
+
+    @Test
+    void answersWithServiceUnavailable_whenTheConnectorCannotBeReachedForTheCertificateTypes() throws Exception {
+        // given
+        var raProfileName = "ssh-profile";
+        var connector = aConnector().withName("ssh-connector").build();
+        var unreachable = new CertificateTypesConnectorUnreachableException(raProfileName, connector,
+                new ConnectorCommunicationException("connection refused", null));
+        var handlerMethod = ExceptionHandlingAdvice.class
+                .getMethod("handleCertificateTypesConnectorUnreachableException",
+                        CertificateTypesConnectorUnreachableException.class);
+
+        // when
+        ErrorMessageDto body = advice.handleCertificateTypesConnectorUnreachableException(unreachable);
+
+        // then
+        assertThat(body.getMessage()).contains(raProfileName, connector.getName());
+        assertThat(handlerMethod.getAnnotation(ResponseStatus.class).value()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
     }
 }

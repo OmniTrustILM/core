@@ -1,5 +1,6 @@
 package com.otilm.core.certificate.type;
 
+import com.otilm.api.exception.ConnectorCommunicationException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationError;
@@ -45,6 +46,8 @@ public class AuthorityCertificateTypes {
         }
         try {
             return adapterFactory.forAuthority(authority).listCertificateTypes(authority, raProfile);
+        } catch (ConnectorCommunicationException e) {
+            throw new CertificateTypesConnectorUnreachableException(raProfile.getName(), authority.getConnector(), e);
         } catch (ConnectorException e) {
             throw new CertificateTypesUnavailableException(raProfile.getName(), authority.getConnector(), e);
         }

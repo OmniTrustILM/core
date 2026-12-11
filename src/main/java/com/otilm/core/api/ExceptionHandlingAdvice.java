@@ -27,6 +27,7 @@ import com.otilm.api.model.common.ErrorMessageDto;
 import com.otilm.api.model.core.acme.ProblemDocument;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.ReferenceAccessDeniedException;
+import com.otilm.core.certificate.type.CertificateTypesConnectorUnreachableException;
 import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
 import com.otilm.core.dao.CryptoAssetConstraintTranslator;
 import com.otilm.core.exception.CertificateNotUploadedException;
@@ -342,6 +343,14 @@ public class ExceptionHandlingAdvice {
     @ResponseStatus(HttpStatus.BAD_GATEWAY)
     public ErrorMessageDto handleCertificateTypesUnavailableException(CertificateTypesUnavailableException ex) {
         LOG.info("HTTP 502: {}", ex.getMessage(), RedactedFailure.forLog(ex));
+        return ErrorMessageDto.getInstance(ex.getMessage());
+    }
+
+    @ExceptionHandler(CertificateTypesConnectorUnreachableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ErrorMessageDto handleCertificateTypesConnectorUnreachableException(
+            CertificateTypesConnectorUnreachableException ex) {
+        LOG.info("HTTP 503: {}", ex.getMessage(), RedactedFailure.forLog(ex));
         return ErrorMessageDto.getInstance(ex.getMessage());
     }
 
