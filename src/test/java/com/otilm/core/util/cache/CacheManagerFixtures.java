@@ -8,6 +8,7 @@ import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.config.cache.CertificateChainCacheProperties;
 import com.otilm.core.config.cache.ConnectorApiClientCacheProperties;
 import com.otilm.core.config.cache.CryptographicKeyItemCacheProperties;
+import com.otilm.core.config.cache.IssuerChainCacheProperties;
 import com.otilm.core.config.cache.ReadThroughCache;
 import com.otilm.core.config.cache.SigningCertificateCacheProperties;
 import com.otilm.core.config.cache.SigningProfileCacheProperties;
@@ -46,6 +47,7 @@ public final class CacheManagerFixtures {
                         new CertificateChainCacheProperties(TTL_MINUTES, MAX_SIZE),
                         new ConnectorApiClientCacheProperties(TTL_MINUTES, MAX_SIZE),
                         new CryptographicKeyItemCacheProperties(TTL_MINUTES, MAX_SIZE),
+                        new IssuerChainCacheProperties(TTL_MINUTES, MAX_SIZE),
                         new SigningCertificateCacheProperties(TTL_MINUTES, MAX_SIZE),
                         new SigningProfileCacheProperties(TTL_MINUTES, MAX_SIZE),
                         new TimeQualityConfigurationCacheProperties(TTL_MINUTES, MAX_SIZE), tokenJtiIndex,

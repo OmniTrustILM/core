@@ -21,6 +21,12 @@ caching:
   cert-chains:
     ttl-minutes: ${CERT_CHAINS_CACHE_TTL_MINUTES:5}
     max-size: ${CERT_CHAINS_CACHE_MAX_SIZE:1000}
+  # Issuer-chain cache holds the certificate chain the authority names for an RA profile while a certificate request is
+  # built. Each instance caches on its own, so a change of the issuing CA, such as a rekeyed or renewed DV, reaches
+  # requests built on other instances after this TTL; the chain is read live when a request is submitted.
+  issuer-chains:
+    ttl-minutes: ${ISSUER_CHAINS_CACHE_TTL_MINUTES:1}
+    max-size: ${ISSUER_CHAINS_CACHE_MAX_SIZE:500}
   # Signing-certificate cache holds certificate data + structural references for the signing hot path.
   # Each instance caches on its own, so a revoked certificate keeps signing on other instances for up to this TTL.
   signing-certs:

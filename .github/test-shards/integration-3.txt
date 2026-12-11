@@ -66,6 +66,7 @@ com/otilm/core/integration/service/CbomServiceITest.java
 com/otilm/core/integration/service/CertificateChainLinkingITest.java
 com/otilm/core/integration/service/CertificateChainParityITest.java
 com/otilm/core/integration/service/CertificateValidationITest.java
+com/otilm/core/integration/service/ClientOperationServiceCvcRequestITest.java
 com/otilm/core/integration/service/ClientOperationServiceRegisterITest.java
 com/otilm/core/integration/service/ClientOperationServiceV1ITest.java
 com/otilm/core/integration/service/CommentAuthorizationITest.java

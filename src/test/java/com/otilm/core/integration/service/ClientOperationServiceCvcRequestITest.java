@@ -1,0 +1,208 @@
+package com.otilm.core.integration.service;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.otilm.api.model.client.attribute.RequestAttribute;
+import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
+import com.otilm.api.model.common.enums.cryptography.KeyType;
+import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.api.model.core.cryptography.key.KeyState;
+import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
+import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.core.attribute.CvcRequestAttributes;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.certificate.type.cvc.CvcCrypto;
+import com.otilm.core.certificate.type.cvc.CvcRequest;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
+import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
+import com.otilm.core.dao.entity.CryptographicKey;
+import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
+import com.otilm.core.dao.entity.TokenProfile;
+import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
+import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRequestRepository;
+import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
+import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
+import com.otilm.core.dao.repository.ConnectorRepository;
+import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
+import com.otilm.core.dao.repository.CryptographicKeyRepository;
+import com.otilm.core.dao.repository.FunctionGroupRepository;
+import com.otilm.core.dao.repository.RaProfileRepository;
+import com.otilm.core.dao.repository.TokenProfileRepository;
+import com.otilm.core.messaging.jms.producers.ActionProducer;
+import com.otilm.core.service.CryptographicOperationExternalService;
+import com.otilm.core.service.CryptographicOperationInternalService;
+import com.otilm.core.service.v2.ClientOperationExternalService;
+import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.CvcFixtures;
+import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.builders.AuthorityFixtures;
+import com.otilm.core.util.builders.V3ConnectorStubs;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Security;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
+
+    private static final String HOLDER = "SEILMTERM00009";
+    private static final String AUTHORITY = "SEILMDV00001";
+
+    @Autowired
+    private ClientOperationExternalService clientOperationService;
+    @Autowired
+    private CertificateRepository certificateRepository;
+    @Autowired
+    private CertificateRequestRepository certificateRequestRepository;
+    @Autowired
+    private TokenProfileRepository tokenProfileRepository;
+    @Autowired
+    private CryptographicKeyRepository cryptographicKeyRepository;
+    @Autowired
+    private CryptographicKeyItemRepository cryptographicKeyItemRepository;
+    @Autowired
+    private ConnectorRepository connectorRepository;
+    @Autowired
+    private FunctionGroupRepository functionGroupRepository;
+    @Autowired
+    private Connector2FunctionGroupRepository connector2FunctionGroupRepository;
+    @Autowired
+    private AuthorityInstanceReferenceRepository authorityInstanceReferenceRepository;
+    @Autowired
+    private RaProfileRepository raProfileRepository;
+    @Autowired
+    private ConnectorInterfaceRepository connectorInterfaceRepository;
+
+    @MockitoBean
+    private CryptographicOperationInternalService cryptographicOperationService;
+    @MockitoBean
+    private CryptographicOperationExternalService cryptographicOperationExternalService;
+    @MockitoBean
+    private ActionProducer actionProducer;
+
+    private WireMockServer wireMockServer;
+    private AuthorityFixtures.Fixture authority;
+
+    @BeforeEach
+    void startTheConnector() {
+        Security.addProvider(new BouncyCastleProvider());
+        wireMockServer = new WireMockServer(LoopbackWireMock.options());
+        wireMockServer.start();
+        WireMock.configureFor(LoopbackWireMock.HOST, wireMockServer.port());
+        authority = AuthorityFixtures
+                .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
+                        connector2FunctionGroupRepository, authorityInstanceReferenceRepository, raProfileRepository,
+                        connectorInterfaceRepository), wireMockServer);
+        V3ConnectorStubs.stubAttributesAndValidate(wireMockServer);
+        wireMockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlEqualTo("/v3/authorityProvider/authorities/certificateTypes"))
+                        .willReturn(WireMock.okJson("[{\"certificateType\":\"CVC\"}]")));
+        wireMockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v3/authorityProvider/authorities/caCertificates"))
+                        .willReturn(WireMock
+                                .okJson("{\"certificates\":[{\"certificateData\":\""
+                                        + Base64.getEncoder().encodeToString(CvcFixtures.read("dv.cvc-der"))
+                                        + "\",\"meta\":[],\"certificateType\":\"CVC\"}]}")));
+    }
+
+    @AfterEach
+    void stopTheConnector() {
+        wireMockServer.stop();
+    }
+
+    @Test
+    void storesRequestBuiltFromTheKey_whenRaProfileIsOnCvcAuthority() throws Exception {
+        // given
+        KeyPair keyPair = ecKeyPair();
+        CryptographicKey key = storeKey();
+        givenTheTokenSignsWith(keyPair);
+        ClientCertificateIssueRequestDto request = new ClientCertificateIssueRequestDto();
+        request.setCertificateType(CertificateType.CVC);
+        request.setKeyUuid(key.getUuid());
+        request.setTokenProfileUuid(key.getTokenProfileUuid());
+        request.setSignatureAttributes(List.of());
+        request.setCsrAttributes(holderReference(HOLDER));
+        request.setAttributes(List.of());
+
+        // when
+        ClientCertificateDataResponseDto response = clientOperationService
+                .issueCertificate(authority.authority().getSecuredParentUuid(), authority.raProfile().getSecuredUuid(),
+                        request, null);
+
+        // then
+        Certificate stored = certificateRepository.findById(UUID.fromString(response.getUuid())).orElseThrow();
+        CertificateRequestEntity storedRequest = certificateRequestRepository
+                .findByUuid(stored.getCertificateRequestUuid())
+                .orElseThrow();
+        CvcCertificateRequestEntity cvcRequest = CvcCertificateRequestEntity.fromOrNull(storedRequest);
+        assertThat(cvcRequest).isNotNull();
+        assertThat(cvcRequest.getHolderReference()).isEqualTo(HOLDER);
+        assertThat(cvcRequest.getAuthorityReference()).isEqualTo(AUTHORITY);
+        CvcRequest parsed = CvcCodec.parseRequest(Base64.getDecoder().decode(storedRequest.getContent()));
+        assertThat(CvcCrypto.verifyInner(parsed)).isTrue();
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void givenTheTokenSignsWith(KeyPair keyPair) throws Exception {
+        when(cryptographicOperationService.resolveCvcSigningKey(any(), any(), any()))
+                .thenReturn(new CvcSigningKey(keyPair.getPublic().getEncoded(), "SHA-256"));
+        when(cryptographicOperationService.signCvcRequestBody(any(), any(), any(), any())).thenAnswer(invocation -> {
+            Signature signature = Signature.getInstance("SHA256withPLAIN-ECDSA", "BC");
+            signature.initSign(keyPair.getPrivate());
+            signature.update(invocation.<byte[]>getArgument(3));
+            return signature.sign();
+        });
+    }
+
+    private static KeyPair ecKeyPair() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", "BC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        return generator.generateKeyPair();
+    }
+
+    private static List<RequestAttribute> holderReference(String value) {
+        return List
+                .of(aCustomAttribute()
+                        .withUuid(CvcRequestAttributes.HOLDER_REFERENCE_UUID)
+                        .withName(CvcRequestAttributes.HOLDER_REFERENCE_ATTRIBUTE_NAME)
+                        .withStringContent(value)
+                        .build());
+    }
+
+    private CryptographicKey storeKey() {
+        TokenProfile tokenProfile = tokenProfileRepository.save(new TokenProfile());
+        CryptographicKey key = new CryptographicKey();
+        key.setTokenProfileUuid(tokenProfile.getUuid());
+        cryptographicKeyRepository.save(key);
+        for (KeyType type : List.of(KeyType.PRIVATE_KEY, KeyType.PUBLIC_KEY)) {
+            CryptographicKeyItem item = new CryptographicKeyItem();
+            item.setKey(key);
+            item.setType(type);
+            item.setEnabled(true);
+            item.setState(KeyState.ACTIVE);
+            item.setKeyAlgorithm(KeyAlgorithm.ECDSA);
+            cryptographicKeyItemRepository.save(item);
+        }
+        return key;
+    }
+}

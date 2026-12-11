@@ -16,6 +16,9 @@ caching:
   cert-chains:
     ttl-minutes: 5
     max-size: 1000
+  issuer-chains:
+    ttl-minutes: 1
+    max-size: 500
   signing-certs:
     ttl-minutes: 5
     max-size: 1000

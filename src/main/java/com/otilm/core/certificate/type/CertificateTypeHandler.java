@@ -79,11 +79,14 @@ public interface CertificateTypeHandler {
      * Builds the request for a new certificate from its request attributes and signs it.
      *
      * @param definitions the definitions of the request attributes of the RA profile
+     * @param issuerChain the issuing certificate of the authority first, for a type whose requests name their issuer
+     * (see {@link #needsIssuerChain()}); empty for any other
      * @return the request in Base64
      * @throws CertificateException when no request of the format can be built from the attributes
      */
     String generateRequest(List<DataAttributeV3> definitions, List<RequestAttribute> requestAttributes,
-            CertificateRequestFormat format, RequestSigning signing) throws NotFoundException, CertificateException;
+            CertificateRequestFormat format, RequestSigning signing, List<ParsedCertificate> issuerChain)
+            throws NotFoundException, CertificateException;
 
     /**
      * Builds the request that asks for the current certificate again for another key and signs it.
@@ -128,6 +131,14 @@ public interface CertificateTypeHandler {
      * more than one.
      */
     byte[] encode(List<ParsedCertificate> certificates, CertificateFormat format, CertificateFormatEncoding encoding);
+
+    /**
+     * The attributes of a request of the type when they are fixed by the type itself, which the attribute set of an RA
+     * profile does not replace; empty for a type whose request attributes the RA profile configures.
+     */
+    default Optional<List<DataAttributeV3>> fixedRequestAttributes() {
+        return Optional.empty();
+    }
 
     /** Whether certificates of the type can be stored; a type without an entity cannot, which is the default. */
     default boolean storesCertificates() {

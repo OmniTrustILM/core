@@ -25,6 +25,10 @@ import com.otilm.api.model.core.cryptography.key.KeyEvent;
 import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.api.model.core.logging.Sensitive;
+import com.otilm.core.certificate.type.cvc.CvcFormatException;
+import com.otilm.core.certificate.type.cvc.CvcPublicKey;
+import com.otilm.core.certificate.type.cvc.CvcRequestBuilder;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.config.TokenContentSigner;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
@@ -602,6 +606,46 @@ public class CryptographicOperationServiceImpl
 
         return generateCsr(X500Name.getInstance(principal.getEncoded()), extensions, keyPair, signatureAttributes,
                 altKeyPair, altSignatureAttributes);
+    }
+
+    @Override
+    public CvcSigningKey resolveCvcSigningKey(UUID keyUuid, UUID tokenProfileUuid,
+            List<RequestAttribute> signatureAttributes) throws NotFoundException {
+        CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
+        if (keyPair.privateKeyItem().hasConnectorInterface()) {
+            requireUsage(keyPair.privateKeyItem(), KeyUsage.SIGN);
+        }
+        AlgorithmIdentifier algorithm = adapterFor(keyPair.privateKeyItem())
+                .resolveSignatureAlgorithm(keyPair.privateKeyItem(), keyPair.publicKeyItem(), signatureAttributes)
+                .algorithmIdentifier();
+        try {
+            byte[] publicKeyInfo = Base64.getDecoder().decode(keyPair.publicKey());
+            String hash = CvcRequestBuilder.hashOf(algorithm);
+            CvcRequestBuilder.keyOf(publicKeyInfo, hash);
+            return new CvcSigningKey(publicKeyInfo, hash);
+        } catch (CvcFormatException e) {
+            throw new ValidationException(ValidationError.create(e.getMessage()));
+        }
+    }
+
+    @Override
+    public byte[] signCvcRequestBody(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes,
+            byte[] body) throws NotFoundException {
+        CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
+        ContentSigner signer = csrSigner(keyPair, signatureAttributes);
+        try {
+            CvcPublicKey key = CvcRequestBuilder
+                    .keyOf(Base64.getDecoder().decode(keyPair.publicKey()),
+                            CvcRequestBuilder.hashOf(signer.getAlgorithmIdentifier()));
+            try (OutputStream out = signer.getOutputStream()) {
+                out.write(body);
+            }
+            return CvcRequestBuilder.plainSignature(signer.getSignature(), key);
+        } catch (CvcFormatException e) {
+            throw new ValidationException(ValidationError.create(e.getMessage()));
+        } catch (IOException e) {
+            throw new ValidationException(ValidationError.create("Failed to sign the CVC request: " + e.getMessage()));
+        }
     }
 
     /**

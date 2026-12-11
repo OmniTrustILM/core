@@ -124,6 +124,7 @@ import com.otilm.core.service.handler.authority.AdapterOperationOutcome;
 import com.otilm.core.service.handler.authority.AdapterOperationResult;
 import com.otilm.core.service.handler.authority.AsyncOperationCapability;
 import com.otilm.core.service.handler.authority.AuthorityIssuerChain;
+import com.otilm.core.service.handler.authority.AuthorityIssuerChainCache;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.AuthorityRevokeFailures;
@@ -274,6 +275,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private ResourceObjectAssociationService objectAssociationService;
     private CertificateRequestWriter certificateRequestWriter;
     private AuthorityIssuerChain authorityIssuerChain;
+    private AuthorityIssuerChainCache authorityIssuerChainCache;
+
+    @Autowired
+    public void setAuthorityIssuerChainCache(AuthorityIssuerChainCache authorityIssuerChainCache) {
+        this.authorityIssuerChainCache = authorityIssuerChainCache;
+    }
 
     @Autowired
     public void setAuthorityIssuerChain(AuthorityIssuerChain authorityIssuerChain) {
@@ -4017,7 +4024,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             if (raProfile == null) {
                 throw new ValidationException("Cannot generate certificate request without specifying RA profile");
             }
-            List<DataAttributeV3> definitions = issuanceDefinitionResolver.resolve(raProfile);
+            List<DataAttributeV3> definitions = handler.fixedRequestAttributes().orElse(null);
+            if (definitions == null) {
+                definitions = issuanceDefinitionResolver.resolve(raProfile);
+            }
 
             // validate and update definitions of certificate request attributes with the attribute engine
             attributeEngine.validateUpdateDataAttributes(null, null, definitions, request.getCsrAttributes());
@@ -4026,7 +4036,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     .generateRequest(definitions, request.getCsrAttributes(), requestFormat,
                             new RequestSigning(request.getKeyUuid(), request.getTokenProfileUuid(),
                                     request.getSignatureAttributes(), request.getAltKeyUuid(),
-                                    request.getAltTokenProfileUuid(), request.getAltSignatureAttributes()));
+                                    request.getAltTokenProfileUuid(), request.getAltSignatureAttributes()),
+                            issuerChainForGeneration(handler, raProfile));
         }
         try {
             // TODO: CRMF request should be checked and encoded, not just blindly returned
@@ -4688,5 +4699,9 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             transactionManager.rollback(cleanupTx);
             throw e;
         }
+    }
+
+    List<ParsedCertificate> issuerChainForGeneration(CertificateTypeHandler handler, RaProfile raProfile) {
+        return handler.needsIssuerChain() ? authorityIssuerChainCache.read(raProfile, handler) : List.of();
     }
 }
