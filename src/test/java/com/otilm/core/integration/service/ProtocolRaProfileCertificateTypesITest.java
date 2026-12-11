@@ -26,9 +26,16 @@ import com.otilm.core.service.RaProfileExternalService;
 import com.otilm.core.service.ScepProfileExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -38,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.concurrent.DelegatingSecurityContextExecutorService;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -98,14 +106,14 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
     @Autowired
     private EstProfileRepository estProfileRepository;
 
+    private final WireMockResponseGate responseGate = new WireMockResponseGate();
     private WireMockServer connectorServer;
     private WireMockServer otherConnectorServer;
     private AuthorityFixtures.Fixture authority;
 
     @BeforeEach
     void createRaProfileUnderAnAuthorityThatIssuesX509AndCvcs() {
-        connectorServer = new WireMockServer(LoopbackWireMock.options());
-        connectorServer.start();
+        connectorServer = LoopbackWireMock.start(responseGate);
         WireMock.configureFor(LoopbackWireMock.HOST, connectorServer.port());
         authority = AuthorityFixtures.v3Authority(repos(), connectorServer);
         authority.raProfile().setDescription(ORIGINAL_DESCRIPTION);
@@ -181,6 +189,33 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(edit).isInstanceOf(UnsupportedCertificateTypeException.class);
+        assertThat(readDescription()).isEqualTo(ORIGINAL_DESCRIPTION);
+    }
+
+    @Test
+    void refusesTheEdit_whenEstIsActivatedWhileTheEditWaitsForTheConnector() throws Exception {
+        // given
+        stubIssuedTypes("CVC");
+        CountDownLatch release = responseGate.hold();
+
+        try (ExecutorService editor = new DelegatingSecurityContextExecutorService(
+                Executors.newSingleThreadExecutor())) {
+            Future<?> edit = editor.submit(() -> {
+                editTheDescription();
+                return null;
+            });
+            responseGate.awaitHeld();
+            activate(Protocol.EST);
+            release.countDown();
+
+            // when
+            ThrowingCallable awaitEdit = () -> edit.get(10, TimeUnit.SECONDS);
+
+            // then
+            assertThatThrownBy(awaitEdit)
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(UnsupportedCertificateTypeException.class);
+        }
         assertThat(readDescription()).isEqualTo(ORIGINAL_DESCRIPTION);
     }
 
