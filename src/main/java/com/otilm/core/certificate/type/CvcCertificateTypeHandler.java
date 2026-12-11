@@ -90,7 +90,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
     public Set<CertificateOperation> supportedOperations() {
         return EnumSet
                 .of(CertificateOperation.VALIDATE, CertificateOperation.VALIDATE_CHAIN, CertificateOperation.RENEW,
-                        CertificateOperation.REKEY);
+                        CertificateOperation.REKEY, CertificateOperation.CHECK_COMPLIANCE);
     }
 
     /** A CVC is renewed from a request of its holder, which the platform cannot build, so never by itself. */
