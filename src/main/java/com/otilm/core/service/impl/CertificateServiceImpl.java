@@ -59,6 +59,7 @@ import com.otilm.api.model.core.certificate.CertificateValidationCheck;
 import com.otilm.api.model.core.certificate.CertificateValidationCheckDto;
 import com.otilm.api.model.core.certificate.CertificateValidationResultDto;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.certificate.CvcTerminalType;
 import com.otilm.api.model.core.certificate.FingerprintDto;
 import com.otilm.api.model.core.certificate.group.GroupDto;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
@@ -86,6 +87,8 @@ import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.certificate.type.ParsedRequest;
+import com.otilm.core.certificate.type.cvc.CvcAccessRights;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.comparator.SearchFieldDataComparator;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.dao.entity.Certificate;
@@ -114,6 +117,7 @@ import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRenewalInfoRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRequestRepository;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.dao.repository.DiscoveryCertificateRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
@@ -291,6 +295,7 @@ public class CertificateServiceImpl
 
     private CertificateRepository certificateRepository;
     private X509CertificateRepository x509CertificateRepository;
+    private CvcCertificateRepository cvcCertificateRepository;
     private CertificateTypeHandlerRegistry typeHandlerRegistry;
     private CertificateChainService chainService;
     private CertificateValidationWriter validationWriter;
@@ -478,6 +483,11 @@ public class CertificateServiceImpl
     @Autowired
     public void setX509CertificateRepository(X509CertificateRepository x509CertificateRepository) {
         this.x509CertificateRepository = x509CertificateRepository;
+    }
+
+    @Autowired
+    public void setCvcCertificateRepository(CvcCertificateRepository cvcCertificateRepository) {
+        this.cvcCertificateRepository = cvcCertificateRepository;
     }
 
     @Autowired
@@ -1379,6 +1389,15 @@ public class CertificateServiceImpl
                                                 .toList()),
                         SearchHelper.prepareSearch(FilterField.PRIVATE_KEY),
                         SearchHelper
+                                .prepareSearch(FilterField.CERTIFICATE_TYPE,
+                                        List.of(CertificateType.X509.getCode(), CertificateType.CVC.getCode())),
+                        SearchHelper.prepareSearch(FilterField.HOLDER_REFERENCE),
+                        SearchHelper.prepareSearch(FilterField.AUTHORITY_REFERENCE),
+                        SearchHelper.prepareSearch(FilterField.CVC_ROLE, CvcCodec.ROLES),
+                        SearchHelper.prepareSearch(FilterField.CVC_ACCESS_RIGHT, CvcAccessRights.allRightNames()),
+                        SearchHelper
+                                .prepareSearch(FilterField.CVC_TERMINAL_TYPE, terminalTypeValues(storedValuesVisible)),
+                        SearchHelper
                                 .prepareSearch(FilterField.SUBJECT_TYPE,
                                         Arrays
                                                 .stream(CertificateSubjectType.values())
@@ -1414,6 +1433,24 @@ public class CertificateServiceImpl
 
         log.debug("Searchable Fields by Groups: {}", searchFieldDataByGroupDtos);
         return searchFieldDataByGroupDtos;
+    }
+
+    /**
+     * The terminal types a certificate filter offers: the ones with a name, then, for a caller who may see every
+     * certificate, any other the stored certificates state, so a value with no name stays selectable.
+     */
+    private List<String> terminalTypeValues(boolean storedValuesVisible) {
+        List<String> values = new ArrayList<>(
+                Arrays.stream(CvcTerminalType.values()).map(CvcTerminalType::getCode).toList());
+        if (storedValuesVisible) {
+            cvcCertificateRepository
+                    .findDistinctTerminalType()
+                    .stream()
+                    .filter(code -> !values.contains(code))
+                    .sorted()
+                    .forEach(values::add);
+        }
+        return values;
     }
 
     @Override
