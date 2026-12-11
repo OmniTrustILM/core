@@ -289,6 +289,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                                 .builder(Resource.RA_PROFILE, raProfile.getUuid())
                                 .connector(authorityInstanceRef.getConnectorUuid())
                                 .build(), request.getAttributes()));
+        requireX509WhileServingAProtocol(raProfile);
 
         return raProfileDto;
     }
@@ -1142,6 +1143,24 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         commentService.removeObjectComments(Resource.RA_PROFILE, raProfile.getUuid());
         complianceProfileAssociationWriter.deleteAllForObject(Resource.RA_PROFILE, raProfile.getUuid());
         raProfileRepository.delete(raProfile);
+    }
+
+    /**
+     * A protocol enrolls X.509 certificates only, so an RA Profile that one of them uses, whether it is activated for
+     * the protocol or is the default of a protocol profile, must keep an authority that issues them. It is checked once
+     * the edited authority and attributes are stored, because the connector answers from them, and the refusal rolls
+     * the edit back.
+     */
+    private void requireX509WhileServingAProtocol(RaProfile raProfile) {
+        boolean activated = raProfile.getAcmeProfile() != null || raProfile.getScepProfile() != null
+                || raProfile.getCmpProfile() != null || raProfile.getEstProfile() != null;
+        boolean isDefault = !acmeProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !scepProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !cmpProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !estProfileRepository.findAllByRaProfileUuid(raProfile.getUuid()).isEmpty();
+        if (activated || isDefault) {
+            authorityCertificateTypes.requireX509ForProtocol(raProfile);
+        }
     }
 
     /**

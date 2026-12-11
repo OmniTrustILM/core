@@ -51,6 +51,18 @@ public class AuthorityCertificateTypes {
     }
 
     /**
+     * Refuses an RA profile whose authority does not issue X.509 certificates, the only type a protocol enrolls. An RA
+     * profile without an authority is left to the checks that need the authority.
+     *
+     * @throws CertificateTypesUnavailableException when the connector fails or its answer cannot be used
+     */
+    public void requireX509ForProtocol(RaProfile raProfile) {
+        if (raProfile.getAuthorityInstanceReference() != null) {
+            requireSupport(CertificateType.X509, raProfile);
+        }
+    }
+
+    /**
      * Refuses a type the authority of the RA profile does not issue; a missing type is X.509.
      *
      * @throws CertificateTypesUnavailableException when the connector fails or its answer cannot be used

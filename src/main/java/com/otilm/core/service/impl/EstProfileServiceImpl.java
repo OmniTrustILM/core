@@ -205,6 +205,7 @@ public class EstProfileServiceImpl implements EstProfileExternalService, EstProf
     @OutsideTransaction
     public void updateRaProfile(SecuredUUID uuid, UUID raProfileUuid) throws NotFoundException {
         RaProfile raProfile = referenceResolver.resolveRaProfile(raProfileUuid);
+        referenceResolver.requireIssuesX509(raProfile);
         self.setRaProfileInOwnTransaction(uuid, raProfile);
     }
 

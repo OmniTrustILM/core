@@ -79,6 +79,7 @@ com/otilm/core/integration/service/CryptographicOperationServiceITest.java
 com/otilm/core/integration/service/CustomAttributeServiceITest.java
 com/otilm/core/integration/service/GlobalMetadataServiceITest.java
 com/otilm/core/integration/service/OAuth2LoginServiceImplITest.java
+com/otilm/core/integration/service/ProtocolRaProfileCertificateTypesITest.java
 com/otilm/core/integration/service/ProtocolServiceRequestScopeITest.java
 com/otilm/core/integration/service/ProxyServiceITest.java
 com/otilm/core/integration/service/RaProfileProtocolActivationCertificateTypesITest.java
