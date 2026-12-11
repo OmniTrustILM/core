@@ -829,7 +829,7 @@ public class LocationServiceImpl implements LocationExternalService, LocationInt
         }
         RaProfile raProfile = raProfileRepository
                 .findByUuid(UUID.fromString(raProfileUuid))
-                .orElseThrow(() -> new NotFoundException(raProfileUuid, RaProfile.class));
+                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
         authorityPreChecks(raProfile);
         // generate new CSR
         GenerateCsrResponseDto generateCsrResponseDto = generateCsrLocation(location, request.getCsrAttributes(),
@@ -1197,7 +1197,7 @@ public class LocationServiceImpl implements LocationExternalService, LocationInt
         String raProfileUuid = certificateInScope.getRaProfile().getUuid().toString();
         RaProfile raProfile = raProfileRepository
                 .findByUuid(UUID.fromString(raProfileUuid))
-                .orElseThrow(() -> new NotFoundException(raProfileUuid, RaProfile.class));
+                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
         authorityPreChecks(raProfile);
         return certificateLocation;
     }

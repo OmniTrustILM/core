@@ -33,7 +33,9 @@ public class ContentSigningDeclarations {
         this.declarationCache = ReadThroughCache.from(cacheManager, CacheConfig.CONTENT_SIGNING_DECLARATION_CACHE);
     }
 
-    /** Families the connector declared, empty for a connector that serves no content signing. */
+    /**
+     * Families the connector declared, with every level named; empty for a connector that serves no content signing.
+     */
     public List<SignatureFamilyDeclarationDto> families(UUID connectorUuid) {
         return declaration(connectorUuid).map(SignatureFormattingDeclarationDto::getFamilies).orElse(List.of());
     }
@@ -52,6 +54,7 @@ public class ContentSigningDeclarations {
                 .getOrLoad(connectorUuid,
                         () -> repository
                                 .findById(connectorUuid)
-                                .map(ConnectorContentSigningDeclaration::getDeclaration));
+                                .map(ConnectorContentSigningDeclaration::getDeclaration)
+                                .map(SignatureLevelNames::withEveryLevelNamed));
     }
 }

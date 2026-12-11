@@ -50,7 +50,6 @@ public record ResolvedManagedContentSigningProfile(UUID uuid, String name, Strin
         return familyDeclaration.getCode();
     }
 
-    /** Returns what the family calls the profile's level, such as PAdES-B-T. */
     public String levelName() {
         return familyDeclaration
                 .getLevels()

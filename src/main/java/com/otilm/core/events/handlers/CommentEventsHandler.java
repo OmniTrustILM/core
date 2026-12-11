@@ -111,6 +111,6 @@ public abstract class CommentEventsHandler extends EventHandler<Comment> {
         CommentEventData eventData = (CommentEventData) eventContext.getResourceObjectsEventData().getFirst();
         applicationEventPublisher
                 .publishEvent(new NotificationMessage(eventContext.getEvent(), comment.getResource(),
-                        comment.getObjectUuid(), null, recipients, eventData));
+                        comment.getObjectUuid(), null, recipients, eventData, eventContext.getEventTimestamp()));
     }
 }
