@@ -49,6 +49,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -71,6 +72,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import reactor.core.Exceptions;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -96,6 +98,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -370,11 +373,16 @@ class SchedulerServiceMockedTest {
     }
 
     @Test
-    void testDeleteScheduledJob_WhenJobDoesNotExist_DoesNothing() throws SchedulerException {
+    void throwsNotFound_whenDeletingAJobThatDoesNotExist() throws Exception {
+        // given
+        var unknownJobUuid = UUID.randomUUID().toString();
         when(scheduledJobsRepository.findByUuid(any(SecuredUUID.class))).thenReturn(Optional.empty());
 
-        assertDoesNotThrow(() -> schedulerService.deleteScheduledJob(JOB_UUID.toString()));
+        // when
+        ThrowingCallable deleteUnknownJob = () -> schedulerService.deleteScheduledJob(unknownJobUuid);
 
+        // then
+        assertThatThrownBy(deleteUnknownJob).isInstanceOf(NotFoundException.class).hasMessageContaining(unknownJobUuid);
         verify(schedulerApiClient, never()).deleteScheduledJob(anyString());
         verify(scheduledJobsRepository, never()).deleteById(any());
     }
@@ -433,11 +441,12 @@ class SchedulerServiceMockedTest {
     }
 
     @Test
-    void testGetScheduledJobHistory_ReturnsPagedResponse() {
+    void testGetScheduledJobHistory_ReturnsPagedResponse() throws NotFoundException {
         PaginationRequestDto pagination = new PaginationRequestDto();
         pagination.setPageNumber(1);
         pagination.setItemsPerPage(10);
 
+        when(scheduledJobsRepository.existsById(JOB_UUID)).thenReturn(true);
         when(scheduledJobHistoryRepository
                 .findUsingSecurityFilter(any(), eq(List.of()), any(), any(Pageable.class), any()))
                 .thenReturn(List.of(scheduledJobHistory));
@@ -449,6 +458,24 @@ class SchedulerServiceMockedTest {
         assertEquals(1, response.getScheduledJobHistory().size());
         assertEquals(1L, response.getTotalItems());
         assertEquals(1, response.getTotalPages());
+    }
+
+    @Test
+    void throwsNotFound_whenReadingTheHistoryOfAJobThatDoesNotExist() {
+        // given
+        var unknownJobUuid = UUID.randomUUID().toString();
+        var pagination = new PaginationRequestDto();
+        when(scheduledJobsRepository.existsById(UUID.fromString(unknownJobUuid))).thenReturn(false);
+
+        // when
+        ThrowingCallable readHistoryOfUnknownJob = () -> schedulerService
+                .getScheduledJobHistory(SecurityFilter.create(), pagination, unknownJobUuid);
+
+        // then
+        assertThatThrownBy(readHistoryOfUnknownJob)
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining(unknownJobUuid);
+        verifyNoInteractions(scheduledJobHistoryRepository);
     }
 
     @Test

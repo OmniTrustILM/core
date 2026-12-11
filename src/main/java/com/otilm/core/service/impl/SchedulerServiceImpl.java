@@ -175,38 +175,40 @@ public class SchedulerServiceImpl implements SchedulerExternalService, Scheduler
 
     @Override
     @ExternalAuthorization(resource = Resource.SCHEDULED_JOB, action = ResourceAction.DELETE)
-    public void deleteScheduledJob(final String uuid) {
-        final Optional<ScheduledJob> scheduledJobOptional = scheduledJobsRepository
-                .findByUuid(SecuredUUID.fromString(uuid));
-        if (scheduledJobOptional.isPresent()) {
-            final ScheduledJob scheduledJob = scheduledJobOptional.get();
+    public void deleteScheduledJob(final String uuid) throws NotFoundException {
+        final ScheduledJob scheduledJob = scheduledJobsRepository
+                .findByUuid(SecuredUUID.fromString(uuid))
+                .orElseThrow(() -> new NotFoundException(ScheduledJob.class, uuid));
 
-            if (scheduledJob.isSystem()) {
-                logger.warn("Unable to delete system job.");
-                throw new ValidationException(ValidationError.create("Unable to delete system job."));
-            }
+        if (scheduledJob.isSystem()) {
+            logger.warn("Unable to delete system job.");
+            throw new ValidationException(ValidationError.create("Unable to delete system job."));
+        }
 
-            if (scheduledJobHistoryRepository
-                    .existsByScheduledJobUuidAndSchedulerExecutionStatusAndJobEndTimeIsNull(UUID.fromString(uuid),
-                            SchedulerJobExecutionStatus.STARTED)) {
-                logger.warn("Unable to delete scheduled job '{}' while it is executing.", scheduledJob.getJobName());
-                throw new ValidationException(ValidationError
-                        .create("Unable to delete scheduled job while it is executing. Wait for the current run to finish."));
-            }
+        if (scheduledJobHistoryRepository
+                .existsByScheduledJobUuidAndSchedulerExecutionStatusAndJobEndTimeIsNull(UUID.fromString(uuid),
+                        SchedulerJobExecutionStatus.STARTED)) {
+            logger.warn("Unable to delete scheduled job '{}' while it is executing.", scheduledJob.getJobName());
+            throw new ValidationException(ValidationError
+                    .create("Unable to delete scheduled job while it is executing. Wait for the current run to finish."));
+        }
 
-            try {
-                schedulerApiClient.deleteScheduledJob(scheduledJob.getJobName());
-                scheduledJobsRepository.deleteById(UUID.fromString(uuid));
-            } catch (SchedulerException e) {
-                logger.error("Unable to delete job {}: {}", scheduledJob.getJobName(), e.getMessage());
-            }
+        try {
+            schedulerApiClient.deleteScheduledJob(scheduledJob.getJobName());
+            scheduledJobsRepository.deleteById(UUID.fromString(uuid));
+        } catch (SchedulerException e) {
+            logger.error("Unable to delete job {}: {}", scheduledJob.getJobName(), e.getMessage());
         }
     }
 
     @Override
     @ExternalAuthorization(resource = Resource.SCHEDULED_JOB, action = ResourceAction.DETAIL)
     public ScheduledJobHistoryResponseDto getScheduledJobHistory(final SecurityFilter filter,
-            final PaginationRequestDto paginationRequestDto, final String uuid) {
+            final PaginationRequestDto paginationRequestDto, final String uuid) throws NotFoundException {
+        if (!scheduledJobsRepository.existsById(UUID.fromString(uuid))) {
+            throw new NotFoundException(ScheduledJob.class, uuid);
+        }
+
         final TriFunction<Root<ScheduledJobHistory>, CriteriaBuilder, CriteriaQuery<?>, Predicate> additionalWhereClause = (
                 root, cb, cr) -> FilterPredicatesBuilder.constructFilterForJobHistory(cb, root, UUID.fromString(uuid));
 
