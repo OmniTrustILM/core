@@ -214,6 +214,8 @@ public class CertificateHandler {
                 String fingerprint = parsed.properties().fingerprint();
                 Certificate existingCertificate = certificateRepository.findByFingerprint(fingerprint).orElse(null);
 
+                // Stamped through the type handler so X.509 and CVC rows get their fields the same way. X.509 stamping
+                // reads optional extensions defensively, so it cannot fail where building only the DN would not.
                 Certificate source = existingCertificate != null
                         ? existingCertificate
                         : handler.stampIssued(handler.newCertificate(), parsed);
