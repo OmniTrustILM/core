@@ -1149,11 +1149,10 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
      * A protocol enrolls X.509 certificates only, so an RA Profile that one of them uses, whether it is activated for
      * the protocol or is the default of a protocol profile, must keep an authority that issues them. It is checked once
      * the edited authority and attributes are stored, because the connector answers from them, and the refusal rolls
-     * the edit back.
+     * the edit back. The activation is read after the row lock was taken, so one committed meanwhile counts.
      */
     private void requireX509WhileServingAProtocol(RaProfile raProfile) {
-        boolean activated = raProfile.getAcmeProfile() != null || raProfile.getScepProfile() != null
-                || raProfile.getCmpProfile() != null || raProfile.getEstProfile() != null;
+        boolean activated = raProfileRepository.isActivatedForAProtocol(raProfile.getUuid());
         boolean isDefault = !acmeProfileRepository.findByRaProfile(raProfile).isEmpty()
                 || !scepProfileRepository.findByRaProfile(raProfile).isEmpty()
                 || !cmpProfileRepository.findByRaProfile(raProfile).isEmpty()

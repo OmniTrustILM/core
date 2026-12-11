@@ -50,6 +50,7 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
 
     private static final String CERTIFICATE_TYPES_PATH = "/v3/authorityProvider/authorities/certificateTypes";
     private static final String EDITED_DESCRIPTION = "edited description";
+    private static final String ORIGINAL_DESCRIPTION = "original description";
     private static final String RA_PROFILE_ATTRIBUTES_PATH = "/v3/authorityProvider/authorities/raProfile/attributes";
 
     @Autowired
@@ -98,6 +99,7 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
     private EstProfileRepository estProfileRepository;
 
     private WireMockServer connectorServer;
+    private WireMockServer otherConnectorServer;
     private AuthorityFixtures.Fixture authority;
 
     @BeforeEach
@@ -105,10 +107,9 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
         connectorServer = new WireMockServer(LoopbackWireMock.options());
         connectorServer.start();
         WireMock.configureFor(LoopbackWireMock.HOST, connectorServer.port());
-        authority = AuthorityFixtures
-                .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
-                        connector2FunctionGroupRepository, authorityInstanceReferenceRepository, raProfileRepository,
-                        connectorInterfaceRepository), connectorServer);
+        authority = AuthorityFixtures.v3Authority(repos(), connectorServer);
+        authority.raProfile().setDescription(ORIGINAL_DESCRIPTION);
+        raProfileRepository.save(authority.raProfile());
         connectorServer.stubFor(post(urlEqualTo(RA_PROFILE_ATTRIBUTES_PATH)).willReturn(okJson("[]")));
         stubIssuedTypes("X.509", "CVC");
     }
@@ -116,6 +117,9 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
     @AfterEach
     void stopConnector() {
         connectorServer.stop();
+        if (otherConnectorServer != null) {
+            otherConnectorServer.stop();
+        }
     }
 
     @ParameterizedTest
@@ -149,13 +153,11 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
         assertThat(readDefaultRaProfile(protocol, profileUuid)).isEqualTo(authority.raProfile().getUuid());
     }
 
-    @Test
-    void refusesTheEdit_whenTheRaProfileIsActivatedForAProtocolAndTheAuthorityNoLongerIssuesX509() {
+    @ParameterizedTest
+    @EnumSource(Protocol.class)
+    void refusesTheEdit_whenTheRaProfileIsActivatedForTheProtocolAndTheAuthorityNoLongerIssuesX509(Protocol protocol) {
         // given
-        AcmeProfile acmeProfile = acmeProfileRepository.save(new AcmeProfile());
-        RaProfile raProfile = authority.raProfile();
-        raProfile.setAcmeProfile(acmeProfile);
-        raProfileRepository.save(raProfile);
+        activate(protocol);
         stubIssuedTypes("CVC");
 
         // when
@@ -163,16 +165,15 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(edit).isInstanceOf(UnsupportedCertificateTypeException.class).hasMessageContaining("X.509");
-        assertThat(raProfileRepository.findByUuid(raProfile.getSecuredUuid()).orElseThrow().getDescription())
-                .isNotEqualTo(EDITED_DESCRIPTION);
+        assertThat(readDescription()).isEqualTo(ORIGINAL_DESCRIPTION);
     }
 
-    @Test
-    void refusesTheEdit_whenTheRaProfileIsTheDefaultOfAProtocolProfileAndTheAuthorityNoLongerIssuesX509() {
+    @ParameterizedTest
+    @EnumSource(Protocol.class)
+    void refusesTheEdit_whenTheRaProfileIsTheDefaultOfTheProtocolProfileAndTheAuthorityNoLongerIssuesX509(
+            Protocol protocol) {
         // given
-        AcmeProfile acmeProfile = new AcmeProfile();
-        acmeProfile.setRaProfile(authority.raProfile());
-        acmeProfileRepository.save(acmeProfile);
+        makeDefault(protocol);
         stubIssuedTypes("CVC");
 
         // when
@@ -180,6 +181,29 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(edit).isInstanceOf(UnsupportedCertificateTypeException.class);
+        assertThat(readDescription()).isEqualTo(ORIGINAL_DESCRIPTION);
+    }
+
+    @Test
+    void refusesTheEditToAnotherAuthority_whenOnlyTheAuthorityItMovesToIssuesNoX509() {
+        // given
+        activate(Protocol.ACME);
+        otherConnectorServer = new WireMockServer(LoopbackWireMock.options());
+        otherConnectorServer.start();
+        AuthorityFixtures.Fixture other = AuthorityFixtures.v3Authority(repos(), otherConnectorServer);
+        otherConnectorServer.stubFor(post(urlEqualTo(RA_PROFILE_ATTRIBUTES_PATH)).willReturn(okJson("[]")));
+        otherConnectorServer
+                .stubFor(
+                        post(urlEqualTo(CERTIFICATE_TYPES_PATH)).willReturn(okJson("[{\"certificateType\":\"CVC\"}]")));
+
+        // when
+        ThrowingCallable move = () -> editTheDescriptionUnder(other);
+
+        // then
+        assertThatThrownBy(move).isInstanceOf(UnsupportedCertificateTypeException.class);
+        RaProfile stored = raProfileRepository.findByUuid(authority.raProfile().getSecuredUuid()).orElseThrow();
+        assertThat(stored.getAuthorityInstanceReferenceUuid()).isEqualTo(authority.authority().getUuid());
+        assertThat(stored.getDescription()).isEqualTo(ORIGINAL_DESCRIPTION);
     }
 
     @Test
@@ -214,12 +238,59 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
     }
 
     private void editTheDescription() throws Exception {
+        editTheDescriptionUnder(authority);
+    }
+
+    private void editTheDescriptionUnder(AuthorityFixtures.Fixture target) throws Exception {
         EditRaProfileRequestDto request = new EditRaProfileRequestDto();
         request.setDescription(EDITED_DESCRIPTION);
         request.setAttributes(List.of());
         raProfileService
-                .editRaProfile(authority.authority().getSecuredParentUuid(), authority.raProfile().getSecuredUuid(),
+                .editRaProfile(target.authority().getSecuredParentUuid(), authority.raProfile().getSecuredUuid(),
                         request);
+    }
+
+    private void activate(Protocol protocol) {
+        RaProfile raProfile = authority.raProfile();
+        switch (protocol) {
+            case ACME -> raProfile.setAcmeProfile(acmeProfileRepository.save(new AcmeProfile()));
+            case SCEP -> raProfile.setScepProfile(scepProfileRepository.save(new ScepProfile()));
+            case CMP -> raProfile.setCmpProfile(cmpProfileRepository.save(new CmpProfile()));
+            case EST -> raProfile.setEstProfile(estProfileRepository.save(anEstProfile().build()));
+        }
+        raProfileRepository.save(raProfile);
+    }
+
+    private void makeDefault(Protocol protocol) {
+        RaProfile raProfile = authority.raProfile();
+        switch (protocol) {
+            case ACME -> {
+                AcmeProfile profile = new AcmeProfile();
+                profile.setRaProfile(raProfile);
+                acmeProfileRepository.save(profile);
+            }
+            case SCEP -> {
+                ScepProfile profile = new ScepProfile();
+                profile.setRaProfile(raProfile);
+                scepProfileRepository.save(profile);
+            }
+            case CMP -> {
+                CmpProfile profile = new CmpProfile();
+                profile.setRaProfile(raProfile);
+                cmpProfileRepository.save(profile);
+            }
+            case EST -> estProfileRepository.save(anEstProfile().withRaProfile(raProfile).build());
+        }
+    }
+
+    private String readDescription() {
+        return raProfileRepository.findByUuid(authority.raProfile().getSecuredUuid()).orElseThrow().getDescription();
+    }
+
+    private AuthorityFixtures.Repos repos() {
+        return new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
+                connector2FunctionGroupRepository, authorityInstanceReferenceRepository, raProfileRepository,
+                connectorInterfaceRepository);
     }
 
     private UUID createProtocolProfile(Protocol protocol) {

@@ -124,10 +124,10 @@ class AuthorityCertificateTypesTest {
 
         // then
         assertThatThrownBy(check)
-                .isInstanceOf(CertificateTypesUnavailableException.class)
+                .isInstanceOfSatisfying(CertificateTypesUnavailableException.class,
+                        exception -> assertThat(exception).hasCause(connectorFailure))
                 .hasMessageContaining(RA_PROFILE_NAME)
-                .hasMessageNotContaining(connectorFailure.getMessage())
-                .hasCause(connectorFailure);
+                .hasMessageNotContaining(connectorFailure.getMessage());
     }
 
     @Test
@@ -141,10 +141,10 @@ class AuthorityCertificateTypesTest {
 
         // then
         assertThatThrownBy(check)
-                .isInstanceOf(CertificateTypesConnectorUnreachableException.class)
+                .isInstanceOfSatisfying(CertificateTypesConnectorUnreachableException.class,
+                        exception -> assertThat(exception).hasCause(unreachable))
                 .hasMessageContaining(RA_PROFILE_NAME)
-                .hasMessageNotContaining(unreachable.getMessage())
-                .hasCause(unreachable);
+                .hasMessageNotContaining(unreachable.getMessage());
     }
 
     @Test
