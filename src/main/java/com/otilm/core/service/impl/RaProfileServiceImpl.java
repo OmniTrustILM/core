@@ -27,6 +27,7 @@ import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.SupportedCertificateTypeDto;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateValidationSettingsUpdateDto;
@@ -288,6 +289,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                                 .builder(Resource.RA_PROFILE, raProfile.getUuid())
                                 .connector(authorityInstanceRef.getConnectorUuid())
                                 .build(), request.getAttributes()));
+        requireX509WhileServingAProtocol(raProfile);
 
         return raProfileDto;
     }
@@ -493,6 +495,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         AcmeProfile acmeProfile = acmeProfileRepository
                 .findByUuid(acmeProfileUuid)
                 .orElseThrow(() -> new NotFoundException(AcmeProfile.class, acmeProfileUuid));
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
@@ -551,6 +554,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate SCEP protocol for RA profile without associated authority and its connector"));
         }
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
 
@@ -617,6 +621,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate CMP protocol for RA profile without associated authority and its connector"));
         }
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
@@ -714,6 +719,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         transactionTemplate.executeWithoutResult(status -> requireNameFreeAsEstLabel(raProfile.getName()));
         EstProfile estProfile = resolveEstProfile(estProfileUuid);
         UUID connectorUuid = requireConnectorUuid(raProfile);
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         List<RequestAttribute> issueAttributes = Objects
                 .requireNonNullElse(request.getIssueCertificateAttributes(), List.of());
@@ -1137,6 +1143,23 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         commentService.removeObjectComments(Resource.RA_PROFILE, raProfile.getUuid());
         complianceProfileAssociationWriter.deleteAllForObject(Resource.RA_PROFILE, raProfile.getUuid());
         raProfileRepository.delete(raProfile);
+    }
+
+    /**
+     * A protocol enrolls X.509 certificates only, so an RA Profile that one of them uses, whether it is activated for
+     * the protocol or is the default of a protocol profile, must keep an authority that issues them. It is checked once
+     * the edited authority and attributes are stored, because the connector answers from them, and the refusal rolls
+     * the edit back. The activation is read after the row lock was taken, so one committed meanwhile counts.
+     */
+    private void requireX509WhileServingAProtocol(RaProfile raProfile) {
+        boolean activated = raProfileRepository.isActivatedForAProtocol(raProfile.getUuid());
+        boolean isDefault = !acmeProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !scepProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !cmpProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !estProfileRepository.findAllByRaProfileUuid(raProfile.getUuid()).isEmpty();
+        if (activated || isDefault) {
+            authorityCertificateTypes.requireX509ForProtocol(raProfile);
+        }
     }
 
     /**

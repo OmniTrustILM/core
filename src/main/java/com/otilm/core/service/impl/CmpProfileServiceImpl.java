@@ -24,6 +24,7 @@ import com.otilm.api.model.core.scheduler.PaginationRequestDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
@@ -69,6 +70,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
 
     private CmpProfileRepository cmpProfileRepository;
     private RaProfileInternalService raProfileService;
+    private AuthorityCertificateTypes authorityCertificateTypes;
     private ExtendedAttributeService extendedAttributeService;
     private CertificateInternalService certificateService;
     private AttributeEngine attributeEngine;
@@ -379,7 +381,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
     @ExternalAuthorization(resource = Resource.CMP_PROFILE, action = ResourceAction.UPDATE)
     public void updateRaProfile(SecuredUUID cmpProfileUuid, String raProfileUuid) throws NotFoundException {
         CmpProfile cmpProfile = getCmpProfileEntity(cmpProfileUuid);
-        cmpProfile.setRaProfile(getRaProfile(raProfileUuid));
+        cmpProfile.setRaProfile(getX509RaProfile(raProfileUuid));
         cmpProfileRepository.save(cmpProfile);
     }
 
@@ -569,7 +571,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
         // check if RA Profile is provided
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null && !request.getRaProfileUuid().isEmpty()) {
-            raProfile = getRaProfile(request.getRaProfileUuid());
+            raProfile = getX509RaProfile(request.getRaProfileUuid());
             extendedAttributeService
                     .mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
             extendedAttributeService
@@ -659,8 +661,10 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
                 .orElseThrow(() -> new NotFoundException(CmpProfile.class, cmpProfileUuid));
     }
 
-    private RaProfile getRaProfile(String raProfileUuid) throws NotFoundException {
-        return raProfileService.getRaProfileEntity(SecuredUUID.fromString(raProfileUuid));
+    private RaProfile getX509RaProfile(String raProfileUuid) throws NotFoundException {
+        RaProfile raProfile = raProfileService.getRaProfileEntity(SecuredUUID.fromString(raProfileUuid));
+        authorityCertificateTypes.requireX509ForProtocol(raProfile);
+        return raProfile;
     }
 
     private void deleteCmpProfile(CmpProfile cmpProfile) {
@@ -688,4 +692,8 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
         cmpProfileRepository.save(cmpProfile);
     }
 
+    @Autowired
+    public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
+        this.authorityCertificateTypes = authorityCertificateTypes;
+    }
 }

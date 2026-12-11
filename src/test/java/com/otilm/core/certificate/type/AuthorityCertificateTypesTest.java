@@ -1,5 +1,6 @@
 package com.otilm.core.certificate.type;
 
+import com.otilm.api.exception.ConnectorCommunicationException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.certificate.CertificateType;
@@ -23,6 +24,7 @@ import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -50,7 +52,9 @@ class AuthorityCertificateTypesTest {
         raProfile.setUuid(UUID.randomUUID());
         raProfile.setName(RA_PROFILE_NAME);
         raProfile.setAuthorityInstanceReference(authority);
-        when(raProfileRepository.findWithAuthorityByUuid(raProfile.getUuid())).thenReturn(Optional.of(raProfile));
+        lenient()
+                .when(raProfileRepository.findWithAuthorityByUuid(raProfile.getUuid()))
+                .thenReturn(Optional.of(raProfile));
         lenient().when(adapterFactory.forAuthority(authority)).thenReturn(adapter);
         authorityCertificateTypes = new AuthorityCertificateTypes(raProfileRepository, adapterFactory);
     }
@@ -120,10 +124,27 @@ class AuthorityCertificateTypesTest {
 
         // then
         assertThatThrownBy(check)
-                .isInstanceOf(CertificateTypesUnavailableException.class)
+                .isInstanceOfSatisfying(CertificateTypesUnavailableException.class,
+                        exception -> assertThat(exception).hasCause(connectorFailure))
                 .hasMessageContaining(RA_PROFILE_NAME)
-                .hasMessageNotContaining(connectorFailure.getMessage())
-                .hasCause(connectorFailure);
+                .hasMessageNotContaining(connectorFailure.getMessage());
+    }
+
+    @Test
+    void refusesAsUnreachable_whenTheConnectorCannotBeReached() throws Exception {
+        // given
+        var unreachable = new ConnectorCommunicationException("connection refused", null);
+        when(adapter.listCertificateTypes(raProfile.getAuthorityInstanceReference(), raProfile)).thenThrow(unreachable);
+
+        // when
+        ThrowingCallable check = () -> authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
+
+        // then
+        assertThatThrownBy(check)
+                .isInstanceOfSatisfying(CertificateTypesConnectorUnreachableException.class,
+                        exception -> assertThat(exception).hasCause(unreachable))
+                .hasMessageContaining(RA_PROFILE_NAME)
+                .hasMessageNotContaining(unreachable.getMessage());
     }
 
     @Test
@@ -137,6 +158,34 @@ class AuthorityCertificateTypesTest {
         // then
         assertThatThrownBy(check).isInstanceOf(ValidationException.class).hasMessageContaining("not available");
         verifyNoInteractions(adapter);
+    }
+
+    @Test
+    void refusesTheRaProfileNamingIt_whenAProtocolWouldUseAnAuthorityThatIssuesNoX509() throws Exception {
+        // given
+        stubReportedTypes(EnumSet.of(CertificateType.CVC));
+
+        // when
+        ThrowingCallable check = () -> authorityCertificateTypes.requireX509ForProtocol(raProfile);
+
+        // then
+        assertThatThrownBy(check)
+                .isInstanceOf(UnsupportedCertificateTypeException.class)
+                .hasMessageContaining("X.509")
+                .hasMessageContaining(RA_PROFILE_NAME);
+    }
+
+    @Test
+    void asksNoConnector_whenAProtocolWouldUseAnRaProfileWithoutAnAuthority() {
+        // given
+        raProfile.setAuthorityInstanceReference(null);
+
+        // when
+        Throwable thrown = catchThrowable(() -> authorityCertificateTypes.requireX509ForProtocol(raProfile));
+
+        // then
+        assertThat(thrown).isNull();
+        verifyNoInteractions(adapter, adapterFactory);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

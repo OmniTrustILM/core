@@ -50,6 +50,14 @@ public interface RaProfileRepository extends SecurityFilterRepository<RaProfile,
     @Query("SELECT r.authorityInstanceReferenceUuid FROM RaProfile r WHERE r.uuid = :uuid")
     Optional<UUID> findAuthorityInstanceReferenceUuidByUuid(@Param("uuid") UUID uuid);
 
+    /**
+     * Whether a protocol is activated for the RA Profile, read from the row and not from a managed entity, which keeps
+     * the activation it was loaded with.
+     */
+    @Query("SELECT COUNT(r) > 0 FROM RaProfile r WHERE r.uuid = :uuid AND (r.acmeProfileUuid IS NOT NULL "
+            + "OR r.scepProfileUuid IS NOT NULL OR r.cmpProfileUuid IS NOT NULL OR r.estProfileUuid IS NOT NULL)")
+    boolean isActivatedForAProtocol(@Param("uuid") UUID uuid);
+
     Optional<RaProfile> findByName(String name);
 
     boolean existsByNameAndEstProfileUuidIsNotNull(String name);

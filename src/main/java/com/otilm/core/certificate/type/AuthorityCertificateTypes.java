@@ -1,5 +1,6 @@
 package com.otilm.core.certificate.type;
 
+import com.otilm.api.exception.ConnectorCommunicationException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationError;
@@ -45,8 +46,22 @@ public class AuthorityCertificateTypes {
         }
         try {
             return adapterFactory.forAuthority(authority).listCertificateTypes(authority, raProfile);
+        } catch (ConnectorCommunicationException e) {
+            throw new CertificateTypesConnectorUnreachableException(raProfile.getName(), authority.getConnector(), e);
         } catch (ConnectorException e) {
             throw new CertificateTypesUnavailableException(raProfile.getName(), authority.getConnector(), e);
+        }
+    }
+
+    /**
+     * Refuses an RA profile whose authority does not issue X.509 certificates, the only type a protocol enrolls. An RA
+     * profile without an authority is left to the checks that need the authority.
+     *
+     * @throws CertificateTypesUnavailableException when the connector fails or its answer cannot be used
+     */
+    public void requireX509ForProtocol(RaProfile raProfile) {
+        if (raProfile.getAuthorityInstanceReference() != null) {
+            requireSupport(CertificateType.X509, raProfile);
         }
     }
 
