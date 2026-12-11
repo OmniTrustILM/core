@@ -1,9 +1,11 @@
 package com.otilm.core.integration.discovery;
 
+import com.otilm.api.model.client.metadata.ResponseMetadata;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
+import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.ObjectAttributeContentV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
@@ -13,21 +15,35 @@ import com.otilm.api.model.connector.discovery.v2.DiscoveredItemPayloadDto;
 import com.otilm.api.model.connector.discovery.v2.DiscoveryDeliveryMode;
 import com.otilm.api.model.connector.discovery.v2.DiscoveryResultsResponseDto;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
+import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.Discovery;
+import com.otilm.core.dao.entity.DiscoveryCertificate;
 import com.otilm.core.dao.entity.DiscoveryItem;
+import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.DiscoveryCertificateRepository;
 import com.otilm.core.dao.repository.DiscoveryItemRepository;
+import com.otilm.core.dao.repository.DiscoveryMessageRepository;
 import com.otilm.core.dao.repository.DiscoveryRepository;
+import com.otilm.core.events.handlers.CertificateDiscoveredEventHandler;
+import com.otilm.core.mapper.discovery.DiscoveryDtoMapper;
+import com.otilm.core.model.discovery.DiscoveryMessageCode;
+import com.otilm.core.serialization.ObjectMapperFactory;
+import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.handler.discovery.CheckpointComparison;
 import com.otilm.core.service.handler.discovery.DiscoveryEventIngestor;
 import com.otilm.core.service.handler.discovery.DrainPageOutcome;
 import com.otilm.core.service.writer.CertificateKeyWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.DiscoveryInterfaceFixture;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -40,18 +56,30 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.domain.Pageable;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.otilm.core.util.TestPublicKeys.rsaPublicKey;
 import static com.otilm.core.util.TestPublicKeys.spkiBase64;
 import static com.otilm.core.util.builders.DiscoveredKeyDtoBuilder.aPublicKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Ingestion behaviour against real PostgreSQL: what a drain page stages and where the cursor lands. The cursor rules
  * are the point — every one of them is a way to silently lose or re-import discovered data.
  */
+@AutoConfigureMockMvc
 @Transactional
 class DiscoveryEventIngestorITest extends BaseSpringBootTest {
 
@@ -59,6 +87,8 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
 
     private static final String POSITION_ATTRIBUTE_UUID = "5f3c1d6e-0a4b-4e8f-9c2d-7b1a3e5f9d20";
 
+    @Autowired
+    private MockMvc mockMvc;
     @Autowired
     private DiscoveryEventIngestor ingestor;
     @Autowired
@@ -73,8 +103,178 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
     private CertificateKeyWriter certificateKeyWriter;
     @Autowired
     private DiscoveryCertificateRepository certificateRepository;
+    @Autowired
+    private DiscoveryMessageRepository messageRepository;
+    @Autowired
+    private CertificateRepository inventory;
+    @Autowired
+    private CertificateInternalService certificateService;
+    @Autowired
+    private CertificateDiscoveredEventHandler importer;
+    @Autowired
+    private AttributeEngine attributeEngine;
     @PersistenceContext
     private EntityManager entityManager;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void listsCertificateTypes_whenFilteringByNewlyDiscovered(boolean newlyDiscovered) throws Exception {
+        // given
+        Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
+        byte[] cvc = CvcFixtures.read("terminal-00001.cvc-der");
+        if (!newlyDiscovered) {
+            certificateService.createCertificate(CERTIFICATE_DATA, CertificateType.X509);
+            certificateService.createCertificate(Base64.getEncoder().encodeToString(cvc), CertificateType.CVC);
+        }
+        ingestor
+                .applyDrainPage(run.getUuid(), page(2L, false, certificateItem(1, "legacy"),
+                        typedCertificate(2, "cvc", CertificateType.CVC, cvc)), 0L, run.getDeliveryMode());
+
+        // when
+        ResultActions response = mockMvc
+                .perform(get("/v1/discoveries/{uuid}/certificates", run.getUuid())
+                        .param("newlyDiscovered", Boolean.toString(newlyDiscovered)));
+
+        // then
+        response
+                .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(2),
+                        jsonPath("$.certificates[?(@.commonName == 'testcert.cz')].certificateType")
+                                .value(contains("X.509")),
+                        jsonPath("$.certificates[?(@.commonName == 'SEILMTERM00001')].certificateType")
+                                .value(contains("CVC")));
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void importsBothCertificateTypes_whenADrainPageMixesThem() throws Exception {
+        // given
+        Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
+        byte[] cvc = CvcFixtures.read("terminal-00001.cvc-der");
+        String cvcFingerprint = CertificateUtil.getThumbprint(cvc);
+        ingestor
+                .applyDrainPage(run.getUuid(), page(2L, false, certificateItem(1, "legacy"),
+                        typedCertificate(2, "cvc", CertificateType.CVC, cvc)), 0L, run.getDeliveryMode());
+        List<DiscoveryCertificate> staged = certificateRepository
+                .findByDiscoveryUuidAndNewlyDiscovered(run.getUuid(), true, Pageable.unpaged());
+
+        // when
+        importer.processBatch(run, staged);
+
+        // then
+        assertThat(staged).extracting(DiscoveryCertificate::getUniqueRef).containsExactlyInAnyOrder("legacy", "cvc");
+        assertThat(itemRepository.listItems(run.getUuid(), null, null, 2, 0))
+                .filteredOn(row -> "cvc".equals(row.getUniqueRef()))
+                .singleElement()
+                .satisfies(row -> assertThat(DiscoveryDtoMapper.toItemDto(row).getPayload())
+                        .isInstanceOfSatisfying(DiscoveredCertificateDto.class,
+                                payload -> assertThat(payload.getCertificateType()).isEqualTo(CertificateType.CVC)));
+        Certificate imported = inventory.findByFingerprint(cvcFingerprint).orElseThrow();
+        assertThat(imported).isInstanceOfSatisfying(CvcCertificateEntity.class, certificate -> {
+            assertThat(certificate.getHolderReference()).isEqualTo("SEILMTERM00001");
+            assertThat(certificate.getAuthorityReference()).isEqualTo("SEILMDV00001");
+            assertThat(certificate.getKeyUuid()).isNotNull();
+        });
+        assertThat(staged).filteredOn(row -> "cvc".equals(row.getUniqueRef())).singleElement().satisfies(row -> {
+            assertThat(row.getCommonName()).isEqualTo(imported.getCommonName());
+            assertThat(row.getSerialNumber()).isEqualTo("SEILMTERM00001");
+            assertThat(row.getIssuerCommonName()).isEqualTo(imported.getIssuerCommonName());
+            assertThat(row.getNotBefore()).isEqualTo(imported.getNotBefore());
+            assertThat(row.getNotAfter()).isEqualTo(imported.getNotAfter());
+        });
+        assertThat(inventory
+                .findByFingerprint(CertificateUtil.getThumbprint(Base64.getDecoder().decode(CERTIFICATE_DATA))))
+                .get()
+                .extracting(Certificate::getCertificateType)
+                .isEqualTo(CertificateType.X509);
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void appliesRunMetadata_whenACvcWasUploadedEarlier() throws Exception {
+        // given
+        byte[] cvc = CvcFixtures.read("terminal-00002.cvc-der");
+        Certificate uploaded = certificateService
+                .createCertificate(Base64.getEncoder().encodeToString(cvc), CertificateType.CVC);
+        Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
+        DiscoveredItemDto item = typedCertificate(1, "already-uploaded", CertificateType.CVC, cvc);
+        MetadataAttributeV3 meta = positionAttribute(AttributeContentType.STRING,
+                new StringAttributeContentV3("slot-1"));
+        var properties = new MetadataAttributeProperties();
+        properties.setLabel("Position");
+        meta.setProperties(properties);
+        item.setMeta(List.of(meta));
+
+        // when
+        ingestor.applyDrainPage(run.getUuid(), page(1L, false, item), 0L, run.getDeliveryMode());
+
+        // then
+        assertThat(
+                certificateRepository.findByDiscoveryUuidAndNewlyDiscovered(run.getUuid(), false, Pageable.unpaged()))
+                .singleElement()
+                .satisfies(row -> {
+                    assertThat(row.isProcessed()).isTrue();
+                    assertThat(row.getSerialNumber()).isEqualTo("SEILMTERM00002");
+                    assertThat(row.getCertificateContentId()).isEqualTo(uploaded.getCertificateContentId());
+                });
+        assertThat(attributeEngine
+                .getMappedMetadataContent(
+                        ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, uploaded.getUuid()).build()))
+                .flatExtracting(group -> group.getItems())
+                .extracting(ResponseMetadata::getName)
+                .contains("position");
+    }
+
+    @Test
+    void stagesOnlyTheValidCertificate_whenItemsDeclareAnIncorrectOrUnsupportedType() {
+        // given
+        Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
+        byte[] x509 = Base64.getDecoder().decode(CERTIFICATE_DATA);
+        DiscoveryResultsResponseDto page = page(3L, false, typedCertificate(1, "wrong", CertificateType.CVC, x509),
+                typedCertificate(2, "unsupported", CertificateType.SSH, x509), certificateItem(3, "valid"));
+
+        // when
+        ingestor.applyDrainPage(run.getUuid(), page, 0L, run.getDeliveryMode());
+
+        // then
+        assertThat(certificateRepository.findStagedRefs(run.getUuid(), List.of("wrong", "unsupported", "valid")))
+                .containsExactly("valid");
+        assertThat(reload(run).getLastAppliedSequence()).isEqualTo(3L);
+        assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid()))
+                .hasSize(2)
+                .allSatisfy(message -> assertThat(message.getCode())
+                        .isEqualTo(DiscoveryMessageCode.CERTIFICATE_STAGING_FAILED.code()));
+    }
+
+    @Test
+    void skipsUnreadableItem_whenTheRestOfTheDrainPageIsValid() throws Exception {
+        // given
+        Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
+        String wirePage = """
+                {"highestSequence": 3, "more": false, "items": [
+                  {"sequence": 1, "uniqueRef": "first", "payload": {"resource":"certificates","certificateData":"%s"}},
+                  {"sequence": 2, "uniqueRef": "future", "payload": {"resource":"futureResource"}},
+                  {"sequence": 3, "uniqueRef": "last", "payload": {"resource":"certificates","certificateData":"%s"}}
+                ]}
+                """.formatted(CERTIFICATE_DATA, CERTIFICATE_DATA);
+        DiscoveryResultsResponseDto page = ObjectMapperFactory
+                .wire()
+                .readValue(wirePage, DiscoveryResultsResponseDto.class);
+
+        // when
+        ingestor.applyDrainPage(run.getUuid(), page, 0L, run.getDeliveryMode());
+
+        // then
+        assertThat(certificateRepository.findStagedRefs(run.getUuid(), List.of("first", "future", "last")))
+                .containsExactlyInAnyOrder("first", "last");
+        assertThat(reload(run).getLastAppliedSequence()).isEqualTo(3L);
+        assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid()))
+                .singleElement()
+                .satisfies(message -> {
+                    assertThat(message.getCode()).isEqualTo(DiscoveryMessageCode.ITEM_INVALID.code());
+                    assertThat(message.getMessage()).contains("could not be read");
+                });
+    }
 
     @Test
     void keyTheInventoryAlreadyHolds_isNotStagedAsNewlyDiscovered() throws Exception {
@@ -478,7 +678,7 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
                         new ObjectAttributeContentV3(new LinkedHashMap<>(data))));
     }
 
-    private static MetadataAttribute positionAttribute(AttributeContentType contentType, AttributeContent content) {
+    private static MetadataAttributeV3 positionAttribute(AttributeContentType contentType, AttributeContent content) {
         MetadataAttributeV3 attribute = new MetadataAttributeV3();
         attribute.setUuid(POSITION_ATTRIBUTE_UUID);
         attribute.setName("position");
@@ -551,7 +751,14 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
         return item(sequence, uniqueRef, payload);
     }
 
-    private DiscoveredItemDto item(long sequence, String uniqueRef, DiscoveredItemPayloadDto payload) {
+    private static DiscoveredItemDto typedCertificate(long sequence, String ref, CertificateType type, byte[] content) {
+        DiscoveredCertificateDto payload = new DiscoveredCertificateDto();
+        payload.setCertificateType(type);
+        payload.setCertificateData(Base64.getEncoder().encodeToString(content));
+        return item(sequence, ref, payload);
+    }
+
+    private static DiscoveredItemDto item(long sequence, String uniqueRef, DiscoveredItemPayloadDto payload) {
         DiscoveredItemDto item = new DiscoveredItemDto();
         item.setSequence(sequence);
         item.setUniqueRef(uniqueRef);

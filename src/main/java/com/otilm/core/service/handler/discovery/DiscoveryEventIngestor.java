@@ -2,7 +2,6 @@ package com.otilm.core.service.handler.discovery;
 
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
-import com.otilm.api.model.connector.discovery.DiscoveryProviderCertificateDataDto;
 import com.otilm.api.model.connector.discovery.v2.DiscoveredCertificateDto;
 import com.otilm.api.model.connector.discovery.v2.DiscoveredItemDto;
 import com.otilm.api.model.connector.discovery.v2.DiscoveredKeyDto;
@@ -280,7 +279,7 @@ public class DiscoveryEventIngestor {
     }
 
     private void stage(Discovery run, List<DiscoveredItemDto> items) {
-        List<DiscoveryProviderCertificateDataDto> certificates = new ArrayList<>();
+        List<CertificateStagingData> certificates = new ArrayList<>();
         Set<String> stagedCertificateRefs = alreadyStagedRefs(run, items);
         Set<String> knownKeyFingerprints = knownKeyFingerprints(items);
         List<String> malformedPayloads = new ArrayList<>();
@@ -288,7 +287,7 @@ public class DiscoveryEventIngestor {
             if (item.getResource() != Resource.CERTIFICATE) {
                 itemWriter.stage(run.getUuid(), item, isNewlyDiscovered(item, knownKeyFingerprints));
             } else if (stagedCertificateRefs.add(item.getUniqueRef())) {
-                DiscoveryProviderCertificateDataDto data = asCertificateData(item);
+                CertificateStagingData data = asCertificateData(item);
                 if (data == null) {
                     malformedPayloads.add(item.getUniqueRef());
                 } else {
@@ -360,20 +359,16 @@ public class DiscoveryEventIngestor {
     }
 
     /**
-     * @return the v1 staging shape, or {@code null} when the payload does not match the declared resource
+     * @return the certificate and its staging data, or {@code null} when the payload does not match the declared
+     * resource
      */
-    private static DiscoveryProviderCertificateDataDto asCertificateData(DiscoveredItemDto item) {
+    private static CertificateStagingData asCertificateData(DiscoveredItemDto item) {
         if (!(item.getPayload() instanceof DiscoveredCertificateDto certificate)) {
             return null;
         }
-        DiscoveryProviderCertificateDataDto data = new DiscoveryProviderCertificateDataDto();
-        data.setUuid(item.getUniqueRef());
-        data.setBase64Content(certificate.getCertificateData());
-        data.setMeta(item.getMeta() == null ? List.of() : item.getMeta());
-        // The connector's own run-wide number and timestamp; DiscoveryCertificate#sequence says what a v1 row gets.
-        data.setSequence(item.getSequence());
-        data.setDiscoveredAt(item.getDiscoveredAt());
-        return data;
+        return new CertificateStagingData(item.getUniqueRef(), certificate.getCertificateData(),
+                certificate.getCertificateType(), item.getMeta() == null ? List.of() : item.getMeta(),
+                item.getSequence(), item.getDiscoveredAt());
     }
 
     /**

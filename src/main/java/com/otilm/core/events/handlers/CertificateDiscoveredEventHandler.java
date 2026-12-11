@@ -4,9 +4,13 @@ import com.otilm.api.exception.EventException;
 import com.otilm.api.exception.RuleException;
 import com.otilm.api.model.common.events.data.CertificateDiscoveredEventData;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
 import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.workflows.EventStatus;
+import com.otilm.core.certificate.type.CertificateTypeHandler;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.Discovery;
@@ -53,7 +57,7 @@ import com.pivovarit.collectors.ParallelCollectors;
 import java.io.IOException;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
-import java.security.cert.X509Certificate;
+import java.security.cert.CertificateException;
 import java.security.spec.InvalidKeySpecException;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -69,7 +73,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
-import org.bouncycastle.asn1.x509.Extension;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -90,6 +93,7 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
     private static final Semaphore processCertSemaphore = new Semaphore(10);
 
     private CertificateHandler certificateHandler;
+    private CertificateTypeHandlerRegistry typeHandlerRegistry;
     private TransactionHandler transactionHandler;
     private ValidationProducer validationProducer;
 
@@ -109,6 +113,11 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
             CertificateTriggerEvaluator ruleEvaluator) {
         super(repository, ruleEvaluator);
         this.certificateRepository = repository;
+    }
+
+    @Autowired
+    public void setTypeHandlerRegistry(CertificateTypeHandlerRegistry typeHandlerRegistry) {
+        this.typeHandlerRegistry = typeHandlerRegistry;
     }
 
     @Autowired
@@ -725,21 +734,19 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
             throws RuleException {
         List<UUID> rowUuids = group.rows().stream().map(DiscoveryCertificate::getUuid).toList();
 
-        X509Certificate x509Cert;
-        X509CertificateEntity candidate;
+        ParsedCertificate parsed;
+        Certificate candidate;
         try {
-            CertificateContent content = group.rows().getFirst().getCertificateContent();
-            x509Cert = CertificateUtil.parseCertificate(content.getContent());
-            // Built in memory only. An ignore trigger must be able to keep this certificate out of the inventory,
-            // so nothing is inserted until the ignore triggers have had their say.
-            candidate = new X509CertificateEntity();
-            CertificateUtil.prepareIssuedCertificate(candidate, x509Cert);
-            // Trigger conditions read these reflectively, and prepareIssuedCertificate stamps neither. Left unset,
-            // a rule conditioned on the fingerprint evaluates against null: the condition is recorded as failed and
-            // then swallowed, so the rule silently stops matching and the certificate is imported despite it.
-            candidate.setFingerprint(CertificateUtil.getThumbprint(x509Cert));
+            DiscoveryCertificate staged = group.rows().getFirst();
+            CertificateContent content = staged.getCertificateContent();
+            CertificateTypeHandler handler = typeHandlerRegistry.require(staged.getCertificateType());
+            parsed = handler.readCertificateForStorage(content.getContent());
+            // Ignore triggers need the issued state and certificate fingerprint before the inventory insert.
+            // stampIssued leaves both fields unset on a new certificate.
+            candidate = handler.stampIssued(handler.newCertificate(), parsed);
+            candidate.setState(CertificateState.ISSUED);
+            candidate.setFingerprint(parsed.properties().fingerprint());
             candidate.setCertificateContent(content);
-            candidate.setCertificateContentId(content.getId());
         } catch (Exception e) {
             logger
                     .error("Unable to create certificate for discovered content {}: {}", group.certificateContentId(),
@@ -777,7 +784,7 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
 
         DiscoveredCertificateImport imported;
         try {
-            imported = certificateService.createDiscoveredCertificateAtomic(x509Cert);
+            imported = certificateService.storeDiscoveredCertificate(candidate);
         } catch (RuntimeException e) {
             logger
                     .error("Unable to import certificate for discovered content {}: {}", group.certificateContentId(),
@@ -823,7 +830,7 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
         return new ImportedGroup(
                 new GroupImportResult(group.certificateContentId(),
                         resultsFor(rowUuids, DiscoveryCertificateOutcome.IMPORTED, null),
-                        keyEntriesFor(certificate, x509Cert, rowUuids), true),
+                        keyEntriesFor(certificate, parsed, rowUuids), true),
                 certificate.getUuid(), eventData, referenceRowUuid);
     }
 
@@ -945,28 +952,27 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
                         : context.discoveryEventHistoryUuid());
     }
 
-    private static List<KeyQueueEntry> keyEntriesFor(Certificate certificate, X509Certificate x509Cert,
+    private static List<KeyQueueEntry> keyEntriesFor(Certificate certificate, ParsedCertificate parsed,
             List<UUID> rowUuids) {
         List<KeyQueueEntry> entries = new ArrayList<>();
-        entries.add(KeyQueueEntry.of(x509Cert.getPublicKey(), false, certificate.getUuid(), rowUuids));
-
-        byte[] altPublicKeyEncoded = x509Cert.getExtensionValue(Extension.subjectAltPublicKeyInfo.getId());
-        if (altPublicKeyEncoded != null) {
-            try {
+        entries.add(KeyQueueEntry.of(parsed.properties().publicKey(), false, certificate.getUuid(), rowUuids));
+        try {
+            byte[] alternative = CertificateUtil.alternativeKeyOf(parsed).orElse(null);
+            if (alternative != null) {
                 entries
                         .add(KeyQueueEntry
-                                .of(CertificateUtil.getAltPublicKey(altPublicKeyEncoded), true, certificate.getUuid(),
+                                .of(CertificateUtil.getAltPublicKey(alternative), true, certificate.getUuid(),
                                         rowUuids));
-            } catch (IOException | NoSuchAlgorithmException | InvalidKeySpecException e) {
-                // Losing this silently is how a run reported clean with the alternative key absent, so the
-                // failure travels as an entry the key phase can report rather than only a log line.
-                logger
-                        .error("Could not parse alternative public key of certificate {}: {}", certificate.getUuid(),
-                                e.getMessage());
-                entries
-                        .add(KeyQueueEntry
-                                .unparseable(true, certificate.getUuid(), rowUuids, DiscoveryFailureReason.shape(e)));
             }
+        } catch (CertificateException | IOException | NoSuchAlgorithmException | InvalidKeySpecException e) {
+            // Losing this silently is how a run reported clean with the alternative key absent, so the
+            // failure travels as an entry the key phase can report rather than only a log line.
+            logger
+                    .error("Could not parse alternative public key of certificate {}: {}", certificate.getUuid(),
+                            e.getMessage());
+            entries
+                    .add(KeyQueueEntry
+                            .unparseable(true, certificate.getUuid(), rowUuids, DiscoveryFailureReason.shape(e)));
         }
         return entries;
     }

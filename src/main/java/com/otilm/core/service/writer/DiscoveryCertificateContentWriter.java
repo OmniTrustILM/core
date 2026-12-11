@@ -1,7 +1,11 @@
 package com.otilm.core.service.writer;
 
+import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
+import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateContentRepository;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,11 +27,13 @@ public class DiscoveryCertificateContentWriter {
 
     private final CertificateContentRepository certificateContentRepository;
     private final X509CertificateRepository x509CertificateRepository;
+    private final CvcCertificateRepository cvcCertificateRepository;
 
     public DiscoveryCertificateContentWriter(CertificateContentRepository certificateContentRepository,
-            X509CertificateRepository x509CertificateRepository) {
+            X509CertificateRepository x509CertificateRepository, CvcCertificateRepository cvcCertificateRepository) {
         this.certificateContentRepository = certificateContentRepository;
         this.x509CertificateRepository = x509CertificateRepository;
+        this.cvcCertificateRepository = cvcCertificateRepository;
     }
 
     /**
@@ -39,13 +45,12 @@ public class DiscoveryCertificateContentWriter {
         certificateContentRepository.insertWithFingerprintConflictResolve(fingerprint, normalizedContent);
     }
 
-    /**
-     * @return 1 when this caller inserted the row, 0 when a concurrent caller had already inserted a certificate with
-     * the same fingerprint and the caller must resolve the survivor by fingerprint
-     */
     @Transactional
-    public int insertCertificate(X509CertificateEntity entity) {
-        Integer inserted = x509CertificateRepository.insertWithFingerprintConflictResolve(entity);
-        return inserted == null ? 0 : inserted;
+    public void insertCertificate(Certificate candidate) {
+        switch (candidate) {
+            case X509CertificateEntity x509 -> x509CertificateRepository.insertWithFingerprintConflictResolve(x509);
+            case CvcCertificateEntity cvc -> cvcCertificateRepository.insertWithFingerprintConflictResolve(cvc);
+            default -> throw UnsupportedCertificateTypeException.notStored(candidate.getCertificateType().getCode());
+        }
     }
 }

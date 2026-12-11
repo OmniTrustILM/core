@@ -3,12 +3,14 @@ package com.otilm.core.service.handler;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
-import com.otilm.api.model.connector.discovery.DiscoveryProviderCertificateDataDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateEvent;
 import com.otilm.api.model.core.certificate.CertificateEventStatus;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.type.CertificateTypeHandler;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.Discovery;
@@ -26,16 +28,15 @@ import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.ComplianceInternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
+import com.otilm.core.service.handler.discovery.CertificateStagingData;
 import com.otilm.core.service.handler.discovery.StagedMetadata;
 import com.otilm.core.service.writer.DiscoveryWriter;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.KeySizeUtil;
 import com.otilm.core.util.MetaDefinitions;
-import com.otilm.core.util.X509ObjectToString;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -62,6 +63,7 @@ public class CertificateHandler {
 
     private int validationBatchSize;
 
+    private CertificateTypeHandlerRegistry typeHandlerRegistry;
     private AttributeEngine attributeEngine;
     private ValidationProducer validationProducer;
 
@@ -84,6 +86,11 @@ public class CertificateHandler {
     @Autowired
     public void setTransactionHandler(TransactionHandler transactionHandler) {
         this.transactionHandler = transactionHandler;
+    }
+
+    @Autowired
+    public void setTypeHandlerRegistry(CertificateTypeHandlerRegistry typeHandlerRegistry) {
+        this.typeHandlerRegistry = typeHandlerRegistry;
     }
 
     @Autowired
@@ -188,8 +195,8 @@ public class CertificateHandler {
      * REQUIRED} so it joins whichever caller's transaction is active: v1's own per-batch transaction, or v2's ingestor
      * transaction so staged rows commit together with the cursor advance.
      *
-     * @param refsDedupeWithinRun true only for v2: the certificate's {@code uuid} is the connector's per-occurrence
-     * key, stored as {@code uniqueRef} and enforced by the run's unique index. A v1 provider uuid names the certificate
+     * @param refsDedupeWithinRun true only for v2: the certificate's {@code ref} is the connector's per-occurrence key,
+     * stored as {@code uniqueRef} and enforced by the run's unique index. A v1 provider uuid names the certificate
      * itself, so it is not stored.
      * @return the shaped reason for each certificate that could not be staged, named by kind rather than by which
      * certificate hit it — v2 files these in the run's message log, where the same reason across a whole run aggregates
@@ -197,42 +204,50 @@ public class CertificateHandler {
      */
     @Transactional
     public List<String> stageDiscoveredCertificates(String batch, Discovery discovery,
-            List<DiscoveryProviderCertificateDataDto> discoveredCertificates, boolean refsDedupeWithinRun) {
+            List<CertificateStagingData> discoveredCertificates, boolean refsDedupeWithinRun) {
         List<String> failures = new ArrayList<>();
-        for (DiscoveryProviderCertificateDataDto certificate : discoveredCertificates) {
+        for (CertificateStagingData certificate : discoveredCertificates) {
             DiscoveryCertificate discoveryCertificate = null;
             try {
-                X509Certificate x509Cert = CertificateUtil.parseCertificate(certificate.getBase64Content());
-                String fingerprint = CertificateUtil.getThumbprint(x509Cert.getEncoded());
+                CertificateTypeHandler handler = typeHandlerRegistry.require(certificate.type().getCode());
+                ParsedCertificate parsed = handler.readCertificateForStorage(certificate.content());
+                String fingerprint = parsed.properties().fingerprint();
                 Certificate existingCertificate = certificateRepository.findByFingerprint(fingerprint).orElse(null);
 
-                discoveryCertificate = CertificateUtil.prepareDiscoveryCertificate(existingCertificate, x509Cert);
+                // Stamped through the type handler so X.509 and CVC rows get their fields the same way. X.509 stamping
+                // reads optional extensions defensively, so it cannot fail where building only the DN would not.
+                Certificate source = existingCertificate != null
+                        ? existingCertificate
+                        : handler.stampIssued(handler.newCertificate(), parsed);
+                discoveryCertificate = CertificateUtil
+                        .prepareDiscoveryCertificate(source, parsed.properties().identifier());
+                discoveryCertificate.setCertificateType(handler.typeCode());
                 discoveryCertificate.setDiscovery(discovery);
                 discoveryCertificate.setNewlyDiscovered(existingCertificate == null);
-                StagedMetadata.Sealed stagedMeta = StagedMetadata.seal(certificate.getMeta());
+                StagedMetadata.Sealed stagedMeta = StagedMetadata.seal(certificate.meta());
                 discoveryCertificate.setMeta(stagedMeta.meta());
                 discoveryCertificate.setProtectedMeta(stagedMeta.protectedMeta());
                 if (refsDedupeWithinRun) {
-                    discoveryCertificate.setUniqueRef(certificate.getUuid());
+                    discoveryCertificate.setUniqueRef(certificate.ref());
                     // The v2 path alone carries these; see DiscoveryCertificate#sequence for what a v1 row gets.
-                    discoveryCertificate.setSequence(certificate.getSequence());
-                    discoveryCertificate.setDiscoveredAt(certificate.getDiscoveredAt());
+                    discoveryCertificate.setSequence(certificate.sequence());
+                    discoveryCertificate.setDiscoveredAt(certificate.discoveredAt());
                 }
 
                 if (existingCertificate == null) {
                     discoveryCertificate
                             .setCertificateContent(certificateService
-                                    .checkAddCertificateContent(fingerprint, X509ObjectToString.toPem(x509Cert)));
+                                    .checkAddCertificateContent(fingerprint, handler.contentToStore(parsed)));
                 } else {
-                    updateDiscoveredCertificate(DiscoverySource.of(discovery), existingCertificate,
-                            certificate.getMeta());
+                    discoveryCertificate.setCertificateContent(existingCertificate.getCertificateContent());
+                    updateDiscoveredCertificate(DiscoverySource.of(discovery), existingCertificate, certificate.meta());
                     discoveryCertificate.setProcessed(true);
                 }
 
                 discoveryCertificateRepository.save(discoveryCertificate);
             } catch (Exception e) {
                 String identifier = discoveryCertificate == null
-                        ? certificate.getUuid()
+                        ? certificate.ref()
                         : discoveryCertificate.getCommonName();
                 logger
                         .error("Unable to create discovery certificate {} in batch {} for discovery {}. Message: {}",

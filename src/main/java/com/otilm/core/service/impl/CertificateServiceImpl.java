@@ -87,7 +87,6 @@ import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.certificate.type.ParsedRequest;
-import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.certificate.type.cvc.CvcAccessRights;
 import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.comparator.SearchFieldDataComparator;
@@ -1644,18 +1643,7 @@ public class CertificateServiceImpl
         // by default, we are working with the X.509 certificate
         CertificateType effectiveType = certificateType != null ? certificateType : CertificateType.X509;
         CertificateTypeHandler handler = typeHandlerRegistry.require(effectiveType.getCode());
-        if (!handler.storesCertificates()) {
-            throw UnsupportedCertificateTypeException.notStored(handler.typeCode());
-        }
-        ParsedCertificate parsed = handler
-                .parseCertificate(CertificateUtil.decodeCertificateContent(certificateData))
-                .orElse(null);
-        if (parsed == null) {
-            String message = "Failed to parse the certificate: the content is not a certificate of type "
-                    + effectiveType.getLabel();
-            log.error(message);
-            throw new ValidationException(message);
-        }
+        ParsedCertificate parsed = handler.readCertificateForStorage(certificateData);
         String fingerprint = parsed.properties().fingerprint();
         Optional<Certificate> existingCertificate = certificateRepository.findByFingerprint(fingerprint);
         if (existingCertificate.isPresent()) {
@@ -1993,24 +1981,32 @@ public class CertificateServiceImpl
             throw new NotFoundException(CertificateContent.class, fingerprint);
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
         X509CertificateEntity entity = new X509CertificateEntity();
-        // The native insert bypasses @PrePersist and the auditing listener, so every audit column is set here --
-        // author included, which would otherwise stay null on every discovered certificate.
+        entity.setFingerprint(fingerprint);
+        entity.setCertificateContent(content);
+        CertificateUtil.prepareIssuedCertificate(entity, certificate);
+        return insertDiscovered(entity);
+    }
+
+    @Override
+    @Transactional(noRollbackFor = NotFoundException.class)
+    public DiscoveredCertificateImport storeDiscoveredCertificate(Certificate entity) throws NotFoundException {
+        return insertDiscovered(entity);
+    }
+
+    private DiscoveredCertificateImport insertDiscovered(Certificate entity) throws NotFoundException {
+        // The native insert bypasses @PrePersist and the auditing listener.
+        OffsetDateTime now = OffsetDateTime.now();
         entity.setUuid(UUID.randomUUID());
         entity.setCreated(now);
         entity.setUpdated(now);
         entity.setAuthor(auditorAware.getCurrentAuditor().orElse(null));
-        entity.setFingerprint(fingerprint);
-        entity.setCertificateContent(content);
-        entity.setCertificateContentId(content.getId());
-        CertificateUtil.prepareIssuedCertificate(entity, certificate);
 
         discoveryCertificateContentWriter.insertCertificate(entity);
-        // Always the re-read row: on a lost race it carries the winner's UUID, not the one assigned above.
+        // On a fingerprint conflict the stored row carries the winning import's UUID.
         Certificate persisted = certificateRepository
-                .findByFingerprint(fingerprint)
-                .orElseThrow(() -> new NotFoundException(Certificate.class, fingerprint));
+                .findByFingerprint(entity.getFingerprint())
+                .orElseThrow(() -> new NotFoundException(Certificate.class, entity.getFingerprint()));
         return new DiscoveredCertificateImport(persisted);
     }
 
@@ -2872,7 +2868,7 @@ public class CertificateServiceImpl
 
     /** Links the alternative key of a hybrid X.509 certificate; other types have none. */
     private void uploadAlternativeKey(Certificate certificate, ParsedCertificate issued) throws CertificateException {
-        Optional<byte[]> alternativeKey = alternativeKeyOf(issued);
+        Optional<byte[]> alternativeKey = CertificateUtil.alternativeKeyOf(issued);
         if (alternativeKey.isPresent()) {
             uploadCertificateKey(null, certificate, alternativeKey.get());
         }
@@ -2880,18 +2876,8 @@ public class CertificateServiceImpl
 
     @Override
     public void uploadCertificateKeys(Certificate certificate, ParsedCertificate content) throws CertificateException {
-        uploadCertificateKey(content.properties().publicKey(), certificate, alternativeKeyOf(content).orElse(null));
-    }
-
-    /** The alternative key of a hybrid X.509 certificate; no other type has one. */
-    private static Optional<byte[]> alternativeKeyOf(ParsedCertificate certificate) throws CertificateException {
-        if (!CertificateType.X509.getCode().equals(certificate.typeCode())) {
-            return Optional.empty();
-        }
-        return Optional
-                .ofNullable(CertificateUtil
-                        .getX509Certificate(certificate.encoded())
-                        .getExtensionValue(Extension.subjectAltPublicKeyInfo.getId()));
+        uploadCertificateKey(content.properties().publicKey(), certificate,
+                CertificateUtil.alternativeKeyOf(content).orElse(null));
     }
 
     @Override
