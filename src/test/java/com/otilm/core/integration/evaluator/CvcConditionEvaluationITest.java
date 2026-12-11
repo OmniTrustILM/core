@@ -4,19 +4,25 @@ import com.otilm.api.exception.RuleException;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
+import com.otilm.core.certificate.type.Validity;
+import com.otilm.core.certificate.type.ValidityPrecision;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.entity.workflows.ConditionItem;
+import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.evaluator.CertificateTriggerEvaluator;
 import com.otilm.core.evaluator.TriggerEvaluator;
 import com.otilm.core.util.BaseSpringBootTest;
+import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateRequestEntityBuilder.aCertificateRequest;
@@ -31,6 +37,12 @@ class CvcConditionEvaluationITest extends BaseSpringBootTest {
 
     @Autowired
     private TriggerEvaluator<CertificateRequestEntity> certificateRequestTriggerEvaluator;
+
+    @Autowired
+    private CertificateRepository certificateRepository;
+
+    @Autowired
+    private EntityManager entityManager;
 
     @Test
     void satisfiesTheCondition_whenTheTerminalTypeIsTheStoredIdentifier() throws Exception {
@@ -57,6 +69,29 @@ class CvcConditionEvaluationITest extends BaseSpringBootTest {
 
         // then
         assertThat(satisfied).isTrue();
+    }
+
+    @Test
+    @Transactional
+    void findsTheHolderReferencePresent_whenTheCvcIsOnlyALazyProxyOfTheBaseEntity() throws Exception {
+        // given
+        var holderReference = "SEILMTERM00001";
+        CvcCertificateEntity stored = new CvcCertificateEntity();
+        stored.setFingerprint("fp-proxy");
+        stored.setHolderReference(holderReference);
+        stored
+                .applyValidity(new Validity(Instant.parse("2026-01-15T00:00:00Z"),
+                        Instant.parse("2026-04-14T00:00:00Z"), ValidityPrecision.DATE));
+        certificateRepository.save(stored);
+        entityManager.flush();
+        entityManager.clear();
+        Certificate proxy = certificateRepository.getReferenceById(stored.getUuid());
+
+        // when
+        boolean satisfied = evaluate(proxy, FilterField.HOLDER_REFERENCE, FilterConditionOperator.EMPTY, null);
+
+        // then
+        assertThat(satisfied).isFalse();
     }
 
     @Test

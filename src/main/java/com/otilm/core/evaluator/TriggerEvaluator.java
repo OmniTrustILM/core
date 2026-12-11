@@ -74,6 +74,7 @@ import java.util.stream.Stream;
 import javax.xml.datatype.DatatypeFactory;
 import javax.xml.datatype.Duration;
 import org.apache.commons.beanutils.PropertyUtils;
+import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -722,10 +723,11 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             throw new RuleException("Condition on field '%s' is not set properly: the field names no single property, "
                     .formatted(filterField.getLabel()) + "so it cannot be evaluated on one object");
         }
-        if (isDeclaredOnSubtypeThatObjectIsNot(object, joinAttributes, fieldAttribute)) {
+        Object entity = Hibernate.unproxy(object);
+        if (isDeclaredOnSubtypeThatObjectIsNot(entity, joinAttributes, fieldAttribute)) {
             return null;
         }
-        Object current = object;
+        Object current = entity;
         for (String link : pathToProperty.split("\\.")) {
             if (current == null) {
                 return null;
