@@ -8,8 +8,6 @@ import com.otilm.api.model.connector.signatures.contentsigning.common.ComputeDtb
 import com.otilm.api.model.connector.signatures.contentsigning.common.ComputeDtbsResponseDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.EmbedSignatureValueRequestDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.EmbedTimestampRequestDto;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ExtendToLevelRequestDto;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ExtendToLevelResponseDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.SignedDocumentRequestDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.SignedDocumentResponseDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.TimestampImprintResponseDto;
@@ -20,14 +18,12 @@ import com.otilm.core.signing.engine.error.ConnectorRefusalClassifier.Classifica
 import com.otilm.core.signing.engine.error.SigningEngineException;
 import com.otilm.core.signing.engine.error.SigningEngineFailure;
 import java.util.function.Function;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
 
 /**
- * Calls a content-signing formatting connector's seven operations, routed through {@link ConnectorApiFactory} so
- * MQ-proxied connectors are reached over the proxy. Translates a connector fault into a step-named engine failure.
+ * Calls a content-signing formatting connector's operations, routed through {@link ConnectorApiFactory} so MQ-proxied
+ * connectors are reached over the proxy. Translates a connector fault into a step-named engine failure.
  */
 @Component
 public class ContentSigningFormattingClient {
@@ -58,8 +54,9 @@ public class ContentSigningFormattingClient {
 
     public TimestampImprintResponseDto computeSignatureTimestampImprint(ApiClientConnectorInfo connector,
             SignedDocumentRequestDto request) throws SigningEngineException {
-        return callSizedByConnector("computeSignatureTimestampImprint", connector,
-                client -> client.computeSignatureTimestampImprint(connector, request));
+        return call("computeSignatureTimestampImprint", connector,
+                client -> client.computeSignatureTimestampImprint(connector, request),
+                failure -> ConnectorRefusalClassifier.classify(failure, UNCLASSIFIED));
     }
 
     public SignedDocumentResponseDto embedSignatureTimestamp(ApiClientConnectorInfo connector,
@@ -68,52 +65,11 @@ public class ContentSigningFormattingClient {
                 client -> client.embedSignatureTimestamp(connector, request));
     }
 
-    /**
-     * Fetches the validation material the signature needs and embeds it in one call, raising it to LONG_TERM. This is
-     * the only operation that reaches outside the connector, so it runs on the egress-enabled deployment.
-     *
-     * <p>
-     * The platform always asks for synchronous execution, so only a 200 carries the extended document; a 202 answers
-     * with a tracking handle instead and is refused rather than mistaken for a result.
-     * </p>
-     */
-    public ExtendToLevelResponseDto extendToLevel(ApiClientConnectorInfo connector, ExtendToLevelRequestDto request)
-            throws SigningEngineException {
-        ResponseEntity<ExtendToLevelResponseDto> response = callSizedByConnector("extendToLevel", connector,
-                client -> client.extendToLevel(connector, request));
-        if (response == null || !response.getStatusCode().isSameCodeAs(HttpStatus.OK) || response.getBody() == null) {
-            throw SigningEngineException
-                    .stepFailed(SigningEngineFailure.CONNECTOR_FAULT, "extendToLevel",
-                            "connector did not answer a synchronous request with an extended document: %s"
-                                    .formatted(response == null ? "no response" : response.getStatusCode()),
-                            null, CLIENT_MESSAGE);
-        }
-        return response.getBody();
-    }
-
-    public TimestampImprintResponseDto computeArchiveTimestampImprint(ApiClientConnectorInfo connector,
-            SignedDocumentRequestDto request) throws SigningEngineException {
-        return callSizedByConnector("computeArchiveTimestampImprint", connector,
-                client -> client.computeArchiveTimestampImprint(connector, request));
-    }
-
-    public SignedDocumentResponseDto embedArchiveTimestamp(ApiClientConnectorInfo connector,
-            EmbedTimestampRequestDto request) throws SigningEngineException {
-        return callSizedByDocument("embedArchiveTimestamp", connector,
-                client -> client.embedArchiveTimestamp(connector, request));
-    }
-
     /** The caller's document sizes the response. In computeDtbs, the formattingContext may carry that document. */
     private <T> T callSizedByDocument(String step, ApiClientConnectorInfo connector, ConnectorCall<T> operation)
             throws SigningEngineException {
         return call(step, connector, operation,
                 failure -> ConnectorRefusalClassifier.classifyDocumentCall(failure, readLimit, UNCLASSIFIED));
-    }
-
-    /** An imprint, or validation material the connector fetches, sizes the response. */
-    private <T> T callSizedByConnector(String step, ApiClientConnectorInfo connector, ConnectorCall<T> operation)
-            throws SigningEngineException {
-        return call(step, connector, operation, failure -> ConnectorRefusalClassifier.classify(failure, UNCLASSIFIED));
     }
 
     /**

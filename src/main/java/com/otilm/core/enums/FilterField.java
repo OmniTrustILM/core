@@ -22,6 +22,7 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.certificate.CvcTerminalType;
 import com.otilm.api.model.core.certificate.RenewalWindowSource;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.connector.AuthType;
@@ -59,6 +60,7 @@ import com.otilm.core.dao.entity.ConnectorInterfaceEntity_;
 import com.otilm.core.dao.entity.Connector_;
 import com.otilm.core.dao.entity.CryptographicKeyItem_;
 import com.otilm.core.dao.entity.CryptographicKey_;
+import com.otilm.core.dao.entity.CvcCertificateEntity_;
 import com.otilm.core.dao.entity.Discovery_;
 import com.otilm.core.dao.entity.EntityInstanceReference_;
 import com.otilm.core.dao.entity.FunctionGroup_;
@@ -91,6 +93,7 @@ import com.otilm.core.dao.entity.signing.TimeQualityConfiguration_;
 import com.otilm.core.dao.entity.signing.TspProfile_;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
+import jakarta.persistence.Entity;
 import jakarta.persistence.metamodel.Attribute;
 import java.util.Arrays;
 import java.util.Collection;
@@ -98,6 +101,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import lombok.Getter;
+import org.hibernate.Hibernate;
 
 @Getter
 public enum FilterField {
@@ -141,6 +145,15 @@ public enum FilterField {
             SearchFieldTypeEnum.LIST),
     KEY_USAGE(Resource.CERTIFICATE, null, null, X509CertificateEntity_.keyUsage, Constants.KEY_USAGE,
             SearchFieldTypeEnum.LIST, CertificateKeyUsage.class),
+    HOLDER_REFERENCE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.holderReference, "Holder Reference",
+            SearchFieldTypeEnum.STRING),
+    AUTHORITY_REFERENCE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.authorityReference,
+            "Authority Reference", SearchFieldTypeEnum.STRING),
+    CVC_ROLE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.role, "CVC Role", SearchFieldTypeEnum.LIST),
+    CVC_ACCESS_RIGHT(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.accessRights, "CVC Access Right",
+            SearchFieldTypeEnum.LIST),
+    CVC_TERMINAL_TYPE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.terminalType, "CVC Terminal Type",
+            SearchFieldTypeEnum.LIST, CvcTerminalType.class),
     SUBJECT_TYPE(Resource.CERTIFICATE, null, null, Certificate_.subjectType, "Subject Type", SearchFieldTypeEnum.LIST,
             CertificateSubjectType.class),
     SUBJECT_ALTERNATIVE_NAMES(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectAlternativeNames,
@@ -619,6 +632,31 @@ public enum FilterField {
         this.enumValues = enumValues;
         this.settable = settable;
         this.expectedValue = expectedValue;
+    }
+
+    /**
+     * Whether the field exists on the given subject. A field declared by a subtype of an entity hierarchy, such as the
+     * key usage of an X.509 certificate, does not exist on a subject of a sibling subtype; every other field does.
+     */
+    public boolean appliesTo(Object subject) {
+        Attribute<?, ?> rootAttribute = joinAttributes != null && !joinAttributes.isEmpty()
+                ? joinAttributes.getFirst()
+                : fieldAttribute;
+        if (subject == null || rootAttribute == null || rootAttribute.getDeclaringType() == null) {
+            return true;
+        }
+        Class<?> declaringClass = rootAttribute.getDeclaringType().getJavaType();
+        Class<?> subjectClass = Hibernate.getClass(subject);
+        return declaringClass.isAssignableFrom(subjectClass) || !sharesEntityHierarchy(declaringClass, subjectClass);
+    }
+
+    private static boolean sharesEntityHierarchy(Class<?> declaringClass, Class<?> subjectClass) {
+        for (Class<?> type = declaringClass; type != null; type = type.getSuperclass()) {
+            if (type.isAnnotationPresent(Entity.class) && type.isAssignableFrom(subjectClass)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The values a list field backed by an enum offers: the subset it declares, or every constant otherwise. */

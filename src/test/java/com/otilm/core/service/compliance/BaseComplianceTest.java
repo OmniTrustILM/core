@@ -352,9 +352,10 @@ public abstract class BaseComplianceTest extends BaseSpringBootTest {
                 {
                   "uuid": "%s",
                   "name": "Group1",
-                  "description": "Sample description"
+                  "description": "Sample description",
+                  "resource": "%s"
                 }
-                """.formatted(complianceV2GroupUuid);
+                """.formatted(complianceV2GroupUuid, Resource.CERTIFICATE.getCode());
 
         String complianceGroup2Response = """
                 {

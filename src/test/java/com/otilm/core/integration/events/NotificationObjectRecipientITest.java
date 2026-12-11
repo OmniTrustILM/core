@@ -585,7 +585,7 @@ class NotificationObjectRecipientITest extends BaseSpringBootTest {
 
         NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_STATUS_CHANGED,
                 Resource.CERTIFICATE, certificateUuid, List.of(UUID.fromString(profile.getUuid())), List.of(), null,
-                triggerHistory.getUuid(), null);
+                triggerHistory.getUuid(), null, null);
 
         Assertions.assertDoesNotThrow(() -> notificationListener.processMessage(message));
 

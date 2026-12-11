@@ -47,7 +47,7 @@ class NotificationProducerTest {
 
     private NotificationMessage message() {
         return new NotificationMessage(ResourceEvent.CERTIFICATE_DISCOVERED, Resource.CERTIFICATE, UUID.randomUUID(),
-                List.of(UUID.randomUUID()), null, null, UUID.randomUUID(), UUID.randomUUID());
+                List.of(UUID.randomUUID()), null, null, UUID.randomUUID(), UUID.randomUUID(), null);
     }
 
     private void makeDispatchFail() {
@@ -84,7 +84,7 @@ class NotificationProducerTest {
     @Test
     void aMessageWithNoRecipientIsNotDispatched() {
         NotificationMessage withoutRecipients = new NotificationMessage(ResourceEvent.CERTIFICATE_DISCOVERED,
-                Resource.CERTIFICATE, UUID.randomUUID(), List.of(), null, null, null, null);
+                Resource.CERTIFICATE, UUID.randomUUID(), List.of(), null, null, null, null, null);
 
         assertThatCode(() -> producer.produceMessage(withoutRecipients)).doesNotThrowAnyException();
     }

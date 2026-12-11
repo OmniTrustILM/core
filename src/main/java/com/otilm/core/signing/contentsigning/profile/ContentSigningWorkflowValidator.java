@@ -18,7 +18,6 @@ import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.mapper.signing.SigningProfileMapper;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import com.otilm.core.signing.contentsigning.declaration.FamilyAlgorithms;
-import com.otilm.core.signing.contentsigning.state.ContentSigningTransitions;
 import com.otilm.core.signing.formatting.SignatureFormattingInterfaces;
 import jakarta.annotation.Nullable;
 import java.util.ArrayList;
@@ -89,8 +88,8 @@ public class ContentSigningWorkflowValidator {
     }
 
     /**
-     * Checks that the connector serves content signing and declares the family and the level, and that Core executes
-     * the level. Formatting-attribute discovery and profile save share this check.
+     * Checks that the connector serves content signing and declares the family and the level. Formatting-attribute
+     * discovery and profile save share this check.
      *
      * @return the connector's declaration of the family
      */
@@ -101,7 +100,6 @@ public class ContentSigningWorkflowValidator {
         requireContentSigning(connector);
         SignatureFamilyDeclarationDto declared = requireDeclaredFamily(connector, family);
         requireDeclaredLevel(connector, declared, level);
-        requireExecutableLevel(level);
         return declared;
     }
 
@@ -130,17 +128,6 @@ public class ContentSigningWorkflowValidator {
     private static void requireLevel(SignatureLevel level) {
         if (level == null) {
             throw new ValidationException("level is required for a managed content signing workflow");
-        }
-    }
-
-    /**
-     * The engine trusts the saved level to be executable, so a level above what it executes is refused here.
-     */
-    private static void requireExecutableLevel(SignatureLevel level) {
-        if (!level.isWithin(ContentSigningTransitions.HIGHEST_EXECUTABLE_LEVEL)) {
-            throw new ValidationException(
-                    "Signature level %s is not available yet; the highest level this version supports is %s"
-                            .formatted(level.name(), ContentSigningTransitions.HIGHEST_EXECUTABLE_LEVEL.name()));
         }
     }
 

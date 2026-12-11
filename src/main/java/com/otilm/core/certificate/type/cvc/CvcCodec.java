@@ -28,6 +28,12 @@ public final class CvcCodec {
     }
 
     private static final int TAG_CERTIFICATE = 0x7F21;
+    public static final String ROLE_CVCA = "cvca";
+    public static final String ROLE_DV_DOMESTIC = "dv-domestic";
+    public static final String ROLE_DV_FOREIGN = "dv-foreign";
+    public static final String ROLE_TERMINAL = "terminal";
+    public static final List<String> ROLES = List.of(ROLE_CVCA, ROLE_DV_DOMESTIC, ROLE_DV_FOREIGN, ROLE_TERMINAL);
+
     private static final int TAG_AUTHENTICATED_REQUEST = 0x67;
     private static final int TAG_BODY = 0x7F4E;
     private static final int TAG_PROFILE_IDENTIFIER = 0x5F29;
@@ -330,10 +336,10 @@ public final class CvcCodec {
             throw new CvcFormatException("The relative authorization has an unsupported length");
         }
         String role = switch (rights[0] & ROLE_MASK) {
-            case 0xC0 -> "cvca";
-            case 0x80 -> "dv-domestic";
-            case 0x40 -> "dv-foreign";
-            default -> "terminal";
+            case 0xC0 -> ROLE_CVCA;
+            case 0x80 -> ROLE_DV_DOMESTIC;
+            case 0x40 -> ROLE_DV_FOREIGN;
+            default -> ROLE_TERMINAL;
         };
         StringBuilder accessRights = new StringBuilder();
         for (int i = 0; i < rights.length; i++) {

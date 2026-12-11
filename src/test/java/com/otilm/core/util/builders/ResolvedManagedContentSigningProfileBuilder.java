@@ -80,7 +80,7 @@ public final class ResolvedManagedContentSigningProfileBuilder {
         return this;
     }
 
-    /** Uses the declaration a connector serving the family sends, with every level up to {@code ARCHIVAL}. */
+    /** Uses the declaration a connector serving the family sends, with every level. */
     public ResolvedManagedContentSigningProfileBuilder withFamily(String family) {
         this.familyDeclaration = SignatureFamilyDeclarationDtoBuilder.aFamilyDeclaration(family).build();
         return this;

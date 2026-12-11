@@ -1,7 +1,6 @@
 package com.otilm.core.dao.entity.notifications;
 
 import com.otilm.api.model.core.other.ResourceEvent;
-import com.otilm.core.dao.entity.ResourceObjectAssociation;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -21,13 +20,13 @@ import org.hibernate.annotations.UpdateTimestamp;
 
 @Getter
 @Setter
-@ToString
+@ToString(callSuper = true)
 @RequiredArgsConstructor
 @Entity
 @Table(name = "pending_notification",
         uniqueConstraints = @UniqueConstraint(name = PendingNotification.UNIQUE_SUPPRESSION_ROW_CONSTRAINT,
                 columnNames = {"notification_profile_uuid", "resource", "object_uuid", "event"}))
-public class PendingNotification extends ResourceObjectAssociation {
+public class PendingNotification extends AbstractPendingNotification {
 
     public static final String UNIQUE_SUPPRESSION_ROW_CONSTRAINT = "uq_pending_notification_suppression_row";
 

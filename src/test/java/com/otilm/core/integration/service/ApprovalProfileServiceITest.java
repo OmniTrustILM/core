@@ -28,9 +28,12 @@ import com.otilm.core.service.ApprovalProfileExternalService;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ApprovalProfileServiceITest extends ApprovalProfileData {
 
@@ -224,6 +227,21 @@ class ApprovalProfileServiceITest extends ApprovalProfileData {
                 .getAssociatedApprovalProfiles(Resource.VAULT_PROFILE, vaultProfile.getUuid());
         Assertions.assertEquals(0, approvalProfileDetailDto.size());
 
+    }
+
+    @Test
+    void throwsNotFoundNamingApprovalProfile_whenApprovalProfileDoesNotExist() {
+        // given
+        var unknownApprovalProfileUuid = SecuredUUID.fromUUID(UUID.randomUUID());
+
+        // when
+        ThrowingCallable getApprovalProfile = () -> approvalProfileService
+                .getApprovalProfile(unknownApprovalProfileUuid, null);
+
+        // then
+        assertThatThrownBy(getApprovalProfile)
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Object of type 'ApprovalProfile' identified by " + unknownApprovalProfileUuid);
     }
 
     private RaProfile getRaProfile() {

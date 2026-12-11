@@ -126,7 +126,7 @@ class InventoryEventHandlerTest {
         handler.handleEvent(CryptoAssetPqcNotReadyEventHandler.constructEventMessage(snapshot(asset.getUuid()), null));
 
         ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
-        verify(evaluator).evaluateTrigger(any(), any(), any(), any(), payload.capture(), any(), any());
+        verify(evaluator).evaluateTrigger(any(), any(), any(), any(), payload.capture(), any(), any(), any());
         assertThat(((CryptoAssetPqcNotReadyEventData) payload.getValue()).getPreviousVerdict())
                 .isEqualTo(PqcVerdict.READY);
         ArgumentCaptor<EventHistory> recorded = ArgumentCaptor.forClass(EventHistory.class);
