@@ -70,6 +70,33 @@ public final class CvcAccessRights {
         return Optional.of(names);
     }
 
+    /** The names of every right any terminal type defines, sorted. */
+    public static List<String> allRightNames() {
+        return RIGHTS.values().stream().flatMap(List::stream).map(Right::name).distinct().sorted().toList();
+    }
+
+    /** Where a right of this name is held, in each terminal type that defines one. */
+    public static List<RightLocation> locationsOf(String rightName) {
+        return RIGHTS
+                .entrySet()
+                .stream()
+                .flatMap(entry -> entry
+                        .getValue()
+                        .stream()
+                        .filter(right -> right.name().equals(rightName))
+                        .map(right -> new RightLocation(entry.getKey(), widthOf(entry.getKey()), right.bit())))
+                .toList();
+    }
+
+    /**
+     * The place of a right in the relative authorization of a terminal type.
+     *
+     * @param bytes the width of the relative authorization in bytes
+     * @param bit the position of the right, counted from the least significant bit of the value
+     */
+    public record RightLocation(String terminalType, int bytes, int bit) {
+    }
+
     private static int widthOf(String terminalType) {
         return AUTHENTICATION_TERMINAL.equals(terminalType) ? AUTHENTICATION_TERMINAL_BYTES : 1;
     }

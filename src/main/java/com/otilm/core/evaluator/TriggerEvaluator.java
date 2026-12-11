@@ -74,6 +74,7 @@ import java.util.stream.Stream;
 import javax.xml.datatype.DatatypeFactory;
 import javax.xml.datatype.Duration;
 import org.apache.commons.beanutils.PropertyUtils;
+import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -300,8 +301,14 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                 if (filterField == FilterField.APPROVAL_STATUS) {
                     // ApprovalStatusEnum lacks @JsonValue, so rule filters store its constant names.
                     objectValue = ((Enum<?>) objectValue).name();
-                } else if (filterField.getEnumClass() != null) {
-                    objectValue = ((IPlatformEnum) objectValue).getCode();
+                } else if (filterField.getEnumClass() != null && !(objectValue instanceof String)) {
+                    // a text column already holds the code; any other value that is not an enum must still fail
+                    if (!(objectValue instanceof IPlatformEnum platformEnum)) {
+                        throw new RuleException("Condition on field '%s' cannot be evaluated: the property holds a "
+                                .formatted(filterField.getLabel())
+                                + "value that is not one of the identifiers of the field.");
+                    }
+                    objectValue = platformEnum.getCode();
                 }
                 return comparison.test(objectValue, conditionValue);
             }
@@ -716,7 +723,11 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             throw new RuleException("Condition on field '%s' is not set properly: the field names no single property, "
                     .formatted(filterField.getLabel()) + "so it cannot be evaluated on one object");
         }
-        Object current = object;
+        Object entity = Hibernate.unproxy(object);
+        if (isDeclaredOnSubtypeThatObjectIsNot(entity, joinAttributes, fieldAttribute)) {
+            return null;
+        }
+        Object current = entity;
         for (String link : pathToProperty.split("\\.")) {
             if (current == null) {
                 return null;
@@ -724,6 +735,17 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             current = PropertyUtils.getProperty(current, link);
         }
         return current;
+    }
+
+    /**
+     * A property only a subtype has, such as a CVC's holder reference on an X.509 certificate, is absent on an object
+     * of another subtype, as a column that is null on the other subtypes is absent in the listing, and it does not fail
+     * the condition.
+     */
+    private static boolean isDeclaredOnSubtypeThatObjectIsNot(Object object, List<Attribute> joinAttributes,
+            Attribute fieldAttribute) {
+        return fieldAttribute != null && (joinAttributes == null || joinAttributes.isEmpty())
+                && !fieldAttribute.getDeclaringType().getJavaType().isInstance(object);
     }
 
     private boolean getConditionEvaluationResult(ConditionItem conditionItem, T object, TriggerHistory triggerHistory,
