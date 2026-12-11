@@ -1,6 +1,7 @@
 package com.otilm.core.messaging.jms.listeners;
 
 import com.otilm.api.exception.EventException;
+import com.otilm.core.aop.ReadTimestamped;
 import com.otilm.core.events.IEventHandler;
 import com.otilm.core.logging.LoggingHelper;
 import com.otilm.core.messaging.model.EventMessage;
@@ -29,6 +30,7 @@ public class EventListener implements MessageProcessor<EventMessage> {
     private Map<String, IEventHandler> eventHandlers;
 
     @Override
+    @ReadTimestamped
     public void processMessage(EventMessage eventMessage) {
         if (eventMessage.getUserUuid() != null) {
             authenticateAsActingUser(eventMessage);

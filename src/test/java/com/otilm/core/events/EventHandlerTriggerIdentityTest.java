@@ -96,7 +96,7 @@ class EventHandlerTriggerIdentityTest {
         UUID triggerCreatorUuid = UUID.randomUUID();
         authenticateAs(uploaderUuid, UPLOADER);
         impersonateOnAuthenticateAsUser(triggerCreatorUuid);
-        when(triggerEvaluator.evaluateTrigger(any(), any(), any(), any(), any(), any(), any()))
+        when(triggerEvaluator.evaluateTrigger(any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(mock(TriggerHistory.class));
 
         TestEventHandler handler = handler();
@@ -236,7 +236,7 @@ class EventHandlerTriggerIdentityTest {
                 .as("the event must fail rather than evaluate the trigger under an anonymous principal")
                 .isInstanceOf(PlatformAuthenticationException.class);
 
-        verify(triggerEvaluator, never()).evaluateTrigger(any(), any(), any(), any(), any(), any(), any());
+        verify(triggerEvaluator, never()).evaluateTrigger(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     /**
@@ -256,7 +256,7 @@ class EventHandlerTriggerIdentityTest {
                             ? LoggingHelper.getActorInfo().uuid().toString()
                             : null);
             return null;
-        }).when(triggerEvaluator).evaluateTrigger(any(), any(), any(), any(), any(), any(), any());
+        }).when(triggerEvaluator).evaluateTrigger(any(), any(), any(), any(), any(), any(), any(), any());
 
         TestEventHandler handler = handler();
         EventContext<Certificate> context = contextFor(null);
@@ -310,7 +310,7 @@ class EventHandlerTriggerIdentityTest {
                             ? LoggingHelper.getActorInfo().uuid().toString()
                             : null);
             return null;
-        }).when(triggerEvaluator).evaluateTrigger(any(), any(), any(), any(), any(), any(), any());
+        }).when(triggerEvaluator).evaluateTrigger(any(), any(), any(), any(), any(), any(), any(), any());
         return seen;
     }
 
@@ -318,14 +318,14 @@ class EventHandlerTriggerIdentityTest {
         doAnswer(invocation -> {
             usernameInsideLoop = currentUsername();
             return null;
-        }).when(triggerEvaluator).evaluateTrigger(any(), any(), any(), any(), any(), any(), any());
+        }).when(triggerEvaluator).evaluateTrigger(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     private void recordActorNameInsideLoop() throws Exception {
         doAnswer(invocation -> {
             actorNameInsideLoop = LoggingHelper.hasActorInfo() ? LoggingHelper.getActorInfo().name() : null;
             return null;
-        }).when(triggerEvaluator).evaluateTrigger(any(), any(), any(), any(), any(), any(), any());
+        }).when(triggerEvaluator).evaluateTrigger(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     private TestEventHandler handler() {

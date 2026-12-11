@@ -400,6 +400,11 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
             """)
     List<UUID> findExpiringCertificatesWithoutRenewal();
 
+    /**
+     * Not compliant certificates with a reminder due at {@code now} (the run timestamp) for at least one profile. The
+     * frequency counts from {@code event_created}, falling back to {@code last_sent_at}, and is inclusive because runs
+     * a period apart are exactly a period apart. The listener still checks each profile.
+     */
     @Query(value = """
             SELECT DISTINCT c.uuid
               FROM {h-schema}certificate c
@@ -413,7 +418,7 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                AND (c.validation_status IS NULL OR c.validation_status <> 'EXPIRED')
                AND (v.frequency IS NOT NULL OR v.repetitions IS NOT NULL)
                AND (v.repetitions IS NULL OR p.repetitions < v.repetitions)
-               AND (v.frequency IS NULL OR p.last_sent_at + v.frequency < :now)
+               AND (v.frequency IS NULL OR COALESCE(p.event_created, p.last_sent_at) + v.frequency <= :now)
                AND NOT EXISTS (
                      SELECT 1
                        FROM {h-schema}certificate_relation cr

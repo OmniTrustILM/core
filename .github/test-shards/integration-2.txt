@@ -45,6 +45,7 @@ com/otilm/core/integration/migration/CryptoAssetPqcRuleSetReviewMigrationITest.j
 com/otilm/core/integration/migration/DiscoveryCertificateTypeMigrationITest.java
 com/otilm/core/integration/migration/DiscoveryProtectedMetadataMigrationITest.java
 com/otilm/core/integration/migration/ListViewAttributeBindingMigrationITest.java
+com/otilm/core/integration/migration/PendingNotificationEventAuditMigrationITest.java
 com/otilm/core/integration/migration/PendingNotificationUniqueMigrationITest.java
 com/otilm/core/integration/migration/RegistrationSubjectDnNormalizedMigrationITest.java
 com/otilm/core/integration/migration/TokenInstanceConnectorInterfaceMigrationITest.java

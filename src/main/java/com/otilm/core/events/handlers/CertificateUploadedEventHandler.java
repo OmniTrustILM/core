@@ -280,7 +280,8 @@ public class CertificateUploadedEventHandler extends EventHandler<Certificate> {
         final Certificate certificate = eventContext.getResourceObjects().getFirst();
         final Object eventData = getEventData(certificate, eventContext.getData());
         NotificationMessage notificationMessage = new NotificationMessage(eventContext.getEvent(), Resource.CERTIFICATE,
-                certificate.getUuid(), null, NotificationRecipient.buildDefaultNotificationRecipients(), eventData);
+                certificate.getUuid(), null, NotificationRecipient.buildDefaultNotificationRecipients(), eventData,
+                eventContext.getEventTimestamp());
         applicationEventPublisher.publishEvent(notificationMessage);
     }
 }
