@@ -105,6 +105,7 @@ public class AttributeVersionHelper {
                     .decryptContent(objectContent.contentItem(), objectContent.version(), objectContent.contentType(),
                             objectContent.encryptedContent());
         }
+        contentItem = toVersion(contentItem, objectContent.version(), objectContent.contentType());
         if (objectContent.version() == 2) {
             addRequestAttributeContentV2(requestAttribute, contentItem);
         } else if (objectContent.version() == 3) {
@@ -120,6 +121,7 @@ public class AttributeVersionHelper {
                     .decryptContent(objectContent.contentItem(), objectContent.version(), objectContent.contentType(),
                             objectContent.encryptedContent());
         }
+        contentItem = toVersion(contentItem, objectContent.version(), objectContent.contentType());
         if (objectContent.version() == 2) {
             addResponseAttributeContentV2(responseAttribute, contentItem);
         } else if (objectContent.version() == 3) {
@@ -211,8 +213,9 @@ public class AttributeVersionHelper {
 
     private static void addResponseMetadataContentV3(ResponseMetadata responseMetadata, AttributeContent contentItem) {
         ResponseMetadataV3 responseMetadataV3 = (ResponseMetadataV3) responseMetadata;
-        BaseAttributeContentV3<?> attributeContentV3 = (BaseAttributeContentV3<?>) contentItem;
-        if (!responseMetadataV3.getContent().contains(contentItem)) {
+        BaseAttributeContentV3<?> attributeContentV3 = (BaseAttributeContentV3<?>) toVersion(contentItem, 3,
+                responseMetadataV3.getContentType());
+        if (!responseMetadataV3.getContent().contains(attributeContentV3)) {
             responseMetadataV3.getContent().add(attributeContentV3);
         }
     }
@@ -303,6 +306,17 @@ public class AttributeVersionHelper {
             return ((GroupAttributeV3) attribute).getAttributeCallback();
         }
         return null;
+    }
+
+    /**
+     * The item moved up to the given schema version, or the item itself when it is not older: a v2 item gains the
+     * content type. Stored items carry their version in their shape, a v3 item being the one with a content type.
+     */
+    public static AttributeContent toVersion(AttributeContent item, int version, AttributeContentType contentType) {
+        if (version == 3 && item.getContentType() == null) {
+            return convertV2ToV3((BaseAttributeContentV2<?>) item, contentType);
+        }
+        return item;
     }
 
     public static BaseAttributeContentV3<?> convertAttributeContentToV3(AttributeContent attributeContent,

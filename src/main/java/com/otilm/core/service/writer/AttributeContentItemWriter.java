@@ -91,6 +91,12 @@ public class AttributeContentItemWriter {
         contentItemRepository.storePlaintext(itemUuid, AttributeContentJson.render(plaintext));
     }
 
+    /** Replaces an encrypted row's placeholder, keeping its ciphertext; a row decrypted meanwhile is left alone. */
+    @Transactional
+    public void replaceEncryptedPlaceholder(UUID itemUuid, AttributeContent placeholder) {
+        contentItemRepository.replaceEncryptedPlaceholder(itemUuid, AttributeContentJson.render(placeholder));
+    }
+
     /**
      * Folds one content item into another of the same definition: its mappings move to the other, and it is deleted. An
      * object that held both now holds the other twice, until {@link #dropRepeatedMappings} runs for it.

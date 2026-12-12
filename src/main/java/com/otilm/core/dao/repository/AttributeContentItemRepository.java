@@ -33,6 +33,8 @@ public interface AttributeContentItemRepository extends JpaRepository<AttributeC
 
     List<StoredValue> findByAttributeDefinitionUuidAndEncryptedDataIsNotNullOrderByUuid(UUID definitionUuid);
 
+    List<StoredValue> findByAttributeDefinitionUuidOrderByUuid(UUID definitionUuid);
+
     /**
      * The uuid of the definition's plaintext row holding a value, found through
      * {@code uq_attribute_content_item_value}'s key, which an encrypted row does not carry.
@@ -52,6 +54,15 @@ public interface AttributeContentItemRepository extends JpaRepository<AttributeC
              WHERE uuid = :uuid
             """, nativeQuery = true)
     int storePlaintext(@Param("uuid") UUID uuid, @Param("json") String json);
+
+    /** Replaces an encrypted row's placeholder, unless the row was decrypted meanwhile. */
+    @Modifying
+    @Query(value = """
+            UPDATE {h-schema}attribute_content_item
+               SET json = CAST(:json AS jsonb)
+             WHERE uuid = :uuid AND encrypted_data IS NOT NULL
+            """, nativeQuery = true)
+    int replaceEncryptedPlaceholder(@Param("uuid") UUID uuid, @Param("json") String json);
 
     @Modifying
     @Query(value = "DELETE FROM {h-schema}attribute_content_item WHERE uuid = :uuid", nativeQuery = true)
