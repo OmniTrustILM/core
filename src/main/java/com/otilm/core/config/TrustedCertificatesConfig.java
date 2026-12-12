@@ -105,7 +105,9 @@ public class TrustedCertificatesConfig {
             return certs;
         }
 
+        int entry = 0;
         while (trustedCerts.contains(BEGIN_CERTIFICATE)) {
+            entry++;
             String rfcCert = trustedCerts
                     .substring(trustedCerts.indexOf(BEGIN_CERTIFICATE),
                             trustedCerts.indexOf(END_CERTIFICATE) + END_CERTIFICATE.length());
@@ -114,9 +116,12 @@ public class TrustedCertificatesConfig {
                 X509Certificate certificate = CertificateUtil.parseCertificate(rfcCert);
                 certs.add(certificate);
             } catch (CertificateException | IllegalArgumentException e) {
-                // an entry that is not even Base64 is skipped like any other unreadable one, rather than stop startup
+                // an entry that is not even Base64 is skipped like any other unreadable one, rather than stop startup;
+                // the parser keeps no cause, so a stack trace would only show where it gave up
                 logger.debug("Cannot parse trusted certificate: {}", rfcCert);
-                logger.warn("Cannot parse trusted certificate", e);
+                logger
+                        .warn("Skipped trusted certificate {} of the deployment configuration, which cannot be parsed: {}",
+                                entry, e.getMessage());
             }
 
             trustedCerts = trustedCerts.substring(trustedCerts.indexOf(END_CERTIFICATE) + END_CERTIFICATE.length());
