@@ -125,6 +125,23 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
+        void refusesNamelessAttributesOnlyForTheirMissingName_whenTwoAreSent() {
+            // given
+            var nameless = aCustomAttribute().withUuid(uuidOf(PAGE)).withStringContent("1").build();
+            var requested = List.<RequestAttribute>of(nameless, nameless);
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(VISIBLE_SIGNATURE), requested);
+
+            // then
+            assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
+                assertThat(refusal.clientMessage()).contains("an attribute is sent without a name");
+                assertThat(refusal.clientMessage()).doesNotContain("null", "sent 2 times");
+            });
+        }
+
+        @Test
         void refusesAnAttributeSentTwice() {
             // given
             var requested = List.of(value(LOCATION, "Prague"), value(LOCATION, "Brno"));

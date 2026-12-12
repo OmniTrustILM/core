@@ -70,14 +70,16 @@ public final class SigningRequestAttributesCheck {
         Set<String> problems = new LinkedHashSet<>();
         for (Map.Entry<String, List<RequestAttribute>> sent : sentByName(requested).entrySet()) {
             String name = sent.getKey();
+            if (name == null) {
+                problems.add("an attribute is sent without a name");
+                continue;
+            }
             List<RequestAttribute> copies = sent.getValue();
             if (copies.size() > 1) {
                 problems.add("'%s' is sent %d times".formatted(name, copies.size()));
             }
             DataAttribute definition = declared.get(name);
-            if (name == null) {
-                problems.add("an attribute is sent without a name");
-            } else if (signingProfileNames.contains(name)) {
+            if (signingProfileNames.contains(name)) {
                 problems
                         .add("'%s' is a signing profile attribute, which only the Signing Profile sets"
                                 .formatted(name));
