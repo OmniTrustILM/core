@@ -853,7 +853,7 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
-    void deletesTheRow_whenDeletingAValidationRowUnlessTrustedForThePlatform() {
+    void deletesTheRow_whenItHasOnlyTheValidationPurpose() {
         // given
         X509CertificateEntity ca = persistCa(false);
         TrustedCertificate validationOnly = writer.insert(ca, true, false, null);
@@ -868,7 +868,7 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
-    void keepsTheRow_whenDeletingARowTrustedForThePlatformUnlessTrustedForThePlatform() {
+    void keepsTheRow_whenItHasThePlatformPurpose() {
         // given
         TrustedCertificate bundleRow = writer.insert(persistCa(false), true, true, null);
 

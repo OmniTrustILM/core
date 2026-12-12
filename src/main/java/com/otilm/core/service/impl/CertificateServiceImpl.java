@@ -1253,11 +1253,6 @@ public class CertificateServiceImpl
     }
 
     /**
-     * Records the refused delete in the history of each trusted certificate the batch skipped and tells the requester.
-     * Only permitted certificates reach this, so the notification may name them, as the single delete does. It is sent
-     * once the batch commits, so a notification that cannot be sent never stops the deletion.
-     */
-    /**
      * Why a trusted certificate cannot be deleted. Platform trust set in the deployment configuration cannot be removed
      * in ILM, so its refusal names where it is changed instead of pointing to Remove.
      */
@@ -1267,6 +1262,11 @@ public class CertificateServiceImpl
                 : TRUSTED_CERTIFICATE_REFUSAL;
     }
 
+    /**
+     * Records the refused delete in the history of each trusted certificate the batch skipped and tells the requester.
+     * Only permitted certificates reach this, so the notification may name them, as the single delete does. It is sent
+     * once the batch commits, so a notification that cannot be sent never stops the deletion.
+     */
     private void refuseTrustedCertificates(Map<UUID, String> trustRefusals, UUID loggedUserUuid) {
         if (trustRefusals.isEmpty()) {
             return;

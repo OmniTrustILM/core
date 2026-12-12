@@ -216,9 +216,8 @@ public class TrustedCertificateWriter {
 
     /**
      * Gives a row the platform purpose the deployment configuration sets, as the row stands under its lock. What
-     * managed platform trust left on the row, its platform identity, state and pending removal, goes with it. No
-     * platform state is set, since no platform confirms anything here, and validation and {@code trusted_ca} stay as
-     * they are.
+     * managed platform trust left on the row, its platform identity, state and pending removal, is cleared. No platform
+     * state is set, since no platform confirms anything here, and validation and {@code trusted_ca} stay as they are.
      *
      * @return {@code UNCHANGED} when the row already had exactly that; {@code MISSING} when the row is gone, so the
      * caller can trust the certificate again

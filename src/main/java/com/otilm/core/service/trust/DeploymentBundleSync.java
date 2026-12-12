@@ -47,8 +47,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>
  * It reads its input from {@link PlatformTrustManager#bundle()} and leaves alone every row whose platform trust
- * {@link PlatformTrustManager#isPlatformTrustFromDeployment} does not attribute to the deployment. It shares the
- * cluster lock with the comparison with the platform and nothing else.
+ * {@link PlatformTrustManager#isPlatformTrustFromDeployment} does not attribute to the deployment. Besides the lock, it
+ * shares only the sync record and the writer's plain row insert with the comparison with the platform.
  */
 @Slf4j
 @Component
@@ -111,8 +111,8 @@ public class DeploymentBundleSync {
     }
 
     /**
-     * Syncs the bundle once. Its outcome goes to the sync record the platform read reports, except when another
-     * instance held the sync too long: that instance records its own.
+     * Syncs the bundle once. Its outcome goes to the sync record the platform read reports, except when this instance
+     * does not get the lock, usually because another one held it too long and records its own outcome.
      */
     public BundleSyncOutcome sync() {
         if (platformTrustManager.isManaged()) {
@@ -147,8 +147,9 @@ public class DeploymentBundleSync {
             return true;
         } catch (RuntimeException e) {
             log
-                    .warn("Another Core instance kept syncing the trusted certificates of the deployment configuration "
-                            + "longer than this one waits; this one syncs at its next start", e);
+                    .warn("Did not get the cluster lock for syncing the trusted certificates of the deployment "
+                            + "configuration, usually because another Core instance held it longer than this one "
+                            + "waits; this one syncs at its next start", e);
             return false;
         }
     }

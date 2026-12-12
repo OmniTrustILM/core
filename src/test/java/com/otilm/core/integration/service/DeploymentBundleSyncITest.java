@@ -194,7 +194,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
     }
 
     @Test
-    void trustsADuplicateOnceAndSkipsAnUnreadableEntry_whenTheBundleCarriesBoth() throws Exception {
+    void trustsEachReadableCertificateOnce_whenTheBundleRepeatsOneAndCarriesAnUnreadableEntry() throws Exception {
         // given
         X509Certificate carriedTwice = generateRootCa();
         String pem = X509ObjectToString.toPem(carriedTwice);

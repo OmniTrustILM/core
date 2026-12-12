@@ -81,7 +81,7 @@ class DeploymentBundleSyncTest {
     }
 
     @Test
-    void importsAddsAndDrops_asTheBundleSays() throws Exception {
+    void appliesEachKindOfChange_whenTheBundleDiffersFromTheRows() throws Exception {
         // given
         X509CertificateEntity newToTrust = aCertificateWithFingerprint("aa01");
         TrustedCertificate validationOnly = aRow("bb02", true, false);
@@ -134,8 +134,7 @@ class DeploymentBundleSyncTest {
 
     @Test
     void trustsTheCertificateAgain_whenARemoveDeletedItsRowAfterTheRowsWereRead() throws Exception {
-        // given — the row was read with validation only; a Remove of that validation deleted it before the sync locked
-        // it
+        // given — the row was read with validation only, then a Remove deleted it before the sync locked it
         TrustedCertificate removedMeanwhile = aRow("aa01", true, false);
         stubDeploymentBundle(List.of(bundleEntry("aa01")), removedMeanwhile);
         when(writer.addDeploymentPlatformTrust(removedMeanwhile.getUuid())).thenReturn(DeploymentTrustChange.MISSING);

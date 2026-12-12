@@ -19,6 +19,7 @@ import java.util.concurrent.TimeoutException;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -126,45 +127,51 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
         assertEquals(1, nodesThatAcquired);
     }
 
-    @Test
-    void lock_waitsForTheHolder_andAcquiresOnceItsTransactionEnds() throws Exception {
-        // given
-        var reconcile = Operation.TRUSTED_CERTIFICATE_RECONCILE;
-        Node holder = cluster.newNode();
-        holder.acquireLock(reconcile);
-        ExecutorService waiterThread = Executors.newSingleThreadExecutor();
+    // ── Lock ─────────────────────────────────────────────────────────────────
 
-        // when
-        Future<?> waiter = waiterThread
-                .submit(() -> new TransactionTemplate(transactionManager)
-                        .executeWithoutResult(status -> synchronizer.lock(reconcile)));
+    @Nested
+    class Lock {
 
-        // then
-        try {
-            assertThatThrownBy(() -> waiter.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
-            holder.releaseAndAwaitTransactionEnd();
-            assertThatNoException().isThrownBy(() -> waiter.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS));
-        } finally {
-            waiterThread.shutdownNow();
+        @Test
+        void waitsForTheHolder_andAcquiresOnceItsTransactionEnds() throws Exception {
+            // given
+            var reconcile = Operation.TRUSTED_CERTIFICATE_RECONCILE;
+            Node holder = cluster.newNode();
+            holder.acquireLock(reconcile);
+            ExecutorService waiterThread = Executors.newSingleThreadExecutor();
+
+            // when
+            Future<?> waiter = waiterThread
+                    .submit(() -> new TransactionTemplate(transactionManager)
+                            .executeWithoutResult(status -> synchronizer.lock(reconcile)));
+
+            // then
+            try {
+                assertThatThrownBy(() -> waiter.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                holder.releaseAndAwaitTransactionEnd();
+                assertThatNoException().isThrownBy(() -> waiter.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            } finally {
+                waiterThread.shutdownNow();
+            }
         }
-    }
 
-    @Test
-    void lock_givesUp_whenTheTransactionTimesOutWhileWaiting() {
-        // given
-        var reconcile = Operation.TRUSTED_CERTIFICATE_RECONCILE;
-        cluster.newNode().acquireLock(reconcile);
-        TransactionTemplate oneSecond = new TransactionTemplate(transactionManager);
-        oneSecond.setTimeout(1);
+        @Test
+        void givesUp_whenTheTransactionTimesOutWhileWaiting() {
+            // given
+            var reconcile = Operation.TRUSTED_CERTIFICATE_RECONCILE;
+            cluster.newNode().acquireLock(reconcile);
+            TransactionTemplate oneSecond = new TransactionTemplate(transactionManager);
+            oneSecond.setTimeout(1);
 
-        // when
-        ThrowingCallable waitPastTheTimeout = () -> oneSecond
-                .executeWithoutResult(status -> synchronizer.lock(reconcile));
+            // when
+            ThrowingCallable waitPastTheTimeout = () -> oneSecond
+                    .executeWithoutResult(status -> synchronizer.lock(reconcile));
 
-        // then
-        assertThatThrownBy(waitPastTheTimeout)
-                .isInstanceOf(PersistenceException.class)
-                .hasMessageContaining("canceling statement");
+            // then
+            assertThatThrownBy(waitPastTheTimeout)
+                    .isInstanceOf(PersistenceException.class)
+                    .hasMessageContaining("canceling statement");
+        }
     }
 
     /**

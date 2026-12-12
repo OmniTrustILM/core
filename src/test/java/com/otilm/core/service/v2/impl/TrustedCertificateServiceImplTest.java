@@ -253,6 +253,27 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
+    void refusesTheItem_whenAddingValidationToAnExpiredBundleRow() {
+        // given
+        stubPlatformTrustFromTheDeployment();
+        TrustedCertificate expiredBundleRow = aTrustedRow(false, true);
+        Date expiredYesterday = new Date(System.currentTimeMillis() - 86_400_000L);
+        expiredBundleRow.getCertificate().setNotAfter(expiredYesterday);
+        stubRows(expiredBundleRow);
+
+        // when
+        TrustedCertificateBulkResultDto result = service
+                .updateTrustedCertificates(anUpdate(EnumSet.allOf(TrustedCertificatePurpose.class), expiredBundleRow));
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage()).isEqualTo("Certificate has expired");
+        });
+        verifyNoInteractions(writer);
+    }
+
+    @Test
     void refusesOnlyTheBundleRow_whenTheUpdateDropsThePlatformPurpose() {
         // given
         stubPlatformTrustFromTheDeployment();
@@ -292,7 +313,7 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
-    void refusesTheBundleRowAndRemovesTheOther_whenRemovingBoth() {
+    void refusesOnlyTheBundleRow_whenRemovingBoth() {
         // given
         stubPlatformTrustFromTheDeployment();
         TrustedCertificate bundleRow = aTrustedRow(true, true);

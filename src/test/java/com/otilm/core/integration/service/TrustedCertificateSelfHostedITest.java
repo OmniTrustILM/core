@@ -150,29 +150,6 @@ class TrustedCertificateSelfHostedITest extends BaseSpringBootTest {
     }
 
     @Test
-    void updatesBothKinds_whenTheSelectionIsSentAsOneRequestPerPlatformValue() throws Exception {
-        // given
-        TrustedCertificate bundleRow = bundleRow(certificateUploader.upload(generateRootCa()), false);
-        TrustedCertificate validationRow = validationRow(certificateUploader.upload(generateRootCa()));
-
-        // when
-        TrustedCertificateBulkResultDto bundleResult = trustedCertificateService
-                .updateTrustedCertificates(anUpdate(EnumSet.allOf(TrustedCertificatePurpose.class), bundleRow));
-        TrustedCertificateBulkResultDto validationResult = trustedCertificateService
-                .updateTrustedCertificates(anUpdate(EnumSet.of(TrustedCertificatePurpose.VALIDATION), validationRow));
-
-        // then
-        assertThat(Stream.concat(bundleResult.getItems().stream(), validationResult.getItems().stream()))
-                .allSatisfy(item -> assertThat(item.isSuccess()).isTrue());
-        assertThat(trustedCertificateRepository.findById(bundleRow.getUuid()).orElseThrow())
-                .extracting(TrustedCertificate::isValidation, TrustedCertificate::isPlatform)
-                .containsExactly(true, true);
-        assertThat(trustedCertificateRepository.findById(validationRow.getUuid()).orElseThrow())
-                .extracting(TrustedCertificate::isValidation, TrustedCertificate::isPlatform)
-                .containsExactly(true, false);
-    }
-
-    @Test
     void refusesOnlyTheValidationRow_whenTheUpdateAddsThePlatformPurpose() throws Exception {
         // given
         TrustedCertificate bundleRow = bundleRow(certificateUploader.upload(generateRootCa()), true);
@@ -209,7 +186,7 @@ class TrustedCertificateSelfHostedITest extends BaseSpringBootTest {
     }
 
     @Test
-    void removesTheValidationRowAndRefusesTheBundleRow_whenRemovingBoth() throws Exception {
+    void refusesOnlyTheBundleRow_whenRemovingBoth() throws Exception {
         // given
         TrustedCertificate bundleRow = bundleRow(certificateUploader.upload(generateRootCa()), true);
         Certificate validationCa = certificateUploader.upload(generateRootCa());

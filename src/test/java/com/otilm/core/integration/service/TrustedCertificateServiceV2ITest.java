@@ -1953,7 +1953,6 @@ class TrustedCertificateServiceV2ITest extends BaseSpringBootTest {
         }
     }
 
-    // ── InventoryTrustByFingerprint ───────────────────────────────────────────
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private List<TrustedCertificateListDto> listAll() {
