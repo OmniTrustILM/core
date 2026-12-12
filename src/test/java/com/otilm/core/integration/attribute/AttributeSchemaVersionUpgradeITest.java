@@ -348,6 +348,26 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
         }
 
         @Test
+        void keepsOneMapping_whenObjectHoldsValueInBothVersions() throws Exception {
+            // given
+            var sharedValue = "shared value";
+            UUID object = UUID.randomUUID();
+            attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV2(sharedValue)), metadataInfo(object));
+            mapStoredValue(definition(AttributeType.META, METADATA_NAME),
+                    new StringAttributeContentV3(sharedValue, sharedValue), Resource.CERTIFICATE, object);
+
+            // when
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("another value")),
+                            metadataInfo(UUID.randomUUID()));
+
+            // then
+            assertThat(attributeContent2ObjectRepository.findByObjectTypeAndObjectUuid(Resource.CERTIFICATE, object))
+                    .hasSize(1);
+            assertThat(onlyMappedMetadataValue(object)).isEqualTo(sharedValue);
+        }
+
+        @Test
         void reusesPreregisteredRow_whenDiscoveryRegistersV2ValueForV3Definition() throws Exception {
             // given
             var discoveredInV2 = "discovered in v2";
