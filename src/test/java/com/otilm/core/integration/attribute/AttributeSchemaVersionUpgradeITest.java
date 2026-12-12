@@ -5,6 +5,8 @@ import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV2;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
+import com.otilm.api.model.client.attribute.metadata.GlobalMetadataDefinitionDetailDto;
+import com.otilm.api.model.client.attribute.metadata.GlobalMetadataUpdateRequestDto;
 import com.otilm.api.model.client.metadata.MetadataResponseDto;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.AttributeType;
@@ -30,6 +32,7 @@ import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AttributeContentItemRepository;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
+import com.otilm.core.service.AttributeExternalService;
 import com.otilm.core.service.writer.AttributeContentItemWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LockContention;
@@ -78,6 +81,9 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
 
     @Autowired
     private LockContention lockContention;
+
+    @Autowired
+    private AttributeExternalService attributeService;
 
     private UUID connectorUuid;
     private final String attributeUuid = UUID.randomUUID().toString();
@@ -383,6 +389,35 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
             assertThat(attributeContent2ObjectRepository.findByObjectTypeAndObjectUuid(Resource.CERTIFICATE, object))
                     .hasSize(1);
             assertThat(onlyMappedMetadataValue(object)).isEqualTo(sharedValue);
+        }
+
+        @Test
+        void keepsV3AndAppliesEdit_whenOperatorEditsV3GlobalMetadata() throws Exception {
+            // given
+            var renamed = "renamed by operator";
+            var described = "described by operator";
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("stored in v3")),
+                            metadataInfo(UUID.randomUUID()));
+            UUID global = UUID
+                    .fromString(attributeService
+                            .promoteConnectorMetadata(UUID.fromString(attributeUuid), connectorUuid)
+                            .getUuid());
+            GlobalMetadataUpdateRequestDto edit = new GlobalMetadataUpdateRequestDto();
+            edit.setLabel(renamed);
+            edit.setDescription(described);
+
+            // when
+            GlobalMetadataDefinitionDetailDto edited = attributeService.editGlobalMetadata(global, edit);
+
+            // then
+            assertThat(edited.getLabel()).isEqualTo(renamed);
+            assertThat(edited.getDescription()).isEqualTo(described);
+            AttributeDefinition stored = attributeDefinitionRepository
+                    .findByUuidAndTypeAndGlobalTrue(global, AttributeType.META)
+                    .orElseThrow();
+            assertThat(stored.getVersion()).isEqualTo(3);
+            assertThat(stored.getDefinition().getVersion()).isEqualTo(3);
         }
 
         @Test
