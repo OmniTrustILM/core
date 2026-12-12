@@ -220,12 +220,16 @@ public class TrustedCertificateWriter {
      * platform state is set, since no platform confirms anything here, and validation and {@code trusted_ca} stay as
      * they are.
      *
-     * @return {@code UNCHANGED} when the row already had exactly that, or is gone
+     * @return {@code UNCHANGED} when the row already had exactly that; {@code MISSING} when the row is gone, so the
+     * caller can trust the certificate again
      */
     @Transactional
     public DeploymentTrustChange addDeploymentPlatformTrust(UUID trustUuid) {
         Optional<TrustedCertificate> locked = lockedRow(trustUuid);
-        if (locked.isEmpty() || locked.get().isPlatform() && !hasManagedPlatformState(locked.get())) {
+        if (locked.isEmpty()) {
+            return DeploymentTrustChange.MISSING;
+        }
+        if (locked.get().isPlatform() && !hasManagedPlatformState(locked.get())) {
             return DeploymentTrustChange.UNCHANGED;
         }
         TrustedCertificate row = locked.get();
@@ -278,7 +282,9 @@ public class TrustedCertificateWriter {
     public enum DeploymentTrustChange {
         UNCHANGED,
         UPDATED,
-        DELETED
+        DELETED,
+        /** The row was gone when it was locked. */
+        MISSING
     }
 
     /**

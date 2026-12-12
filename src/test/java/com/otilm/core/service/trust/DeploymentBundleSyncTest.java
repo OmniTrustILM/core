@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.QueryTimeoutException;
@@ -28,9 +29,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -130,6 +133,43 @@ class DeploymentBundleSyncTest {
     }
 
     @Test
+    void trustsTheCertificateAgain_whenARemoveDeletedItsRowAfterTheRowsWereRead() throws Exception {
+        // given — the row was read with validation only; a Remove of that validation deleted it before the sync locked
+        // it
+        TrustedCertificate removedMeanwhile = aRow("aa01", true, false);
+        stubDeploymentBundle(List.of(bundleEntry("aa01")), removedMeanwhile);
+        when(writer.addDeploymentPlatformTrust(removedMeanwhile.getUuid())).thenReturn(DeploymentTrustChange.MISSING);
+        X509CertificateEntity inventoryCertificate = aCertificateWithFingerprint("aa01");
+        when(certificateInternalService.createDiscoveredCertificateAtomic(any()))
+                .thenReturn(new DiscoveredCertificateImport(inventoryCertificate));
+        when(writer.insert(inventoryCertificate, false, true, null)).thenReturn(aRow("aa01", false, true));
+
+        // when
+        BundleSyncOutcome outcome = sync.sync();
+
+        // then
+        assertThat(outcome).isEqualTo(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 1, 0, 0, 0));
+    }
+
+    @Test
+    void recordsTheFailureUnderTheLock_whenTheRunFailsAfterTakingIt() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        when(platformTrustManager.bundle()).thenReturn(List.of());
+        when(trustedCertificateRepository.findAllWithCertificateBy())
+                .thenThrow(new IllegalStateException("database unavailable"));
+
+        // when
+        BundleSyncOutcome outcome = sync.sync();
+
+        // then
+        assertThat(outcome.status()).isEqualTo(BundleSyncOutcome.Status.FAILED);
+        InOrder underTheLock = inOrder(writer, transactionManager);
+        underTheLock.verify(writer).recordSyncFailed(DeploymentBundleSync.SYNC_FAILED);
+        underTheLock.verify(transactionManager, times(2)).commit(any());
+    }
+
+    @Test
     void goesOnAndRecordsTheFailure_whenOneImportFails() throws Exception {
         // given
         BundleCertificate unstorable = bundleEntry("aa01");
@@ -199,21 +239,6 @@ class DeploymentBundleSyncTest {
         // then
         assertThat(outcome.status()).isEqualTo(BundleSyncOutcome.Status.LOCK_NOT_ACQUIRED);
         verifyNoInteractions(writer, trustedCertificateRepository);
-    }
-
-    @Test
-    void recordsTheFailure_whenTheRunFails() {
-        // given
-        when(platformTrustManager.isManaged()).thenReturn(false);
-        when(trustedCertificateRepository.findAllWithCertificateBy())
-                .thenThrow(new IllegalStateException("database unavailable"));
-
-        // when
-        BundleSyncOutcome outcome = sync.sync();
-
-        // then
-        assertThat(outcome.status()).isEqualTo(BundleSyncOutcome.Status.FAILED);
-        verify(writer).recordSyncFailed(DeploymentBundleSync.SYNC_FAILED);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

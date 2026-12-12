@@ -10,12 +10,12 @@ import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.model.trust.BundleSyncRow;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
-import com.otilm.core.service.writer.TrustedCertificateWriter.DeploymentTrustChange;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -125,7 +125,14 @@ public class DeploymentBundleSync {
                     status.setRollbackOnly();
                     return BundleSyncOutcome.of(BundleSyncOutcome.Status.LOCK_NOT_ACQUIRED);
                 }
-                return syncUnderLock(bundle);
+                try {
+                    return syncUnderLock(bundle);
+                } catch (RuntimeException e) {
+                    // recorded under the lock, so an instance waiting for it records its own outcome after this one
+                    log.warn("Could not sync the trusted certificates of the deployment configuration", e);
+                    stepTransaction.executeWithoutResult(failed -> recordFailure());
+                    return BundleSyncOutcome.of(BundleSyncOutcome.Status.FAILED);
+                }
             });
         } catch (RuntimeException e) {
             log.warn("Could not sync the trusted certificates of the deployment configuration", e);
@@ -153,6 +160,8 @@ public class DeploymentBundleSync {
         byFingerprint.keySet().removeAll(input.platformTrustedElsewhere());
         DeploymentBundleComparison comparison = DeploymentBundleComparison
                 .compute(byFingerprint.keySet(), input.rows());
+        Map<UUID, String> fingerprintByRow = new HashMap<>();
+        input.rows().forEach(row -> fingerprintByRow.put(row.uuid(), row.fingerprint()));
 
         Tally tally = new Tally();
         comparison
@@ -162,7 +171,9 @@ public class DeploymentBundleSync {
                                 () -> importCertificate(byFingerprint.get(fingerprint)))));
         comparison
                 .toAddPlatform()
-                .forEach(trustUuid -> tally.count(inItsOwnTransaction(trustUuid, () -> addPlatformTrust(trustUuid))));
+                .forEach(trustUuid -> tally
+                        .count(inItsOwnTransaction(trustUuid, () -> addPlatformTrust(trustUuid,
+                                byFingerprint.get(fingerprintByRow.get(trustUuid))))));
         comparison
                 .toDropPlatform()
                 .forEach(trustUuid -> tally.count(inItsOwnTransaction(trustUuid, () -> dropPlatformTrust(trustUuid))));
@@ -226,24 +237,31 @@ public class DeploymentBundleSync {
         Optional<TrustedCertificate> existing = trustedCertificateRepository
                 .findByCertificateUuidForUpdate(certificate.getUuid());
         if (existing.isPresent()) {
-            return addPlatformTrust(existing.get().getUuid());
+            return addPlatformTrust(existing.get().getUuid(), bundleCertificate);
         }
         UUID trustUuid = writer.insert(X509CertificateEntity.from(certificate), false, true, null).getUuid();
         auditor.recordImportAfterCommit(Operation.CREATE, trustUuid, TRUSTED_BY_DEPLOYMENT);
         return Change.IMPORTED;
     }
 
-    private Change addPlatformTrust(UUID trustUuid) {
-        if (writer.addDeploymentPlatformTrust(trustUuid) == DeploymentTrustChange.UNCHANGED) {
-            return Change.NONE;
-        }
-        auditor.recordImportAfterCommit(Operation.UPDATE, trustUuid, PLATFORM_SET_BY_DEPLOYMENT);
-        return Change.UPDATED;
+    /**
+     * Gives a row the platform purpose. A row removed since the rows were read, by a Remove of its validation trust, is
+     * trusted again from its bundle certificate, so that certificate is not left untrusted until the next start.
+     */
+    private Change addPlatformTrust(UUID trustUuid, BundleCertificate bundleCertificate) {
+        return switch (writer.addDeploymentPlatformTrust(trustUuid)) {
+            case MISSING -> importCertificate(bundleCertificate);
+            case UPDATED -> {
+                auditor.recordImportAfterCommit(Operation.UPDATE, trustUuid, PLATFORM_SET_BY_DEPLOYMENT);
+                yield Change.UPDATED;
+            }
+            case UNCHANGED, DELETED -> Change.NONE;
+        };
     }
 
     private Change dropPlatformTrust(UUID trustUuid) {
         return switch (writer.dropDeploymentPlatformTrust(trustUuid)) {
-            case UNCHANGED -> Change.NONE;
+            case UNCHANGED, MISSING -> Change.NONE;
             case UPDATED -> {
                 auditor.recordImportAfterCommit(Operation.UPDATE, trustUuid, PLATFORM_DROPPED_FROM_DEPLOYMENT);
                 yield Change.UPDATED;

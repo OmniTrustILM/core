@@ -939,6 +939,19 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     }
 
     @Test
+    void answersMissing_whenAddingDeploymentPlatformTrustToARowThatIsGone() {
+        // given
+        TrustedCertificate removed = writer.insert(persistCa(false), true, false, null);
+        writer.delete(removed.getUuid());
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer.addDeploymentPlatformTrust(removed.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.MISSING);
+    }
+
+    @Test
     void keepsTheRowWithValidation_whenDroppingDeploymentPlatformTrust() {
         // given
         X509CertificateEntity ca = persistCa(false);
