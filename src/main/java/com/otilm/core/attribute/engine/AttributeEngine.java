@@ -855,7 +855,7 @@ public class AttributeEngine {
                         attributeDefinition.getType().getLabel(), attributeDefinition.getName(),
                         attributeDefinition.getAttributeUuid(), attributeDefinition.getConnectorUuid(),
                         attributeDefinition.getVersion(), version);
-        Set<UUID> survivors = new HashSet<>();
+        List<ConvertedValue> plaintext = new ArrayList<>();
         for (AttributeContentItemRepository.StoredValue stored : attributeContentItemRepository
                 .findByAttributeDefinitionUuidOrderByUuid(attributeDefinition.getUuid())) {
             AttributeContent converted = AttributeVersionHelper
@@ -866,14 +866,24 @@ public class AttributeEngine {
             if (stored.getEncryptedData() != null) {
                 attributeContentItemWriter.replaceEncryptedPlaceholder(stored.getUuid(), converted);
             } else {
-                attributeContentItemWriter.insertIfAbsent(attributeDefinition.getUuid(), converted);
-                UUID convertedUuid = attributeContentItemRepository
-                        .findPlaintextUuid(attributeDefinition.getUuid(), AttributeContentJson.render(converted));
-                attributeContentItemWriter.foldInto(stored.getUuid(), convertedUuid);
-                survivors.add(convertedUuid);
+                plaintext.add(new ConvertedValue(stored.getUuid(), converted));
             }
         }
+        // New values are stored in the order writes of the definition's content store them, so a promotion and a
+        // write storing the same new values wait on each other instead of each holding one the other needs.
+        plaintext.sort(Comparator.comparing(value -> AttributeContentJson.canonical(value.converted())));
+        Set<UUID> survivors = new HashSet<>();
+        for (ConvertedValue value : plaintext) {
+            attributeContentItemWriter.insertIfAbsent(attributeDefinition.getUuid(), value.converted());
+            UUID convertedUuid = attributeContentItemRepository
+                    .findPlaintextUuid(attributeDefinition.getUuid(), AttributeContentJson.render(value.converted()));
+            attributeContentItemWriter.foldInto(value.storedUuid(), convertedUuid);
+            survivors.add(convertedUuid);
+        }
         survivors.forEach(attributeContentItemWriter::dropRepeatedMappings);
+    }
+
+    private record ConvertedValue(UUID storedUuid, AttributeContent converted) {
     }
 
     /**
