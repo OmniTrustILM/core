@@ -1,14 +1,11 @@
 package com.otilm.core.integration.attribute;
 
 import com.otilm.api.exception.AttributeException;
-import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV2;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
-import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.metadata.MetadataResponseDto;
-import com.otilm.api.model.client.metadata.ResponseMetadata;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.DataAttribute;
@@ -24,13 +21,11 @@ import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.core.auth.Resource;
-import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.AttributeContent2Object;
 import com.otilm.core.dao.entity.AttributeContentItem;
 import com.otilm.core.dao.entity.AttributeDefinition;
-import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AttributeContentItemRepository;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
@@ -39,14 +34,19 @@ import com.otilm.core.service.writer.AttributeContentItemWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.Assertions;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 /**
- * A connector starts serving an attribute it already declared under schema v2 with the same UUID and name under schema
- * v3. Content stored before the upgrade stays v2 items; content stored after it is v3 items. Both must stay readable.
+ * A connector declares an attribute it already declared under schema v2, with the same UUID and name, under schema v3.
+ * Content stored before the promotion is converted to v3, and content that still arrives in v2 is stored as v3.
  */
 class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
 
@@ -76,202 +76,316 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
     private final String attributeUuid = UUID.randomUUID().toString();
 
     @BeforeEach
-    void setUp() {
-        Connector connector = new Connector();
-        connector.setName("DiscoveryConnector_" + UUID.randomUUID());
-        connector.setUrl("http://localhost:9999");
-        connector.setVersion(ConnectorVersion.V2);
-        connector.setStatus(ConnectorStatus.CONNECTED);
-        connectorUuid = connectorRepository.save(connector).getUuid();
+    void createDiscoveryConnector() {
+        connectorUuid = connectorRepository
+                .save(aConnector().withGeneratedUuid().withName("discovery-" + UUID.randomUUID()).build())
+                .getUuid();
     }
 
-    @Test
-    void dataContentStoredBeforeAndAfterUpgradeIsReadable() throws AttributeException, NotFoundException {
-        UUID oldObject = UUID.randomUUID();
-        UUID newObject = UUID.randomUUID();
+    @Nested
+    class DataAttributes {
 
-        attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV2()));
-        attributeEngine.updateObjectDataAttributesContent(dataInfo(oldObject), List.of(requestV2("old")));
+        @Test
+        void readsContentStoredInV2_whenDefinitionMovedToV3() throws Exception {
+            // given
+            var storedBeforePromotion = "stored before promotion";
+            UUID object = UUID.randomUUID();
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV2()));
+            attributeEngine
+                    .updateObjectDataAttributesContent(dataInfo(object), List.of(requestV2(storedBeforePromotion)));
 
-        attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()));
-        attributeEngine.updateObjectDataAttributesContent(dataInfo(newObject), List.of(requestV3("new")));
+            // when
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()));
 
-        Assertions
-                .assertEquals("old",
-                        onlyResponseValue(attributeEngine.getObjectDataAttributesContent(dataInfo(oldObject))));
-        Assertions
-                .assertEquals("new",
-                        onlyResponseValue(attributeEngine.getObjectDataAttributesContent(dataInfo(newObject))));
-        Assertions
-                .assertEquals("old",
-                        onlyRequestValue(attributeEngine.getRequestObjectDataAttributesContent(dataInfo(oldObject))));
-        Assertions
-                .assertEquals("old",
-                        onlyDefinitionValue(attributeEngine
-                                .getDefinitionObjectAttributeContent(AttributeType.DATA, connectorUuid, OPERATION,
-                                        Resource.DISCOVERY, oldObject)));
+            // then
+            List<ResponseAttribute> response = attributeEngine.getObjectDataAttributesContent(dataInfo(object));
+            assertThat((Object) onlyContent(response.getFirst().getContent()).getData())
+                    .isEqualTo(storedBeforePromotion);
+            List<RequestAttribute> request = attributeEngine.getRequestObjectDataAttributesContent(dataInfo(object));
+            assertThat((Object) onlyContent(request.getFirst().getContent()).getData())
+                    .isEqualTo(storedBeforePromotion);
+            List<DataAttribute> definitions = attributeEngine
+                    .getDefinitionObjectAttributeContent(AttributeType.DATA, connectorUuid, OPERATION,
+                            Resource.DISCOVERY, object);
+            assertThat((Object) onlyContent(definitions.getFirst().getContent()).getData())
+                    .isEqualTo(storedBeforePromotion);
+            assertThat(onlyItem(storedItems(AttributeType.DATA, ATTRIBUTE_NAME)).getJson().getContentType())
+                    .isEqualTo(AttributeContentType.STRING);
+        }
+
+        @Test
+        void storesContentInV3_whenWrittenAfterPromotion() throws Exception {
+            // given
+            var storedAfterPromotion = "stored after promotion";
+            UUID object = UUID.randomUUID();
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV2()));
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()));
+
+            // when
+            attributeEngine
+                    .updateObjectDataAttributesContent(dataInfo(object), List.of(requestV3(storedAfterPromotion)));
+
+            // then
+            List<ResponseAttribute> response = attributeEngine.getObjectDataAttributesContent(dataInfo(object));
+            assertThat((Object) onlyContent(response.getFirst().getContent()).getData())
+                    .isEqualTo(storedAfterPromotion);
+        }
+
+        @Test
+        void keepsCiphertextAndConvertsPlaceholder_whenEncryptedDefinitionMovedToV3() throws Exception {
+            // given
+            var secret = "secret";
+            UUID object = UUID.randomUUID();
+            DataAttributeV2 encryptedV2 = dataAttributeV2();
+            encryptedV2.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(encryptedV2));
+            attributeEngine.updateObjectDataAttributesContent(dataInfo(object), List.of(requestV2(secret)));
+            DataAttributeV3 encryptedV3 = dataAttributeV3();
+            encryptedV3.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
+
+            // when
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(encryptedV3));
+
+            // then
+            List<ResponseAttribute> response = attributeEngine.getObjectDataAttributesContent(dataInfo(object));
+            assertThat((Object) onlyContent(response.getFirst().getContent()).getData()).isEqualTo(secret);
+            AttributeContentItem stored = onlyItem(storedItems(AttributeType.DATA, ATTRIBUTE_NAME));
+            assertThat(stored.getEncryptedData()).isNotNull();
+            assertThat(stored.getJson().getContentType()).isEqualTo(AttributeContentType.STRING);
+        }
+
+        @Test
+        void refusesDeclaration_whenDefinitionMovesBackToV2() throws Exception {
+            // given
+            var storedInV3 = "stored in v3";
+            UUID object = UUID.randomUUID();
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()));
+            attributeEngine.updateObjectDataAttributesContent(dataInfo(object), List.of(requestV3(storedInV3)));
+            List<DataAttributeV2> downgraded = List.of(dataAttributeV2());
+
+            // when
+            ThrowingCallable declareInV2 = () -> attributeEngine
+                    .updateDataAttributeDefinitions(connectorUuid, OPERATION, downgraded);
+
+            // then
+            assertThatThrownBy(declareInV2)
+                    .isInstanceOf(AttributeException.class)
+                    .hasMessageContaining("version changed to 2");
+            List<ResponseAttribute> response = attributeEngine.getObjectDataAttributesContent(dataInfo(object));
+            assertThat((Object) onlyContent(response.getFirst().getContent()).getData()).isEqualTo(storedInV3);
+        }
+
+        @Test
+        void storesReportedValueInV3_whenReportedInV2() throws Exception {
+            // given
+            var reportedInV2 = "reported in v2";
+            UUID object = UUID.randomUUID();
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()));
+
+            // when
+            attributeEngine
+                    .updateObjectReportedDataAttributesContent(dataInfo(object), List.of(requestV2(reportedInV2)));
+
+            // then
+            AttributeContent stored = onlyItem(storedItems(AttributeType.DATA, ATTRIBUTE_NAME)).getJson();
+            assertThat(stored.getContentType()).isEqualTo(AttributeContentType.STRING);
+            assertThat((Object) stored.getData()).isEqualTo(reportedInV2);
+        }
+
+        @Test
+        void readsResidualV2Content_whenDefinitionIsV3() throws Exception {
+            // given
+            var residualV2 = "residual v2";
+            UUID object = UUID.randomUUID();
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()));
+            mapStoredValue(definition(AttributeType.DATA, ATTRIBUTE_NAME), new StringAttributeContentV2(residualV2),
+                    Resource.DISCOVERY, object);
+
+            // when
+            List<ResponseAttribute> response = attributeEngine.getObjectDataAttributesContent(dataInfo(object));
+
+            // then
+            AttributeContent responseItem = onlyContent(response.getFirst().getContent());
+            assertThat((Object) responseItem.getData()).isEqualTo(residualV2);
+            assertThat(responseItem.getContentType()).isEqualTo(AttributeContentType.STRING);
+            List<RequestAttribute> request = attributeEngine.getRequestObjectDataAttributesContent(dataInfo(object));
+            assertThat(onlyContent(request.getFirst().getContent()).getContentType())
+                    .isEqualTo(AttributeContentType.STRING);
+            List<DataAttribute> definitions = attributeEngine
+                    .getDefinitionObjectAttributeContent(AttributeType.DATA, connectorUuid, OPERATION,
+                            Resource.DISCOVERY, object);
+            assertThat(onlyContent(definitions.getFirst().getContent()).getContentType())
+                    .isEqualTo(AttributeContentType.STRING);
+        }
     }
 
-    @Test
-    void dataDefinitionRefusesAMoveBackToV2() throws AttributeException, NotFoundException {
-        UUID object = UUID.randomUUID();
-        attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()));
-        attributeEngine.updateObjectDataAttributesContent(dataInfo(object), List.of(requestV3("stored")));
-        List<DataAttributeV2> downgraded = List.of(dataAttributeV2());
+    @Nested
+    class Metadata {
 
-        AttributeException refusal = Assertions
-                .assertThrows(AttributeException.class,
-                        () -> attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, downgraded));
+        @Test
+        void readsContentStoredInV2_whenDefinitionMovedToV3() throws Exception {
+            // given
+            var storedBeforePromotion = "stored before promotion";
+            UUID oldObject = UUID.randomUUID();
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV2(storedBeforePromotion)),
+                            metadataInfo(oldObject));
 
-        Assertions.assertTrue(refusal.getMessage().contains("version changed to 2"), refusal.getMessage());
-        Assertions
-                .assertEquals("stored",
-                        onlyResponseValue(attributeEngine.getObjectDataAttributesContent(dataInfo(object))));
+            // when
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("stored after promotion")),
+                            metadataInfo(UUID.randomUUID()));
+
+            // then
+            assertThat(onlyMappedMetadataValue(oldObject)).isEqualTo(storedBeforePromotion);
+            assertThat((Object) onlyContent(onlyMetadataDefinition(oldObject).getContent()).getData())
+                    .isEqualTo(storedBeforePromotion);
+            assertThat(definition(AttributeType.META, METADATA_NAME).getVersion()).isEqualTo(3);
+        }
+
+        @Test
+        void readsContentStoredInV3_whenDefinitionMovedToV3() throws Exception {
+            // given
+            var storedAfterPromotion = "stored after promotion";
+            UUID newObject = UUID.randomUUID();
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV2("stored before promotion")),
+                            metadataInfo(UUID.randomUUID()));
+
+            // when
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3(storedAfterPromotion)),
+                            metadataInfo(newObject));
+
+            // then
+            assertThat(onlyMappedMetadataValue(newObject)).isEqualTo(storedAfterPromotion);
+            assertThat((Object) onlyContent(onlyMetadataDefinition(newObject).getContent()).getData())
+                    .isEqualTo(storedAfterPromotion);
+        }
+
+        @Test
+        void keepsV3AndStoresValueInV3_whenAnotherSenderStillDeclaresV2() throws Exception {
+            // given
+            var sentInV2 = "sent in v2";
+            UUID laterV2Object = UUID.randomUUID();
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("stored in v3")),
+                            metadataInfo(UUID.randomUUID()));
+
+            // when
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV2(sentInV2)), metadataInfo(laterV2Object));
+
+            // then
+            assertThat(onlyMappedMetadataValue(laterV2Object)).isEqualTo(sentInV2);
+            AttributeDefinition definition = definition(AttributeType.META, METADATA_NAME);
+            assertThat(definition.getVersion()).isEqualTo(3);
+            assertThat(definition.getDefinition().getVersion()).isEqualTo(3);
+        }
+
+        @Test
+        void encryptsAndKeepsV3_whenOlderDeclarationRequestsEncryption() throws Exception {
+            // given
+            var secret = "secret";
+            UUID object = UUID.randomUUID();
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("stored in v3")),
+                            metadataInfo(UUID.randomUUID()));
+            MetadataAttributeV2 encryptedV2 = metadataAttributeV2(secret);
+            encryptedV2.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
+
+            // when
+            attributeEngine.updateMetadataAttributes(List.of(encryptedV2), metadataInfo(object));
+
+            // then
+            AttributeDefinition definition = definition(AttributeType.META, METADATA_NAME);
+            assertThat(definition.getProtectionLevel()).isEqualTo(ProtectionLevel.ENCRYPTED);
+            assertThat(definition.getVersion()).isEqualTo(3);
+            MetadataAttribute storedDefinition = (MetadataAttribute) definition.getDefinition();
+            assertThat(storedDefinition.getVersion()).isEqualTo(3);
+            assertThat(storedDefinition.getProperties().getProtectionLevel()).isEqualTo(ProtectionLevel.ENCRYPTED);
+            assertThat(storedItems(AttributeType.META, METADATA_NAME))
+                    .allSatisfy(item -> assertThat(item.getEncryptedData()).isNotNull());
+            assertThat(onlyMappedMetadataValue(object)).isEqualTo(secret);
+        }
+
+        /**
+         * A definition read as v2 that already holds a v3 copy of a value, as metadata whose version column was never
+         * updated can.
+         */
+        @Test
+        void foldsIntoOneRow_whenValueIsAlreadyStoredInV3() throws Exception {
+            // given
+            var sharedValue = "shared value";
+            UUID v2Object = UUID.randomUUID();
+            UUID v3Object = UUID.randomUUID();
+            attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV2(sharedValue)), metadataInfo(v2Object));
+            mapStoredValue(definition(AttributeType.META, METADATA_NAME),
+                    new StringAttributeContentV3(sharedValue, sharedValue), Resource.CERTIFICATE, v3Object);
+
+            // when
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("another value")),
+                            metadataInfo(UUID.randomUUID()));
+
+            // then
+            assertThat(onlyMappedMetadataValue(v2Object)).isEqualTo(sharedValue);
+            assertThat(onlyMappedMetadataValue(v3Object)).isEqualTo(sharedValue);
+            assertThat(storedItems(AttributeType.META, METADATA_NAME))
+                    .filteredOn(item -> sharedValue.equals(item.getJson().getData()))
+                    .hasSize(1);
+        }
+
+        @Test
+        void reusesPreregisteredRow_whenDiscoveryRegistersV2ValueForV3Definition() throws Exception {
+            // given
+            var discoveredInV2 = "discovered in v2";
+            UUID object = UUID.randomUUID();
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("stored in v3")),
+                            metadataInfo(UUID.randomUUID()));
+            AttributeDefinition definition = definition(AttributeType.META, METADATA_NAME);
+
+            // when
+            attributeEngine
+                    .registerAttributeContentItems(definition,
+                            List.of(new StringAttributeContentV2(discoveredInV2, discoveredInV2)));
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV2(discoveredInV2)), metadataInfo(object));
+
+            // then
+            List<AttributeContentItem> discoveredRows = storedItems(AttributeType.META, METADATA_NAME)
+                    .stream()
+                    .filter(item -> discoveredInV2.equals(item.getJson().getData()))
+                    .toList();
+            assertThat(onlyItem(discoveredRows).getJson().getContentType()).isEqualTo(AttributeContentType.STRING);
+            assertThat(onlyMappedMetadataValue(object)).isEqualTo(discoveredInV2);
+        }
+
+        @Test
+        void readsResidualV2Content_whenDefinitionIsV3() throws Exception {
+            // given
+            var residualV2 = "residual v2";
+            UUID object = UUID.randomUUID();
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("stored in v3")),
+                            metadataInfo(UUID.randomUUID()));
+            mapStoredValue(definition(AttributeType.META, METADATA_NAME),
+                    new StringAttributeContentV2(residualV2, residualV2), Resource.CERTIFICATE, object);
+
+            // when
+            List<MetadataResponseDto> mapped = attributeEngine.getMappedMetadataContent(metadataInfo(object));
+
+            // then
+            AttributeContent mappedItem = onlyContent(onlyItem(onlyItem(mapped).getItems()).getContent());
+            assertThat((Object) mappedItem.getData()).isEqualTo(residualV2);
+            assertThat(mappedItem.getContentType()).isEqualTo(AttributeContentType.STRING);
+            assertThat(onlyContent(onlyMetadataDefinition(object).getContent()).getContentType())
+                    .isEqualTo(AttributeContentType.STRING);
+        }
     }
 
-    @Test
-    void encryptedDataContentStoredBeforeUpgradeIsReadable() throws AttributeException, NotFoundException {
-        UUID object = UUID.randomUUID();
-        DataAttributeV2 definitionV2 = dataAttributeV2();
-        definitionV2.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
-        attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(definitionV2));
-        attributeEngine.updateObjectDataAttributesContent(dataInfo(object), List.of(requestV2("secret")));
-
-        DataAttributeV3 definitionV3 = dataAttributeV3();
-        definitionV3.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
-        attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(definitionV3));
-
-        Assertions
-                .assertEquals("secret",
-                        onlyResponseValue(attributeEngine.getObjectDataAttributesContent(dataInfo(object))));
-        List<AttributeContentItem> stored = storedItems(AttributeType.DATA, ATTRIBUTE_NAME);
-        Assertions.assertEquals(1, stored.size());
-        AttributeContent placeholder = stored.getFirst().getJson();
-        Assertions.assertEquals(AttributeContentType.STRING, placeholder.getContentType());
-    }
-
-    @Test
-    void metadataContentStoredBeforeAndAfterUpgradeIsReadable() throws AttributeException {
-        UUID oldObject = UUID.randomUUID();
-        UUID newObject = UUID.randomUUID();
-
-        attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV2("old")), metadataInfo(oldObject));
-        attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV3("new")), metadataInfo(newObject));
-
-        Assertions
-                .assertEquals("old",
-                        onlyMetadataValue(attributeEngine.getMappedMetadataContent(metadataInfo(oldObject))));
-        Assertions
-                .assertEquals("new",
-                        onlyMetadataValue(attributeEngine.getMappedMetadataContent(metadataInfo(newObject))));
-        Assertions
-                .assertEquals("old", onlyDefinitionContentValue(
-                        attributeEngine.getMetadataAttributesDefinitionContent(metadataInfo(oldObject))));
-        Assertions
-                .assertEquals("new", onlyDefinitionContentValue(
-                        attributeEngine.getMetadataAttributesDefinitionContent(metadataInfo(newObject))));
-    }
-
-    @Test
-    void metadataStaysV3WhenAnotherSenderStillDeclaresV2() throws AttributeException {
-        UUID newObject = UUID.randomUUID();
-        UUID laterV2Object = UUID.randomUUID();
-        attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV3("new")), metadataInfo(newObject));
-
-        attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV2("late")), metadataInfo(laterV2Object));
-
-        Assertions
-                .assertEquals("new",
-                        onlyMetadataValue(attributeEngine.getMappedMetadataContent(metadataInfo(newObject))));
-        Assertions
-                .assertEquals("late",
-                        onlyMetadataValue(attributeEngine.getMappedMetadataContent(metadataInfo(laterV2Object))));
-        Assertions.assertEquals(3, metadataDefinition().getVersion());
-        Assertions.assertEquals(3, metadataDefinition().getDefinition().getVersion());
-    }
-
-    @Test
-    void olderMetadataDeclarationStillChangesProtection() throws AttributeException {
-        attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV3("new")), metadataInfo(UUID.randomUUID()));
-        MetadataAttributeV2 encryptedV2 = metadataAttributeV2("secret");
-        encryptedV2.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
-        UUID object = UUID.randomUUID();
-
-        attributeEngine.updateMetadataAttributes(List.of(encryptedV2), metadataInfo(object));
-
-        AttributeDefinition definition = metadataDefinition();
-        Assertions.assertEquals(ProtectionLevel.ENCRYPTED, definition.getProtectionLevel());
-        Assertions.assertEquals(3, definition.getVersion());
-        Assertions
-                .assertTrue(storedItems(AttributeType.META, METADATA_NAME)
-                        .stream()
-                        .allMatch(item -> item.getEncryptedData() != null));
-        Assertions
-                .assertEquals("secret",
-                        onlyMetadataValue(attributeEngine.getMappedMetadataContent(metadataInfo(object))));
-    }
-
-    /**
-     * A definition read as v2 that already holds a v3 copy of a value, as metadata whose version column was never
-     * updated can.
-     */
-    @Test
-    void upgradeFoldsAValueAlreadyStoredInV3() throws AttributeException {
-        UUID v2Object = UUID.randomUUID();
-        UUID v3Object = UUID.randomUUID();
-        attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV2("same")), metadataInfo(v2Object));
-        AttributeDefinition definition = metadataDefinition();
-        attributeContentItemWriter.insertIfAbsent(definition.getUuid(), new StringAttributeContentV3("same", "same"));
-        AttributeContentItem v3Item = attributeContentItemWriter
-                .findPlaintext(definition.getUuid(), new StringAttributeContentV3("same", "same"));
-        AttributeContent2Object mapping = new AttributeContent2Object();
-        mapping.setConnectorUuid(connectorUuid);
-        mapping.setAttributeContentItemUuid(v3Item.getUuid());
-        mapping.setObjectType(Resource.CERTIFICATE);
-        mapping.setObjectUuid(v3Object);
-        attributeContent2ObjectRepository.save(mapping);
-
-        attributeEngine
-                .updateMetadataAttributes(List.of(metadataAttributeV3("other")), metadataInfo(UUID.randomUUID()));
-
-        Assertions
-                .assertEquals("same",
-                        onlyMetadataValue(attributeEngine.getMappedMetadataContent(metadataInfo(v2Object))));
-        Assertions
-                .assertEquals("same",
-                        onlyMetadataValue(attributeEngine.getMappedMetadataContent(metadataInfo(v3Object))));
-        Assertions
-                .assertEquals(1,
-                        storedItems(AttributeType.META, METADATA_NAME)
-                                .stream()
-                                .filter(item -> "same".equals(item.getJson().getData()))
-                                .count());
-    }
-
-    private RequestAttributeV2 requestV2(String value) {
-        return new RequestAttributeV2(UUID.fromString(attributeUuid), ATTRIBUTE_NAME, AttributeContentType.STRING,
-                List.of(new StringAttributeContentV2(value)));
-    }
-
-    private RequestAttributeV3 requestV3(String value) {
-        return new RequestAttributeV3(UUID.fromString(attributeUuid), ATTRIBUTE_NAME, AttributeContentType.STRING,
-                List.of(new StringAttributeContentV3(value)));
-    }
-
-    private AttributeDefinition metadataDefinition() {
-        return attributeDefinitionRepository
-                .findByTypeAndConnectorUuidAndAttributeUuidAndName(AttributeType.META, connectorUuid,
-                        UUID.fromString(attributeUuid), METADATA_NAME)
-                .orElseThrow();
-    }
-
-    private List<AttributeContentItem> storedItems(AttributeType type, String name) {
-        AttributeDefinition definition = attributeDefinitionRepository
-                .findByTypeAndConnectorUuidAndAttributeUuidAndName(type, connectorUuid, UUID.fromString(attributeUuid),
-                        name)
-                .orElseThrow();
-        return attributeContentItemRepository.findByAttributeDefinitionUuid(definition.getUuid());
-    }
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private ObjectAttributeContentInfo dataInfo(UUID objectUuid) {
         return ObjectAttributeContentInfo
@@ -311,6 +425,16 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
         return properties;
     }
 
+    private RequestAttributeV2 requestV2(String value) {
+        return new RequestAttributeV2(UUID.fromString(attributeUuid), ATTRIBUTE_NAME, AttributeContentType.STRING,
+                List.of(new StringAttributeContentV2(value)));
+    }
+
+    private RequestAttributeV3 requestV3(String value) {
+        return new RequestAttributeV3(UUID.fromString(attributeUuid), ATTRIBUTE_NAME, AttributeContentType.STRING,
+                List.of(new StringAttributeContentV3(value)));
+    }
+
     private MetadataAttributeV2 metadataAttributeV2(String value) {
         MetadataAttributeV2 attribute = new MetadataAttributeV2();
         attribute.setUuid(attributeUuid);
@@ -339,35 +463,46 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
         return properties;
     }
 
-    private static Object onlyResponseValue(List<ResponseAttribute> attributes) {
-        Assertions.assertEquals(1, attributes.size());
-        return onlyItem(attributes.getFirst().getContent()).getData();
+    private AttributeDefinition definition(AttributeType type, String name) {
+        return attributeDefinitionRepository
+                .findByTypeAndConnectorUuidAndAttributeUuidAndName(type, connectorUuid, UUID.fromString(attributeUuid),
+                        name)
+                .orElseThrow();
     }
 
-    private static Object onlyRequestValue(List<RequestAttribute> attributes) {
-        Assertions.assertEquals(1, attributes.size());
-        return onlyItem(attributes.getFirst().getContent()).getData();
+    private List<AttributeContentItem> storedItems(AttributeType type, String name) {
+        return attributeContentItemRepository.findByAttributeDefinitionUuid(definition(type, name).getUuid());
     }
 
-    private static Object onlyDefinitionValue(List<DataAttribute> attributes) {
-        Assertions.assertEquals(1, attributes.size());
-        return onlyItem(attributes.getFirst().getContent()).getData();
+    /** Stores a value as given, bypassing the engine's conversion, and maps it to an object. */
+    private void mapStoredValue(AttributeDefinition definition, AttributeContent value, Resource objectType,
+            UUID objectUuid) {
+        attributeContentItemWriter.insertIfAbsent(definition.getUuid(), value);
+        AttributeContentItem item = attributeContentItemWriter.findPlaintext(definition.getUuid(), value);
+        AttributeContent2Object mapping = new AttributeContent2Object();
+        mapping.setConnectorUuid(connectorUuid);
+        mapping.setAttributeContentItemUuid(item.getUuid());
+        mapping.setObjectType(objectType);
+        mapping.setObjectUuid(objectUuid);
+        attributeContent2ObjectRepository.save(mapping);
     }
 
-    private static Object onlyDefinitionContentValue(List<MetadataAttribute> attributes) {
-        Assertions.assertEquals(1, attributes.size());
-        return onlyItem(attributes.getFirst().getContent()).getData();
+    private Object onlyMappedMetadataValue(UUID objectUuid) {
+        List<MetadataResponseDto> mapped = attributeEngine.getMappedMetadataContent(metadataInfo(objectUuid));
+        return onlyContent(onlyItem(onlyItem(mapped).getItems()).getContent()).getData();
     }
 
-    private static Object onlyMetadataValue(List<MetadataResponseDto> responses) {
-        Assertions.assertEquals(1, responses.size());
-        List<ResponseMetadata> items = responses.getFirst().getItems();
-        Assertions.assertEquals(1, items.size());
-        return onlyItem(items.getFirst().getContent()).getData();
+    private MetadataAttribute onlyMetadataDefinition(UUID objectUuid) {
+        return onlyItem(attributeEngine.getMetadataAttributesDefinitionContent(metadataInfo(objectUuid)));
     }
 
-    private static AttributeContent onlyItem(List<? extends AttributeContent> content) {
-        Assertions.assertEquals(1, content.size());
+    private static AttributeContent onlyContent(List<? extends AttributeContent> content) {
+        assertThat(content).hasSize(1);
         return content.getFirst();
+    }
+
+    private static <T> T onlyItem(List<? extends T> items) {
+        assertThat(items).hasSize(1);
+        return items.getFirst();
     }
 }
