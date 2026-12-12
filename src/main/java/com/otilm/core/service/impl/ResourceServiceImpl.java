@@ -32,6 +32,7 @@ import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.api.model.core.search.SearchFieldDataDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.enums.SearchFieldTypeEnum;
 import com.otilm.core.exception.DanglingReferenceException;
@@ -59,10 +60,12 @@ import jakarta.transaction.Transactional;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -75,6 +78,14 @@ import org.springframework.stereotype.Service;
 @Transactional
 public class ResourceServiceImpl implements ResourceExternalService, ResourceInternalService {
     private static final Logger logger = LoggerFactory.getLogger(ResourceServiceImpl.class);
+
+    /**
+     * Fields the listings filter on and the rule catalogue does not offer. The contributed assets of a CBOM are a
+     * predicate on the database, and the access right of a CVC is named by the listing while a rule would compare the
+     * stored hexadecimal value with the name of a right.
+     */
+    private static final Set<FilterField> LISTING_ONLY_FIELDS = EnumSet
+            .of(FilterField.CBOM_HAS_CONTRIBUTED_ASSETS, FilterField.CVC_ACCESS_RIGHT);
 
     private AttributeEngine attributeEngine;
 
@@ -243,7 +254,7 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
         List<SearchFieldDataDto> fieldDataDtos = new ArrayList<>();
         for (FilterField filterField : filterFields) {
             // Listing-only predicates and JSON paths cannot be evaluated as rule conditions.
-            if (filterField == FilterField.CBOM_HAS_CONTRIBUTED_ASSETS || filterField.getJsonPath() != null
+            if (LISTING_ONLY_FIELDS.contains(filterField) || filterField.getJsonPath() != null
                     || (settable && !filterField.isSettable())) {
                 continue;
             }
@@ -251,8 +262,11 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
             if (filterField.getType() != SearchFieldTypeEnum.LIST) {
                 fieldDataDtos.add(SearchHelper.prepareSearch(filterField));
             } else {
-                // Filter field has values of an Enum
-                if (filterField.getEnumClass() != null) {
+                // The roles of a CVC are the fixed identifiers its codec stores
+                if (filterField == FilterField.CVC_ROLE) {
+                    fieldDataDtos.add(SearchHelper.prepareSearch(filterField, CvcCodec.ROLES));
+                    // Filter field has values of an Enum
+                } else if (filterField.getEnumClass() != null) {
                     fieldDataDtos.add(SearchHelper.prepareSearch(filterField, filterField.getEnumValues()));
                     // Filter field has values of all objects of another entity
                 } else if (filterField.getFieldResource() != null) {

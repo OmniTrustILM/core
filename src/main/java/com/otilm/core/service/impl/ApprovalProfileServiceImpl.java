@@ -371,7 +371,7 @@ public class ApprovalProfileServiceImpl implements ApprovalProfileExternalServic
         if (approvalProfileOptional.isPresent()) {
             return approvalProfileOptional.get();
         }
-        throw new NotFoundException("Unable to find approval profile with UUID: {}", uuid);
+        throw new NotFoundException(ApprovalProfile.class, uuid);
     }
 
     // SETTERs

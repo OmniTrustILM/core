@@ -35,7 +35,7 @@ public class ComplianceCheckProviderContext {
     private final UUID connectorUuid;
     private final ConnectorDto connectorDto;
     private final String kind;
-    private final FunctionGroupCode functionGroup;
+    private FunctionGroupCode functionGroup;
 
     private final ComplianceProfileRuleHandler ruleHandler;
     private final ConnectorApiFactory connectorApiFactory;
@@ -54,8 +54,6 @@ public class ComplianceCheckProviderContext {
         this.kind = kind;
         this.ruleHandler = ruleHandler;
         this.connectorApiFactory = connectorApiFactory;
-        this.functionGroup = ComplianceProfileRuleHandler.validateComplianceProvider(connectorDto, kind);
-        this.rulesBatchRequestDto.setWithGroupRules(functionGroup == FunctionGroupCode.COMPLIANCE_PROVIDER);
     }
 
     /**
@@ -73,6 +71,8 @@ public class ComplianceCheckProviderContext {
                 throw failedStatusException;
             }
             try {
+                functionGroup = ComplianceProfileRuleHandler.validateComplianceProvider(connectorDto, kind);
+                rulesBatchRequestDto.setWithGroupRules(functionGroup == FunctionGroupCode.COMPLIANCE_PROVIDER);
                 rulesGroupsBatchDto = ruleHandler
                         .getComplianceProviderRulesBatch(connectorUuid, kind, rulesBatchRequestDto.getRuleUuids(),
                                 rulesBatchRequestDto.getGroupUuids(), rulesBatchRequestDto.isWithGroupRules());
@@ -99,10 +99,13 @@ public class ComplianceCheckProviderContext {
      * Adds a provider compliance profile rule to the compliance check request.
      *
      * @param profileRule Compliance profile rule to be added to check request
-     * @return null if the rule/group was added successfully ComplianceRuleStatus.NA if the rule is not applicable (e.g.
-     * resource/type do not match) ComplianceRuleStatus.NOT_AVAILABLE if the rule/group is not available in the provider
+     * @param subjectType Type of the compliance subject, null if not applicable; the rules of a group that are of
+     * another type are left out of a request that lists the rules of a group
+     * @return null if the rule/group was added to the request, or, for a v1 group, if no member of it applies to the
+     * subject type and nothing was added ComplianceRuleStatus.NA if the rule is not applicable (e.g. resource/type do
+     * not match) ComplianceRuleStatus.NOT_AVAILABLE if the rule/group is not available in the provider
      */
-    public ComplianceRuleStatus addProviderRuleToCheck(ComplianceProfileRule profileRule) {
+    public ComplianceRuleStatus addProviderRuleToCheck(ComplianceProfileRule profileRule, IPlatformEnum subjectType) {
         if (profileRule.getComplianceRuleUuid() != null) {
             ComplianceRuleResponseDto providerRule = rulesGroupsBatchDto
                     .getRules()
@@ -112,6 +115,10 @@ public class ComplianceCheckProviderContext {
                 return availabilityStatus == ComplianceRuleAvailabilityStatus.NOT_AVAILABLE
                         ? ComplianceRuleStatus.NOT_AVAILABLE
                         : ComplianceRuleStatus.NA;
+            }
+            if (subjectType != null && providerRule.getType() != null
+                    && !providerRule.getType().equals(subjectType.getCode())) {
+                return ComplianceRuleStatus.NA;
             }
 
             if (functionGroup == FunctionGroupCode.COMPLIANCE_PROVIDER) {
@@ -140,6 +147,10 @@ public class ComplianceCheckProviderContext {
 
         if (functionGroup == FunctionGroupCode.COMPLIANCE_PROVIDER) {
             for (ComplianceRuleResponseDto providerRule : providerGroup.getRules()) {
+                if (subjectType != null && providerRule.getType() != null
+                        && !providerRule.getType().equals(subjectType.getCode())) {
+                    continue;
+                }
                 ComplianceRequestRulesDto providerRuleRequest = new ComplianceRequestRulesDto();
                 providerRuleRequest.setUuid(providerRule.getUuid().toString());
                 complianceRequestDtoV1.getRules().add(providerRuleRequest);

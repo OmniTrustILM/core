@@ -7,6 +7,7 @@ import com.otilm.api.model.client.certificate.CertificateSearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.common.NameAndUuidDto;
+import com.otilm.api.model.common.enums.PlatformEnum;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
@@ -18,6 +19,7 @@ import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.api.model.core.search.SearchFieldDataDto;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.GroupAssociation;
 import com.otilm.core.dao.entity.Location;
@@ -28,6 +30,7 @@ import com.otilm.core.dao.entity.VaultProfile;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
 import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.LocationRepository;
@@ -42,16 +45,19 @@ import com.otilm.core.security.authz.SecuredResource;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.security.authz.opa.dto.OpaObjectAccessResult;
 import com.otilm.core.service.CertificateExternalService;
+import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.ResourceExternalService;
 import com.otilm.core.service.SecretExternalService;
 import com.otilm.core.service.VaultProfileExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.WireMockPorts;
 import com.otilm.core.util.seeders.AcmeAccountSeeder;
 import com.otilm.core.util.seeders.EstRouteSeeder;
 import com.otilm.core.util.seeders.SecretSeeder;
 import com.otilm.core.util.seeders.TokenProfileSeeder;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -98,6 +104,12 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private CertificateUploadService uploadService;
+
+    @Autowired
+    private CvcCertificateRepository cvcCertificateRepository;
 
     @Autowired
     private CertificateExternalService certificateService;
@@ -706,6 +718,101 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
     }
 
     @Test
+    void offersTheCertificateTypeAndTheCvcFields_whenListingTheCertificateFields() {
+        // given
+        injectProfile(false, """
+                [{"name": "certificates", "allowAllActions": false, "actions": ["list"], "objects": []}]
+                """);
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.CERTIFICATE_TYPE))).containsExactly("X.509", "CVC");
+        assertThat(valuesOf(field(fields, FilterField.CVC_ROLE)))
+                .containsExactly("cvca", "dv-domestic", "dv-foreign", "terminal");
+        assertThat(field(fields, FilterField.HOLDER_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
+        assertThat(field(fields, FilterField.AUTHORITY_REFERENCE).getType()).isEqualTo(FilterFieldType.STRING);
+        assertThat(valuesOf(field(fields, FilterField.CVC_ACCESS_RIGHT)))
+                .contains("Read DG4 (iris)", "Write DG22", "Generate electronic signature");
+        assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
+                .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
+    }
+
+    @Test
+    void offersTheCvcFieldsExceptTheAccessRight_whenListingTheRuleFieldsOfCertificates() throws Exception {
+        // given
+        injectProfile(true, "[]");
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(extractIdentifiers(fields))
+                .contains(FilterField.HOLDER_REFERENCE.name(), FilterField.AUTHORITY_REFERENCE.name(),
+                        FilterField.CVC_ROLE.name(), FilterField.CVC_TERMINAL_TYPE.name())
+                .doesNotContain(FilterField.CVC_ACCESS_RIGHT.name());
+    }
+
+    @Test
+    void offersTheFixedRolesAndTheTerminalTypeEnum_whenListingTheRuleFieldsOfCertificates() throws Exception {
+        // given
+        injectProfile(true, "[]");
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService
+                .listResourceRuleFilterFields(Resource.CERTIFICATE, false);
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.CVC_ROLE)))
+                .containsExactly("cvca", "dv-domestic", "dv-foreign", "terminal");
+        assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
+                .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
+    }
+
+    @Test
+    void offersTheStoredTerminalTypeWithNoName_whenTheUserMayListEveryCertificate() throws Exception {
+        // given
+        var unnamedTerminalType = "0.4.0.127.0.7.3.1.2.9";
+        storeDocumentVerifierOfTerminalType(unnamedTerminalType);
+        injectProfile(true, "[]");
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.CVC_TERMINAL_TYPE)))
+                .containsExactly("0.4.0.127.0.7.3.1.2.1", "0.4.0.127.0.7.3.1.2.2", "0.4.0.127.0.7.3.1.2.3",
+                        unnamedTerminalType);
+    }
+
+    @Test
+    void offersOnlyTheNamedTerminalTypes_whenTheUserMayListOnlyAnObjectAndACvcStatesAnUnnamedOne() throws Exception {
+        // given
+        var unnamedTerminalTypeOfAHiddenCvc = "0.4.0.127.0.7.3.1.2.9";
+        storeDocumentVerifierOfTerminalType(unnamedTerminalTypeOfAHiddenCvc);
+        denyResourceAccess(Resource.CERTIFICATE, ResourceAction.LIST);
+        injectProfile(false, """
+                [{
+                    "name": "certificates",
+                    "allowAllActions": false,
+                    "actions": [],
+                    "objects": [{"uuid": "%s", "name": "listed", "allow": ["list"], "deny": []}]
+                }]
+                """.formatted(UUID.randomUUID()));
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = certificateService.getSearchableFieldInformationByGroup();
+
+        // then
+        assertThat(valuesOf(field(fields, FilterField.CVC_TERMINAL_TYPE)))
+                .containsExactly("0.4.0.127.0.7.3.1.2.1", "0.4.0.127.0.7.3.1.2.2", "0.4.0.127.0.7.3.1.2.3");
+        assertThat(field(fields, FilterField.CVC_TERMINAL_TYPE).getPlatformEnum())
+                .isEqualTo(PlatformEnum.CVC_TERMINAL_TYPE);
+    }
+
+    @Test
     void listsNoRuleFieldRaProfiles_whenTheUserHasNoRaProfileAccess() throws Exception {
         // given
         saveRaProfile();
@@ -864,6 +971,13 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
                 .isNotEmpty();
     }
 
+    private void storeDocumentVerifierOfTerminalType(String terminalType) throws Exception {
+        uploadService.upload(Base64.getEncoder().encodeToString(CvcFixtures.read("dv.cvc-der")), List.of(), true);
+        CvcCertificateEntity dv = cvcCertificateRepository.findByHolderReference("SEILMDV00001").getFirst();
+        dv.setTerminalType(terminalType);
+        cvcCertificateRepository.save(dv);
+    }
+
     private void seedStoredValues() {
         Group group = new Group();
         group.setName(GROUP_NAME);
@@ -948,6 +1062,14 @@ class SearchableFieldsListingITest extends BaseSpringBootTest {
                 .filter(field -> field.getFieldIdentifier().equals(filterField.name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError(filterField.name() + " missing from the catalogue"));
+    }
+
+    private static List<String> extractIdentifiers(List<SearchFieldDataByGroupDto> groups) {
+        return groups
+                .stream()
+                .flatMap(group -> group.getSearchFieldData().stream())
+                .map(SearchFieldDataDto::getFieldIdentifier)
+                .toList();
     }
 
     private static List<Object> valuesOf(SearchFieldDataDto field) {

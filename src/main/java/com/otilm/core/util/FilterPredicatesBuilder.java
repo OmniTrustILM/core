@@ -13,6 +13,7 @@ import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.attribute.engine.AttributeColumnProjector;
 import com.otilm.core.attribute.engine.AttributeEngine.CustomAttributeContentFilter;
+import com.otilm.core.certificate.type.cvc.CvcAccessRights;
 import com.otilm.core.dao.entity.AttributeContent2Object;
 import com.otilm.core.dao.entity.AttributeContent2Object_;
 import com.otilm.core.dao.entity.AttributeContentItem_;
@@ -21,6 +22,7 @@ import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.Cbom_;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.CryptographicKeyItem_;
+import com.otilm.core.dao.entity.CvcCertificateEntity_;
 import com.otilm.core.dao.entity.GroupAssociation;
 import com.otilm.core.dao.entity.GroupAssociation_;
 import com.otilm.core.dao.entity.ResourceObjectAssociation_;
@@ -492,6 +494,9 @@ public class FilterPredicatesBuilder {
         if (filterField.getType() == SearchFieldTypeEnum.FREE_TEXT) {
             return getCryptoAssetFreeTextPredicate(criteriaBuilder, root, filterField, filterDto, filterValues,
                     refutedOidsOptedIn);
+        }
+        if (filterField == FilterField.CVC_ACCESS_RIGHT) {
+            return getCvcAccessRightPredicate(criteriaBuilder, from, filterDto.getCondition(), filterValues);
         }
         if (filterField == FilterField.CBOM_ASSET_SOURCE_CBOM) {
             return getCryptoAssetSourceCbomPredicate(criteriaBuilder, query, root, filterDto, filterValues);
@@ -1157,8 +1162,12 @@ public class FilterPredicatesBuilder {
                     }
                 } else {
                     preparedFilterValue = findEnumByCustomValue(value, filterField.getEnumClass());
-                    if (preparedFilterValue != null && filterField.getJsonPath() != null) {
+                    if (preparedFilterValue != null && storesCode(filterField)) {
                         preparedFilterValue = ((IPlatformEnum) preparedFilterValue).getCode();
+                    } else if (preparedFilterValue == null && filterField.getJsonPath() == null
+                            && storesCode(filterField)) {
+                        // a stored value the enum has no name for stays selectable as it is stored
+                        preparedFilterValue = value.toString();
                     }
                     if (preparedFilterValue == null && filterField.isNativeArrayField()) {
                         throw new ValidationException(
@@ -1268,6 +1277,48 @@ public class FilterPredicatesBuilder {
         }
 
         return criteriaBuilder.isEmpty(from);
+    }
+
+    /**
+     * Selects the CVCs whose access rights grant a right by name. The right is a bit of a hexadecimal value whose place
+     * depends on the terminal type, so each place is read from the value as a byte string, and only where the terminal
+     * type and the width of the value are those the right is defined for: a CASE guards the read, since a bit beyond
+     * the value would fail the whole query. The CASE also yields 0 for a certificate with no access rights, so the
+     * predicate is never unknown and its negation keeps those certificates.
+     */
+    private static Predicate getCvcAccessRightPredicate(final CriteriaBuilder criteriaBuilder, final From from,
+            final FilterConditionOperator condition, final List<Object> rightNames) {
+        final Expression<String> accessRights = resolveFieldPath(from, CvcCertificateEntity_.accessRights);
+        final Expression<String> terminalType = resolveFieldPath(from, CvcCertificateEntity_.terminalType);
+        final Expression<byte[]> bytes = criteriaBuilder
+                .function("decode", byte[].class, accessRights, criteriaBuilder.literal("hex"));
+        final List<Predicate> grants = new ArrayList<>();
+        for (Object rightName : rightNames) {
+            for (CvcAccessRights.RightLocation location : CvcAccessRights.locationsOf(rightName.toString())) {
+                // the bits of a byte string count from the least significant bit of its first byte
+                int bitOfString = 8 * (location.bytes() - 1 - location.bit() / 8) + location.bit() % 8;
+                Expression<Integer> bit = criteriaBuilder
+                        .<Integer>selectCase()
+                        .when(criteriaBuilder
+                                .and(criteriaBuilder.equal(terminalType, location.terminalType()),
+                                        criteriaBuilder
+                                                .equal(criteriaBuilder.length(accessRights), 2 * location.bytes())),
+                                criteriaBuilder
+                                        .function("get_bit", Integer.class, bytes,
+                                                criteriaBuilder.literal(bitOfString)))
+                        .otherwise(0);
+                grants.add(criteriaBuilder.equal(bit, 1));
+            }
+        }
+        Predicate granted = grants.isEmpty()
+                ? criteriaBuilder.disjunction()
+                : criteriaBuilder.or(grants.toArray(Predicate[]::new));
+        return condition == FilterConditionOperator.EQUALS ? granted : criteriaBuilder.not(granted);
+    }
+
+    private static boolean storesCode(FilterField filterField) {
+        return filterField.getJsonPath() != null || filterField.getFieldAttribute() != null
+                && filterField.getFieldAttribute().getJavaType() == String.class;
     }
 
     private static Object findEnumByCustomValue(Object valueObject, final Class<? extends IPlatformEnum> enumClass) {

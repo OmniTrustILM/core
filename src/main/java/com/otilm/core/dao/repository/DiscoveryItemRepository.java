@@ -76,7 +76,7 @@ public interface DiscoveryItemRepository extends JpaRepository<DiscoveryItem, UU
                    i.resource AS resource,
                    i.discovered_at AS discovered_at,
                    i.payload AS staged_payload,
-                   NULL::bigint AS content_id,
+                   NULL::bigint AS content_id, NULL::varchar AS certificate_type,
                    i.newly_discovered AS newly_discovered,
                    (i.processed_at IS NOT NULL) AS processed,
                    i.processed_error AS processed_error,
@@ -91,7 +91,7 @@ public interface DiscoveryItemRepository extends JpaRepository<DiscoveryItem, UU
                     OR i.newly_discovered = CAST(:newlyDiscovered AS BOOLEAN))
             UNION ALL
             SELECT c.uuid, c.inventory_uuid, c.sequence, c.unique_ref, c.resource, c.discovered_at, c.staged_payload,
-                   c.content_id, c.newly_discovered, c.processed, c.processed_error, c.meta, c.protected_meta,
+                   c.content_id, c.certificate_type, c.newly_discovered, c.processed, c.processed_error, c.meta, c.protected_meta,
                    c.inventory_name
               FROM (
                 SELECT dc.uuid AS uuid,
@@ -102,7 +102,7 @@ public interface DiscoveryItemRepository extends JpaRepository<DiscoveryItem, UU
                        'CERTIFICATE' AS resource,
                        COALESCE(dc.discovered_at, dc.i_cre) AS discovered_at,
                        NULL::jsonb AS staged_payload,
-                       dc.certificate_content_id AS content_id,
+                       dc.certificate_content_id AS content_id, dc.certificate_type AS certificate_type,
                        dc.newly_discovered AS newly_discovered,
                        dc.processed AS processed,
                        dc.processed_error AS processed_error,
@@ -127,8 +127,9 @@ public interface DiscoveryItemRepository extends JpaRepository<DiscoveryItem, UU
                    p.resource AS "resource",
                    p.discovered_at AS "discoveredAt",
                    COALESCE(p.staged_payload,
-                            jsonb_build_object('resource', 'certificates',
-                                               'certificateData', cc.content)) #>> '{}' AS "payload",
+                            jsonb_strip_nulls(jsonb_build_object('resource', 'certificates',
+                                               'certificateData', cc.content,
+                                               'certificateType', NULLIF(p.certificate_type, 'X.509')))) #>> '{}' AS "payload",
                    p.newly_discovered AS "newlyDiscovered",
                    p.processed AS "processed",
                    p.processed_error AS "processedError",
@@ -138,7 +139,8 @@ public interface DiscoveryItemRepository extends JpaRepository<DiscoveryItem, UU
               FROM page p
               LEFT JOIN {h-schema}certificate_content cc ON cc.id = p.content_id
              ORDER BY p.sequence, p.discovered_at, p.uuid
-            """, nativeQuery = true)
+            """,
+            nativeQuery = true)
     List<DiscoveryItemRow> listItems(@Param("discoveryUuid") UUID discoveryUuid, @Param("resource") String resource,
             @Param("newlyDiscovered") Boolean newlyDiscovered, @Param("limit") int limit, @Param("offset") long offset);
 

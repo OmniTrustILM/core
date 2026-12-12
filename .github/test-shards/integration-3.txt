@@ -17,6 +17,7 @@ com/otilm/core/integration/client/ConnectorApiFactoryDiscoveryV2ITest.java
 com/otilm/core/integration/client/ConnectorApiFactoryDiscoveryV2NoProxyITest.java
 com/otilm/core/integration/client/ConnectorApiFactorySignatureFormattingITest.java
 com/otilm/core/integration/evaluator/CryptoAssetTriggerEvaluatorITest.java
+com/otilm/core/integration/evaluator/CvcConditionEvaluationITest.java
 com/otilm/core/integration/evaluator/ProtocolProfileConditionITest.java
 com/otilm/core/integration/evaluator/TriggerEvaluatorITest.java
 com/otilm/core/integration/events/CommentEventHandlersITest.java
@@ -41,6 +42,7 @@ com/otilm/core/integration/model/request/CertificateRequestITest.java
 com/otilm/core/integration/search/AttributeColumnProjectionITest.java
 com/otilm/core/integration/search/AttributeColumnSortITest.java
 com/otilm/core/integration/search/AttributeFilterAuthorizationITest.java
+com/otilm/core/integration/search/CertificateCvcFilterITest.java
 com/otilm/core/integration/search/CertificateListingSortITest.java
 com/otilm/core/integration/search/CertificateValidationCheckFilterITest.java
 com/otilm/core/integration/search/ColumnCatalogueFlagsITest.java

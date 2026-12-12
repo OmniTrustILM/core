@@ -909,6 +909,22 @@ class LocationServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void throwsNotFoundNamingRaProfile_whenIssuingToLocationWithUnknownRaProfile() {
+        // given
+        var unknownRaProfileUuid = UUID.randomUUID().toString();
+
+        // when
+        ThrowingCallable issueToLocation = () -> locationService
+                .issueCertificateToLocation(entityInstanceReference.getSecuredParentUuid(), location.getSecuredUuid(),
+                        unknownRaProfileUuid, new IssueToLocationRequestDto());
+
+        // then
+        assertThatThrownBy(issueToLocation)
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Object of type 'RaProfile' identified by " + unknownRaProfileUuid);
+    }
+
+    @Test
     void logsTheFailure_whenTheAuthorityRefusesTheRenewal() throws Exception {
         // given
         var authorityRefusal = new CertificateOperationException("refused by the authority");

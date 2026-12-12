@@ -47,9 +47,9 @@ class CvcCertificateTypeHandlerTest {
     private final CvcCertificateTypeHandler handler = new CvcCertificateTypeHandler();
 
     @Test
-    void declaresValidationRenewalAndRekey_whenAskedForTheSupportedOperations() {
-        // given — a handler for a type that is validated with its chain, renewed and rekeyed with a request of the
-        // client, not revoked
+    void declaresValidationRenewalRekeyAndComplianceCheck_whenAskedForTheSupportedOperations() {
+        // given — a handler for a type that is validated with its chain, checked for compliance, and renewed and
+        // rekeyed with a request of the client, not revoked
 
         // when
         Set<CertificateOperation> operations = handler.supportedOperations();
@@ -57,7 +57,7 @@ class CvcCertificateTypeHandlerTest {
         // then
         assertThat(operations)
                 .containsExactlyInAnyOrder(CertificateOperation.VALIDATE, CertificateOperation.VALIDATE_CHAIN,
-                        CertificateOperation.RENEW, CertificateOperation.REKEY);
+                        CertificateOperation.RENEW, CertificateOperation.REKEY, CertificateOperation.CHECK_COMPLIANCE);
     }
 
     @Test

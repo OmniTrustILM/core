@@ -34,6 +34,7 @@ import com.otilm.core.dao.repository.DiscoveryRepository;
 import com.otilm.core.events.handlers.CertificateDiscoveredEventHandler;
 import com.otilm.core.mapper.discovery.DiscoveryDtoMapper;
 import com.otilm.core.service.handler.CertificateHandler;
+import com.otilm.core.service.handler.discovery.CertificateStagingData;
 import com.otilm.core.service.handler.discovery.StagedMetadata;
 import com.otilm.core.service.writer.discovery.DiscoveryItemWriter;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -190,22 +191,28 @@ class StagedMetadataITest extends BaseSpringBootTest {
     }
 
     @Test
-    void aStagedCertificateKeepsProtectedMetadataEncryptedAndTheImportRestoresIt() throws Exception {
+    void restoresProtectedMetadataOnImport_whenStagingKeptItEncrypted() throws Exception {
+        // given
         X509Certificate x509 = selfSignedCertificate();
         DiscoveryProviderCertificateDataDto discovered = new DiscoveryProviderCertificateDataDto();
         discovered.setUuid(UUID.randomUUID().toString());
         discovered.setBase64Content(Base64.getEncoder().encodeToString(x509.getEncoded()));
         discovered.setMeta(mixedMeta());
 
-        certificateHandler.stageDiscoveredCertificates("1", discovery, List.of(discovered), false);
+        // when
+        certificateHandler
+                .stageDiscoveredCertificates("1", discovery, List.of(CertificateStagingData.fromV1(discovered)), false);
 
+        // then
         DiscoveryCertificate staged = discoveryCertificateRepository.findAll().getFirst();
         assertThat(names(staged.getMeta())).containsExactly("host");
         assertThat(staged.getProtectedMeta()).isNotNull().doesNotContain(SECRET);
 
+        // when
         certificateDiscoveredEventHandler
                 .handleEvent(CertificateDiscoveredEventHandler.constructEventMessage(discovery.getUuid(), null, null));
 
+        // then
         UUID certificateUuid = certificateRepository
                 .findByFingerprint(CertificateUtil.getThumbprint(x509))
                 .orElseThrow()
