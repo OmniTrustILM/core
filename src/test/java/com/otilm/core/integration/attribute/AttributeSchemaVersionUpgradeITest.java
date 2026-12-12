@@ -421,6 +421,29 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
         }
 
         @Test
+        void keepsV3_whenV2DeclarationMeetsV3DefinitionWithStaleVersionColumn() throws Exception {
+            // given
+            var storedInV3 = "stored in v3";
+            var sentInV2 = "sent in v2";
+            UUID v3Object = UUID.randomUUID();
+            UUID v2Object = UUID.randomUUID();
+            attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV3(storedInV3)), metadataInfo(v3Object));
+            AttributeDefinition staleColumn = definition(AttributeType.META, METADATA_NAME);
+            staleColumn.setVersion(2);
+            attributeDefinitionRepository.save(staleColumn);
+
+            // when
+            attributeEngine.updateMetadataAttributes(List.of(metadataAttributeV2(sentInV2)), metadataInfo(v2Object));
+
+            // then
+            AttributeDefinition definition = definition(AttributeType.META, METADATA_NAME);
+            assertThat(definition.getVersion()).isEqualTo(3);
+            assertThat(definition.getDefinition().getVersion()).isEqualTo(3);
+            assertThat(onlyMappedMetadataValue(v3Object)).isEqualTo(storedInV3);
+            assertThat(onlyMappedMetadataValue(v2Object)).isEqualTo(sentInV2);
+        }
+
+        @Test
         void reusesPreregisteredRow_whenDiscoveryRegistersV2ValueForV3Definition() throws Exception {
             // given
             var discoveredInV2 = "discovered in v2";

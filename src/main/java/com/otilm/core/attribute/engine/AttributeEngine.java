@@ -1701,6 +1701,7 @@ public class AttributeEngine {
             return attributeDefinition;
         }
         lockForUpdate(attributeDefinition);
+        reconcileMetadataVersion(attributeDefinition);
         if (declarationChangesNothing(attributeDefinition, label, protectionLevel, definitionCopy)) {
             return attributeDefinition;
         }
@@ -1756,6 +1757,19 @@ public class AttributeEngine {
                     .sameValue(attributeDefinition.getDefinition(), copyWithoutContent(dataAttribute));
         }
         return storedDefinitionMatches(attributeDefinition, dataAttribute);
+    }
+
+    /**
+     * Metadata registered before its {@code version} column followed the declarations can hold a newer definition and
+     * content than the column says. The column and the content are brought up to the stored definition's version, so a
+     * declaration is compared with the version the definition really has.
+     */
+    private void reconcileMetadataVersion(AttributeDefinition attributeDefinition) {
+        int definitionVersion = attributeDefinition.getDefinition().getVersion();
+        if (definitionVersion > attributeDefinition.getVersion()) {
+            convertStoredContentVersion(attributeDefinition, definitionVersion);
+            attributeDefinition.setVersion(definitionVersion);
+        }
     }
 
     /**
