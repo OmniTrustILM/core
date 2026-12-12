@@ -5,7 +5,6 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
-import com.otilm.api.model.client.trustedcertificate.v2.PlatformBundleCertificateDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateAddRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateApplyRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkItemDto;
@@ -29,11 +28,11 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
-import com.otilm.core.model.trust.InventoryTrustMatch;
 import com.otilm.core.provisioning.ProvisioningApplyResponseDTO;
 import com.otilm.core.provisioning.ProvisioningException;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.service.CertificateUploadService;
+import com.otilm.core.service.trust.DeploymentBundlePlatformTrust;
 import com.otilm.core.service.trust.PlatformApplyResult;
 import com.otilm.core.service.trust.PlatformRecord;
 import com.otilm.core.service.trust.PlatformTrustEntry;
@@ -48,8 +47,6 @@ import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.settings.SettingsCache;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.Date;
 import java.util.EnumSet;
@@ -57,6 +54,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,6 +70,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -79,7 +78,6 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -140,30 +138,17 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
-    void throwsNotManaged_whenAddingThePlatformPurposeWherePlatformTrustIsNotManaged() {
+    void returnsTheSyncWithoutLastApply_whenTheSourceIsTheDeployment() {
         // given
-        when(platformTrustManager.isManaged()).thenReturn(false);
-        TrustedCertificateAddRequestDto request = new TrustedCertificateAddRequestDto();
-        request.setCertificateUuids(List.of(UUID.randomUUID().toString()));
-        request.setPurposes(EnumSet.allOf(TrustedCertificatePurpose.class));
-
-        // when
-        ThrowingCallable add = () -> service.addTrustedCertificates(request);
-
-        // then
-        assertThatThrownBy(add).isInstanceOf(PlatformTrustNotManagedException.class);
-        verifyNoInteractions(certificateRepository, writer);
-    }
-
-    @Test
-    void marksTheExpiringBundleCertificate_whenReadingTheDeploymentBundle() {
-        // given
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        PlatformBundleCertificateDto expiringSoon = aBundleCertificate("CN=Soon", now.plusDays(10));
-        PlatformBundleCertificateDto expiringLater = aBundleCertificate("CN=Later", now.plusDays(90));
+        var failedSync = "Some certificates of the deployment configuration could not be synced";
+        TrustedCertificateSync sync = new TrustedCertificateSync();
+        sync.setInitialImportDone(true);
+        sync.setLastError(failedSync);
+        sync.setLastApplyDeploymentId(41L);
         when(platformTrustManager.isManaged()).thenReturn(false);
         when(platformTrustManager.source()).thenReturn(TrustedCertificatePlatformSource.DEPLOYMENT);
-        when(platformTrustManager.bundle()).thenReturn(List.of(expiringSoon, expiringLater));
+        when(trustedCertificateSyncRepository.findById(TrustedCertificateSync.SINGLETON_UUID))
+                .thenReturn(Optional.of(sync));
 
         // when
         TrustedCertificatePlatformDto platform = service.getPlatformTrust();
@@ -171,165 +156,180 @@ class TrustedCertificateServiceImplTest {
         // then
         assertThat(platform.isManaged()).isFalse();
         assertThat(platform.getSource()).isEqualTo(TrustedCertificatePlatformSource.DEPLOYMENT);
+        assertThat(platform.getSync().isInitialImportDone()).isTrue();
+        assertThat(platform.getSync().getLastError()).isEqualTo(failedSync);
+        assertThat(platform.getSync().getLastApply()).isNull();
+    }
+
+    @Test
+    void returnsNoSync_whenNoPlatformTrustSourceIsConfigured() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        when(platformTrustManager.source()).thenReturn(TrustedCertificatePlatformSource.NONE);
+
+        // when
+        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
+
+        // then
         assertThat(platform.getSync()).isNull();
-        assertThat(platform.getCertificates())
-                .extracting(PlatformBundleCertificateDto::getSubject, PlatformBundleCertificateDto::isExpiring)
-                .containsExactly(tuple("CN=Soon", true), tuple("CN=Later", false));
         verifyNoInteractions(trustedCertificateSyncRepository);
     }
 
     @Test
-    void trustsTheBundleCertificateForThePlatformOnlyWithoutALink_whenItIsNotInTheInventory() {
+    void readsNoInventory_whenReadingThePlatformTrust() {
         // given
-        PlatformBundleCertificateDto notInInventory = aBundleCertificateWithFingerprint("aa01");
-        stubDeploymentBundle(notInInventory);
-        when(trustedCertificateRepository.findInventoryTrustByFingerprintIn(Set.of("aa01"))).thenReturn(List.of());
-
-        // when
-        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
-
-        // then
-        assertThat(platform.getCertificates()).singleElement().satisfies(certificate -> {
-            assertThat(certificate.getCertificateUuid()).isNull();
-            assertThat(certificate.getPurposes()).containsExactly(TrustedCertificatePurpose.PLATFORM);
-        });
-    }
-
-    @Test
-    void linksTheInventoryCertificateTrustedForThePlatformOnly_whenTheInventoryCopyIsNotTrustedForValidation() {
-        // given
-        UUID inventoryCopy = UUID.randomUUID();
-        stubDeploymentBundle(aBundleCertificateWithFingerprint("bb02"));
-        when(trustedCertificateRepository.findInventoryTrustByFingerprintIn(Set.of("bb02")))
-                .thenReturn(List.of(new InventoryTrustMatch("bb02", inventoryCopy, false)));
-
-        // when
-        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
-
-        // then
-        assertThat(platform.getCertificates()).singleElement().satisfies(certificate -> {
-            assertThat(certificate.getCertificateUuid()).isEqualTo(inventoryCopy.toString());
-            assertThat(certificate.getPurposes()).containsExactly(TrustedCertificatePurpose.PLATFORM);
-        });
-    }
-
-    @Test
-    void addsTheValidationPurpose_whenTheInventoryCopyIsTrustedForValidation() {
-        // given
-        UUID validationTrustedCopy = UUID.randomUUID();
-        stubDeploymentBundle(aBundleCertificateWithFingerprint("cc03"));
-        when(trustedCertificateRepository.findInventoryTrustByFingerprintIn(Set.of("cc03")))
-                .thenReturn(List.of(new InventoryTrustMatch("cc03", validationTrustedCopy, true)));
-
-        // when
-        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
-
-        // then
-        assertThat(platform.getCertificates()).singleElement().satisfies(certificate -> {
-            assertThat(certificate.getCertificateUuid()).isEqualTo(validationTrustedCopy.toString());
-            assertThat(certificate.getPurposes())
-                    .containsExactlyInAnyOrder(TrustedCertificatePurpose.PLATFORM,
-                            TrustedCertificatePurpose.VALIDATION);
-        });
-    }
-
-    @Test
-    void linksEachBundleCertificateToItsOwnInventoryCopy_whenTheBundleHasSeveralCertificates() {
-        // given
-        var platformOnlyFingerprint = "ff06";
-        var notInInventoryFingerprint = "aa07";
-        var validationTrustedFingerprint = "bb08";
-        UUID platformOnlyCopy = UUID.randomUUID();
-        UUID validationTrustedCopy = UUID.randomUUID();
-        stubDeploymentBundle(aBundleCertificateWithFingerprint(platformOnlyFingerprint),
-                aBundleCertificateWithFingerprint(notInInventoryFingerprint),
-                aBundleCertificateWithFingerprint(validationTrustedFingerprint));
-        // matches arrive in another order than the bundle's, so pairing by position would fail
-        when(trustedCertificateRepository
-                .findInventoryTrustByFingerprintIn(
-                        Set.of(platformOnlyFingerprint, notInInventoryFingerprint, validationTrustedFingerprint)))
-                .thenReturn(List
-                        .of(new InventoryTrustMatch(validationTrustedFingerprint, validationTrustedCopy, true),
-                                new InventoryTrustMatch(platformOnlyFingerprint, platformOnlyCopy, false)));
-
-        // when
-        TrustedCertificatePlatformDto platform = service.getPlatformTrust();
-
-        // then
-        assertThat(platform.getCertificates())
-                .extracting(PlatformBundleCertificateDto::getFingerprint,
-                        PlatformBundleCertificateDto::getCertificateUuid, PlatformBundleCertificateDto::getPurposes)
-                .containsExactly(
-                        tuple(platformOnlyFingerprint, platformOnlyCopy.toString(),
-                                Set.of(TrustedCertificatePurpose.PLATFORM)),
-                        tuple(notInInventoryFingerprint, null, Set.of(TrustedCertificatePurpose.PLATFORM)),
-                        tuple(validationTrustedFingerprint, validationTrustedCopy.toString(),
-                                Set.of(TrustedCertificatePurpose.VALIDATION, TrustedCertificatePurpose.PLATFORM)));
-    }
-
-    @Test
-    void readsTheInventoryOnceForTheWholeBundle_whenTheBundleHasSeveralCertificates() {
-        // given
-        stubDeploymentBundle(aBundleCertificateWithFingerprint("dd04"), aBundleCertificateWithFingerprint("ee05"));
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        when(platformTrustManager.source()).thenReturn(TrustedCertificatePlatformSource.DEPLOYMENT);
 
         // when
         service.getPlatformTrust();
 
         // then
-        verify(trustedCertificateRepository).findInventoryTrustByFingerprintIn(Set.of("dd04", "ee05"));
-        verifyNoMoreInteractions(trustedCertificateRepository);
+        verifyNoInteractions(trustedCertificateRepository, certificateRepository);
+        verify(platformTrustManager, never()).bundle();
     }
 
     @Test
-    void readsNoInventory_whenTheBundleIsEmpty() {
+    void refusesEveryItem_whenAddingThePlatformPurposeFromTheDeployment() {
         // given
-        stubDeploymentBundle();
+        stubPlatformTrustFromTheDeployment();
+        X509CertificateEntity first = aTrustedRow(false, false).getCertificate();
+        X509CertificateEntity second = aTrustedRow(false, false).getCertificate();
+        when(certificateRepository.findByUuid(first.getUuid())).thenReturn(Optional.of(first));
+        when(certificateRepository.findByUuid(second.getUuid())).thenReturn(Optional.of(second));
+        TrustedCertificateAddRequestDto request = new TrustedCertificateAddRequestDto();
+        request.setCertificateUuids(List.of(first.getUuid().toString(), second.getUuid().toString()));
+        request.setPurposes(EnumSet.allOf(TrustedCertificatePurpose.class));
 
         // when
-        service.getPlatformTrust();
+        TrustedCertificateBulkResultDto result = service.addTrustedCertificates(request);
 
         // then
-        verifyNoInteractions(trustedCertificateRepository);
+        assertThat(result.getItems())
+                .extracting(TrustedCertificateBulkItemDto::isSuccess, TrustedCertificateBulkItemDto::getMessage)
+                .containsExactly(tuple(false, DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE),
+                        tuple(false, DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE));
+        verifyNoInteractions(writer);
+        verify(platformTrustManager, never()).apply();
     }
 
     @Test
-    void throwsNotManaged_whenUpdatingToThePlatformWherePlatformTrustIsNotManaged() {
+    void changesOnlyValidation_whenUpdatingABundleRowThatKeepsThePlatformPurpose() {
         // given
-        when(platformTrustManager.isManaged()).thenReturn(false);
-        TrustedCertificateUpdateRequestDto request = new TrustedCertificateUpdateRequestDto();
-        request.setUuids(List.of(UUID.randomUUID().toString()));
-        request.setPurposes(EnumSet.of(TrustedCertificatePurpose.PLATFORM));
+        stubPlatformTrustFromTheDeployment();
+        TrustedCertificate bundleRow = aTrustedRow(true, true);
+        stubRows(bundleRow);
+        when(trustedCertificateRepository.existsById(bundleRow.getUuid())).thenReturn(true);
 
         // when
-        ThrowingCallable update = () -> service.updateTrustedCertificates(request);
+        TrustedCertificateBulkResultDto result = service
+                .updateTrustedCertificates(anUpdate(EnumSet.of(TrustedCertificatePurpose.PLATFORM), bundleRow));
 
         // then
-        assertThatThrownBy(update).isInstanceOf(PlatformTrustNotManagedException.class);
-        verifyNoInteractions(trustedCertificateRepository, writer);
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isTrue();
+            assertThat(item.getUuid()).isEqualTo(bundleRow.getUuid().toString());
+        });
+        verify(writer).dropPurposes(bundleRow.getUuid(), true, false);
+        verify(writer, never()).setPurposes(any(), anyBoolean(), anyBoolean());
+        verify(platformTrustManager, never()).apply();
     }
 
     @Test
-    void endsTheRemovalLocally_whenDroppingThePlatformWherePlatformTrustIsNotManaged() {
+    void addsValidation_whenUpdatingABundleRowWithBothPurposes() {
         // given
-        when(platformTrustManager.isManaged()).thenReturn(false);
-        TrustedCertificate bothPurposes = aTrustedRow(true, true);
-        when(trustedCertificateRepository.findWithCertificateByUuid(bothPurposes.getUuid()))
-                .thenReturn(Optional.of(bothPurposes));
-        when(writer.setPurposes(bothPurposes.getUuid(), true, false))
-                .thenReturn(Optional.of(new TrustedCertificateWriter.PendingRemoval("p1")));
-        TrustedCertificateUpdateRequestDto request = new TrustedCertificateUpdateRequestDto();
-        request.setUuids(List.of(bothPurposes.getUuid().toString()));
-        request.setPurposes(EnumSet.of(TrustedCertificatePurpose.VALIDATION));
+        stubPlatformTrustFromTheDeployment();
+        TrustedCertificate bundleRow = aTrustedRow(false, true);
+        stubRows(bundleRow);
 
         // when
-        TrustedCertificateBulkResultDto result = service.updateTrustedCertificates(request);
+        TrustedCertificateBulkResultDto result = service
+                .updateTrustedCertificates(anUpdate(EnumSet.allOf(TrustedCertificatePurpose.class), bundleRow));
 
         // then
         assertThat(result.getItems()).singleElement().satisfies(item -> assertThat(item.isSuccess()).isTrue());
-        verify(writer).setPurposes(bothPurposes.getUuid(), true, false);
-        verify(writer).clearRemovalPending(bothPurposes.getUuid());
+        verify(writer).addPurposes(bundleRow.getUuid(), true, false);
+        verify(writer, never()).setPurposes(any(), anyBoolean(), anyBoolean());
+    }
+
+    @Test
+    void refusesOnlyTheBundleRow_whenTheUpdateDropsThePlatformPurpose() {
+        // given
+        stubPlatformTrustFromTheDeployment();
+        TrustedCertificate bundleRow = aTrustedRow(true, true);
+        TrustedCertificate validationRow = aTrustedRow(true, false);
+        stubRows(bundleRow, validationRow);
+
+        // when
+        TrustedCertificateBulkResultDto result = service
+                .updateTrustedCertificates(
+                        anUpdate(EnumSet.of(TrustedCertificatePurpose.VALIDATION), bundleRow, validationRow));
+
+        // then
+        assertThat(result.getItems())
+                .extracting(TrustedCertificateBulkItemDto::isSuccess, TrustedCertificateBulkItemDto::getMessage)
+                .containsExactly(tuple(false, DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE), tuple(true, null));
+        verifyNoInteractions(writer);
+    }
+
+    @Test
+    void refusesTheValidationRow_whenTheUpdateAddsThePlatformPurpose() {
+        // given
+        stubPlatformTrustFromTheDeployment();
+        TrustedCertificate validationRow = aTrustedRow(true, false);
+        stubRows(validationRow);
+
+        // when
+        TrustedCertificateBulkResultDto result = service
+                .updateTrustedCertificates(anUpdate(EnumSet.allOf(TrustedCertificatePurpose.class), validationRow));
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage()).isEqualTo(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
+        });
+        verifyNoInteractions(writer);
+    }
+
+    @Test
+    void refusesTheBundleRowAndRemovesTheOther_whenRemovingBoth() {
+        // given
+        stubPlatformTrustFromTheDeployment();
+        TrustedCertificate bundleRow = aTrustedRow(true, true);
+        TrustedCertificate validationRow = aTrustedRow(true, false);
+        stubRows(bundleRow, validationRow);
+        when(writer.deleteUnlessTrustedForThePlatform(validationRow.getUuid())).thenReturn(true);
+
+        // when
+        TrustedCertificateBulkResultDto result = service.removeTrustedCertificates(aRemove(bundleRow, validationRow));
+
+        // then
+        assertThat(result.getItems())
+                .extracting(TrustedCertificateBulkItemDto::isSuccess, TrustedCertificateBulkItemDto::getUuid,
+                        TrustedCertificateBulkItemDto::getMessage)
+                .containsExactly(tuple(false, null, DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE),
+                        tuple(true, null, null));
+        verify(writer, never()).deleteUnlessTrustedForThePlatform(bundleRow.getUuid());
+        verify(writer, never()).removeAllTrust(any(), anyBoolean());
         verify(platformTrustManager, never()).delete(any());
-        verify(platformTrustManager, never()).apply();
+    }
+
+    @Test
+    void refusesTheRow_whenItGainedThePlatformPurposeBeforeTheRemoveLockedIt() {
+        // given — the row was read with validation only; a bundle sync added the platform purpose before the lock
+        stubPlatformTrustFromTheDeployment();
+        TrustedCertificate readWithoutPlatform = aTrustedRow(true, false);
+        stubRows(readWithoutPlatform);
+        when(writer.deleteUnlessTrustedForThePlatform(readWithoutPlatform.getUuid())).thenReturn(false);
+
+        // when
+        TrustedCertificateBulkResultDto result = service.removeTrustedCertificates(aRemove(readWithoutPlatform));
+
+        // then
+        assertThat(result.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.isSuccess()).isFalse();
+            assertThat(item.getMessage()).isEqualTo(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
+        });
     }
 
     @Test
@@ -354,25 +354,6 @@ class TrustedCertificateServiceImplTest {
         // then
         verify(platformTrustManager).delete("p1");
         verify(platformTrustManager, never()).delete("p0");
-    }
-
-    @Test
-    void deletesThePlatformRowAtOnce_whenRemovingWherePlatformTrustIsNotManaged() {
-        // given
-        when(platformTrustManager.isManaged()).thenReturn(false);
-        TrustedCertificate platformOnly = aTrustedRow(false, true);
-        when(trustedCertificateRepository.findWithCertificateByUuid(platformOnly.getUuid()))
-                .thenReturn(Optional.of(platformOnly));
-        TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
-        request.setUuids(List.of(platformOnly.getUuid().toString()));
-
-        // when
-        TrustedCertificateBulkResultDto result = service.removeTrustedCertificates(request);
-
-        // then
-        assertThat(result.getItems()).singleElement().satisfies(item -> assertThat(item.isSuccess()).isTrue());
-        verify(writer).removeAllTrust(platformOnly.getUuid(), false);
-        verify(platformTrustManager, never()).delete(any());
     }
 
     @Test
@@ -859,7 +840,6 @@ class TrustedCertificateServiceImplTest {
         TrustedCertificate row = new TrustedCertificate();
         row.setUuid(UUID.randomUUID());
         row.setCertificateUuid(certificateUuid);
-        when(platformTrustManager.isManaged()).thenReturn(true);
         when(certificateRepository.findByUuid(certificateUuid)).thenReturn(Optional.of(ca));
         when(certificateContentRepository.findById(1L)).thenReturn(Optional.of(content));
         when(writer.insert(ca, false, true, TrustedCertificatePlatformState.PENDING)).thenReturn(row);
@@ -928,6 +908,31 @@ class TrustedCertificateServiceImplTest {
         return removal;
     }
 
+    private void stubPlatformTrustFromTheDeployment() {
+        lenient().when(platformTrustManager.isManaged()).thenReturn(false);
+        when(platformTrustManager.isPlatformTrustFromDeployment(any())).thenReturn(true);
+    }
+
+    private void stubRows(TrustedCertificate... rows) {
+        for (TrustedCertificate row : rows) {
+            when(trustedCertificateRepository.findWithCertificateByUuid(row.getUuid())).thenReturn(Optional.of(row));
+        }
+    }
+
+    private static TrustedCertificateUpdateRequestDto anUpdate(Set<TrustedCertificatePurpose> purposes,
+            TrustedCertificate... rows) {
+        TrustedCertificateUpdateRequestDto request = new TrustedCertificateUpdateRequestDto();
+        request.setUuids(Stream.of(rows).map(row -> row.getUuid().toString()).toList());
+        request.setPurposes(purposes);
+        return request;
+    }
+
+    private static TrustedCertificateRemoveRequestDto aRemove(TrustedCertificate... rows) {
+        TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
+        request.setUuids(Stream.of(rows).map(row -> row.getUuid().toString()).toList());
+        return request;
+    }
+
     private static TrustedCertificate aTrustedRow(boolean validation, boolean platform) {
         X509CertificateEntity certificate = aCertificate()
                 .withUuid(UUID.randomUUID())
@@ -943,26 +948,5 @@ class TrustedCertificateServiceImplTest {
         row.setPlatformUuid("p1");
         row.setPlatformState(TrustedCertificatePlatformState.APPLIED);
         return row;
-    }
-
-    private static PlatformBundleCertificateDto aBundleCertificate(String subject, OffsetDateTime notAfter) {
-        PlatformBundleCertificateDto certificate = new PlatformBundleCertificateDto();
-        certificate.setSubject(subject);
-        certificate.setNotBefore(notAfter.minusYears(1));
-        certificate.setNotAfter(notAfter);
-        return certificate;
-    }
-
-    private static PlatformBundleCertificateDto aBundleCertificateWithFingerprint(String fingerprint) {
-        PlatformBundleCertificateDto certificate = aBundleCertificate("CN=" + fingerprint,
-                OffsetDateTime.now(ZoneOffset.UTC).plusYears(1));
-        certificate.setFingerprint(fingerprint);
-        return certificate;
-    }
-
-    private void stubDeploymentBundle(PlatformBundleCertificateDto... certificates) {
-        when(platformTrustManager.isManaged()).thenReturn(false);
-        when(platformTrustManager.source()).thenReturn(TrustedCertificatePlatformSource.DEPLOYMENT);
-        when(platformTrustManager.bundle()).thenReturn(List.of(certificates));
     }
 }

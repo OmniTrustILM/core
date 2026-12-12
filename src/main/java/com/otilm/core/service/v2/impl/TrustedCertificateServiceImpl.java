@@ -6,9 +6,9 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchSortRequestDto;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
-import com.otilm.api.model.client.trustedcertificate.v2.PlatformBundleCertificateDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateAddRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateApplyRequestDto;
 import com.otilm.api.model.client.trustedcertificate.v2.TrustedCertificateBulkItemDto;
@@ -50,7 +50,6 @@ import com.otilm.core.dao.repository.TrustedCertificateSyncRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.mapper.workflows.PaginationResponseMapper;
 import com.otilm.core.model.auth.ResourceAction;
-import com.otilm.core.model.trust.InventoryTrustMatch;
 import com.otilm.core.model.trust.TrustRow;
 import com.otilm.core.provisioning.ProvisioningException;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
@@ -110,8 +109,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.function.TriFunction;
@@ -255,9 +252,6 @@ public class TrustedCertificateServiceImpl
         if (byUuids == byContent) {
             throw new ValidationException("Exactly one of certificateUuids and certificateContent must be set");
         }
-        if (requested.platform() && !platformTrustManager.isManaged()) {
-            throw new PlatformTrustNotManagedException(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
-        }
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         List<BulkItem> items = byContent
@@ -283,9 +277,6 @@ public class TrustedCertificateServiceImpl
         Purposes requested = Purposes.of(request.getPurposes());
         List<String> uuids = requireUuids(request.getUuids());
         boolean managed = platformTrustManager.isManaged();
-        if (requested.platform() && !managed) {
-            throw new PlatformTrustNotManagedException(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
-        }
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         List<BulkItem> items = resolveRows(uuids);
@@ -469,21 +460,15 @@ public class TrustedCertificateServiceImpl
     @OutsideTransaction
     @ExternalAuthorization(resource = Resource.TRUSTED_CERTIFICATE, action = ResourceAction.LIST)
     public TrustedCertificatePlatformDto getPlatformTrust() {
-        ExpiryRule expiry = ExpiryRule.current();
-        List<PlatformBundleCertificateDto> bundle = platformTrustManager.bundle();
-        Map<String, InventoryTrustMatch> inventoryCopies = findInventoryCopies(bundle);
-        bundle.forEach(certificate -> {
-            // the platform threshold decides, never the RA profile of an inventory copy
-            certificate.setExpiring(expiry.isExpiring(certificate.getNotAfter().toInstant(), null));
-            linkInventoryCopy(certificate, inventoryCopies.get(certificate.getFingerprint()));
-        });
-
+        boolean managed = platformTrustManager.isManaged();
+        TrustedCertificatePlatformSource source = platformTrustManager.source();
         TrustedCertificatePlatformDto dto = new TrustedCertificatePlatformDto();
-        dto.setManaged(platformTrustManager.isManaged());
-        dto.setSource(platformTrustManager.source());
-        dto.setCertificates(bundle);
-        if (dto.isManaged()) {
-            dto.setSync(toSyncDto(trustedCertificateSyncRepository.findById(TrustedCertificateSync.SINGLETON_UUID)));
+        dto.setManaged(managed);
+        dto.setSource(source);
+        if (managed || source == TrustedCertificatePlatformSource.DEPLOYMENT) {
+            Optional<TrustedCertificateSync> sync = trustedCertificateSyncRepository
+                    .findById(TrustedCertificateSync.SINGLETON_UUID);
+            dto.setSync(toSyncDto(sync, managed));
         }
         return dto;
     }
@@ -519,6 +504,10 @@ public class TrustedCertificateServiceImpl
         Optional<Certificate> inInventory = certificateRepository.findByFingerprint(fingerprint);
         if (inInventory.isPresent()) {
             perItem(item, () -> prepare(item, inInventory.get(), requested, now));
+            return item;
+        }
+        if (requestsPlatformTrustFromDeployment(requested, null)) {
+            item.refuse(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
             return item;
         }
         CertificateTypeHandler handler = detected.handler();
@@ -617,6 +606,10 @@ public class TrustedCertificateServiceImpl
      */
     private void prepare(BulkItem item, Certificate certificate, Purposes requested, OffsetDateTime now) {
         Optional<TrustedCertificate> row = trustedCertificateRepository.findByCertificateUuid(certificate.getUuid());
+        if (requestsPlatformTrustFromDeployment(requested, row.orElse(null))) {
+            item.refuse(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
+            return;
+        }
         boolean restore = row.isPresent() && row.get().isPlatformRemovalPending();
         boolean alreadyTrusted = row.isPresent() && (!restore || !requested.platform() && row.get().isValidation());
         Optional<String> refusal = TrustCandidateValidator.check(certificate, alreadyTrusted, now);
@@ -627,6 +620,11 @@ public class TrustedCertificateServiceImpl
         item.certificate = X509CertificateEntity.from(certificate);
         item.row = restore ? row.get() : null;
         item.pem = requested.platform() ? pemOf(item.certificate) : null;
+    }
+
+    /** Whether a request asks for a platform purpose that only the deployment configuration sets on this row. */
+    private boolean requestsPlatformTrustFromDeployment(Purposes requested, TrustedCertificate row) {
+        return requested.platform() && platformTrustManager.isPlatformTrustFromDeployment(row);
     }
 
     private void recordIntent(BulkItem item, Purposes requested) {
@@ -671,6 +669,10 @@ public class TrustedCertificateServiceImpl
     private void changePurposes(BulkItem item, Purposes requested, boolean managed, PlatformBatch batch,
             OffsetDateTime now) {
         TrustedCertificate row = item.row;
+        if (platformTrustManager.isPlatformTrustFromDeployment(row)) {
+            changeValidationOnly(item, requested, now);
+            return;
+        }
         boolean addsValidation = requested.validation() && !row.isValidation();
         boolean addsPlatform = requested.platform() && !row.isPlatform();
         boolean dropsPlatform = !requested.platform() && row.isPlatform();
@@ -691,6 +693,35 @@ public class TrustedCertificateServiceImpl
             batch.store(item);
         } else {
             started.ifPresent(removal -> dropFromPlatform(item, removal, managed, batch));
+        }
+    }
+
+    /**
+     * Changes the validation purpose of a row whose platform purpose the deployment configuration sets. The request
+     * must carry the platform purpose as the row has it. The row changes under its lock with its platform purpose left
+     * as it stands, so a bundle sync that landed after the row was read keeps its change.
+     */
+    private void changeValidationOnly(BulkItem item, Purposes requested, OffsetDateTime now) {
+        TrustedCertificate row = item.row;
+        if (requested.platform() != row.isPlatform()) {
+            item.refuse(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
+            return;
+        }
+        if (requested.validation() == row.isValidation()) {
+            return;
+        }
+        if (requested.validation()) {
+            Optional<String> refusal = TrustCandidateValidator.check(row.getCertificate(), false, now);
+            if (refusal.isPresent()) {
+                item.refuse(refusal.get());
+                return;
+            }
+            writer.addPurposes(row.getUuid(), true, false);
+            return;
+        }
+        writer.dropPurposes(row.getUuid(), true, false);
+        if (!trustedCertificateRepository.existsById(row.getUuid())) {
+            item.trustUuid = null;
         }
     }
 
@@ -717,6 +748,10 @@ public class TrustedCertificateServiceImpl
      * Remove may have stopped before its delete went out and the platform answers a repeated delete as done.
      */
     private void removeTrust(BulkItem item, boolean managed, PlatformBatch batch) {
+        if (platformTrustManager.isPlatformTrustFromDeployment(item.row)) {
+            removeValidationTrust(item);
+            return;
+        }
         Optional<PendingRemoval> pending = writer.removeAllTrust(item.row.getUuid(), managed);
         if (pending.isEmpty()) {
             item.trustUuid = null;
@@ -729,6 +764,18 @@ public class TrustedCertificateServiceImpl
             // an Add that restored the row while the platform was read keeps it
             settleRemoval(item, item.row.getUuid());
         }
+    }
+
+    /**
+     * Removes a row whose platform purpose the deployment configuration sets: a row with that purpose stays until the
+     * certificate leaves the bundle, also when the purpose came with a sync after the row was read.
+     */
+    private void removeValidationTrust(BulkItem item) {
+        if (item.row.isPlatform() || !writer.deleteUnlessTrustedForThePlatform(item.row.getUuid())) {
+            item.refuse(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
+            return;
+        }
+        item.trustUuid = null;
     }
 
     /** Ends a removal the platform no longer holds; the item names its row only while the row is still there. */
@@ -1284,43 +1331,17 @@ public class TrustedCertificateServiceImpl
         return purposes;
     }
 
-    /** The inventory certificates with a bundle entry's fingerprint, keyed by it, read in one query. */
-    private Map<String, InventoryTrustMatch> findInventoryCopies(List<PlatformBundleCertificateDto> bundle) {
-        if (bundle.isEmpty()) {
-            return Map.of();
-        }
-        Set<String> fingerprints = bundle
-                .stream()
-                .map(PlatformBundleCertificateDto::getFingerprint)
-                .collect(Collectors.toSet());
-        return trustedCertificateRepository
-                .findInventoryTrustByFingerprintIn(fingerprints)
-                .stream()
-                .collect(Collectors.toMap(InventoryTrustMatch::fingerprint, Function.identity()));
-    }
-
     /**
-     * The bundle makes an entry trusted for the platform only; inventory validation trusts it when its inventory copy
-     * is trusted for validation.
+     * The sync record as the platform read reports it. Without management there is no platform deployment, and one
+     * recorded before platform trust stopped being managed is not shown.
      */
-    private static void linkInventoryCopy(PlatformBundleCertificateDto certificate, InventoryTrustMatch inventoryCopy) {
-        Set<TrustedCertificatePurpose> purposes = EnumSet.of(TrustedCertificatePurpose.PLATFORM);
-        if (inventoryCopy != null) {
-            certificate.setCertificateUuid(inventoryCopy.certificateUuid().toString());
-            if (inventoryCopy.validation()) {
-                purposes.add(TrustedCertificatePurpose.VALIDATION);
-            }
-        }
-        certificate.setPurposes(purposes);
-    }
-
-    private static TrustedCertificateSyncDto toSyncDto(Optional<TrustedCertificateSync> sync) {
+    private static TrustedCertificateSyncDto toSyncDto(Optional<TrustedCertificateSync> sync, boolean managed) {
         TrustedCertificateSyncDto dto = new TrustedCertificateSyncDto();
         sync.ifPresent(found -> {
             dto.setInitialImportDone(found.isInitialImportDone());
             dto.setLastSuccessfulCheckAt(found.getLastSuccessfulCheckAt());
             dto.setLastError(found.getLastError());
-            dto.setLastApply(toLastApplyDto(found));
+            dto.setLastApply(managed ? toLastApplyDto(found) : null);
         });
         return dto;
     }

@@ -113,7 +113,8 @@ public class TrustedCertificatesConfig {
             try {
                 X509Certificate certificate = CertificateUtil.parseCertificate(rfcCert);
                 certs.add(certificate);
-            } catch (CertificateException e) {
+            } catch (CertificateException | IllegalArgumentException e) {
+                // an entry that is not even Base64 is skipped like any other unreadable one, rather than stop startup
                 logger.debug("Cannot parse trusted certificate: {}", rfcCert);
                 logger.warn("Cannot parse trusted certificate", e);
             }

@@ -3,7 +3,7 @@ package com.otilm.core.service.trust;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
-import com.otilm.api.model.client.trustedcertificate.v2.PlatformBundleCertificateDto;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.provisioning.ProvisioningApplyResponseDTO;
 import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import com.otilm.core.provisioning.ProvisioningException;
@@ -55,7 +55,12 @@ public class ProvisioningPlatformTrust implements PlatformTrustManager {
     }
 
     @Override
-    public List<PlatformBundleCertificateDto> bundle() {
+    public boolean isPlatformTrustFromDeployment(TrustedCertificate row) {
+        return false;
+    }
+
+    @Override
+    public List<BundleCertificate> bundle() {
         return List.of();
     }
 

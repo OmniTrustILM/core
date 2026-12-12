@@ -1,7 +1,7 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
-import com.otilm.api.model.client.trustedcertificate.v2.PlatformBundleCertificateDto;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import java.util.List;
 import java.util.Optional;
@@ -17,8 +17,24 @@ public interface PlatformTrustManager {
 
     TrustedCertificatePlatformSource source();
 
-    /** The certificates of the deployment's read-only bundle; empty unless the source is the deployment. */
-    List<PlatformBundleCertificateDto> bundle();
+    /**
+     * Whether the platform purpose of a trust row comes from the deployment configuration, so that ILM shows it
+     * read-only and only the bundle sync sets or drops it. Every check that treats platform trust as read-only, and
+     * every rule of the bundle sync, asks this method and nothing else.
+     *
+     * <p>
+     * An installation runs in one mode, so the active manager answers for every row alike; a later mode with deployment
+     * and ILM-managed trust on one installation answers from an origin kept per row.
+     *
+     * @param row the trust row, or {@code null} for a certificate that is not trusted yet
+     */
+    boolean isPlatformTrustFromDeployment(TrustedCertificate row);
+
+    /**
+     * The certificates of the deployment's bundle, each once by SHA-256 fingerprint; empty unless the source is the
+     * deployment. The bundle sync reads its input here, never from the parsed configuration.
+     */
+    List<BundleCertificate> bundle();
 
     /**
      * Stores a certificate on the platform without deploying it; {@link #apply()} deploys.

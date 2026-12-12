@@ -79,6 +79,7 @@ com/otilm/core/integration/service/CredentialServiceITest.java
 com/otilm/core/integration/service/CryptographicAssetSearchableFieldsITest.java
 com/otilm/core/integration/service/CryptographicOperationServiceITest.java
 com/otilm/core/integration/service/CustomAttributeServiceITest.java
+com/otilm/core/integration/service/DeploymentBundleSyncITest.java
 com/otilm/core/integration/service/GlobalMetadataServiceITest.java
 com/otilm/core/integration/service/OAuth2LoginServiceImplITest.java
 com/otilm/core/integration/service/ProtocolServiceRequestScopeITest.java
@@ -92,6 +93,7 @@ com/otilm/core/integration/service/TimeQualityConfigurationServiceJmsITest.java
 com/otilm/core/integration/service/TokenInstanceServiceV2ITest.java
 com/otilm/core/integration/service/TokenKeyOnboardingServiceITest.java
 com/otilm/core/integration/service/TokenProfileImportableFilterITest.java
+com/otilm/core/integration/service/TrustedCertificateSelfHostedITest.java
 com/otilm/core/integration/service/TspProfileBasicCredentialServiceImplITest.java
 com/otilm/core/integration/service/TspProfileServiceImplITest.java
 com/otilm/core/integration/service/UserManagementServiceCacheEvictionITest.java

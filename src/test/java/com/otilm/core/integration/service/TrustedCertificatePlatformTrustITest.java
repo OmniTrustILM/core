@@ -3,11 +3,12 @@ package com.otilm.core.integration.service;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
-import com.otilm.api.model.client.trustedcertificate.v2.PlatformBundleCertificateDto;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.provisioning.ProvisioningApplyResponseDTO;
 import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import com.otilm.core.provisioning.ProvisioningException;
+import com.otilm.core.service.trust.BundleCertificate;
 import com.otilm.core.service.trust.PlatformApplyResult;
 import com.otilm.core.service.trust.PlatformRecord;
 import com.otilm.core.service.trust.PlatformTrustManager;
@@ -91,11 +92,24 @@ class TrustedCertificatePlatformTrustITest extends BaseSpringBootTest {
     }
 
     @Test
+    void answersThatPlatformTrustIsNotFromTheDeployment_whenTheSwitchIsOn() {
+        // given
+        TrustedCertificate platformRow = new TrustedCertificate();
+        platformRow.setPlatform(true);
+
+        // when
+        boolean fromDeployment = manager.isPlatformTrustFromDeployment(platformRow);
+
+        // then
+        assertThat(fromDeployment).isFalse();
+    }
+
+    @Test
     void listsNoBundle_whenTheSwitchIsOn() {
         // given — the test configuration sets provisioning.trusted-certificates.enabled
 
         // when
-        List<PlatformBundleCertificateDto> bundle = manager.bundle();
+        List<BundleCertificate> bundle = manager.bundle();
 
         // then
         assertThat(bundle).isEmpty();

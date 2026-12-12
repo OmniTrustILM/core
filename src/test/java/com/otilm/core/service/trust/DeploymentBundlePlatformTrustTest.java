@@ -1,13 +1,12 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
-import com.otilm.api.model.client.trustedcertificate.v2.PlatformBundleCertificateDto;
 import com.otilm.core.config.TrustedCertificatesConfig;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.X509Certificate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -51,6 +50,18 @@ class DeploymentBundlePlatformTrustTest {
         assertThat(managed).isFalse();
     }
 
+    @ParameterizedTest
+    @MethodSource("trustRows")
+    void answersThatPlatformTrustComesFromTheDeployment_forEveryRow(TrustedCertificate row) {
+        // given — an installation without managed platform trust runs on the deployment bundle alone
+
+        // when
+        boolean fromDeployment = manager.isPlatformTrustFromDeployment(row);
+
+        // then
+        assertThat(fromDeployment).isTrue();
+    }
+
     @Test
     void reportsTheDeploymentAsTheSource_whenTheDeploymentProvidesABundle() throws Exception {
         // given
@@ -82,18 +93,24 @@ class DeploymentBundlePlatformTrustTest {
         when(config.getTrustedCertificates()).thenReturn(List.of(root));
 
         // when
-        List<PlatformBundleCertificateDto> bundle = manager.bundle();
+        List<BundleCertificate> bundle = manager.bundle();
 
         // then
-        assertThat(bundle).singleElement().satisfies(certificate -> {
-            assertThat(certificate.getSubject()).isEqualTo("CN=Test Root CA");
-            assertThat(certificate.getIssuer()).isEqualTo("CN=Test Root CA");
-            assertThat(certificate.getSerialNumber()).isEqualTo(root.getSerialNumber().toString(16));
-            assertThat(certificate.getFingerprint()).isEqualTo(CertificateUtil.getThumbprint(root));
-            assertThat(certificate.getNotBefore().toInstant()).isEqualTo(root.getNotBefore().toInstant());
-            assertThat(certificate.getNotAfter().toInstant()).isEqualTo(root.getNotAfter().toInstant());
-            assertThat(certificate.getNotAfter().getOffset()).isEqualTo(ZoneOffset.UTC);
-        });
+        assertThat(bundle).containsExactly(new BundleCertificate(CertificateUtil.getThumbprint(root), root));
+    }
+
+    @Test
+    void listsACertificateOnce_whenTheBundleCarriesItTwice() throws Exception {
+        // given
+        X509Certificate carriedTwice = generateRootCa();
+        X509Certificate other = generateRootCa();
+        when(config.getTrustedCertificates()).thenReturn(List.of(carriedTwice, other, carriedTwice));
+
+        // when
+        List<BundleCertificate> bundle = manager.bundle();
+
+        // then
+        assertThat(bundle).extracting(BundleCertificate::certificate).containsExactly(carriedTwice, other);
     }
 
     @Test
@@ -102,7 +119,7 @@ class DeploymentBundlePlatformTrustTest {
         when(config.getTrustedCertificates()).thenReturn(List.of());
 
         // when
-        List<PlatformBundleCertificateDto> bundle = manager.bundle();
+        List<BundleCertificate> bundle = manager.bundle();
 
         // then
         assertThat(bundle).isEmpty();
@@ -151,6 +168,16 @@ class DeploymentBundlePlatformTrustTest {
                 .of(named("create", platformTrust -> platformTrust.create("pem")),
                         named("delete", platformTrust -> platformTrust.delete("p1")),
                         named("apply", DeploymentBundlePlatformTrust::apply));
+    }
+
+    static Stream<Named<TrustedCertificate>> trustRows() {
+        TrustedCertificate validationOnly = new TrustedCertificate();
+        validationOnly.setValidation(true);
+        TrustedCertificate platform = new TrustedCertificate();
+        platform.setPlatform(true);
+        return Stream
+                .of(named("validation only", validationOnly), named("platform", platform),
+                        named("certificate not trusted yet", null));
     }
 
     private static X509Certificate generateRootCa() throws Exception {
