@@ -1407,9 +1407,7 @@ public class AttributeEngine {
                             dataAttribute.getUuid(), dataAttribute.getName(), connectorUuid);
             attributeDefinition = registerNew(newDataDefinition(connectorUuid, operation, dataAttribute), lookup);
         }
-        if (!dataDeclarationChangesNothing(attributeDefinition, dataAttribute, operation)) {
-            lockForUpdate(attributeDefinition);
-        }
+        lockUnlessUnchanged(attributeDefinition, dataAttribute, operation);
         // update definition when it was migrated from RequestAttribute
         if (attributeDefinition.getLabel().isEmpty() && attributeDefinition
                 .getDefinition()
@@ -1707,6 +1705,13 @@ public class AttributeEngine {
         attributeDefinitionRepository.save(attributeDefinition);
 
         return attributeDefinition;
+    }
+
+    private void lockUnlessUnchanged(AttributeDefinition attributeDefinition, DataAttribute dataAttribute,
+            String operation) throws AttributeException {
+        if (!dataDeclarationChangesNothing(attributeDefinition, dataAttribute, operation)) {
+            lockForUpdate(attributeDefinition);
+        }
     }
 
     /**
