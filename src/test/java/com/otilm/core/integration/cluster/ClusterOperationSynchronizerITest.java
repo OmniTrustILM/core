@@ -3,7 +3,7 @@ package com.otilm.core.integration.cluster;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.cluster.ClusterOperationSynchronizer.Operation;
 import com.otilm.core.util.BaseSpringBootTest;
-import jakarta.persistence.QueryTimeoutException;
+import jakarta.persistence.PersistenceException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BrokenBarrierException;
@@ -162,7 +162,9 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
                 .executeWithoutResult(status -> synchronizer.lock(reconcile));
 
         // then
-        assertThatThrownBy(waitPastTheTimeout).isInstanceOf(QueryTimeoutException.class);
+        assertThatThrownBy(waitPastTheTimeout)
+                .isInstanceOf(PersistenceException.class)
+                .hasMessageContaining("canceling statement");
     }
 
     /**
