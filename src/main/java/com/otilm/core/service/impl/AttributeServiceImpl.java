@@ -250,8 +250,10 @@ public class AttributeServiceImpl implements AttributeExternalService, Attribute
     public GlobalMetadataDefinitionDetailDto editGlobalMetadata(UUID uuid, GlobalMetadataUpdateRequestDto request)
             throws NotFoundException, AttributeException {
         logger.debug("Update global metadata with uuid: {}, request: {}", uuid, request);
+        // Locked before the edit takes the protection level and version from it, so a connector changing either
+        // meanwhile waits for the edit instead of having it written back.
         AttributeDefinition definition = attributeDefinitionRepository
-                .findByUuidAndTypeAndGlobalTrue(uuid, AttributeType.META)
+                .findGlobalForUpdate(uuid, AttributeType.META)
                 .orElseThrow(() -> new NotFoundException(AttributeDefinition.class, uuid.toString()));
 
         MetadataAttributeProperties properties = new MetadataAttributeProperties();
@@ -439,7 +441,9 @@ public class AttributeServiceImpl implements AttributeExternalService, Attribute
 
     private static MetadataAttribute globalMetadataInVersion(AttributeDefinition definition, String description,
             MetadataAttributeProperties properties) {
-        if (definition.getVersion() == 3) {
+        // Metadata registered before its version column followed declarations can hold a newer definition than the
+        // column says.
+        if (Math.max(definition.getVersion(), definition.getDefinition().getVersion()) == 3) {
             MetadataAttributeV3 attribute = new MetadataAttributeV3();
             attribute.setUuid(definition.getAttributeUuid().toString());
             attribute.setName(definition.getName());

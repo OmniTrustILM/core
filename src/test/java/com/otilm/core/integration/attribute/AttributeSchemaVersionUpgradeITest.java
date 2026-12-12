@@ -444,6 +444,34 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
         }
 
         @Test
+        void appliesEdit_whenOperatorEditsV3GlobalMetadataWithStaleVersionColumn() throws Exception {
+            // given
+            var described = "described by operator";
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV3("stored in v3")),
+                            metadataInfo(UUID.randomUUID()));
+            UUID global = UUID
+                    .fromString(attributeService
+                            .promoteConnectorMetadata(UUID.fromString(attributeUuid), connectorUuid)
+                            .getUuid());
+            AttributeDefinition staleColumn = attributeDefinitionRepository
+                    .findByUuidAndTypeAndGlobalTrue(global, AttributeType.META)
+                    .orElseThrow();
+            staleColumn.setVersion(2);
+            attributeDefinitionRepository.save(staleColumn);
+            GlobalMetadataUpdateRequestDto edit = new GlobalMetadataUpdateRequestDto();
+            edit.setLabel(METADATA_NAME);
+            edit.setDescription(described);
+
+            // when
+            GlobalMetadataDefinitionDetailDto edited = attributeService.editGlobalMetadata(global, edit);
+
+            // then
+            assertThat(edited.getDescription()).isEqualTo(described);
+            assertThat(edited.getVersion().getVersion()).isEqualTo(3);
+        }
+
+        @Test
         void reusesPreregisteredRow_whenDiscoveryRegistersV2ValueForV3Definition() throws Exception {
             // given
             var discoveredInV2 = "discovered in v2";
