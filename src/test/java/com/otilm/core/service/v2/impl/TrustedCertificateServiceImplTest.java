@@ -223,7 +223,8 @@ class TrustedCertificateServiceImplTest {
 
         // when
         TrustedCertificateBulkResultDto result = service
-                .updateTrustedCertificates(anUpdate(EnumSet.of(TrustedCertificatePurpose.PLATFORM), bundleRow));
+                .updateTrustedCertificates(
+                        createUpdateRequest(EnumSet.of(TrustedCertificatePurpose.PLATFORM), bundleRow));
 
         // then
         assertThat(result.getItems()).singleElement().satisfies(item -> {
@@ -244,7 +245,8 @@ class TrustedCertificateServiceImplTest {
 
         // when
         TrustedCertificateBulkResultDto result = service
-                .updateTrustedCertificates(anUpdate(EnumSet.allOf(TrustedCertificatePurpose.class), bundleRow));
+                .updateTrustedCertificates(
+                        createUpdateRequest(EnumSet.allOf(TrustedCertificatePurpose.class), bundleRow));
 
         // then
         assertThat(result.getItems()).singleElement().satisfies(item -> assertThat(item.isSuccess()).isTrue());
@@ -263,7 +265,8 @@ class TrustedCertificateServiceImplTest {
 
         // when
         TrustedCertificateBulkResultDto result = service
-                .updateTrustedCertificates(anUpdate(EnumSet.allOf(TrustedCertificatePurpose.class), expiredBundleRow));
+                .updateTrustedCertificates(
+                        createUpdateRequest(EnumSet.allOf(TrustedCertificatePurpose.class), expiredBundleRow));
 
         // then
         assertThat(result.getItems()).singleElement().satisfies(item -> {
@@ -283,8 +286,8 @@ class TrustedCertificateServiceImplTest {
 
         // when
         TrustedCertificateBulkResultDto result = service
-                .updateTrustedCertificates(
-                        anUpdate(EnumSet.of(TrustedCertificatePurpose.VALIDATION), bundleRow, validationRow));
+                .updateTrustedCertificates(createUpdateRequest(EnumSet.of(TrustedCertificatePurpose.VALIDATION),
+                        bundleRow, validationRow));
 
         // then
         assertThat(result.getItems())
@@ -302,7 +305,8 @@ class TrustedCertificateServiceImplTest {
 
         // when
         TrustedCertificateBulkResultDto result = service
-                .updateTrustedCertificates(anUpdate(EnumSet.allOf(TrustedCertificatePurpose.class), validationRow));
+                .updateTrustedCertificates(
+                        createUpdateRequest(EnumSet.allOf(TrustedCertificatePurpose.class), validationRow));
 
         // then
         assertThat(result.getItems()).singleElement().satisfies(item -> {
@@ -322,7 +326,8 @@ class TrustedCertificateServiceImplTest {
         when(writer.deleteUnlessTrustedForThePlatform(validationRow.getUuid())).thenReturn(true);
 
         // when
-        TrustedCertificateBulkResultDto result = service.removeTrustedCertificates(aRemove(bundleRow, validationRow));
+        TrustedCertificateBulkResultDto result = service
+                .removeTrustedCertificates(createRemoveRequest(bundleRow, validationRow));
 
         // then
         assertThat(result.getItems())
@@ -344,7 +349,8 @@ class TrustedCertificateServiceImplTest {
         when(writer.deleteUnlessTrustedForThePlatform(readWithoutPlatform.getUuid())).thenReturn(false);
 
         // when
-        TrustedCertificateBulkResultDto result = service.removeTrustedCertificates(aRemove(readWithoutPlatform));
+        TrustedCertificateBulkResultDto result = service
+                .removeTrustedCertificates(createRemoveRequest(readWithoutPlatform));
 
         // then
         assertThat(result.getItems()).singleElement().satisfies(item -> {
@@ -940,7 +946,7 @@ class TrustedCertificateServiceImplTest {
         }
     }
 
-    private static TrustedCertificateUpdateRequestDto anUpdate(Set<TrustedCertificatePurpose> purposes,
+    private static TrustedCertificateUpdateRequestDto createUpdateRequest(Set<TrustedCertificatePurpose> purposes,
             TrustedCertificate... rows) {
         TrustedCertificateUpdateRequestDto request = new TrustedCertificateUpdateRequestDto();
         request.setUuids(Stream.of(rows).map(row -> row.getUuid().toString()).toList());
@@ -948,7 +954,7 @@ class TrustedCertificateServiceImplTest {
         return request;
     }
 
-    private static TrustedCertificateRemoveRequestDto aRemove(TrustedCertificate... rows) {
+    private static TrustedCertificateRemoveRequestDto createRemoveRequest(TrustedCertificate... rows) {
         TrustedCertificateRemoveRequestDto request = new TrustedCertificateRemoveRequestDto();
         request.setUuids(Stream.of(rows).map(row -> row.getUuid().toString()).toList());
         return request;

@@ -83,13 +83,14 @@ class DeploymentBundleSyncTest {
     @Test
     void appliesEachKindOfChange_whenTheBundleDiffersFromTheRows() throws Exception {
         // given
-        X509CertificateEntity newToTrust = aCertificateWithFingerprint("aa01");
-        TrustedCertificate validationOnly = aRow("bb02", true, false);
-        TrustedCertificate leftTheBundle = aRow("cc03", false, true);
-        stubDeploymentBundle(List.of(bundleEntry("aa01"), bundleEntry("bb02")), validationOnly, leftTheBundle);
+        X509CertificateEntity newToTrust = buildCertificateWithFingerprint("aa01");
+        TrustedCertificate validationOnly = createTrustRow("bb02", true, false);
+        TrustedCertificate leftTheBundle = createTrustRow("cc03", false, true);
+        stubDeploymentBundle(List.of(createBundleEntry("aa01"), createBundleEntry("bb02")), validationOnly,
+                leftTheBundle);
         when(certificateInternalService.createDiscoveredCertificateAtomic(any()))
                 .thenReturn(new DiscoveredCertificateImport(newToTrust));
-        TrustedCertificate inserted = aRow("aa01", false, true);
+        TrustedCertificate inserted = createTrustRow("aa01", false, true);
         when(writer.insert(newToTrust, false, true, null)).thenReturn(inserted);
         when(writer.addDeploymentPlatformTrust(validationOnly.getUuid())).thenReturn(DeploymentTrustChange.UPDATED);
         when(writer.dropDeploymentPlatformTrust(leftTheBundle.getUuid())).thenReturn(DeploymentTrustChange.DELETED);
@@ -115,11 +116,11 @@ class DeploymentBundleSyncTest {
     @Test
     void addsThePlatformPurposeToTheRow_whenARowAppearedSinceTheRowsWereRead() throws Exception {
         // given
-        X509CertificateEntity trustedMeanwhile = aCertificateWithFingerprint("aa01");
-        stubDeploymentBundle(List.of(bundleEntry("aa01")));
+        X509CertificateEntity trustedMeanwhile = buildCertificateWithFingerprint("aa01");
+        stubDeploymentBundle(List.of(createBundleEntry("aa01")));
         when(certificateInternalService.createDiscoveredCertificateAtomic(any()))
                 .thenReturn(new DiscoveredCertificateImport(trustedMeanwhile));
-        TrustedCertificate addedMeanwhile = aRow("aa01", true, false);
+        TrustedCertificate addedMeanwhile = createTrustRow("aa01", true, false);
         when(trustedCertificateRepository.findByCertificateUuidForUpdate(trustedMeanwhile.getUuid()))
                 .thenReturn(Optional.of(addedMeanwhile));
         when(writer.addDeploymentPlatformTrust(addedMeanwhile.getUuid())).thenReturn(DeploymentTrustChange.UPDATED);
@@ -135,13 +136,13 @@ class DeploymentBundleSyncTest {
     @Test
     void trustsTheCertificateAgain_whenARemoveDeletedItsRowAfterTheRowsWereRead() throws Exception {
         // given — the row was read with validation only, then a Remove deleted it before the sync locked it
-        TrustedCertificate removedMeanwhile = aRow("aa01", true, false);
-        stubDeploymentBundle(List.of(bundleEntry("aa01")), removedMeanwhile);
+        TrustedCertificate removedMeanwhile = createTrustRow("aa01", true, false);
+        stubDeploymentBundle(List.of(createBundleEntry("aa01")), removedMeanwhile);
         when(writer.addDeploymentPlatformTrust(removedMeanwhile.getUuid())).thenReturn(DeploymentTrustChange.MISSING);
-        X509CertificateEntity inventoryCertificate = aCertificateWithFingerprint("aa01");
+        X509CertificateEntity inventoryCertificate = buildCertificateWithFingerprint("aa01");
         when(certificateInternalService.createDiscoveredCertificateAtomic(any()))
                 .thenReturn(new DiscoveredCertificateImport(inventoryCertificate));
-        when(writer.insert(inventoryCertificate, false, true, null)).thenReturn(aRow("aa01", false, true));
+        when(writer.insert(inventoryCertificate, false, true, null)).thenReturn(createTrustRow("aa01", false, true));
 
         // when
         BundleSyncOutcome outcome = sync.sync();
@@ -171,15 +172,15 @@ class DeploymentBundleSyncTest {
     @Test
     void goesOnAndRecordsTheFailure_whenOneImportFails() throws Exception {
         // given
-        BundleCertificate unstorable = bundleEntry("aa01");
-        BundleCertificate storable = bundleEntry("bb02");
-        X509CertificateEntity stored = aCertificateWithFingerprint("bb02");
+        BundleCertificate unstorable = createBundleEntry("aa01");
+        BundleCertificate storable = createBundleEntry("bb02");
+        X509CertificateEntity stored = buildCertificateWithFingerprint("bb02");
         stubDeploymentBundle(List.of(unstorable, storable));
         when(certificateInternalService.createDiscoveredCertificateAtomic(unstorable.certificate()))
                 .thenThrow(new NoSuchAlgorithmException("unknown key algorithm"));
         when(certificateInternalService.createDiscoveredCertificateAtomic(storable.certificate()))
                 .thenReturn(new DiscoveredCertificateImport(stored));
-        when(writer.insert(stored, false, true, null)).thenReturn(aRow("bb02", false, true));
+        when(writer.insert(stored, false, true, null)).thenReturn(createTrustRow("bb02", false, true));
 
         // when
         BundleSyncOutcome outcome = sync.sync();
@@ -191,18 +192,18 @@ class DeploymentBundleSyncTest {
     }
 
     @Test
-    void writesNoAuditRecord_whenNothingChanged() {
+    void writesNothing_whenTheRowsMatchTheBundle() {
         // given
-        TrustedCertificate managedLeftover = aRow("aa01", true, true);
-        managedLeftover.setPlatformUuid("p1");
-        stubDeploymentBundle(List.of(bundleEntry("aa01")), managedLeftover);
-        when(writer.addDeploymentPlatformTrust(managedLeftover.getUuid())).thenReturn(DeploymentTrustChange.UNCHANGED);
+        TrustedCertificate alreadyFromTheDeployment = createTrustRow("aa01", true, true);
+        stubDeploymentBundle(List.of(createBundleEntry("aa01")), alreadyFromTheDeployment);
 
         // when
         BundleSyncOutcome outcome = sync.sync();
 
         // then
         assertThat(outcome).isEqualTo(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 0, 0, 0, 0));
+        verify(writer, never()).addDeploymentPlatformTrust(any());
+        verify(writer, never()).dropDeploymentPlatformTrust(any());
         verifyNoInteractions(auditor);
         verify(writer).recordSyncSucceeded(any());
     }
@@ -210,9 +211,9 @@ class DeploymentBundleSyncTest {
     @Test
     void leavesTheCertificateAlone_whenItsPlatformTrustIsNotFromTheDeployment() {
         // given
-        TrustedCertificate managedElsewhere = aRow("aa01", false, true);
+        TrustedCertificate managedElsewhere = createTrustRow("aa01", false, true);
         when(platformTrustManager.isManaged()).thenReturn(false);
-        when(platformTrustManager.bundle()).thenReturn(List.of(bundleEntry("aa01")));
+        when(platformTrustManager.bundle()).thenReturn(List.of(createBundleEntry("aa01")));
         when(trustedCertificateRepository.findAllWithCertificateBy()).thenReturn(List.of(managedElsewhere));
         when(platformTrustManager.isPlatformTrustFromDeployment(managedElsewhere)).thenReturn(false);
 
@@ -249,16 +250,16 @@ class DeploymentBundleSyncTest {
         lenient().when(platformTrustManager.isPlatformTrustFromDeployment(any())).thenReturn(true);
     }
 
-    private static BundleCertificate bundleEntry(String fingerprint) {
+    private static BundleCertificate createBundleEntry(String fingerprint) {
         return new BundleCertificate(fingerprint, mock(X509Certificate.class));
     }
 
-    private static X509CertificateEntity aCertificateWithFingerprint(String fingerprint) {
+    private static X509CertificateEntity buildCertificateWithFingerprint(String fingerprint) {
         return aCertificate().withUuid(UUID.randomUUID()).withFingerprint(fingerprint).build();
     }
 
-    private static TrustedCertificate aRow(String fingerprint, boolean validation, boolean platform) {
-        X509CertificateEntity certificate = aCertificateWithFingerprint(fingerprint);
+    private static TrustedCertificate createTrustRow(String fingerprint, boolean validation, boolean platform) {
+        X509CertificateEntity certificate = buildCertificateWithFingerprint(fingerprint);
         TrustedCertificate row = new TrustedCertificate();
         row.setUuid(UUID.randomUUID());
         row.setCertificateUuid(certificate.getUuid());

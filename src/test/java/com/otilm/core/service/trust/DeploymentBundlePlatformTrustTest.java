@@ -52,7 +52,7 @@ class DeploymentBundlePlatformTrustTest {
 
     @ParameterizedTest
     @MethodSource("trustRows")
-    void answersThatPlatformTrustComesFromTheDeployment_forEveryRow(TrustedCertificate row) {
+    void answersThatPlatformTrustComesFromTheDeployment_whenAskedAboutAnyRow(TrustedCertificate row) {
         // given — an installation without managed platform trust runs on the deployment bundle alone
 
         // when
@@ -170,7 +170,7 @@ class DeploymentBundlePlatformTrustTest {
                         named("apply", DeploymentBundlePlatformTrust::apply));
     }
 
-    static Stream<Named<TrustedCertificate>> trustRows() {
+    private static Stream<Named<TrustedCertificate>> trustRows() {
         TrustedCertificate validationOnly = new TrustedCertificate();
         validationOnly.setValidation(true);
         TrustedCertificate platform = new TrustedCertificate();

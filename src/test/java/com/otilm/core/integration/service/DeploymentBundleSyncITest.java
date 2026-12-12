@@ -115,7 +115,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
     }
 
     @Test
-    void importsEveryBundleCertificateOnce_atTheFirstStart() throws Exception {
+    void importsEveryBundleCertificateOnce_whenCoreStartsForTheFirstTime() throws Exception {
         // given
         turnOnAuditLogs();
         X509Certificate newToTheInventory = generateRootCa();
@@ -132,19 +132,19 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
 
         // then
         assertThat(outcome).isEqualTo(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 3, 1, 0, 0));
-        Map<String, TrustedCertificate> rows = rowsByFingerprint();
+        Map<String, TrustedCertificate> rows = readRowsByFingerprint();
         assertThat(rows).hasSize(4);
         assertThat(rows.values()).allSatisfy(row -> {
             assertThat(row.isPlatform()).isTrue();
             assertThat(row.getPlatformState()).isNull();
             assertThat(row.getPlatformUuid()).isNull();
         });
-        assertThat(rows.get(fingerprintOf(trustedForValidation)).isValidation()).isTrue();
-        assertThat(rows.get(fingerprintOf(newToTheInventory)).isValidation()).isFalse();
-        assertThat(certificateRepository.findByFingerprint(fingerprintOf(newToTheInventory))).isPresent();
-        assertThat(certificateRepository.findByFingerprint(fingerprintOf(archived)).orElseThrow().isArchived())
+        assertThat(rows.get(computeFingerprint(trustedForValidation)).isValidation()).isTrue();
+        assertThat(rows.get(computeFingerprint(newToTheInventory)).isValidation()).isFalse();
+        assertThat(certificateRepository.findByFingerprint(computeFingerprint(newToTheInventory))).isPresent();
+        assertThat(certificateRepository.findByFingerprint(computeFingerprint(archived)).orElseThrow().isArchived())
                 .isTrue();
-        TrustedCertificateSync sync = syncRecord();
+        TrustedCertificateSync sync = readSyncRecord();
         assertThat(sync.isInitialImportDone()).isTrue();
         assertThat(sync.getLastError()).isNull();
         verify(auditLogsProducer, times(3)).produceMessage(argThat(message -> isTrustAudit(message, Operation.CREATE)));
@@ -158,7 +158,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         X509Certificate first = generateRootCa();
         X509Certificate second = generateRootCa();
         syncOf(first, second).sync();
-        Map<UUID, OffsetDateTime> updatedAtBefore = updatedAtByRow();
+        Map<UUID, OffsetDateTime> updatedAtBefore = readUpdatedAtByRow();
         clearInvocations(auditLogsProducer);
 
         // when
@@ -166,7 +166,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
 
         // then
         assertThat(outcome).isEqualTo(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 0, 0, 0, 0));
-        assertThat(updatedAtByRow()).isEqualTo(updatedAtBefore);
+        assertThat(readUpdatedAtByRow()).isEqualTo(updatedAtBefore);
         verify(auditLogsProducer, never()).produceMessage(any());
     }
 
@@ -184,13 +184,13 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
 
         // then
         assertThat(outcome).isEqualTo(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 0, 1, 1, 0));
-        Map<String, TrustedCertificate> rows = rowsByFingerprint();
-        assertThat(rows).containsOnlyKeys(fingerprintOf(alsoTrustedForValidation));
-        TrustedCertificate kept = rows.get(fingerprintOf(alsoTrustedForValidation));
+        Map<String, TrustedCertificate> rows = readRowsByFingerprint();
+        assertThat(rows).containsOnlyKeys(computeFingerprint(alsoTrustedForValidation));
+        TrustedCertificate kept = rows.get(computeFingerprint(alsoTrustedForValidation));
         assertThat(kept.isPlatform()).isFalse();
         assertThat(kept.isValidation()).isTrue();
         assertThat(x509CertificateRepository.findByUuid(validationCa.getUuid()).orElseThrow().getTrustedCa()).isTrue();
-        assertThat(certificateRepository.findByFingerprint(fingerprintOf(platformOnly))).isPresent();
+        assertThat(certificateRepository.findByFingerprint(computeFingerprint(platformOnly))).isPresent();
     }
 
     @Test
@@ -208,7 +208,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
 
         // then
         assertThat(outcome).isEqualTo(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 1, 0, 0, 0));
-        assertThat(rowsByFingerprint()).containsOnlyKeys(fingerprintOf(carriedTwice));
+        assertThat(readRowsByFingerprint()).containsOnlyKeys(computeFingerprint(carriedTwice));
     }
 
     @Test
@@ -221,20 +221,21 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         doThrow(new NoSuchAlgorithmException("simulated"))
                 .when(failingOnce)
                 .createDiscoveredCertificateAtomic(unstorableAtFirst);
-        BundleSyncOutcome failedRun = syncWith(managerOf(unstorableAtFirst, storable), failingOnce,
+        BundleSyncOutcome failedRun = syncWith(createBundleManager(unstorableAtFirst, storable), failingOnce,
                 DeploymentBundleSync.LOCK_TIMEOUT_SECONDS).sync();
         assertThat(failedRun.status()).isEqualTo(BundleSyncOutcome.Status.PARTLY_FAILED);
-        assertThat(syncRecord().isInitialImportDone()).isFalse();
-        assertThat(syncRecord().getLastError()).isNotNull();
+        assertThat(readSyncRecord().isInitialImportDone()).isFalse();
+        assertThat(readSyncRecord().getLastError()).isNotNull();
 
         // when
         BundleSyncOutcome nextStart = syncOf(unstorableAtFirst, storable).sync();
 
         // then
         assertThat(nextStart).isEqualTo(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 1, 0, 0, 0));
-        assertThat(rowsByFingerprint()).containsOnlyKeys(fingerprintOf(unstorableAtFirst), fingerprintOf(storable));
-        assertThat(syncRecord().isInitialImportDone()).isTrue();
-        assertThat(syncRecord().getLastError()).isNull();
+        assertThat(readRowsByFingerprint())
+                .containsOnlyKeys(computeFingerprint(unstorableAtFirst), computeFingerprint(storable));
+        assertThat(readSyncRecord().isInitialImportDone()).isTrue();
+        assertThat(readSyncRecord().getLastError()).isNull();
     }
 
     @Test
@@ -259,7 +260,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         // then
         assertThat(outcomes).extracting(BundleSyncOutcome::status).containsOnly(BundleSyncOutcome.Status.SYNCED);
         assertThat(outcomes).extracting(BundleSyncOutcome::imported).containsExactlyInAnyOrder(2, 0);
-        assertThat(rowsByFingerprint()).containsOnlyKeys(fingerprintOf(first), fingerprintOf(second));
+        assertThat(readRowsByFingerprint()).containsOnlyKeys(computeFingerprint(first), computeFingerprint(second));
     }
 
     @Test
@@ -273,7 +274,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         syncOf(onlyInTheLater).sync();
 
         // then
-        assertThat(rowsByFingerprint()).containsOnlyKeys(fingerprintOf(onlyInTheLater));
+        assertThat(readRowsByFingerprint()).containsOnlyKeys(computeFingerprint(onlyInTheLater));
     }
 
     @Test
@@ -293,7 +294,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         // when
         BundleSyncOutcome outcome;
         try {
-            outcome = syncWith(managerOf(generateRootCa()), certificateInternalService, 1).sync();
+            outcome = syncWith(createBundleManager(generateRootCa()), certificateInternalService, 1).sync();
         } finally {
             release.countDown();
             holder.get(15, TimeUnit.SECONDS);
@@ -307,15 +308,15 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
     }
 
     @Test
-    void clearsWhatManagedTrustLeft_atTheFirstStartWithoutManagement() throws Exception {
+    void clearsWhatManagedTrustLeft_whenCoreFirstStartsWithoutManagement() throws Exception {
         // given
         X509Certificate stillInTheBundle = generateRootCa();
         X509Certificate removalLeftPending = generateRootCa();
         X509Certificate managedWithValidation = generateRootCa();
-        TrustedCertificate managedRow = managedRow(stillInTheBundle, false);
-        TrustedCertificate pendingRemoval = managedRow(removalLeftPending, false);
+        TrustedCertificate managedRow = insertManagedRow(stillInTheBundle, false);
+        TrustedCertificate pendingRemoval = insertManagedRow(removalLeftPending, false);
         writer.markRemovalPending(pendingRemoval.getUuid());
-        TrustedCertificate bothPurposes = managedRow(managedWithValidation, true);
+        TrustedCertificate bothPurposes = insertManagedRow(managedWithValidation, true);
 
         // when
         syncOf(stillInTheBundle).sync();
@@ -336,7 +337,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private DeploymentBundleSync syncOf(X509Certificate... bundle) {
-        return syncWith(managerOf(bundle));
+        return syncWith(createBundleManager(bundle));
     }
 
     private DeploymentBundleSync syncWith(DeploymentBundlePlatformTrust manager) {
@@ -349,7 +350,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
                 auditor, transactionManager, lockTimeoutSeconds);
     }
 
-    private static DeploymentBundlePlatformTrust managerOf(X509Certificate... bundle) {
+    private static DeploymentBundlePlatformTrust createBundleManager(X509Certificate... bundle) {
         TrustedCertificatesConfig config = mock(TrustedCertificatesConfig.class);
         when(config.getTrustedCertificates()).thenReturn(List.of(bundle));
         return new DeploymentBundlePlatformTrust(config);
@@ -370,11 +371,11 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         return CertificateGeneratorHelper.generateCACertificate(null, "CN=Deployment CA " + UUID.randomUUID());
     }
 
-    private static String fingerprintOf(X509Certificate certificate) throws Exception {
+    private static String computeFingerprint(X509Certificate certificate) throws Exception {
         return CertificateUtil.getThumbprint(certificate);
     }
 
-    private TrustedCertificate managedRow(X509Certificate certificate, boolean validation) throws Exception {
+    private TrustedCertificate insertManagedRow(X509Certificate certificate, boolean validation) throws Exception {
         Certificate inventory = certificateUploader.upload(certificate);
         TrustedCertificate row = writer
                 .insert(X509CertificateEntity.from(inventory), validation, true,
@@ -389,21 +390,21 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         certificateRepository.saveAndFlush(stored);
     }
 
-    private Map<String, TrustedCertificate> rowsByFingerprint() {
+    private Map<String, TrustedCertificate> readRowsByFingerprint() {
         return trustedCertificateRepository
                 .findAllWithCertificateBy()
                 .stream()
                 .collect(Collectors.toMap(row -> row.getCertificate().getFingerprint(), Function.identity()));
     }
 
-    private Map<UUID, OffsetDateTime> updatedAtByRow() {
+    private Map<UUID, OffsetDateTime> readUpdatedAtByRow() {
         return trustedCertificateRepository
                 .findAll()
                 .stream()
                 .collect(Collectors.toMap(TrustedCertificate::getUuid, TrustedCertificate::getUpdatedAt));
     }
 
-    private TrustedCertificateSync syncRecord() {
+    private TrustedCertificateSync readSyncRecord() {
         return syncRepository.findById(TrustedCertificateSync.SINGLETON_UUID).orElseThrow();
     }
 

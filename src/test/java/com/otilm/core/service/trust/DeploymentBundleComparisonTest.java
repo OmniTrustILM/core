@@ -40,7 +40,7 @@ class DeploymentBundleComparisonTest {
     @Test
     void addsThePlatformPurpose_whenABundleCertificateIsTrustedForValidationOnly() {
         // given
-        BundleSyncRow validationOnly = aRow("aa01", false);
+        BundleSyncRow validationOnly = createSyncRow("aa01", false);
 
         // when
         DeploymentBundleComparison comparison = DeploymentBundleComparison
@@ -54,8 +54,8 @@ class DeploymentBundleComparisonTest {
     @Test
     void changesNothing_whenTheRowsMatchTheBundle() {
         // given
-        BundleSyncRow inBundle = aRow("aa01", true);
-        BundleSyncRow outsideWithoutPlatform = aRow("bb02", false);
+        BundleSyncRow inBundle = createSyncRow("aa01", true);
+        BundleSyncRow outsideWithoutPlatform = createSyncRow("bb02", false);
 
         // when
         DeploymentBundleComparison comparison = DeploymentBundleComparison
@@ -70,7 +70,7 @@ class DeploymentBundleComparisonTest {
     @Test
     void dropsThePlatformPurpose_whenTheCertificateLeftTheBundle() {
         // given
-        BundleSyncRow leftTheBundle = aRow("aa01", true);
+        BundleSyncRow leftTheBundle = createSyncRow("aa01", true);
 
         // when
         DeploymentBundleComparison comparison = DeploymentBundleComparison
@@ -84,8 +84,8 @@ class DeploymentBundleComparisonTest {
     @Test
     void dropsEveryPlatformPurpose_whenTheBundleIsEmpty() {
         // given
-        BundleSyncRow first = aRow("aa01", true);
-        BundleSyncRow second = aRow("bb02", true);
+        BundleSyncRow first = createSyncRow("aa01", true);
+        BundleSyncRow second = createSyncRow("bb02", true);
 
         // when
         DeploymentBundleComparison comparison = DeploymentBundleComparison.compute(List.of(), List.of(first, second));
@@ -124,7 +124,7 @@ class DeploymentBundleComparisonTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static BundleSyncRow aRow(String fingerprint, boolean platform) {
+    private static BundleSyncRow createSyncRow(String fingerprint, boolean platform) {
         return new BundleSyncRow(UUID.randomUUID(), fingerprint, platform, false, null, null);
     }
 }
