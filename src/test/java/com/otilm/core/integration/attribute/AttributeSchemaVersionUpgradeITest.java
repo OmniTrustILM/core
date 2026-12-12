@@ -32,8 +32,10 @@ import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.service.writer.AttributeContentItemWriter;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.LockContention;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Future;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -41,6 +43,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -71,6 +75,9 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
 
     @Autowired
     private AttributeContentItemWriter attributeContentItemWriter;
+
+    @Autowired
+    private LockContention lockContention;
 
     private UUID connectorUuid;
     private final String attributeUuid = UUID.randomUUID().toString();
@@ -389,7 +396,91 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
         }
     }
 
+    // ── StaleDeclarations ─────────────────────────────────────────────────────
+
+    /**
+     * A declaration that read the definition as v2 while another transaction promoted it to v3 waits for that promotion
+     * and then decides on the promoted definition.
+     */
+    @Nested
+    class StaleDeclarations {
+
+        @Test
+        void refusesStaleV2DataDeclaration_whenPromotionCommitsFirst() throws Exception {
+            // given
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV2()));
+            DataAttributeV2 relabelledV2 = dataAttributeV2();
+            relabelledV2.getProperties().setLabel("relabelled in v2");
+
+            // when
+            Future<Void> staleDeclaration = lockContention
+                    .callBlockedBy(() -> promote(() -> attributeEngine
+                            .updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()))),
+                            () -> {
+                                attributeEngine
+                                        .updateDataAttributeDefinitions(connectorUuid, OPERATION,
+                                                List.of(relabelledV2));
+                                return null;
+                            });
+            ThrowingCallable awaitStaleDeclaration = staleDeclaration::get;
+
+            // then
+            assertThatThrownBy(awaitStaleDeclaration).hasCauseInstanceOf(AttributeException.class);
+            AttributeDefinition definition = definition(AttributeType.DATA, ATTRIBUTE_NAME);
+            assertThat(definition.getVersion()).isEqualTo(3);
+            assertThat(definition.getLabel()).isEqualTo(ATTRIBUTE_NAME);
+        }
+
+        @Test
+        void keepsV3AndAppliesProtection_whenStaleV2MetadataDeclarationFollowsPromotion() throws Exception {
+            // given
+            var storedBeforePromotion = "stored before promotion";
+            UUID oldObject = UUID.randomUUID();
+            attributeEngine
+                    .updateMetadataAttributes(List.of(metadataAttributeV2(storedBeforePromotion)),
+                            metadataInfo(oldObject));
+            var sentInV2 = "sent in v2";
+            UUID staleObject = UUID.randomUUID();
+            MetadataAttributeV2 encryptedV2 = metadataAttributeV2(sentInV2);
+            encryptedV2.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
+
+            // when
+            Future<Void> staleDeclaration = lockContention
+                    .callBlockedBy(() -> promote(() -> attributeEngine
+                            .updateMetadataAttributes(List.of(metadataAttributeV3("stored after promotion")),
+                                    metadataInfo(UUID.randomUUID()))),
+                            () -> {
+                                attributeEngine
+                                        .updateMetadataAttributes(List.of(encryptedV2), metadataInfo(staleObject));
+                                return null;
+                            });
+            staleDeclaration.get();
+
+            // then
+            AttributeDefinition definition = definition(AttributeType.META, METADATA_NAME);
+            assertThat(definition.getVersion()).isEqualTo(3);
+            assertThat(definition.getProtectionLevel()).isEqualTo(ProtectionLevel.ENCRYPTED);
+            assertThat(definition.getDefinition().getVersion()).isEqualTo(3);
+            assertThat(onlyMappedMetadataValue(oldObject)).isEqualTo(storedBeforePromotion);
+            assertThat(onlyMappedMetadataValue(staleObject)).isEqualTo(sentInV2);
+        }
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** Runs a promotion in the lock holder's transaction, which keeps the definition's row locked until it commits. */
+    private static void promote(ThrowingRunnable promotion) {
+        try {
+            promotion.run();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
 
     private ObjectAttributeContentInfo dataInfo(UUID objectUuid) {
         return ObjectAttributeContentInfo
@@ -414,13 +505,7 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
     }
 
     private DataAttributeV3 dataAttributeV3() {
-        DataAttributeV3 attribute = new DataAttributeV3();
-        attribute.setUuid(attributeUuid);
-        attribute.setName(ATTRIBUTE_NAME);
-        attribute.setType(AttributeType.DATA);
-        attribute.setContentType(AttributeContentType.STRING);
-        attribute.setProperties(dataProperties());
-        return attribute;
+        return aDataAttribute().withUuid(UUID.fromString(attributeUuid)).withName(ATTRIBUTE_NAME).build();
     }
 
     private static DataAttributeProperties dataProperties() {
@@ -435,8 +520,7 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
     }
 
     private RequestAttributeV3 requestV3(String value) {
-        return new RequestAttributeV3(UUID.fromString(attributeUuid), ATTRIBUTE_NAME, AttributeContentType.STRING,
-                List.of(new StringAttributeContentV3(value)));
+        return aDataAttributeValue().withUuid(attributeUuid).withName(ATTRIBUTE_NAME).withStringContent(value).build();
     }
 
     private MetadataAttributeV2 metadataAttributeV2(String value) {

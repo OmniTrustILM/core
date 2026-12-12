@@ -1397,7 +1397,7 @@ public class AttributeEngine {
                             dataAttribute.getUuid(), dataAttribute.getName(), connectorUuid);
             attributeDefinition = registerNew(newDataDefinition(connectorUuid, operation, dataAttribute), lookup);
         }
-        if (!dataDeclarationChangesNothing(attributeDefinition, dataAttribute)) {
+        if (!dataDeclarationChangesNothing(attributeDefinition, dataAttribute, operation)) {
             lockForUpdate(attributeDefinition);
         }
         // update definition when it was migrated from RequestAttribute
@@ -1701,12 +1701,14 @@ public class AttributeEngine {
 
     /**
      * Whether a data declaration leaves its stored definition as it is, so registering it again needs no lock on the
-     * row. Connectors declare the same definitions on every use.
+     * row. Connectors declare the same definitions on every use. Claiming an operation the definition has none for
+     * writes the row too.
      */
     private static boolean dataDeclarationChangesNothing(AttributeDefinition attributeDefinition,
-            DataAttribute dataAttribute) throws AttributeException {
+            DataAttribute dataAttribute, String operation) throws AttributeException {
         DataAttributeProperties properties = dataAttribute.getProperties();
-        if (attributeDefinition.getVersion() != dataAttribute.getVersion()
+        if (operation != null && attributeDefinition.getOperation() == null
+                || attributeDefinition.getVersion() != dataAttribute.getVersion()
                 || attributeDefinition.getContentType() != dataAttribute.getContentType()
                 || !Objects.equals(attributeDefinition.getLabel(), properties.getLabel())
                 || !Objects.equals(attributeDefinition.isRequired(), properties.isRequired())
