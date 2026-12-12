@@ -1397,7 +1397,9 @@ public class AttributeEngine {
                             dataAttribute.getUuid(), dataAttribute.getName(), connectorUuid);
             attributeDefinition = registerNew(newDataDefinition(connectorUuid, operation, dataAttribute), lookup);
         }
-        lockForUpdate(attributeDefinition);
+        if (!dataDeclarationChangesNothing(attributeDefinition, dataAttribute)) {
+            lockForUpdate(attributeDefinition);
+        }
         // update definition when it was migrated from RequestAttribute
         if (attributeDefinition.getLabel().isEmpty() && attributeDefinition
                 .getDefinition()
@@ -1695,6 +1697,28 @@ public class AttributeEngine {
         attributeDefinitionRepository.save(attributeDefinition);
 
         return attributeDefinition;
+    }
+
+    /**
+     * Whether a data declaration leaves its stored definition as it is, so registering it again needs no lock on the
+     * row. Connectors declare the same definitions on every use.
+     */
+    private static boolean dataDeclarationChangesNothing(AttributeDefinition attributeDefinition,
+            DataAttribute dataAttribute) throws AttributeException {
+        DataAttributeProperties properties = dataAttribute.getProperties();
+        if (attributeDefinition.getVersion() != dataAttribute.getVersion()
+                || attributeDefinition.getContentType() != dataAttribute.getContentType()
+                || !Objects.equals(attributeDefinition.getLabel(), properties.getLabel())
+                || !Objects.equals(attributeDefinition.isRequired(), properties.isRequired())
+                || !Objects.equals(attributeDefinition.isReadOnly(), properties.isReadOnly())
+                || attributeDefinition.getProtectionLevel() != properties.getProtectionLevel()) {
+            return false;
+        }
+        if (!Boolean.TRUE.equals(attributeDefinition.isReadOnly()) && properties.isExtensibleList()) {
+            return AttributeDefinitionValues
+                    .sameValue(attributeDefinition.getDefinition(), copyWithoutContent(dataAttribute));
+        }
+        return storedDefinitionMatches(attributeDefinition, dataAttribute);
     }
 
     /**

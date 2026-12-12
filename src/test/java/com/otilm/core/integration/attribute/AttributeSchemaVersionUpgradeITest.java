@@ -82,6 +82,8 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
                 .getUuid();
     }
 
+    // ── DataAttributes ────────────────────────────────────────────────────────
+
     @Nested
     class DataAttributes {
 
@@ -218,6 +220,8 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
                     .isEqualTo(AttributeContentType.STRING);
         }
     }
+
+    // ── Metadata ──────────────────────────────────────────────────────────────
 
     @Nested
     class Metadata {
