@@ -94,6 +94,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -841,10 +842,10 @@ public class AttributeEngine {
 
     /**
      * Moves the definition's stored content up to the schema version its connector now declares, so that content is
-     * still read in its definition's version after a connector promotes the attribute. A plaintext value is stored in
-     * the new version unless it already is, and its old row is folded into that one, so a concurrent promotion or write
-     * of the same value meets the value's unique key instead of a row changed under it. An encrypted row converts only
-     * its placeholder.
+     * still read in its definition's version after a connector promotes the attribute. Plaintext rows are rewritten in
+     * place in one statement, which keeps their mappings and scales with the number of values. A row whose new value
+     * the definition already stores is folded into that value's row instead. An encrypted row converts only its
+     * placeholder.
      */
     private void convertStoredContentVersion(AttributeDefinition attributeDefinition, int version) {
         if (attributeDefinition.getUuid() == null || attributeDefinition.getVersion() >= version) {
@@ -855,7 +856,7 @@ public class AttributeEngine {
                         attributeDefinition.getType().getLabel(), attributeDefinition.getName(),
                         attributeDefinition.getAttributeUuid(), attributeDefinition.getConnectorUuid(),
                         attributeDefinition.getVersion(), version);
-        List<ConvertedValue> plaintext = new ArrayList<>();
+        Map<UUID, AttributeContent> plaintext = new LinkedHashMap<>();
         for (AttributeContentItemRepository.StoredValue stored : attributeContentItemRepository
                 .findByAttributeDefinitionUuidOrderByUuid(attributeDefinition.getUuid())) {
             AttributeContent converted = AttributeVersionHelper
@@ -866,14 +867,33 @@ public class AttributeEngine {
             if (stored.getEncryptedData() != null) {
                 attributeContentItemWriter.replaceEncryptedPlaceholder(stored.getUuid(), converted);
             } else {
-                plaintext.add(new ConvertedValue(stored.getUuid(), converted));
+                plaintext.put(stored.getUuid(), converted);
             }
         }
-        // New values are stored in the order writes of the definition's content store them, so a promotion and a
-        // write storing the same new values wait on each other instead of each holding one the other needs.
-        plaintext.sort(Comparator.comparing(value -> AttributeContentJson.canonical(value.converted())));
+        int rewritten = attributeContentItemWriter.rewritePlaintext(plaintext);
+        if (rewritten < plaintext.size()) {
+            foldUnconvertedRows(attributeDefinition, version);
+        }
+    }
+
+    /**
+     * Folds each plaintext row still in the older version into the row holding its value in the new version. New values
+     * are stored in the order writes of the definition's content store them, so a promotion and a write storing the
+     * same new values wait on each other instead of each holding one the other needs.
+     */
+    private void foldUnconvertedRows(AttributeDefinition attributeDefinition, int version) {
+        List<ConvertedValue> unconverted = new ArrayList<>();
+        for (AttributeContentItemRepository.StoredValue stored : attributeContentItemRepository
+                .findByAttributeDefinitionUuidOrderByUuid(attributeDefinition.getUuid())) {
+            AttributeContent converted = AttributeVersionHelper
+                    .toVersion(stored.getJson(), version, attributeDefinition.getContentType());
+            if (converted != stored.getJson() && stored.getEncryptedData() == null) {
+                unconverted.add(new ConvertedValue(stored.getUuid(), converted));
+            }
+        }
+        unconverted.sort(Comparator.comparing(value -> AttributeContentJson.canonical(value.converted())));
         Set<UUID> survivors = new HashSet<>();
-        for (ConvertedValue value : plaintext) {
+        for (ConvertedValue value : unconverted) {
             attributeContentItemWriter.insertIfAbsent(attributeDefinition.getUuid(), value.converted());
             UUID convertedUuid = attributeContentItemRepository
                     .findPlaintextUuid(attributeDefinition.getUuid(), AttributeContentJson.render(value.converted()));
@@ -1684,12 +1704,12 @@ public class AttributeEngine {
         if (declarationChangesNothing(attributeDefinition, label, protectionLevel, definitionCopy)) {
             return attributeDefinition;
         }
-        // Global metadata is shared by connectors that may declare it in different versions. It keeps the newest
-        // version and its definition, and content sent in an older version is moved up when it is stored.
+        // Metadata may be declared in different versions, as global metadata is by the connectors sharing it. It keeps
+        // the newest version and its definition, and content sent in an older version is moved up when it is stored.
         if (definitionCopy.getVersion() < attributeDefinition.getVersion()) {
             MetadataAttribute retained = ((MetadataAttribute) attributeDefinition.getDefinition()).copy();
-            retained.getProperties().setLabel(label);
             applyNormalizedProtectionLevel(retained, protectionLevel);
+            retained.getProperties().setLabel(label);
             attributeDefinition.setDefinition(retained);
         } else {
             convertStoredContentVersion(attributeDefinition, definitionCopy.getVersion());

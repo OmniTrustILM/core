@@ -123,6 +123,24 @@ class AttributeSchemaVersionUpgradeITest extends BaseSpringBootTest {
         }
 
         @Test
+        void convertsRowInPlace_whenValueIsNotStoredInV3() throws Exception {
+            // given
+            UUID object = UUID.randomUUID();
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV2()));
+            attributeEngine
+                    .updateObjectDataAttributesContent(dataInfo(object), List.of(requestV2("stored before promotion")));
+            UUID rowBeforePromotion = onlyItem(storedItems(AttributeType.DATA, ATTRIBUTE_NAME)).getUuid();
+
+            // when
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, OPERATION, List.of(dataAttributeV3()));
+
+            // then
+            AttributeContentItem rowAfterPromotion = onlyItem(storedItems(AttributeType.DATA, ATTRIBUTE_NAME));
+            assertThat(rowAfterPromotion.getUuid()).isEqualTo(rowBeforePromotion);
+            assertThat(rowAfterPromotion.getJson().getContentType()).isEqualTo(AttributeContentType.STRING);
+        }
+
+        @Test
         void storesContentInV3_whenWrittenAfterPromotion() throws Exception {
             // given
             var storedAfterPromotion = "stored after promotion";

@@ -64,6 +64,26 @@ public interface AttributeContentItemRepository extends JpaRepository<AttributeC
             """, nativeQuery = true)
     int replaceEncryptedPlaceholder(@Param("uuid") UUID uuid, @Param("json") String json);
 
+    /**
+     * Rewrites plaintext rows in place with the values given for them, except a row whose new value the definition
+     * already stores, which keeps its old value.
+     *
+     * @param rows a JSON array of {@code {"uuid": row, "json": value}} objects, with no two of the same value
+     * @return the number of rows rewritten
+     */
+    @Modifying
+    @Query(value = """
+            UPDATE {h-schema}attribute_content_item item
+               SET json = converted.json
+              FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS converted(uuid uuid, json jsonb)
+             WHERE item.uuid = converted.uuid AND item.encrypted_data IS NULL
+               AND NOT EXISTS (SELECT 1 FROM {h-schema}attribute_content_item stored
+                                WHERE stored.attribute_definition_uuid = item.attribute_definition_uuid
+                                  AND stored.json_digest = sha256(decode(replace(converted.json::text, chr(92),
+                                      chr(92) || chr(92)), 'escape')))
+            """, nativeQuery = true)
+    int rewritePlaintext(@Param("rows") String rows);
+
     @Modifying
     @Query(value = "DELETE FROM {h-schema}attribute_content_item WHERE uuid = :uuid", nativeQuery = true)
     int deleteItem(@Param("uuid") UUID uuid);

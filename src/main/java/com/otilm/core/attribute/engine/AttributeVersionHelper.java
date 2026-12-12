@@ -313,10 +313,7 @@ public class AttributeVersionHelper {
      * content type. Stored items carry their version in their shape, a v3 item being the one with a content type.
      */
     public static AttributeContent toVersion(AttributeContent item, int version, AttributeContentType contentType) {
-        if (version == 3 && item.getContentType() == null) {
-            return convertV2ToV3((BaseAttributeContentV2<?>) item, contentType);
-        }
-        return item;
+        return version == 3 ? convertAttributeContentToV3(item, contentType) : item;
     }
 
     public static BaseAttributeContentV3<?> convertAttributeContentToV3(AttributeContent attributeContent,
