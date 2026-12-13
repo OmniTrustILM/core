@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
  * compares them with the platform, so an upgrade imports the platform's trust without waiting for the hourly job;
  * elsewhere it syncs the deployment bundle, which cannot change before the next start. Best effort and off the main
  * thread: it neither fails nor delays startup. {@code provisioning.trusted-certificates.reconcile-on-startup} turns it
- * off, as the tests do.
+ * off.
  */
 @Slf4j
 @Component

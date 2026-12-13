@@ -33,22 +33,16 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Syncs the deployment bundle into the trusted certificate rows where the deployment configuration sets platform trust:
- * a bundle certificate is trusted for the platform, linked to the inventory or imported into it the way discovery
- * imports, and a certificate that left the bundle loses the platform purpose. Validation trust is never touched, so
- * nothing is revalidated, and the trust rules for adding a certificate do not apply: the bundle is what the deployment
- * already trusts.
+ * a bundle certificate is linked to the inventory or imported into it the way discovery imports, and trusted for the
+ * platform; a certificate that left the bundle loses the platform purpose. Validation trust is never touched, so
+ * nothing is revalidated, and the add rules do not apply: the deployment already trusts the bundle.
  *
  * <p>
- * Core instances starting together take turns on the cluster lock the comparison with the platform uses, waiting for it
- * rather than skipping, so the later ones find nothing left to change. One transaction holds the lock and nothing else;
- * each certificate changes in a short transaction of its own, since an import commits on its own and a lock-holding
- * transaction with row locks would wait on it until its timeout. A run that fails midway keeps what it committed, and
- * the next start completes it.
- *
- * <p>
- * It reads its input from {@link PlatformTrustManager#bundle()} and leaves alone every row whose platform trust
- * {@link PlatformTrustManager#isPlatformTrustFromDeployment} does not attribute to the deployment. Besides the lock, it
- * shares only the sync record and the writer's plain row insert with the comparison with the platform.
+ * Instances starting together take turns on the cluster lock the comparison with the platform uses. One transaction
+ * holds the lock and nothing else; each certificate changes in a short transaction of its own, since an import commits
+ * on its own and would wait on a lock holder's row locks. A run that fails midway keeps what it committed, and the next
+ * start completes it. Besides the lock, the sync shares only the sync record and the writer's row insert with the
+ * comparison.
  */
 @Slf4j
 @Component
@@ -111,8 +105,7 @@ public class DeploymentBundleSync {
     }
 
     /**
-     * Syncs the bundle once. Its outcome goes to the sync record the platform read reports, except when this instance
-     * does not get the lock, usually because another one held it too long and records its own outcome.
+     * Syncs the bundle once and records the outcome for the platform read, unless this instance does not get the lock.
      */
     public BundleSyncOutcome sync() {
         if (platformTrustManager.isManaged()) {
@@ -147,9 +140,9 @@ public class DeploymentBundleSync {
             return true;
         } catch (RuntimeException e) {
             log
-                    .warn("Did not get the cluster lock for syncing the trusted certificates of the deployment "
-                            + "configuration, usually because another Core instance held it longer than this one "
-                            + "waits; this one syncs at its next start", e);
+                    .warn("Did not get the cluster lock to sync the trusted certificates of the deployment "
+                            + "configuration, usually because another Core instance held it too long; this instance "
+                            + "syncs at its next start", e);
             return false;
         }
     }

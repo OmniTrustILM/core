@@ -20,11 +20,8 @@ public interface PlatformTrustManager {
     /**
      * Whether the platform purpose of a trust row comes from the deployment configuration, so that ILM shows it
      * read-only and only the bundle sync sets or drops it. Every check that treats platform trust as read-only, and
-     * every rule of the bundle sync, asks this method and nothing else.
-     *
-     * <p>
-     * An installation runs in one mode, so the active manager answers for every row alike; a later mode with deployment
-     * and ILM-managed trust on one installation answers from an origin kept per row.
+     * every rule of the bundle sync, asks this method and nothing else. An installation runs in one mode, so the active
+     * manager answers for every row alike.
      *
      * @param row the trust row, or {@code null} for a certificate that is not trusted yet
      */
