@@ -173,11 +173,13 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
     @Test
     void dropsThePlatformPurpose_whenACertificateLeftTheBundle() throws Exception {
         // given
+        turnOnAuditLogs();
         X509Certificate alsoTrustedForValidation = generateRootCa();
         X509Certificate platformOnly = generateRootCa();
         Certificate validationCa = certificateUploader.upload(alsoTrustedForValidation);
         writer.insert(X509CertificateEntity.from(validationCa), true, false, null);
         syncOf(alsoTrustedForValidation, platformOnly).sync();
+        clearInvocations(auditLogsProducer);
 
         // when
         BundleSyncOutcome outcome = syncOf().sync();
@@ -191,6 +193,8 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         assertThat(kept.isValidation()).isTrue();
         assertThat(x509CertificateRepository.findByUuid(validationCa.getUuid()).orElseThrow().getTrustedCa()).isTrue();
         assertThat(certificateRepository.findByFingerprint(computeFingerprint(platformOnly))).isPresent();
+        verify(auditLogsProducer).produceMessage(argThat(message -> isTrustAudit(message, Operation.UPDATE)));
+        verify(auditLogsProducer).produceMessage(argThat(message -> isTrustAudit(message, Operation.DELETE)));
     }
 
     @Test
@@ -282,23 +286,27 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
         // given
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch held = new CountDownLatch(1);
-        ExecutorService otherInstance = Executors.newSingleThreadExecutor();
-        Future<?> holder = otherInstance
-                .submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                    clusterSynchronizer.lock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
-                    held.countDown();
-                    awaitQuietly(release);
-                }));
-        assertThat(held.await(15, TimeUnit.SECONDS)).isTrue();
-
-        // when
         BundleSyncOutcome outcome;
-        try {
-            outcome = syncWith(createBundleManager(generateRootCa()), certificateInternalService, 1).sync();
-        } finally {
-            release.countDown();
-            holder.get(15, TimeUnit.SECONDS);
-            otherInstance.shutdownNow();
+        // closing the executor waits for the other instance to commit, so a failing step leaves no lock behind
+        try (ExecutorService otherInstance = Executors.newSingleThreadExecutor()) {
+            try {
+                Future<?> holder = otherInstance
+                        .submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                            clusterSynchronizer
+                                    .lock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
+                            held.countDown();
+                            awaitQuietly(release);
+                        }));
+                assertThat(held.await(15, TimeUnit.SECONDS)).isTrue();
+
+                // when
+                outcome = syncWith(createBundleManager(generateRootCa()), certificateInternalService, 1).sync();
+
+                release.countDown();
+                holder.get(15, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
         }
 
         // then

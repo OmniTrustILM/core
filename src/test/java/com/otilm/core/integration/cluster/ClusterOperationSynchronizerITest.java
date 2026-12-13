@@ -138,20 +138,23 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
             var reconcile = Operation.TRUSTED_CERTIFICATE_RECONCILE;
             Node holder = cluster.newNode();
             holder.acquireLock(reconcile);
-            ExecutorService waiterThread = Executors.newSingleThreadExecutor();
 
-            // when
-            Future<?> waiter = waiterThread
-                    .submit(() -> new TransactionTemplate(transactionManager)
-                            .executeWithoutResult(status -> synchronizer.lock(reconcile)));
+            // closing the executor waits for the waiter, so the holder is released first, also when a step fails
+            try (ExecutorService waiterThread = Executors.newSingleThreadExecutor()) {
+                try {
+                    // when
+                    Future<?> waiter = waiterThread
+                            .submit(() -> new TransactionTemplate(transactionManager)
+                                    .executeWithoutResult(status -> synchronizer.lock(reconcile)));
 
-            // then
-            try {
-                assertThatThrownBy(() -> waiter.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
-                holder.releaseAndAwaitTransactionEnd();
-                assertThatNoException().isThrownBy(() -> waiter.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS));
-            } finally {
-                waiterThread.shutdownNow();
+                    // then
+                    assertThatThrownBy(() -> waiter.get(500, TimeUnit.MILLISECONDS))
+                            .isInstanceOf(TimeoutException.class);
+                    holder.releaseAndAwaitTransactionEnd();
+                    assertThatNoException().isThrownBy(() -> waiter.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                } finally {
+                    holder.release();
+                }
             }
         }
 

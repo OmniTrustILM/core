@@ -477,8 +477,15 @@ public class TrustedCertificateServiceImpl
 
     private List<BulkItem> resolveUuids(List<String> certificateUuids, Purposes requested, OffsetDateTime now) {
         List<BulkItem> items = new ArrayList<>();
+        // refused before the lookup, so the answer does not tell which certificates exist
+        boolean refusedByTheDeployment = requestsPlatformTrustFromDeployment(requested, null);
         for (String reference : distinctReferences(certificateUuids)) {
             BulkItem item = new BulkItem(reference);
+            if (refusedByTheDeployment) {
+                item.refuse(DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE);
+                items.add(item);
+                continue;
+            }
             Optional<Certificate> certificate = parseUuid(reference).flatMap(certificateRepository::findByUuid);
             if (certificate.isPresent()) {
                 perItem(item, () -> prepare(item, certificate.get(), requested, now));

@@ -39,10 +39,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>
  * Instances starting together take turns on the cluster lock the comparison with the platform uses. One transaction
- * holds the lock and nothing else; each certificate changes in a short transaction of its own, since an import commits
- * on its own and would wait on a lock holder's row locks. A run that fails midway keeps what it committed, and the next
- * start completes it. Besides the lock, the sync shares only the sync record and the writer's row insert with the
- * comparison.
+ * holds the lock and nothing else; each certificate changes in a short transaction of its own, so a failure rolls back
+ * only that certificate's changes. A run that fails midway keeps what it committed, and the next start completes it.
+ * Besides the lock, the sync shares only the sync record and the writer's row insert with the comparison.
  */
 @Slf4j
 @Component

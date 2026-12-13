@@ -36,6 +36,7 @@ import com.otilm.core.util.mockbeans.ProducerMocks;
 import java.security.cert.X509Certificate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -286,7 +287,8 @@ class TrustedCertificateSelfHostedITest extends BaseSpringBootTest {
     void reportsTheBundleSync_whenReadingThePlatformTrust() {
         // given
         var failedSync = "Some certificates of the deployment configuration could not be synced";
-        writer.recordSyncSucceeded(OffsetDateTime.now(ZoneOffset.UTC));
+        var lastSuccess = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        writer.recordSyncSucceeded(lastSuccess);
         writer.recordSyncFailed(failedSync);
 
         // when
@@ -297,6 +299,7 @@ class TrustedCertificateSelfHostedITest extends BaseSpringBootTest {
         assertThat(platform.getSource()).isEqualTo(TrustedCertificatePlatformSource.DEPLOYMENT);
         assertThat(platform.getSync().isInitialImportDone()).isTrue();
         assertThat(platform.getSync().getLastError()).isEqualTo(failedSync);
+        assertThat(platform.getSync().getLastSuccessfulCheckAt()).isAtSameInstantAs(lastSuccess);
         assertThat(platform.getSync().getLastApply()).isNull();
     }
 

@@ -190,15 +190,13 @@ class TrustedCertificateServiceImplTest {
     }
 
     @Test
-    void refusesEveryItem_whenAddingThePlatformPurposeFromTheDeployment() {
+    void refusesEveryItemAlikeWithoutLookingItUp_whenAddingThePlatformPurposeFromTheDeployment() {
         // given
         stubPlatformTrustFromTheDeployment();
-        X509CertificateEntity first = aTrustedRow(false, false).getCertificate();
-        X509CertificateEntity second = aTrustedRow(false, false).getCertificate();
-        when(certificateRepository.findByUuid(first.getUuid())).thenReturn(Optional.of(first));
-        when(certificateRepository.findByUuid(second.getUuid())).thenReturn(Optional.of(second));
+        String inventoryCertificateUuid = aTrustedRow(false, false).getCertificate().getUuid().toString();
+        String unknownCertificateUuid = UUID.randomUUID().toString();
         TrustedCertificateAddRequestDto request = new TrustedCertificateAddRequestDto();
-        request.setCertificateUuids(List.of(first.getUuid().toString(), second.getUuid().toString()));
+        request.setCertificateUuids(List.of(inventoryCertificateUuid, unknownCertificateUuid));
         request.setPurposes(EnumSet.allOf(TrustedCertificatePurpose.class));
 
         // when
@@ -209,7 +207,7 @@ class TrustedCertificateServiceImplTest {
                 .extracting(TrustedCertificateBulkItemDto::isSuccess, TrustedCertificateBulkItemDto::getMessage)
                 .containsExactly(tuple(false, DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE),
                         tuple(false, DeploymentBundlePlatformTrust.NOT_MANAGED_MESSAGE));
-        verifyNoInteractions(writer);
+        verifyNoInteractions(certificateRepository, writer);
         verify(platformTrustManager, never()).apply();
     }
 

@@ -118,7 +118,6 @@ public class TrustedCertificatesConfig {
             } catch (CertificateException | IllegalArgumentException e) {
                 // an entry that is not even Base64 is skipped like any other unreadable one, rather than stop startup;
                 // the parser keeps no cause, so a stack trace would only show where it gave up
-                logger.debug("Cannot parse trusted certificate: {}", rfcCert);
                 logger
                         .warn("Skipped trusted certificate {} of the deployment configuration, which cannot be parsed: {}",
                                 entry, e.getMessage());
