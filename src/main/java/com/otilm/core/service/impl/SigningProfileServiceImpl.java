@@ -1752,8 +1752,8 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 .undeclaredAllowedNames(definitions, Objects.requireNonNullElse(allowed, Set.of()));
         if (!undeclared.isEmpty()) {
             throw new ValidationException(ValidationError
-                    .create("Allowed signing request attributes name neither a declared group nor an ungrouped signing request attribute: {}",
-                            undeclared));
+                    .create("Entries {} in allowedSigningRequestAttributes must name a declared signing request attribute or "
+                            + "group", undeclared));
         }
     }
 

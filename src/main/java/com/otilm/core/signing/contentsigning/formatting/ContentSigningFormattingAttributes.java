@@ -175,8 +175,8 @@ public class ContentSigningFormattingAttributes {
     }
 
     /**
-     * A profile allows a grouped signing request attribute by its group. The group therefore needs a name a profile can
-     * list.
+     * A profile can allow a grouped signing request attribute by its group. The group therefore needs a name a profile
+     * can list.
      */
     private static void requireNoBlankGroup(List<DataAttribute> declaredSigningRequestDataAttributes) {
         for (DataAttribute declared : declaredSigningRequestDataAttributes) {
