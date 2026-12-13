@@ -133,7 +133,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
     class Lock {
 
         @Test
-        void acquiresTheLock_whenTheHolderTransactionEnds() throws Exception {
+        void acquiresTheLock_whenTheHolderTransactionEnds() {
             // given
             var reconcile = Operation.TRUSTED_CERTIFICATE_RECONCILE;
             Node holder = cluster.newNode();
