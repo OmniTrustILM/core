@@ -1,6 +1,7 @@
 com/otilm/core/integration/ApplicationITest.java
 com/otilm/core/integration/api/tsp/TspControllerITest.java
 com/otilm/core/integration/api/tsp/TspSigningProfileControllerITest.java
+com/otilm/core/integration/attribute/AttributeSchemaVersionUpgradeITest.java
 com/otilm/core/integration/auth/oauth2/OAuth2LoginControllerITest.java
 com/otilm/core/integration/cbom/CbomSyncSkipRetentionSweeperITest.java
 com/otilm/core/integration/cbom/CryptoAssetInventoryITest.java

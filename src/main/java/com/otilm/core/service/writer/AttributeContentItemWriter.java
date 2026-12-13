@@ -8,6 +8,10 @@ import com.otilm.core.dao.repository.AttributeContentItemRepository;
 import com.otilm.core.serialization.AttributeContentJson;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.StringJoiner;
 import java.util.UUID;
 import org.hibernate.query.NativeQuery;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -89,6 +93,35 @@ public class AttributeContentItemWriter {
     @Transactional
     public void storePlaintext(UUID itemUuid, AttributeContent plaintext) {
         contentItemRepository.storePlaintext(itemUuid, AttributeContentJson.render(plaintext));
+    }
+
+    /** Replaces an encrypted row's placeholder, keeping its ciphertext; a row decrypted meanwhile is left alone. */
+    @Transactional
+    public void replaceEncryptedPlaceholder(UUID itemUuid, AttributeContent placeholder) {
+        contentItemRepository.replaceEncryptedPlaceholder(itemUuid, AttributeContentJson.render(placeholder));
+    }
+
+    /**
+     * Rewrites plaintext rows in place with new values in one statement, so their mappings stay where they are. A row
+     * whose new value the definition already stores, or that shares its new value with another row given, keeps its old
+     * value.
+     *
+     * @return the number of rows rewritten
+     */
+    @Transactional
+    public int rewritePlaintext(Map<UUID, AttributeContent> valuesByRow) {
+        if (valuesByRow.isEmpty()) {
+            return 0;
+        }
+        Set<String> renderings = new HashSet<>();
+        StringJoiner rows = new StringJoiner(",", "[", "]");
+        valuesByRow.forEach((uuid, value) -> {
+            String rendering = AttributeContentJson.render(value);
+            if (renderings.add(rendering)) {
+                rows.add("{\"uuid\":\"" + uuid + "\",\"json\":" + rendering + "}");
+            }
+        });
+        return contentItemRepository.rewritePlaintext(rows.toString());
     }
 
     /**
