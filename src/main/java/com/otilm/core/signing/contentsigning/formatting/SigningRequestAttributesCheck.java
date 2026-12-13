@@ -35,8 +35,8 @@ public final class SigningRequestAttributesCheck {
 
     /**
      * Refuses the request, naming every attribute that is a signing profile attribute, undeclared, sent twice, not
-     * allowed by the profile, or refused by its definition. The refusal leaves out each value, which may be personal
-     * data.
+     * allowed by the profile, or refused by its definition, and any attribute sent without a name. The refusal leaves
+     * out each value, which may be personal data.
      */
     public static void requireAccepted(String profileName, ContentSigningFormattingDefinitions definitions,
             Set<String> allowed, List<RequestAttribute> requested) throws SigningEngineException {
