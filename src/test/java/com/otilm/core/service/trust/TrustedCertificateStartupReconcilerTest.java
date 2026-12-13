@@ -12,13 +12,19 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class TrustedCertificateStartupReconcilerTest {
 
     @Mock
+    private PlatformTrustManager platformTrustManager;
+    @Mock
     private TrustedCertificateReconciler reconciler;
+    @Mock
+    private DeploymentBundleSync bundleSync;
 
     @InjectMocks
     private TrustedCertificateStartupReconciler startupReconciler;
@@ -56,6 +62,7 @@ class TrustedCertificateStartupReconcilerTest {
     @Test
     void neverFailsStartup_whenTheReconciliationFails() {
         // given
+        when(platformTrustManager.isManaged()).thenReturn(true);
         when(reconciler.reconcile()).thenThrow(new IllegalStateException("database unavailable"));
 
         // when
@@ -65,11 +72,41 @@ class TrustedCertificateStartupReconcilerTest {
         assertThatNoException().isThrownBy(onApplicationReady);
     }
 
+    @Test
+    void comparesWithThePlatform_whenPlatformTrustIsManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(true);
+        when(reconciler.reconcile()).thenReturn(ReconcileOutcome.reconciled(0, 0, 0, 0));
+
+        // when
+        startupReconciler.reconcileAtStartup();
+
+        // then
+        verify(reconciler).reconcile();
+        verifyNoInteractions(bundleSync);
+    }
+
+    @Test
+    void syncsTheDeploymentBundle_whenPlatformTrustIsNotManaged() {
+        // given
+        when(platformTrustManager.isManaged()).thenReturn(false);
+        when(bundleSync.sync()).thenReturn(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 1, 0, 0, 0));
+
+        // when
+        startupReconciler.reconcileAtStartup();
+
+        // then
+        verify(bundleSync).sync();
+        verifyNoInteractions(reconciler);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private ApplicationContextRunner createStartupContext() {
         return new ApplicationContextRunner()
+                .withBean(PlatformTrustManager.class, () -> platformTrustManager)
                 .withBean(TrustedCertificateReconciler.class, () -> reconciler)
+                .withBean(DeploymentBundleSync.class, () -> bundleSync)
                 .withUserConfiguration(TrustedCertificateStartupReconciler.class);
     }
 }

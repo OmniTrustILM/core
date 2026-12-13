@@ -1,16 +1,15 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformSource;
-import com.otilm.api.model.client.trustedcertificate.v2.PlatformBundleCertificateDto;
 import com.otilm.core.config.TrustedCertificatesConfig;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.provisioning.ProvisioningApplyStatusDTO;
 import com.otilm.core.util.CertificateUtil;
 import java.security.GeneralSecurityException;
 import java.security.cert.X509Certificate;
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -43,14 +42,23 @@ public class DeploymentBundlePlatformTrust implements PlatformTrustManager {
                 : TrustedCertificatePlatformSource.DEPLOYMENT;
     }
 
-    /** The bundle's certificates; {@code expiring} is left for the caller, which knows the threshold. */
     @Override
-    public List<PlatformBundleCertificateDto> bundle() {
-        return trustedCertificatesConfig
-                .getTrustedCertificates()
-                .stream()
-                .map(DeploymentBundlePlatformTrust::toBundleCertificate)
-                .toList();
+    public boolean isPlatformTrustFromDeployment(TrustedCertificate row) {
+        return true;
+    }
+
+    /**
+     * The bundle's certificates once each: a bundle can carry one certificate several times, as the chart's generated
+     * administrator CA can be. An entry the parser could not read is not here, so Core does not trust it.
+     */
+    @Override
+    public List<BundleCertificate> bundle() {
+        Map<String, BundleCertificate> byFingerprint = new LinkedHashMap<>();
+        for (X509Certificate certificate : trustedCertificatesConfig.getTrustedCertificates()) {
+            String fingerprint = fingerprintOf(certificate);
+            byFingerprint.putIfAbsent(fingerprint, new BundleCertificate(fingerprint, certificate));
+        }
+        return List.copyOf(byFingerprint.values());
     }
 
     @Override
@@ -78,26 +86,11 @@ public class DeploymentBundlePlatformTrust implements PlatformTrustManager {
         return Optional.empty();
     }
 
-    private static PlatformBundleCertificateDto toBundleCertificate(X509Certificate certificate) {
-        PlatformBundleCertificateDto dto = new PlatformBundleCertificateDto();
-        dto.setSubject(certificate.getSubjectX500Principal().getName());
-        dto.setIssuer(certificate.getIssuerX500Principal().getName());
-        dto.setSerialNumber(certificate.getSerialNumber().toString(16));
-        dto.setFingerprint(fingerprintOf(certificate));
-        dto.setNotBefore(toUtc(certificate.getNotBefore().toInstant()));
-        dto.setNotAfter(toUtc(certificate.getNotAfter().toInstant()));
-        return dto;
-    }
-
     private static String fingerprintOf(X509Certificate certificate) {
         try {
             return CertificateUtil.getThumbprint(certificate);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Cannot compute the fingerprint of a parsed bundle certificate", e);
         }
-    }
-
-    private static OffsetDateTime toUtc(Instant instant) {
-        return instant.atOffset(ZoneOffset.UTC);
     }
 }

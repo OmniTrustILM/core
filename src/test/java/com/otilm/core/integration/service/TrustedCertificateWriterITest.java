@@ -852,6 +852,171 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         assertThat(sync.getLastError()).isNull();
     }
 
+    @Test
+    void deletesTheRow_whenItHasOnlyTheValidationPurpose() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate validationOnly = writer.insert(ca, true, false, null);
+
+        // when
+        boolean gone = writer.deleteUnlessTrustedForThePlatform(validationOnly.getUuid());
+
+        // then
+        assertThat(gone).isTrue();
+        assertThat(trustedCertificateRepository.findById(validationOnly.getUuid())).isEmpty();
+        assertThat(x509CertificateRepository.findByUuid(ca.getUuid()).orElseThrow().getTrustedCa()).isFalse();
+    }
+
+    @Test
+    void keepsTheRow_whenItHasThePlatformPurpose() {
+        // given
+        TrustedCertificate bundleRow = writer.insert(persistCa(false), true, true, null);
+
+        // when
+        boolean gone = writer.deleteUnlessTrustedForThePlatform(bundleRow.getUuid());
+
+        // then
+        assertThat(gone).isFalse();
+        assertThat(trustedCertificateRepository.findById(bundleRow.getUuid())).isPresent();
+    }
+
+    @Test
+    void addsThePlatformPurposeWithoutAState_whenAddingDeploymentPlatformTrustToAValidationRow() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate validationOnly = writer.insert(ca, true, false, null);
+        clearInvocations(validationProducer);
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer
+                .addDeploymentPlatformTrust(validationOnly.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.UPDATED);
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(validationOnly.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatform()).isTrue();
+        assertThat(reloaded.isValidation()).isTrue();
+        assertThat(reloaded.getPlatformState()).isNull();
+        assertThat(reloaded.isPlatformRemovalPending()).isFalse();
+        verify(validationProducer, never()).produceMessage(any());
+    }
+
+    @Test
+    void clearsWhatManagedTrustLeft_whenAddingDeploymentPlatformTrustToAManagedRow() {
+        // given
+        TrustedCertificate managed = writer
+                .insert(persistCa(false), false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.recordPlatformUuid(managed.getUuid(), "p1");
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer.addDeploymentPlatformTrust(managed.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.UPDATED);
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(managed.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatform()).isTrue();
+        assertThat(reloaded.getPlatformUuid()).isNull();
+        assertThat(reloaded.getPlatformState()).isNull();
+        assertThat(reloaded.getPlatformStateCheckedAt()).isNull();
+    }
+
+    @Test
+    void answersUnchanged_whenTheRowAlreadyHasDeploymentPlatformTrust() {
+        // given
+        TrustedCertificate bundleRow = writer.insert(persistCa(false), false, true, null);
+        OffsetDateTime updatedAt = trustedCertificateRepository
+                .findById(bundleRow.getUuid())
+                .orElseThrow()
+                .getUpdatedAt();
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer.addDeploymentPlatformTrust(bundleRow.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.UNCHANGED);
+        assertThat(trustedCertificateRepository.findById(bundleRow.getUuid()).orElseThrow().getUpdatedAt())
+                .isEqualTo(updatedAt);
+    }
+
+    @Test
+    void answersMissing_whenAddingDeploymentPlatformTrustToARowThatIsGone() {
+        // given
+        TrustedCertificate removed = writer.insert(persistCa(false), true, false, null);
+        writer.delete(removed.getUuid());
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer.addDeploymentPlatformTrust(removed.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.MISSING);
+    }
+
+    @Test
+    void keepsTheRowWithValidation_whenDroppingDeploymentPlatformTrust() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate bothPurposes = writer.insert(ca, true, true, null);
+        clearInvocations(validationProducer);
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer
+                .dropDeploymentPlatformTrust(bothPurposes.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.UPDATED);
+        TrustedCertificate reloaded = trustedCertificateRepository.findById(bothPurposes.getUuid()).orElseThrow();
+        assertThat(reloaded.isPlatform()).isFalse();
+        assertThat(reloaded.isValidation()).isTrue();
+        assertThat(reloaded.isPlatformRemovalPending()).isFalse();
+        assertThat(x509CertificateRepository.findByUuid(ca.getUuid()).orElseThrow().getTrustedCa()).isTrue();
+        verify(validationProducer, never()).produceMessage(any());
+    }
+
+    @Test
+    void deletesThePlatformOnlyRow_whenDroppingDeploymentPlatformTrust() {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        TrustedCertificate platformOnly = writer.insert(ca, false, true, null);
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer
+                .dropDeploymentPlatformTrust(platformOnly.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.DELETED);
+        assertThat(trustedCertificateRepository.findById(platformOnly.getUuid())).isEmpty();
+        assertThat(certificateRepository.findById(ca.getUuid())).isPresent();
+    }
+
+    @Test
+    void deletesAPendingRemovalLeftByManagedTrust_whenDroppingDeploymentPlatformTrust() {
+        // given
+        TrustedCertificate removal = writer
+                .insert(persistCa(false), false, true, TrustedCertificatePlatformState.APPLIED);
+        writer.markRemovalPending(removal.getUuid());
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer.dropDeploymentPlatformTrust(removal.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.DELETED);
+        assertThat(trustedCertificateRepository.findById(removal.getUuid())).isEmpty();
+    }
+
+    @Test
+    void answersUnchanged_whenDroppingDeploymentPlatformTrustFromAValidationRow() {
+        // given
+        TrustedCertificate validationOnly = writer.insert(persistCa(false), true, false, null);
+
+        // when
+        TrustedCertificateWriter.DeploymentTrustChange change = writer
+                .dropDeploymentPlatformTrust(validationOnly.getUuid());
+
+        // then
+        assertThat(change).isEqualTo(TrustedCertificateWriter.DeploymentTrustChange.UNCHANGED);
+        assertThat(trustedCertificateRepository.findById(validationOnly.getUuid())).isPresent();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /**

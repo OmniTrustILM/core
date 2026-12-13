@@ -108,6 +108,7 @@ import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.RaProfile_;
 import com.otilm.core.dao.entity.RegistrationState;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.repository.CertificateContentRepository;
@@ -179,6 +180,7 @@ import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.lifecycle.CertificateStateMachine;
 import com.otilm.core.service.renewal.RenewalEligibility;
 import com.otilm.core.service.renewal.RenewalWindowWriter;
+import com.otilm.core.service.trust.PlatformTrustManager;
 import com.otilm.core.service.v2.ExtendedAttributeService;
 import com.otilm.core.service.writer.CertificateRequestWriter;
 import com.otilm.core.service.writer.CertificateValidationWriter;
@@ -272,6 +274,8 @@ public class CertificateServiceImpl
 
     private static final String NOT_ISSUED_SUFFIX = " (Not Issued)";
     private static final String TRUSTED_CERTIFICATE_REFUSAL = "Certificate is trusted. Remove trust first.";
+    private static final String DEPLOYMENT_TRUST_REFUSAL = "Certificate is trusted by the platform through the "
+            + "deployment configuration.";
     private static final String DELETE_REFUSAL_TITLE = "Unable to delete certificate ";
 
     // The serial number, or "{commonName} (Not Issued)" for a certificate that has none yet
@@ -339,6 +343,7 @@ public class CertificateServiceImpl
     private CertificateProtocolAssociationRepository certificateProtocolAssociationRepository;
     private ApplicationEventPublisher applicationEventPublisher;
     private TrustedCertificateRepository trustedCertificateRepository;
+    private PlatformTrustManager platformTrustManager;
     private TrustedCertificateInternalService trustedCertificateInternalService;
     private ValidationProducer validationProducer;
     private AuthenticationCache authenticationCache;
@@ -637,6 +642,11 @@ public class CertificateServiceImpl
     @Autowired
     public void setTrustedCertificateRepository(TrustedCertificateRepository trustedCertificateRepository) {
         this.trustedCertificateRepository = trustedCertificateRepository;
+    }
+
+    @Autowired
+    public void setPlatformTrustManager(PlatformTrustManager platformTrustManager) {
+        this.platformTrustManager = platformTrustManager;
     }
 
     // Lazy: the trusted certificate service uploads certificates through a path that leads back here.
@@ -951,13 +961,14 @@ public class CertificateServiceImpl
                             .formatted(certificate.getCommonName(), certificate.getUuid().toString()));
         }
         // Checked before the location removals below, which reach connectors and cannot be rolled back.
-        if (trustedCertificateRepository.existsByCertificateUuid(certificate.getUuid())) {
+        Optional<TrustedCertificate> trust = trustedCertificateRepository.findByCertificateUuid(certificate.getUuid());
+        if (trust.isPresent()) {
+            String refusal = trustRefusalOf(trust.get());
             certificateEventHistoryService
                     .addEventHistorySurvivingRollback(certificate.getUuid(), CertificateEvent.DELETE,
-                            CertificateEventStatus.FAILED, TRUSTED_CERTIFICATE_REFUSAL, null);
+                            CertificateEventStatus.FAILED, refusal, null);
             throw new ValidationException("Could not delete certificate %s with UUID %s: %s"
-                    .formatted(certificate.getCommonName(), certificate.getUuid().toString(),
-                            TRUSTED_CERTIFICATE_REFUSAL));
+                    .formatted(certificate.getCommonName(), certificate.getUuid().toString(), refusal));
         }
         refuseDeleteWhileSigningProfilesHold(certificate);
 
@@ -1178,9 +1189,12 @@ public class CertificateServiceImpl
                             "The certificate cannot be found or cannot be authorized for deletion.");
         }
 
-        List<UUID> trustedUuids = trustedCertificateRepository.findCertificateUuidsByCertificateUuidIn(permittedUuids);
-        refuseTrustedCertificates(trustedUuids, loggedUserUuid);
-        permittedUuids = permittedUuids.stream().filter(uuid -> !trustedUuids.contains(uuid)).toList();
+        Map<UUID, String> trustRefusals = trustedCertificateRepository
+                .findAllByCertificateUuidIn(permittedUuids)
+                .stream()
+                .collect(Collectors.toMap(TrustedCertificate::getCertificateUuid, this::trustRefusalOf));
+        refuseTrustedCertificates(trustRefusals, loggedUserUuid);
+        permittedUuids = permittedUuids.stream().filter(uuid -> !trustRefusals.containsKey(uuid)).toList();
 
         if (permittedUuids.isEmpty()) {
             return 0;
@@ -1239,22 +1253,33 @@ public class CertificateServiceImpl
     }
 
     /**
+     * Why a trusted certificate cannot be deleted. Platform trust set in the deployment configuration cannot be removed
+     * in ILM, so its refusal names where it is changed instead of pointing to Remove.
+     */
+    private String trustRefusalOf(TrustedCertificate trust) {
+        return trust.isPlatform() && platformTrustManager.isPlatformTrustFromDeployment(trust)
+                ? DEPLOYMENT_TRUST_REFUSAL
+                : TRUSTED_CERTIFICATE_REFUSAL;
+    }
+
+    /**
      * Records the refused delete in the history of each trusted certificate the batch skipped and tells the requester.
      * Only permitted certificates reach this, so the notification may name them, as the single delete does. It is sent
      * once the batch commits, so a notification that cannot be sent never stops the deletion.
      */
-    private void refuseTrustedCertificates(List<UUID> trustedUuids, UUID loggedUserUuid) {
-        if (trustedUuids.isEmpty()) {
+    private void refuseTrustedCertificates(Map<UUID, String> trustRefusals, UUID loggedUserUuid) {
+        if (trustRefusals.isEmpty()) {
             return;
         }
-        for (Certificate trusted : certificateRepository.findAllById(trustedUuids)) {
+        for (Certificate trusted : certificateRepository.findAllById(trustRefusals.keySet())) {
             log.info("Unable to delete certificate {}. The certificate is trusted.", trusted.getUuid());
+            String trustRefusal = trustRefusals.get(trusted.getUuid());
             certificateEventHistoryService
                     .addEventHistory(trusted.getUuid(), CertificateEvent.DELETE, CertificateEventStatus.FAILED,
-                            TRUSTED_CERTIFICATE_REFUSAL, (String) null);
+                            trustRefusal, (String) null);
             String refusal = "Could not delete certificate %s with UUID %s: %s"
                     .formatted(CertificateUtil.formatCommonName(trusted.getCommonName()), trusted.getUuid(),
-                            TRUSTED_CERTIFICATE_REFUSAL);
+                            trustRefusal);
             InternalNotificationEventData notification = new InternalNotificationEventData(
                     DELETE_REFUSAL_TITLE + trusted.getUuid(), refusal);
             applicationEventPublisher
