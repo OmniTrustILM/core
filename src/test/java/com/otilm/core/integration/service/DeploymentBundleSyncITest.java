@@ -282,7 +282,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
     }
 
     @Test
-    void givesUpAndWritesNothing_whenAnotherInstanceHoldsTheSyncPastTheTimeout() throws Exception {
+    void givesUp_whenAnotherInstanceHoldsTheSyncPastTheTimeout() throws Exception {
         // given
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch held = new CountDownLatch(1);

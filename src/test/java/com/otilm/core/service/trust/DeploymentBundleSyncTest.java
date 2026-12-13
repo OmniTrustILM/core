@@ -170,7 +170,7 @@ class DeploymentBundleSyncTest {
     }
 
     @Test
-    void goesOnAndRecordsTheFailure_whenOneImportFails() throws Exception {
+    void reportsAPartialFailure_whenOneImportFails() throws Exception {
         // given
         BundleCertificate unstorable = createBundleEntry("aa01");
         BundleCertificate storable = createBundleEntry("bb02");
@@ -226,7 +226,7 @@ class DeploymentBundleSyncTest {
     }
 
     @Test
-    void returnsLockNotAcquiredAndRecordsNothing_whenTheLockWaitTimesOut() {
+    void returnsLockNotAcquired_whenTheLockWaitTimesOut() {
         // given
         when(platformTrustManager.isManaged()).thenReturn(false);
         doThrow(new QueryTimeoutException("canceling statement due to statement timeout"))
