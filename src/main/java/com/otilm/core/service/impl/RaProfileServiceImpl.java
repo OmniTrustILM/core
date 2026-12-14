@@ -372,9 +372,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                             + "request attributes of its own");
         }
         Optional<RaProfileDto> updated = transactionTemplate.execute(status -> {
-            if (definesAttributes) {
-                requireAuthorityLeftUnchanged(raProfile.getUuid(), checkedAuthorityUuid);
-            }
+            requireAuthorityLeftUnchanged(raProfile.getUuid(), checkedAuthorityUuid);
             return raProfileRepository.findByUuid(raProfileUuid).map(entity -> {
                 requestAttributeService.updateConfiguration(entity, request);
                 RaProfileDto dto = toDto(entity);

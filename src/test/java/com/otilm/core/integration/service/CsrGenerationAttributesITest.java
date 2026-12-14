@@ -103,7 +103,7 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
     private RaProfile newProfileWithAuthority(String authorityInstanceUuid, AttributeSetMergeMode mergeMode) {
         Connector connector = new Connector();
-        connector.setUrl("http://localhost");
+        connector.setUrl("http://localhost/" + UUID.randomUUID());
         connector.setVersion(ConnectorVersion.V1);
         connector.setStatus(ConnectorStatus.CONNECTED);
         connector = connectorRepository.save(connector);
@@ -336,6 +336,36 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(saving).isInstanceOf(CertificateTypesUnavailableException.class);
+        assertThat(writerStoredSet(raProfile)).isEmpty();
+    }
+
+    @Test
+    void refusesRequestAttributes_whenTheRaProfileMovesToAnotherAuthorityDuringTheTypesLookup() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("10", AttributeSetMergeMode.MERGE);
+        RaProfile otherAuthorityProfile = newProfileWithAuthority("11", AttributeSetMergeMode.MERGE);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenAnswer(invocation -> {
+            RaProfile moving = raProfileRepository.findById(raProfile.getUuid()).orElseThrow();
+            moving.setAuthorityInstanceReferenceUuid(otherAuthorityProfile.getAuthorityInstanceReferenceUuid());
+            raProfileRepository.save(moving);
+            return Set.of(CertificateType.X509);
+        });
+        DataAttributeV3 server = aMappedDataAttribute()
+                .withUuid(UUID.randomUUID())
+                .withName("server")
+                .mappingRdn("2.5.4.3")
+                .build();
+        RaProfileCertificateRequestAttributesUpdateDto x509Attributes = updateWith(server);
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                        x509Attributes);
+
+        // then
+        assertThatThrownBy(saving)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("moved to another authority");
         assertThat(writerStoredSet(raProfile)).isEmpty();
     }
 
