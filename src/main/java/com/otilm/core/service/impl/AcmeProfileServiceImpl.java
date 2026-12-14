@@ -23,6 +23,7 @@ import com.otilm.api.model.core.scheduler.PaginationRequestDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.Secret;
@@ -69,6 +70,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     private final AcmeProfileRepository acmeProfileRepository;
     private AcmeAccountRepository acmeAccountRepository;
     private RaProfileInternalService raProfileService;
+    private AuthorityCertificateTypes authorityCertificateTypes;
     private ExtendedAttributeService extendedAttributeService;
     private AttributeEngine attributeEngine;
     private ProtocolCertificateAssociationsRepository certificateAssociationRepository;
@@ -169,7 +171,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null && !request.getRaProfileUuid().isEmpty()) {
-            raProfile = getRaProfile(request.getRaProfileUuid());
+            raProfile = getX509RaProfile(request.getRaProfileUuid());
             if (ValidatorUtil.containsUnreservedCharacters(raProfile.getName())) {
                 throw new ValidationException(ValidationError
                         .create("RA Profile name can contain only unreserved URI characters (alphanumeric, hyphen, period, underscore, and tilde)"));
@@ -244,7 +246,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null) {
-            raProfile = getRaProfile(request.getRaProfileUuid());
+            raProfile = getX509RaProfile(request.getRaProfileUuid());
             if (ValidatorUtil.containsUnreservedCharacters(raProfile.getName())) {
                 throw new ValidationException(ValidationError
                         .create("RA Profile name can contain only unreserved URI characters (alphanumeric, hyphen, period, underscore, and tilde)"));
@@ -636,7 +638,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.UPDATE)
     public void updateRaProfile(SecuredUUID uuid, String raProfileUuid) throws NotFoundException {
         AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
-        RaProfile newRaProfile = getRaProfile(raProfileUuid);
+        RaProfile newRaProfile = getX509RaProfile(raProfileUuid);
         acmeProfile.setRaProfile(newRaProfile);
         acmeProfileRepository.save(acmeProfile);
         acmeAccountRepository.updateRaProfileForDefaultAccounts(acmeProfile.getUuid(), newRaProfile.getUuid());
@@ -698,8 +700,10 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         // Since there are is no parent to the ACME Profile, exclusive parent permission evaluation need not be done
     }
 
-    private RaProfile getRaProfile(String uuid) throws NotFoundException {
-        return raProfileService.getRaProfileEntity(SecuredUUID.fromString(uuid));
+    private RaProfile getX509RaProfile(String uuid) throws NotFoundException {
+        RaProfile raProfile = raProfileService.getRaProfileEntity(SecuredUUID.fromString(uuid));
+        authorityCertificateTypes.requireX509ForProtocol(raProfile);
+        return raProfile;
     }
 
     private AcmeProfile getAcmeProfileEntity(SecuredUUID uuid) throws NotFoundException {
@@ -723,5 +727,10 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
             commentService.removeObjectComments(Resource.ACME_PROFILE, acmeProfile.getUuid());
             acmeProfileRepository.delete(acmeProfile);
         }
+    }
+
+    @Autowired
+    public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
+        this.authorityCertificateTypes = authorityCertificateTypes;
     }
 }
