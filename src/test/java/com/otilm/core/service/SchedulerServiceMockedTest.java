@@ -383,7 +383,9 @@ class SchedulerServiceMockedTest {
         ThrowingCallable deleteUnknownJob = () -> schedulerService.deleteScheduledJob(unknownJobUuid);
 
         // then
-        assertThatThrownBy(deleteUnknownJob).isInstanceOf(NotFoundException.class).hasMessageContaining(unknownJobUuid);
+        assertThatThrownBy(deleteUnknownJob)
+                .isInstanceOf(NotFoundException.class)
+                .hasMessage("Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found.");
         verify(schedulerApiClient, never()).deleteScheduledJob(anyString());
         verify(scheduledJobsRepository, never()).deleteById(any());
     }
@@ -477,8 +479,26 @@ class SchedulerServiceMockedTest {
         // then
         assertThatThrownBy(readHistoryOfUnknownJob)
                 .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining(unknownJobUuid);
+                .hasMessage("Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found.");
         verifyNoInteractions(scheduledJobHistoryRepository);
+    }
+
+    @Test
+    void throwsValidation_whenReadingHistoryWithPageNumberZeroOfAJobThatDoesNotExist() {
+        // given
+        var unknownJobUuid = UUID.randomUUID().toString();
+        var pageNumberBelowOne = new PaginationRequestDto();
+        pageNumberBelowOne.setPageNumber(0);
+
+        // when
+        ThrowingCallable readHistoryWithInvalidPage = () -> schedulerService
+                .getScheduledJobHistory(SecurityFilter.create(), pageNumberBelowOne, unknownJobUuid);
+
+        // then
+        assertThatThrownBy(readHistoryWithInvalidPage)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Page number must be at least 1");
+        verifyNoInteractions(scheduledJobsRepository, scheduledJobHistoryRepository);
     }
 
     @Test

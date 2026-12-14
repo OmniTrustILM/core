@@ -205,6 +205,7 @@ public class SchedulerServiceImpl implements SchedulerExternalService, Scheduler
     @ExternalAuthorization(resource = Resource.SCHEDULED_JOB, action = ResourceAction.DETAIL)
     public ScheduledJobHistoryResponseDto getScheduledJobHistory(final SecurityFilter filter,
             final PaginationRequestDto paginationRequestDto, final String uuid) throws NotFoundException {
+        RequestValidatorHelper.revalidatePaginationRequestDto(paginationRequestDto);
         if (!scheduledJobsRepository.existsById(UUID.fromString(uuid))) {
             throw new NotFoundException(ScheduledJob.class, uuid);
         }
@@ -212,7 +213,6 @@ public class SchedulerServiceImpl implements SchedulerExternalService, Scheduler
         final TriFunction<Root<ScheduledJobHistory>, CriteriaBuilder, CriteriaQuery<?>, Predicate> additionalWhereClause = (
                 root, cb, cr) -> FilterPredicatesBuilder.constructFilterForJobHistory(cb, root, UUID.fromString(uuid));
 
-        RequestValidatorHelper.revalidatePaginationRequestDto(paginationRequestDto);
         final Pageable pageable = PageRequest
                 .of(paginationRequestDto.getPageNumber() - 1, paginationRequestDto.getItemsPerPage());
         final List<ScheduledJobHistory> scheduledJobHistoryList = scheduledJobHistoryRepository
