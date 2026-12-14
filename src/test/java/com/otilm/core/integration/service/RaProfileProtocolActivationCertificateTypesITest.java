@@ -16,6 +16,7 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
+import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.entity.cmp.CmpProfile;
@@ -192,6 +193,40 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
         assertThat(isActivated(protocol)).isFalse();
     }
 
+    @ParameterizedTest
+    @EnumSource(value = Protocol.class, names = "EST", mode = EnumSource.Mode.EXCLUDE)
+    void refusesActivation_whenTheRaProfileMovesToAnotherAuthorityWhileTheConnectorAnswers(Protocol protocol)
+            throws Exception {
+        // given — the connector reports X.509 for the authority read before it was asked
+        connectorServer
+                .stubFor(post(urlEqualTo(CERTIFICATE_TYPES_PATH))
+                        .willReturn(okJson("[{\"certificateType\":\"X.509\"}]")));
+        stubNoCertificateAttributes();
+        CountDownLatch release = responseGate.hold();
+
+        try (ExecutorService activator = new DelegatingSecurityContextExecutorService(
+                Executors.newSingleThreadExecutor())) {
+            Future<?> activation = activator.submit(() -> {
+                activateWithoutAttributes(protocol);
+                return null;
+            });
+            responseGate.awaitHeld();
+            moveTheRaProfileToAnotherAuthorityOfTheConnector();
+            release.countDown();
+
+            // when
+            ThrowingCallable awaitActivation = () -> activation.get(10, TimeUnit.SECONDS);
+
+            // then
+            assertThatThrownBy(awaitActivation)
+                    .isInstanceOfSatisfying(ExecutionException.class,
+                            thrown -> assertThat(thrown.getCause())
+                                    .isInstanceOf(ValidationException.class)
+                                    .hasMessageContaining("changed at the same time"));
+        }
+        assertThat(isActivated(protocol)).isFalse();
+    }
+
     @Test
     void activatesEst_whenTheRaProfileHasADateTimeAttribute() throws Exception {
         // given
@@ -243,6 +278,18 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
                         List
                                 .of(new RequestAttributeV3(attributeUuid, name, AttributeContentType.STRING,
                                         List.of(new StringAttributeContentV3("CVC")))));
+    }
+
+    private void moveTheRaProfileToAnotherAuthorityOfTheConnector() {
+        AuthorityInstanceReference other = new AuthorityInstanceReference();
+        other.setName("other-" + UUID.randomUUID());
+        other.setAuthorityInstanceUuid(UUID.randomUUID().toString());
+        other.setConnector(authority.authority().getConnector());
+        other = authorityInstanceReferenceRepository.save(other);
+        RaProfile raProfile = raProfileRepository.findByUuid(authority.raProfile().getSecuredUuid()).orElseThrow();
+        raProfile.setAuthorityInstanceReference(other);
+        raProfile.setAuthorityInstanceReferenceUuid(other.getUuid());
+        raProfileRepository.save(raProfile);
     }
 
     private void storeADateTimeAttributeOfTheRaProfile() throws Exception {

@@ -1284,9 +1284,11 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         }
     }
 
+    /** The authority of the RA profile and its attributes, as the lookup of the certificate types reads them. */
     private String serializedAttributesOf(UUID raProfileUuid, UUID connectorUuid) {
+        UUID authorityUuid = raProfileRepository.findAuthorityInstanceReferenceUuidByUuid(raProfileUuid).orElse(null);
         try {
-            return ATTRIBUTE_SERIALIZER
+            return authorityUuid + ATTRIBUTE_SERIALIZER
                     .writeValueAsString(attributeEngine
                             .getObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.RA_PROFILE, raProfileUuid)
