@@ -213,8 +213,8 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
 
             // then
             assertThatThrownBy(awaitEdit)
-                    .isInstanceOf(ExecutionException.class)
-                    .hasCauseInstanceOf(UnsupportedCertificateTypeException.class);
+                    .isInstanceOfSatisfying(ExecutionException.class, thrown -> assertThat(thrown.getCause())
+                            .isInstanceOf(UnsupportedCertificateTypeException.class));
         }
         assertThat(readDescription()).isEqualTo(ORIGINAL_DESCRIPTION);
     }

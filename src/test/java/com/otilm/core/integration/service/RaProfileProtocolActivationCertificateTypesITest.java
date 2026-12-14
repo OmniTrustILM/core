@@ -3,10 +3,17 @@ package com.otilm.core.integration.service;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.raprofile.ActivateAcmeForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateCmpForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateEstForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateScepForRaProfileRequestDto;
+import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
+import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
+import com.otilm.api.model.core.auth.Resource;
+import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
@@ -27,9 +34,17 @@ import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.RaProfileExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
+import com.otilm.core.util.builders.DataAttributeV3Builder;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,6 +52,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.concurrent.DelegatingSecurityContextExecutorService;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -83,13 +99,16 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
     @Autowired
     private EstProfileRepository estProfileRepository;
 
+    @Autowired
+    private AttributeEngine attributeEngine;
+
+    private final WireMockResponseGate responseGate = new WireMockResponseGate();
     private WireMockServer connectorServer;
     private AuthorityFixtures.Fixture authority;
 
     @BeforeEach
     void createRaProfileUnderAnAuthorityThatIssuesOnlyCvcs() {
-        connectorServer = new WireMockServer(LoopbackWireMock.options());
-        connectorServer.start();
+        connectorServer = LoopbackWireMock.start(responseGate);
         WireMock.configureFor(LoopbackWireMock.HOST, connectorServer.port());
         authority = AuthorityFixtures
                 .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
@@ -137,6 +156,38 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
     }
 
     @Test
+    void refusesEstActivation_whenTheAttributesOfTheRaProfileChangeWhileTheConnectorAnswers() throws Exception {
+        // given — the connector reports X.509 for the attributes read before it was asked
+        connectorServer
+                .stubFor(post(urlEqualTo(CERTIFICATE_TYPES_PATH))
+                        .willReturn(okJson("[{\"certificateType\":\"X.509\"}]")));
+        stubNoCertificateAttributes();
+        CountDownLatch release = responseGate.hold();
+
+        try (ExecutorService activator = new DelegatingSecurityContextExecutorService(
+                Executors.newSingleThreadExecutor())) {
+            Future<?> activation = activator.submit(() -> {
+                activateWithoutAttributes(Protocol.EST);
+                return null;
+            });
+            responseGate.awaitHeld();
+            changeTheAttributesOfTheRaProfile();
+            release.countDown();
+
+            // when
+            ThrowingCallable awaitActivation = () -> activation.get(10, TimeUnit.SECONDS);
+
+            // then
+            assertThatThrownBy(awaitActivation)
+                    .isInstanceOfSatisfying(ExecutionException.class,
+                            thrown -> assertThat(thrown.getCause())
+                                    .isInstanceOf(ValidationException.class)
+                                    .hasMessageContaining("changed at the same time"));
+        }
+        assertThat(isActivated(Protocol.EST)).isFalse();
+    }
+
+    @Test
     void throwsNotFound_whenTheAcmeProfileDoesNotExistAndTheAuthorityIssuesNoX509Certificates() {
         // given
         SecuredUUID unknownAcmeProfile = SecuredUUID.fromUUID(UUID.randomUUID());
@@ -152,6 +203,24 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void changeTheAttributesOfTheRaProfile() throws Exception {
+        UUID attributeUuid = UUID.randomUUID();
+        String name = "certificate-type";
+        UUID connectorUuid = authority.authority().getConnectorUuid();
+        attributeEngine
+                .updateDataAttributeDefinitions(connectorUuid, null, List
+                        .of(DataAttributeV3Builder.aDataAttribute().withUuid(attributeUuid).withName(name).build()));
+        attributeEngine
+                .updateObjectDataAttributesContent(
+                        ObjectAttributeContentInfo
+                                .builder(Resource.RA_PROFILE, authority.raProfile().getUuid())
+                                .connector(connectorUuid)
+                                .build(),
+                        List
+                                .of(new RequestAttributeV3(attributeUuid, name, AttributeContentType.STRING,
+                                        List.of(new StringAttributeContentV3("CVC")))));
+    }
 
     private void stubNoCertificateAttributes() {
         for (String operation : List.of("issue", "revoke")) {
