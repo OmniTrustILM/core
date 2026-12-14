@@ -8,9 +8,11 @@ import com.otilm.api.model.common.attribute.common.properties.DataAttributePrope
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.springframework.stereotype.Component;
 
 /** The attributes of a request for a card verifiable certificate, which a request of another type does not have. */
-public final class CvcRequestAttributes {
+@Component
+public class CvcRequestAttributes {
 
     public static final String HOLDER_REFERENCE_UUID = "82d05c39-97c1-4860-a110-cf3d17aadcc5";
     public static final String HOLDER_REFERENCE_ATTRIBUTE_NAME = "holderReference";
@@ -20,13 +22,11 @@ public final class CvcRequestAttributes {
 
     private static final Pattern HOLDER_REFERENCE = Pattern.compile(HOLDER_REFERENCE_PATTERN);
 
-    private CvcRequestAttributes() {
-    }
-
     public static boolean isHolderReference(String value) {
         return HOLDER_REFERENCE.matcher(value).matches();
     }
 
+    @CoreAttributeDefinitions
     public static List<DataAttributeV3> cvcRequestAttributes() {
         return List.of(holderReferenceAttribute());
     }
