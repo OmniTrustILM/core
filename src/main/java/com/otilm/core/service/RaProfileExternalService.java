@@ -43,6 +43,10 @@ public interface RaProfileExternalService {
 
     RaProfileDto getRaProfile(SecuredParentUUID authorityUuid, SecuredUUID uuid) throws NotFoundException;
 
+    /**
+     * Edits the RA profile. An RA profile a protocol uses, activated or as the default of a protocol profile, is
+     * refused when the authority no longer issues X.509 after the edit.
+     */
     RaProfileDto editRaProfile(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid, EditRaProfileRequestDto dto)
             throws ConnectorException, AttributeException, NotFoundException;
 
@@ -63,12 +67,20 @@ public interface RaProfileExternalService {
     RaProfileAcmeDetailResponseDto getAcmeForRaProfile(SecuredParentUUID authorityUuid, SecuredUUID uuid)
             throws NotFoundException;
 
+    /**
+     * Activates ACME for the RA profile. The connector of its authority is asked which certificate types it issues, and
+     * the activation is refused unless X.509 is among them.
+     */
     RaProfileAcmeDetailResponseDto activateAcmeForRaProfile(SecuredParentUUID authorityUuid, SecuredUUID uuid,
             SecuredUUID acmeProfileUuid, ActivateAcmeForRaProfileRequestDto request)
             throws ConnectorException, ValidationException, AttributeException, NotFoundException;
 
     void deactivateAcmeForRaProfile(SecuredParentUUID authorityUuid, SecuredUUID uuid) throws NotFoundException;
 
+    /**
+     * Activates SCEP for the RA profile. The connector of its authority is asked which certificate types it issues, and
+     * the activation is refused unless X.509 is among them.
+     */
     RaProfileScepDetailResponseDto activateScepForRaProfile(SecuredParentUUID authorityUuid, SecuredUUID uuid,
             SecuredUUID scepProfileUuid, ActivateScepForRaProfileRequestDto request)
             throws ConnectorException, ValidationException, AttributeException, NotFoundException;
@@ -93,7 +105,8 @@ public interface RaProfileExternalService {
             throws NotFoundException;
 
     /**
-     * Activate the CMP protocol for the RA Profile
+     * Activate the CMP protocol for the RA Profile. The connector of its authority is asked which certificate types it
+     * issues, and the activation is refused unless X.509 is among them.
      *
      * @param authorityUuid UUID of the Authority
      * @param uuid UUID of the RA Profile
@@ -132,7 +145,9 @@ public interface RaProfileExternalService {
     /**
      * Activate the EST protocol for the RA Profile, which is then served under its name as the EST label. The EST
      * Profile's UUID is not a {@link SecuredUUID}: the authorization of this method would take it for one of the RA
-     * Profiles it is checked on. The caller needs DETAIL on the EST Profile, checked before it is looked up.
+     * Profiles it is checked on. The caller needs DETAIL on the EST Profile, checked before it is looked up. The
+     * connector of the authority is asked which certificate types it issues, and the activation is refused unless X.509
+     * is among them.
      *
      * @param authorityUuid UUID of the Authority
      * @param uuid UUID of the RA Profile

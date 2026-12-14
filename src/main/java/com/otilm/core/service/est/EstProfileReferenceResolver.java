@@ -10,6 +10,7 @@ import com.otilm.api.model.connector.secrets.SecretType;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.Secret;
@@ -54,6 +55,7 @@ public class EstProfileReferenceResolver {
     private final ExtendedAttributeService extendedAttributeService;
     private final EstKeyRecoveryTokenProfileCheck keyRecoveryCheck;
     private final TransactionHandler transactionHandler;
+    private final AuthorityCertificateTypes authorityCertificateTypes;
 
     // S107: one collaborator per kind of reference the resolver checks.
     @SuppressWarnings("java:S107")
@@ -61,7 +63,8 @@ public class EstProfileReferenceResolver {
             RaProfileInternalService raProfileService, RaProfileRepository raProfileRepository,
             SecretRepository secretRepository, CertificateInternalService certificateService,
             TokenProfileInternalService tokenProfileService, ExtendedAttributeService extendedAttributeService,
-            EstKeyRecoveryTokenProfileCheck keyRecoveryCheck, TransactionHandler transactionHandler) {
+            EstKeyRecoveryTokenProfileCheck keyRecoveryCheck, TransactionHandler transactionHandler,
+            AuthorityCertificateTypes authorityCertificateTypes) {
         this.attributeEngine = attributeEngine;
         this.authorizationEnforcer = authorizationEnforcer;
         this.raProfileService = raProfileService;
@@ -72,6 +75,7 @@ public class EstProfileReferenceResolver {
         this.extendedAttributeService = extendedAttributeService;
         this.keyRecoveryCheck = keyRecoveryCheck;
         this.transactionHandler = transactionHandler;
+        this.authorityCertificateTypes = authorityCertificateTypes;
     }
 
     /**
@@ -83,6 +87,7 @@ public class EstProfileReferenceResolver {
         References local = readLocally(request, acceptedSecretUuids);
         RaProfile raProfile = local.raProfile();
         TokenProfile tokenProfile = local.keyRecoveryTokenProfile();
+        requireIssuesX509(raProfile);
         validateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         if (request.isKeyRecovery()) {
             keyRecoveryCheck.check(tokenProfile, request.getKeyRecoveryKeyAttributes());
@@ -127,6 +132,16 @@ public class EstProfileReferenceResolver {
     private interface Read<T> {
 
         T get() throws NotFoundException;
+    }
+
+    /**
+     * EST enrolls X.509 certificates only, so the default RA Profile must have an authority that issues them. The
+     * connector is asked, so this runs outside any transaction.
+     */
+    public void requireIssuesX509(RaProfile raProfile) {
+        if (raProfile != null) {
+            authorityCertificateTypes.requireX509ForProtocol(raProfile);
+        }
     }
 
     /**

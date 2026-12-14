@@ -45,14 +45,14 @@ public class SchedulerControllerImpl implements SchedulerController {
 
     @Override
     @AuditLogged(module = Module.SCHEDULER, resource = Resource.SCHEDULED_JOB, operation = Operation.DELETE)
-    public void deleteScheduledJob(@LogResource(uuid = true) final String uuid) {
+    public void deleteScheduledJob(@LogResource(uuid = true) final String uuid) throws NotFoundException {
         schedulerService.deleteScheduledJob(uuid);
     }
 
     @Override
     @AuditLogged(module = Module.SCHEDULER, resource = Resource.SCHEDULED_JOB, operation = Operation.HISTORY)
     public ScheduledJobHistoryResponseDto getScheduledJobHistory(final PaginationRequestDto pagination,
-            @LogResource(uuid = true) String uuid) {
+            @LogResource(uuid = true) String uuid) throws NotFoundException {
         return schedulerService.getScheduledJobHistory(SecurityFilter.create(), pagination, uuid);
     }
 
