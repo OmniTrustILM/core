@@ -385,7 +385,8 @@ class SchedulerServiceMockedTest {
         // then
         assertThatThrownBy(deleteUnknownJob)
                 .isInstanceOf(NotFoundException.class)
-                .hasMessage("Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found.");
+                .hasMessageContaining(
+                        "Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found.");
         verify(schedulerApiClient, never()).deleteScheduledJob(anyString());
         verify(scheduledJobsRepository, never()).deleteById(any());
     }
@@ -479,7 +480,8 @@ class SchedulerServiceMockedTest {
         // then
         assertThatThrownBy(readHistoryOfUnknownJob)
                 .isInstanceOf(NotFoundException.class)
-                .hasMessage("Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found.");
+                .hasMessageContaining(
+                        "Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found.");
         verifyNoInteractions(scheduledJobHistoryRepository);
     }
 

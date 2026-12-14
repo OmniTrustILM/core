@@ -1,17 +1,18 @@
 package com.otilm.core.integration.api.web;
 
+import com.jayway.jsonpath.JsonPath;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @AutoConfigureMockMvc
 class SchedulerControllerHttpITest extends BaseSpringBootTest {
@@ -25,12 +26,15 @@ class SchedulerControllerHttpITest extends BaseSpringBootTest {
         var unknownJobUuid = UUID.randomUUID().toString();
 
         // when
-        ResultActions response = mockMvc.perform(get("/v1/scheduler/jobs/{uuid}/history", unknownJobUuid));
+        MockHttpServletResponse response = mockMvc
+                .perform(get("/v1/scheduler/jobs/{uuid}/history", unknownJobUuid))
+                .andReturn()
+                .getResponse();
 
         // then
-        response
-                .andExpectAll(status().isNotFound(), jsonPath("$.message")
-                        .value("Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found."));
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.NOT_FOUND.value());
+        assertThat(messageOf(response))
+                .isEqualTo("Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found.");
     }
 
     @Test
@@ -39,11 +43,20 @@ class SchedulerControllerHttpITest extends BaseSpringBootTest {
         var unknownJobUuid = UUID.randomUUID().toString();
 
         // when
-        ResultActions response = mockMvc.perform(delete("/v1/scheduler/jobs/{uuid}", unknownJobUuid));
+        MockHttpServletResponse response = mockMvc
+                .perform(delete("/v1/scheduler/jobs/{uuid}", unknownJobUuid))
+                .andReturn()
+                .getResponse();
 
         // then
-        response
-                .andExpectAll(status().isNotFound(), jsonPath("$.message")
-                        .value("Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found."));
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.NOT_FOUND.value());
+        assertThat(messageOf(response))
+                .isEqualTo("Object of type 'ScheduledJob' identified by " + unknownJobUuid + " is not found.");
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static String messageOf(MockHttpServletResponse response) throws Exception {
+        return JsonPath.read(response.getContentAsString(), "$.message");
     }
 }
