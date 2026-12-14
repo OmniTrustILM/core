@@ -27,6 +27,7 @@ import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.SupportedCertificateTypeDto;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateValidationSettingsUpdateDto;
@@ -38,6 +39,7 @@ import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.dao.entity.ApprovalProfileRelation;
@@ -99,6 +101,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -349,15 +352,43 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.UPDATE,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    // NOT_SUPPORTED opens no transaction, so the rollback rule S8989 asks for never applies.
+    @SuppressWarnings("java:S8989")
+    @OutsideTransaction
     public RaProfileDto updateRaProfileRequestAttributesConfiguration(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid, RaProfileCertificateRequestAttributesUpdateDto request)
             throws NotFoundException {
-        RaProfile raProfile = getRaProfileEntity(raProfileUuid);
+        // Each database step in a transaction of its own, so that no connection stays bound while the connector is
+        // asked which certificate types the authority issues.
+        RaProfile raProfile = transactionTemplate
+                .execute(status -> raProfileRepository.findWithAuthorityByUuid(raProfileUuid.getValue()))
+                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
         requireUnderAuthority(raProfile, authorityUuid, raProfileUuid);
-        requestAttributeService.updateConfiguration(raProfile, request);
-        RaProfileDto dto = toDto(raProfile);
-        dto.setCertificateRequestAttributes(requestAttributeService.getConfiguration(raProfile));
-        return dto;
+        boolean definesAttributes = !Objects.requireNonNullElse(request.getRequestAttributes(), List.of()).isEmpty();
+        if (definesAttributes && issuesOnlyCvc(raProfile)) {
+            throw new ValidationException(
+                    "The RA profile issues only CVC certificates, whose request attributes are fixed, so it takes no "
+                            + "request attributes of its own");
+        }
+        Optional<RaProfileDto> updated = transactionTemplate
+                .execute(status -> raProfileRepository.findByUuid(raProfileUuid).map(entity -> {
+                    requestAttributeService.updateConfiguration(entity, request);
+                    RaProfileDto dto = toDto(entity);
+                    dto.setCertificateRequestAttributes(requestAttributeService.getConfiguration(entity));
+                    return dto;
+                }));
+        return Objects.requireNonNull(updated).orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+    }
+
+    private boolean issuesOnlyCvc(RaProfile raProfile) {
+        if (raProfile.getAuthorityInstanceReference() == null) {
+            return false;
+        }
+        try {
+            return authorityCertificateTypes.supportedTypes(raProfile.getUuid()).equals(Set.of(CertificateType.CVC));
+        } catch (NotFoundException | CertificateTypesUnavailableException e) {
+            return false;
+        }
     }
 
     @Override
