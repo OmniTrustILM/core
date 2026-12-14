@@ -71,6 +71,7 @@ import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.ApprovalProfileExternalService;
 import com.otilm.core.service.CommentInternalService;
 import com.otilm.core.service.ComplianceInternalService;
@@ -119,7 +120,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
     private static final Logger logger = LoggerFactory.getLogger(RaProfileServiceImpl.class);
 
-    private static final ObjectMapper ATTRIBUTE_SERIALIZER = new ObjectMapper();
+    private static final ObjectMapper ATTRIBUTE_SERIALIZER = ObjectMapperFactory.attributeContent();
 
     private static final String AUTHORITY_REF_PROPERTY = "authorityInstanceReferenceUuid";
 

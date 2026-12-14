@@ -10,6 +10,7 @@ import com.otilm.api.model.client.raprofile.ActivateCmpForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateEstForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateScepForRaProfileRequestDto;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
+import com.otilm.api.model.common.attribute.v3.content.DateTimeAttributeContentV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -37,6 +38,7 @@ import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.DataAttributeV3Builder;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -60,6 +62,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.otilm.core.util.builders.EstProfileBuilder.anEstProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTest {
 
@@ -188,6 +191,24 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
     }
 
     @Test
+    void activatesEst_whenTheRaProfileHasADateTimeAttribute() throws Exception {
+        // given
+        connectorServer
+                .stubFor(post(urlEqualTo(CERTIFICATE_TYPES_PATH))
+                        .willReturn(okJson("[{\"certificateType\":\"X.509\"}]")));
+        stubNoCertificateAttributes();
+        storeADateTimeAttributeOfTheRaProfile();
+
+        // when
+        ThrowingCallable activate = () -> activateWithoutAttributes(Protocol.EST);
+
+        // then
+        Throwable thrown = catchThrowable(activate);
+        assertThat(thrown).isNull();
+        assertThat(isActivated(Protocol.EST)).isTrue();
+    }
+
+    @Test
     void throwsNotFound_whenTheAcmeProfileDoesNotExistAndTheAuthorityIssuesNoX509Certificates() {
         // given
         SecuredUUID unknownAcmeProfile = SecuredUUID.fromUUID(UUID.randomUUID());
@@ -220,6 +241,32 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
                         List
                                 .of(new RequestAttributeV3(attributeUuid, name, AttributeContentType.STRING,
                                         List.of(new StringAttributeContentV3("CVC")))));
+    }
+
+    private void storeADateTimeAttributeOfTheRaProfile() throws Exception {
+        UUID attributeUuid = UUID.randomUUID();
+        String name = "valid-until";
+        UUID connectorUuid = authority.authority().getConnectorUuid();
+        attributeEngine
+                .updateDataAttributeDefinitions(connectorUuid, null,
+                        List
+                                .of(DataAttributeV3Builder
+                                        .aDataAttribute()
+                                        .withUuid(attributeUuid)
+                                        .withName(name)
+                                        .withContentType(AttributeContentType.DATETIME)
+                                        .build()));
+        attributeEngine
+                .updateObjectDataAttributesContent(
+                        ObjectAttributeContentInfo
+                                .builder(Resource.RA_PROFILE, authority.raProfile().getUuid())
+                                .connector(connectorUuid)
+                                .build(),
+                        List
+                                .of(new RequestAttributeV3(attributeUuid, name, AttributeContentType.DATETIME,
+                                        List
+                                                .of(new DateTimeAttributeContentV3(
+                                                        ZonedDateTime.parse("2030-01-31T10:15:30+01:00"))))));
     }
 
     private void stubNoCertificateAttributes() {
