@@ -158,8 +158,10 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
         assertThat(isActivated(protocol)).isTrue();
     }
 
-    @Test
-    void refusesEstActivation_whenTheAttributesOfTheRaProfileChangeWhileTheConnectorAnswers() throws Exception {
+    @ParameterizedTest
+    @EnumSource(Protocol.class)
+    void refusesActivation_whenTheAttributesOfTheRaProfileChangeWhileTheConnectorAnswers(Protocol protocol)
+            throws Exception {
         // given — the connector reports X.509 for the attributes read before it was asked
         connectorServer
                 .stubFor(post(urlEqualTo(CERTIFICATE_TYPES_PATH))
@@ -170,7 +172,7 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
         try (ExecutorService activator = new DelegatingSecurityContextExecutorService(
                 Executors.newSingleThreadExecutor())) {
             Future<?> activation = activator.submit(() -> {
-                activateWithoutAttributes(Protocol.EST);
+                activateWithoutAttributes(protocol);
                 return null;
             });
             responseGate.awaitHeld();
@@ -187,7 +189,7 @@ class RaProfileProtocolActivationCertificateTypesITest extends BaseSpringBootTes
                                     .isInstanceOf(ValidationException.class)
                                     .hasMessageContaining("changed at the same time"));
         }
-        assertThat(isActivated(Protocol.EST)).isFalse();
+        assertThat(isActivated(protocol)).isFalse();
     }
 
     @Test

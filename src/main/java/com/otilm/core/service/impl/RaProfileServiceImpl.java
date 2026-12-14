@@ -500,10 +500,13 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         AcmeProfile acmeProfile = acmeProfileRepository
                 .findByUuid(acmeProfileUuid)
                 .orElseThrow(() -> new NotFoundException(AcmeProfile.class, acmeProfileUuid));
+        UUID connectorUuid = raProfile.getAuthorityInstanceReference().getConnectorUuid();
+        String checkedAttributes = serializedAttributesOf(raProfile.getUuid(), connectorUuid);
         authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
+        requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
         raProfileProtocolAttribute
@@ -559,9 +562,12 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate SCEP protocol for RA profile without associated authority and its connector"));
         }
+        UUID connectorUuid = raProfile.getAuthorityInstanceReference().getConnectorUuid();
+        String checkedAttributes = serializedAttributesOf(raProfile.getUuid(), connectorUuid);
         authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
+        requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
         raProfileProtocolAttribute
@@ -626,10 +632,13 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate CMP protocol for RA profile without associated authority and its connector"));
         }
+        UUID connectorUuid = raProfile.getAuthorityInstanceReference().getConnectorUuid();
+        String checkedAttributes = serializedAttributesOf(raProfile.getUuid(), connectorUuid);
         authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
+        requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
         raProfileProtocolAttribute
@@ -1260,6 +1269,12 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                     raProfile.setProtocolAttribute(protocolAttribute);
                     return raProfileRepository.save(raProfile);
                 });
+    }
+
+    /** For an activation that holds no lock while the connector answers: locks the row, then compares. */
+    private void requireSameAttributesUnderLock(RaProfile raProfile, UUID connectorUuid, String checkedAttributes) {
+        raProfileRepository.findWithLockByUuid(raProfile.getUuid());
+        requireSameAttributes(raProfile, connectorUuid, checkedAttributes);
     }
 
     private void requireSameAttributes(RaProfile raProfile, UUID connectorUuid, String checkedAttributes) {

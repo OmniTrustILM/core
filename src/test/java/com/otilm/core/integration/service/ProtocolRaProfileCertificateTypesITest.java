@@ -1,7 +1,6 @@
 package com.otilm.core.integration.service;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
-import com.github.tomakehurst.wiremock.client.WireMock;
 import com.otilm.api.model.client.raprofile.EditRaProfileRequestDto;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.dao.entity.RaProfile;
@@ -114,7 +113,6 @@ class ProtocolRaProfileCertificateTypesITest extends BaseSpringBootTest {
     @BeforeEach
     void createRaProfileUnderAnAuthorityThatIssuesX509AndCvcs() {
         connectorServer = LoopbackWireMock.start(responseGate);
-        WireMock.configureFor(LoopbackWireMock.HOST, connectorServer.port());
         authority = AuthorityFixtures.v3Authority(repos(), connectorServer);
         authority.raProfile().setDescription(ORIGINAL_DESCRIPTION);
         raProfileRepository.save(authority.raProfile());
