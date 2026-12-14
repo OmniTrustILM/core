@@ -35,8 +35,9 @@ public final class CvcRequestBuilder {
     private static final int TAG_AUTHORITY_REFERENCE = 0x42;
     private static final int TAG_PUBLIC_KEY = 0x7F49;
     private static final int TAG_HOLDER_REFERENCE = 0x5F20;
+    private static final String SHA_256 = "SHA-256";
+    private static final String SHA_512 = "SHA-512";
     private static final int TAG_SIGNATURE = 0x5F37;
-    private static final int TAG_OBJECT_IDENTIFIER = 0x06;
     private static final int TAG_PRIME_MODULUS = 0x81;
     private static final int TAG_FIRST_COEFFICIENT = 0x82;
     private static final int TAG_SECOND_COEFFICIENT = 0x83;
@@ -51,32 +52,32 @@ public final class CvcRequestBuilder {
     private static final int MAX_LENGTH = 0xFFFF;
 
     private static final Map<String, String> ECDSA_OIDS = Map
-            .of("SHA-224", EACObjectIdentifiers.id_TA_ECDSA_SHA_224.getId(), "SHA-256",
+            .of("SHA-224", EACObjectIdentifiers.id_TA_ECDSA_SHA_224.getId(), SHA_256,
                     EACObjectIdentifiers.id_TA_ECDSA_SHA_256.getId(), "SHA-384",
-                    EACObjectIdentifiers.id_TA_ECDSA_SHA_384.getId(), "SHA-512",
+                    EACObjectIdentifiers.id_TA_ECDSA_SHA_384.getId(), SHA_512,
                     EACObjectIdentifiers.id_TA_ECDSA_SHA_512.getId());
 
     private static final Map<String, String> HASHES_OF_ECDSA = Map
             .of(X9ObjectIdentifiers.ecdsa_with_SHA224.getId(), "SHA-224", X9ObjectIdentifiers.ecdsa_with_SHA256.getId(),
-                    "SHA-256", X9ObjectIdentifiers.ecdsa_with_SHA384.getId(), "SHA-384",
-                    X9ObjectIdentifiers.ecdsa_with_SHA512.getId(), "SHA-512");
+                    SHA_256, X9ObjectIdentifiers.ecdsa_with_SHA384.getId(), "SHA-384",
+                    X9ObjectIdentifiers.ecdsa_with_SHA512.getId(), SHA_512);
 
     private static final Map<String, String> RSA_V1_5_OIDS = Map
-            .of("SHA-256", EACObjectIdentifiers.id_TA_RSA_v1_5_SHA_256.getId(), "SHA-512",
+            .of(SHA_256, EACObjectIdentifiers.id_TA_RSA_v1_5_SHA_256.getId(), SHA_512,
                     EACObjectIdentifiers.id_TA_RSA_v1_5_SHA_512.getId());
 
     private static final Map<String, String> RSA_PSS_OIDS = Map
-            .of("SHA-256", EACObjectIdentifiers.id_TA_RSA_PSS_SHA_256.getId(), "SHA-512",
+            .of(SHA_256, EACObjectIdentifiers.id_TA_RSA_PSS_SHA_256.getId(), SHA_512,
                     EACObjectIdentifiers.id_TA_RSA_PSS_SHA_512.getId());
 
     private static final Map<String, String> HASHES_OF_RSA_V1_5 = Map
-            .of(PKCSObjectIdentifiers.sha256WithRSAEncryption.getId(), "SHA-256",
-                    PKCSObjectIdentifiers.sha512WithRSAEncryption.getId(), "SHA-512");
+            .of(PKCSObjectIdentifiers.sha256WithRSAEncryption.getId(), SHA_256,
+                    PKCSObjectIdentifiers.sha512WithRSAEncryption.getId(), SHA_512);
 
     private static final Map<String, String> HASHES_BY_OID = Map
-            .of(NISTObjectIdentifiers.id_sha256.getId(), "SHA-256", NISTObjectIdentifiers.id_sha512.getId(), "SHA-512");
+            .of(NISTObjectIdentifiers.id_sha256.getId(), SHA_256, NISTObjectIdentifiers.id_sha512.getId(), SHA_512);
 
-    private static final Map<String, Integer> HASH_LENGTHS = Map.of("SHA-256", 32, "SHA-512", 64);
+    private static final Map<String, Integer> HASH_LENGTHS = Map.of(SHA_256, 32, SHA_512, 64);
 
     private CvcRequestBuilder() {
     }

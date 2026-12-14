@@ -85,7 +85,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void namesTheOidOfTheGivenHash_whenItDiffersFromTheUsualOneOfTheCurve() throws Exception {
+    void namesTheOidOfTheGivenHash_whenItDiffersFromTheUsualOneOfTheCurve() {
         // given
         KeyPair keyPair = PkiFixtures.keyPair("secp256r1");
         var hashOfTheCaller = "SHA-512";
@@ -98,7 +98,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void refusesRsaKey_whenTheAlgorithmIsEcdsa() throws Exception {
+    void refusesRsaKey_whenTheAlgorithmIsEcdsa() {
         // given
         byte[] rsaKey = CvcMutatedFixtures.newRsaKeyPair(2048).getPublic().getEncoded();
 
@@ -110,7 +110,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void refusesCurveOutsideTheSupportedSet_whenBuildingTheKeyObject() throws Exception {
+    void refusesCurveOutsideTheSupportedSet_whenBuildingTheKeyObject() {
         // given
         byte[] unsupportedCurveKey = PkiFixtures.keyPair("secp256k1").getPublic().getEncoded();
 
@@ -122,7 +122,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void refusesUnknownHash_whenBuildingTheKeyObject() throws Exception {
+    void refusesUnknownHash_whenBuildingTheKeyObject() {
         // given
         byte[] key = PkiFixtures.keyPair("secp256r1").getPublic().getEncoded();
         var hashWithoutCvcOid = "SHA3-256";
@@ -136,7 +136,7 @@ class CvcRequestBuilderTest {
 
     @ParameterizedTest
     @MethodSource("curvesWithSignatureLength")
-    void returnsTwiceTheOrderLength_whenAskedForTheSignatureLength(String curve, int expectedLength) throws Exception {
+    void returnsTwiceTheOrderLength_whenAskedForTheSignatureLength(String curve, int expectedLength) {
         // given
         CvcPublicKey key = CvcRequestBuilder
                 .keyOf(PkiFixtures.keyPair(curve).getPublic().getEncoded(), ecdsa("SHA-256"));
@@ -191,7 +191,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void refusesTheSignature_whenItIsNotDer() throws Exception {
+    void refusesTheSignature_whenItIsNotDer() {
         // given
         CvcPublicKey key = CvcRequestBuilder
                 .keyOf(PkiFixtures.keyPair("secp256r1").getPublic().getEncoded(), ecdsa("SHA-256"));
@@ -224,7 +224,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void refusesEcKey_whenTheAlgorithmIsRsa() throws Exception {
+    void refusesEcKey_whenTheAlgorithmIsRsa() {
         // given
         byte[] ecKey = PkiFixtures.keyPair("secp256r1").getPublic().getEncoded();
         var rsa = new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5);
@@ -237,7 +237,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void refusesHashWithoutRsaAlgorithm_whenBuildingTheRsaKeyObject() throws Exception {
+    void refusesHashWithoutRsaAlgorithm_whenBuildingTheRsaKeyObject() {
         // given
         byte[] rsaKey = CvcMutatedFixtures.newRsaKeyPair(2048).getPublic().getEncoded();
         var hashWithoutRsaAlgorithm = "SHA-384";
@@ -252,7 +252,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void returnsTheModulusLength_whenAskedForTheSignatureLengthOfAnRsaKey() throws Exception {
+    void returnsTheModulusLength_whenAskedForTheSignatureLengthOfAnRsaKey() {
         // given
         CvcPublicKey key = CvcRequestBuilder
                 .keyOf(CvcMutatedFixtures.newRsaKeyPair(2048).getPublic().getEncoded(),
@@ -266,7 +266,7 @@ class CvcRequestBuilderTest {
     }
 
     @Test
-    void refusesTheSignature_whenItIsNotAsLongAsTheModulus() throws Exception {
+    void refusesTheSignature_whenItIsNotAsLongAsTheModulus() {
         // given
         CvcPublicKey key = CvcRequestBuilder
                 .keyOf(CvcMutatedFixtures.newRsaKeyPair(2048).getPublic().getEncoded(),

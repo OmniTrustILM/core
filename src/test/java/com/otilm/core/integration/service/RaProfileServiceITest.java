@@ -393,7 +393,7 @@ class RaProfileServiceITest extends ApprovalProfileData {
                                         "/v1/authorityProvider/authorities/[^/]+/raProfile/attributes/validate"))
                         .willReturn(WireMock.aResponse().withStatus(200)));
         Cache issuerChains = cacheManager.getCache(CacheConfig.ISSUER_CHAIN_CACHE);
-        issuerChains.get(raProfile.getUuid(), () -> List.of());
+        issuerChains.get(raProfile.getUuid(), List::of);
         assertThat(issuerChains.get(raProfile.getUuid())).isNotNull();
         EditRaProfileRequestDto request = new EditRaProfileRequestDto();
         request.setAttributes(List.of());

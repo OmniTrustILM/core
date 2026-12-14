@@ -365,28 +365,40 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                 .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
         requireUnderAuthority(raProfile, authorityUuid, raProfileUuid);
         boolean definesAttributes = !Objects.requireNonNullElse(request.getRequestAttributes(), List.of()).isEmpty();
+        UUID checkedAuthorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
         if (definesAttributes && issuesOnlyCvc(raProfile)) {
             throw new ValidationException(
                     "The RA profile issues only CVC certificates, whose request attributes are fixed, so it takes no "
                             + "request attributes of its own");
         }
-        Optional<RaProfileDto> updated = transactionTemplate
-                .execute(status -> raProfileRepository.findByUuid(raProfileUuid).map(entity -> {
-                    requestAttributeService.updateConfiguration(entity, request);
-                    RaProfileDto dto = toDto(entity);
-                    dto.setCertificateRequestAttributes(requestAttributeService.getConfiguration(entity));
-                    return dto;
-                }));
+        Optional<RaProfileDto> updated = transactionTemplate.execute(status -> {
+            if (definesAttributes) {
+                requireAuthorityLeftUnchanged(raProfile.getUuid(), checkedAuthorityUuid);
+            }
+            return raProfileRepository.findByUuid(raProfileUuid).map(entity -> {
+                requestAttributeService.updateConfiguration(entity, request);
+                RaProfileDto dto = toDto(entity);
+                dto.setCertificateRequestAttributes(requestAttributeService.getConfiguration(entity));
+                return dto;
+            });
+        });
         return Objects.requireNonNull(updated).orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
     }
 
+    /**
+     * Whether the authority of the RA profile issues only CVC certificates. An authority without a connector issues
+     * none. A connector that cannot say is not taken for one that issues X.509, which would let a write through that
+     * the answer might forbid, so the failure reaches the caller.
+     *
+     * @throws CertificateTypesUnavailableException when the connector fails or its answer cannot be used
+     */
     private boolean issuesOnlyCvc(RaProfile raProfile) {
         if (raProfile.getAuthorityInstanceReference() == null) {
             return false;
         }
         try {
             return authorityCertificateTypes.supportedTypes(raProfile.getUuid()).equals(Set.of(CertificateType.CVC));
-        } catch (NotFoundException | CertificateTypesUnavailableException e) {
+        } catch (NotFoundException e) {
             return false;
         }
     }

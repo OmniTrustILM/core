@@ -22,6 +22,9 @@ public class CvcRequestAttributes {
 
     private static final Pattern HOLDER_REFERENCE = Pattern.compile(HOLDER_REFERENCE_PATTERN);
 
+    private CvcRequestAttributes() {
+    }
+
     public static boolean isHolderReference(String value) {
         return HOLDER_REFERENCE.matcher(value).matches();
     }
