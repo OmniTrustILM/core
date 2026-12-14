@@ -72,6 +72,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import reactor.core.Exceptions;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -441,23 +442,25 @@ class SchedulerServiceMockedTest {
     }
 
     @Test
-    void testGetScheduledJobHistory_ReturnsPagedResponse() throws NotFoundException {
-        PaginationRequestDto pagination = new PaginationRequestDto();
+    void returnsPagedHistory_whenJobExists() throws Exception {
+        // given
+        var pagination = new PaginationRequestDto();
         pagination.setPageNumber(1);
         pagination.setItemsPerPage(10);
-
         when(scheduledJobsRepository.existsById(JOB_UUID)).thenReturn(true);
         when(scheduledJobHistoryRepository
                 .findUsingSecurityFilter(any(), eq(List.of()), any(), any(Pageable.class), any()))
                 .thenReturn(List.of(scheduledJobHistory));
         when(scheduledJobHistoryRepository.countUsingSecurityFilter(any(), any())).thenReturn(1L);
 
+        // when
         ScheduledJobHistoryResponseDto response = schedulerService
                 .getScheduledJobHistory(SecurityFilter.create(), pagination, JOB_UUID.toString());
 
-        assertEquals(1, response.getScheduledJobHistory().size());
-        assertEquals(1L, response.getTotalItems());
-        assertEquals(1, response.getTotalPages());
+        // then
+        assertThat(response.getScheduledJobHistory()).hasSize(1);
+        assertThat(response.getTotalItems()).isEqualTo(1L);
+        assertThat(response.getTotalPages()).isEqualTo(1);
     }
 
     @Test
