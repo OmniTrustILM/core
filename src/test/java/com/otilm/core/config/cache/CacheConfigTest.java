@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,8 +19,8 @@ class CacheConfigTest {
     private static final String LOADED = "loaded";
 
     @Test
-    void certificateCacheUsesConfiguredExpireAfterWriteTtlAndCapacity() {
-        var manager = new CacheConfig()
+    void usesConfiguredTtlAndCapacity_whenCertificateCacheIsCreated() {
+        CacheManager manager = new CacheConfig()
                 .cacheManager(AUTHENTICATION_TTL_5, new AuthorizationCacheProperties(true, 5, 10, 10),
                         new CertificateChainCacheProperties(5, 10), new ConnectorApiClientCacheProperties(5, 10),
                         new CryptographicKeyItemCacheProperties(5, 10), new IssuerChainCacheProperties(5, 10),
@@ -28,7 +29,7 @@ class CacheConfigTest {
                         new com.otilm.core.security.authn.client.TokenJtiIndex(), new TspProfileCacheProperties(5, 10),
                         new com.otilm.core.security.authn.client.UserCertificateIndex(),
                         new AttributeSearchFieldsCacheProperties(5, 10));
-        var certificateCache = ReadThroughCache
+        com.github.benmanes.caffeine.cache.Cache<Object, Object> certificateCache = ReadThroughCache
                 .from(manager, CacheConfig.CERTIFICATE_AUTH_CACHE)
                 .getNativeCache()
                 .synchronous();

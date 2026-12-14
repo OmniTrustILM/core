@@ -67,6 +67,24 @@ class CvcRequestBuilderTest {
     }
 
     @Test
+    void keepsReferencesWithLatinOneCharacters_whenBuildingTheBody() throws Exception {
+        // given
+        KeyPair keyPair = generate("secp256r1");
+        CvcPublicKey key = CvcRequestBuilder.keyOf(keyPair.getPublic().getEncoded(), ecdsa("SHA-256"));
+        var holderWithUmlaut = "DEBÜRO00001";
+        var authorityWithUmlaut = "DEBÜCA00001";
+        byte[] body = CvcRequestBuilder.body(key, holderWithUmlaut, authorityWithUmlaut);
+        byte[] signature = sign("SHA256withPLAIN-ECDSA", keyPair, body);
+
+        // when
+        CvcRequest parsed = CvcCodec.parseRequest(CvcRequestBuilder.request(body, signature));
+
+        // then
+        assertThat(parsed.body().holderReference()).isEqualTo(holderWithUmlaut);
+        assertThat(parsed.body().authorityReference()).isEqualTo(authorityWithUmlaut);
+    }
+
+    @Test
     void namesTheOidOfTheGivenHash_whenItDiffersFromTheUsualOneOfTheCurve() throws Exception {
         // given
         KeyPair keyPair = generate("secp256r1");
@@ -221,13 +239,15 @@ class CvcRequestBuilderTest {
     void refusesHashWithoutRsaAlgorithm_whenBuildingTheRsaKeyObject() throws Exception {
         // given
         byte[] rsaKey = generateRsa().getPublic().getEncoded();
-        var sha384 = new CvcSignatureAlgorithm("SHA-384", CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5);
+        var hashWithoutRsaAlgorithm = "SHA-384";
+        var rsaWithThatHash = new CvcSignatureAlgorithm(hashWithoutRsaAlgorithm,
+                CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5);
 
         // when
-        ThrowingCallable build = () -> CvcRequestBuilder.keyOf(rsaKey, sha384);
+        ThrowingCallable build = () -> CvcRequestBuilder.keyOf(rsaKey, rsaWithThatHash);
 
         // then
-        assertThatThrownBy(build).isInstanceOf(CvcFormatException.class).hasMessageContaining("SHA-384");
+        assertThatThrownBy(build).isInstanceOf(CvcFormatException.class).hasMessageContaining(hashWithoutRsaAlgorithm);
     }
 
     @Test

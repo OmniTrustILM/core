@@ -48,7 +48,7 @@ class ClientOperationServiceImplIssuerChainForGenerationTest {
     }
 
     @Test
-    void returnsNoChainAndAsksNobody_whenTheTypeDoesNotNeedTheIssuerChain() {
+    void returnsNoChain_whenTheTypeDoesNotNeedTheIssuerChain() {
         // given
         when(handler.needsIssuerChain()).thenReturn(false);
 

@@ -610,6 +610,8 @@ public class CryptographicOperationServiceImpl
     }
 
     @Override
+    // Reaches the crypto connector, so the DB connection is not held while it answers, like generateCsr.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CvcSigningKey resolveCvcSigningKey(UUID keyUuid, UUID tokenProfileUuid,
             List<RequestAttribute> signatureAttributes) throws NotFoundException {
         CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
@@ -630,6 +632,8 @@ public class CryptographicOperationServiceImpl
     }
 
     @Override
+    // Reaches the crypto connector, so the DB connection is not held while it signs, like generateCsr.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public byte[] signCvcRequestBody(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes,
             byte[] body) throws NotFoundException {
         CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);

@@ -26,7 +26,15 @@ class CvcRequestAttributesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"SEILMTERM00001", "SEILMDV00001", "DEA00001", "SEILMTERMAB12Z", "SEABCDEFGHI00001"})
+    @ValueSource(strings = {
+            "SEILMTERM00001",
+            "SEILMDV00001",
+            "DEA00001",
+            "SEILMTERMAB12Z",
+            "SEABCDEFGHI00001",
+            "DEBÜRO00001",
+            "SE ILM00001",
+            "SEILM TERM00001"})
     void acceptsTheReference_whenItFollowsTheFormat(String reference) {
         // given — a reference of country, mnemonic and sequence number
 
@@ -38,17 +46,10 @@ class CvcRequestAttributesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {
-            "seILMTERM00001",
-            "SEIL",
-            "SEILMTERM0000a",
-            "SEABCDEFGHIJ00001",
-            "SE00001",
-            "",
-            "SEILM TERM00001"})
+    @ValueSource(strings = {"seILMTERM00001", "SEIL", "SEILMTERM0000a", "SEABCDEFGHIJ00001", "SE00001", ""})
     void refusesTheReference_whenItBreaksTheFormat(String reference) {
-        // given — a reference with a lower case country, a sequence too short for the mnemonic or lower case, a long
-        // mnemonic or a blank
+        // given — a reference with a lower case country, a sequence too short for the mnemonic or lower case, or a
+        // mnemonic longer than 9 characters
 
         // when
         boolean accepted = pattern().matcher(reference).matches();

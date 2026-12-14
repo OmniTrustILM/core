@@ -4,9 +4,7 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
-import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.certificate.CertificateType;
-import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
 import com.otilm.core.attribute.CvcRequestAttributes;
@@ -18,7 +16,6 @@ import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CryptographicKey;
-import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
@@ -27,8 +24,6 @@ import com.otilm.core.dao.repository.CertificateRequestRepository;
 import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
-import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
-import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
@@ -41,6 +36,8 @@ import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.V3ConnectorStubs;
+import com.otilm.core.util.seeders.CryptographicKeySeeder;
+import com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Security;
@@ -75,9 +72,7 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
     @Autowired
     private TokenProfileRepository tokenProfileRepository;
     @Autowired
-    private CryptographicKeyRepository cryptographicKeyRepository;
-    @Autowired
-    private CryptographicKeyItemRepository cryptographicKeyItemRepository;
+    private CryptographicKeySeeder cryptographicKeySeeder;
     @Autowired
     private ConnectorRepository connectorRepository;
     @Autowired
@@ -139,7 +134,7 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
         ClientCertificateIssueRequestDto request = new ClientCertificateIssueRequestDto();
         request.setCertificateType(CertificateType.CVC);
         request.setKeyUuid(key.getUuid());
-        request.setTokenProfileUuid(key.getTokenProfileUuid());
+        request.setTokenProfileUuid(key.getTokenProfile().getUuid());
         request.setSignatureAttributes(List.of());
         request.setCsrAttributes(holderReference(HOLDER));
         request.setAttributes(List.of());
@@ -193,18 +188,8 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
 
     private CryptographicKey storeKey() {
         TokenProfile tokenProfile = tokenProfileRepository.save(new TokenProfile());
-        CryptographicKey key = new CryptographicKey();
-        key.setTokenProfileUuid(tokenProfile.getUuid());
-        cryptographicKeyRepository.save(key);
-        for (KeyType type : List.of(KeyType.PRIVATE_KEY, KeyType.PUBLIC_KEY)) {
-            CryptographicKeyItem item = new CryptographicKeyItem();
-            item.setKey(key);
-            item.setType(type);
-            item.setEnabled(true);
-            item.setState(KeyState.ACTIVE);
-            item.setKeyAlgorithm(KeyAlgorithm.ECDSA);
-            cryptographicKeyItemRepository.save(item);
-        }
-        return key;
+        return cryptographicKeySeeder
+                .seedKey("cvc-request-key", tokenProfile, null, KeyItemSpec.signingPrivateKey(KeyAlgorithm.ECDSA),
+                        KeyItemSpec.verifyingPublicKey(KeyAlgorithm.ECDSA));
     }
 }

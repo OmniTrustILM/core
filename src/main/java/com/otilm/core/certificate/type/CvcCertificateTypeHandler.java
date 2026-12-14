@@ -52,15 +52,16 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /**
- * The handler of card verifiable certificates (BSI TR-03110 Part 3), with their requests. The client sends the request:
- * a CV request carries the key and the signatures of its applicant, so the platform neither builds nor signs one.
+ * The handler of card verifiable certificates (BSI TR-03110 Part 3), with their requests. A new request is built from a
+ * stored key and signed through its token; a rekey request carries the signature of the current key, so the client
+ * sends it.
  *
  * <p>
  * A CVC has no serial number, is not revoked, and has no certificate chain in the sense of a path built from issuer
  * names; a certificate names its issuer by the holder reference of the issuer. A CVC is validated, together with the
  * chain its issuers form, renewed for the same key and rekeyed for a new one, in both cases from a request that the
- * client sends. A CVC is never renewed automatically: the platform builds no CV request, and the stored request cannot
- * be replayed, since the request for a successor carries the outer signature of the previous key.
+ * client sends. A CVC is never renewed automatically: the platform builds no rekey request, and the stored request
+ * cannot be replayed, since the request for a successor carries the outer signature of the previous key.
  */
 @Component
 public class CvcCertificateTypeHandler implements CertificateTypeHandler {

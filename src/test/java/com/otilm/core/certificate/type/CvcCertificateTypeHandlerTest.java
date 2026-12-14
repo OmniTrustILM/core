@@ -47,8 +47,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.CvcFixtures.read;
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
@@ -56,7 +59,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -1497,25 +1499,15 @@ class CvcCertificateTypeHandlerTest {
         }
     }
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
-    private ParsedCertificate parseCertificate(String name) {
-        return handler.parseCertificate(read(name)).orElseThrow();
-    }
-
-    private ParsedRequest parseRequest(String name) {
-        return handler.parseRequest(read(name)).orElseThrow();
-    }
-
-    private static ParsedCertificate copyWithEncoding(ParsedCertificate certificate, byte[] encoded) {
-        return new ParsedCertificate(certificate.typeCode(), encoded, certificate.properties());
-    }
-
     @Nested
+    @ExtendWith(MockitoExtension.class)
     class GeneratingARequest {
 
         private static final String HOLDER = "SEILMTERM00009";
 
-        private final CryptographicOperationInternalService crypto = mock(CryptographicOperationInternalService.class);
+        @Mock
+        private CryptographicOperationInternalService crypto;
+
         private final CvcCertificateTypeHandler generating = new CvcCertificateTypeHandler();
         private final RequestSigning signing = new RequestSigning(UUID.randomUUID(), UUID.randomUUID(), List.of(), null,
                 null, null);
@@ -1597,28 +1589,31 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void asksNoSignature_whenTheHolderReferenceIsMalformed() {
             // given
-            var malformed = holderReference("seILM1");
+            var lowerCaseCountry = "seILM1";
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), malformed, CertificateRequestFormat.CVC, signing, dvChain());
+                    .generateRequest(List.of(), holderReference(lowerCaseCountry), CertificateRequestFormat.CVC,
+                            signing, dvChain());
 
             // then
-            assertThatThrownBy(generate).isInstanceOf(ValidationException.class).hasMessageContaining("seILM1");
+            assertThatThrownBy(generate).isInstanceOf(ValidationException.class).hasMessageContaining(lowerCaseCountry);
             verifyNoInteractions(crypto);
         }
 
         @Test
         void refuses_whenTheFormatIsNotCvc() {
             // given — a request asked for in the format of X.509
+            var x509Format = CertificateRequestFormat.PKCS10;
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.PKCS10, signing,
-                            dvChain());
+                    .generateRequest(List.of(), holderReference(HOLDER), x509Format, signing, dvChain());
 
             // then
-            assertThatThrownBy(generate).isInstanceOf(ValidationException.class);
+            assertThatThrownBy(generate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(x509Format.getCode());
             verifyNoInteractions(crypto);
         }
 
@@ -1654,5 +1649,18 @@ class CvcCertificateTypeHandlerTest {
         private List<ParsedCertificate> dvChain() {
             return List.of(generating.parseCertificate(read("dv.cvc-der")).orElseThrow());
         }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+    private ParsedCertificate parseCertificate(String name) {
+        return handler.parseCertificate(read(name)).orElseThrow();
+    }
+
+    private ParsedRequest parseRequest(String name) {
+        return handler.parseRequest(read(name)).orElseThrow();
+    }
+
+    private static ParsedCertificate copyWithEncoding(ParsedCertificate certificate, byte[] encoded) {
+        return new ParsedCertificate(certificate.typeCode(), encoded, certificate.properties());
     }
 }

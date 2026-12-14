@@ -217,9 +217,11 @@ public final class CvcRequestBuilder {
 
     /** The request body: profile identifier, authority reference, public key and holder reference. */
     public static byte[] body(CvcPublicKey key, String holderReference, String authorityReference) {
-        return tlv(TAG_BODY, concat(tlv(TAG_PROFILE_IDENTIFIER, new byte[]{PROFILE_VERSION_1}),
-                tlv(TAG_AUTHORITY_REFERENCE, authorityReference.getBytes(StandardCharsets.US_ASCII)),
-                publicKeyObject(key), tlv(TAG_HOLDER_REFERENCE, holderReference.getBytes(StandardCharsets.US_ASCII))));
+        return tlv(TAG_BODY,
+                concat(tlv(TAG_PROFILE_IDENTIFIER, new byte[]{PROFILE_VERSION_1}),
+                        tlv(TAG_AUTHORITY_REFERENCE, authorityReference.getBytes(StandardCharsets.ISO_8859_1)),
+                        publicKeyObject(key),
+                        tlv(TAG_HOLDER_REFERENCE, holderReference.getBytes(StandardCharsets.ISO_8859_1))));
     }
 
     /** The request: the body followed by the signature, which is plain r and s, each as long as the curve order. */

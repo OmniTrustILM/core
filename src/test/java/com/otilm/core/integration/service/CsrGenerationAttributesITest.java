@@ -7,11 +7,14 @@ import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.DataAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.raprofile.AttributeSetMergeMode;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.settings.SettingsSectionCategory;
+import com.otilm.core.attribute.CvcRequestAttributes;
 import com.otilm.core.certificate.request.DefaultRequestAttributeSet;
+import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.RaProfile;
@@ -29,6 +32,7 @@ import com.otilm.core.service.writer.RaProfileCertificateRequestAttributeWriter;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,6 +66,9 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
     // Stub the connector dynamic-set fetch so no test needs a live authority/connector round-trip.
     @MockitoBean
     private ExtendedAttributeService extendedAttributeService;
+
+    @MockitoBean
+    private AuthorityCertificateTypes authorityCertificateTypes;
 
     private static DataAttributeV3 def(String uuid, String name) {
         DataAttributeV3 attribute = new DataAttributeV3();
@@ -190,6 +197,23 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
         // then: the stubbed connector set is projected, and the connector attribute fetch was invoked
         assertThat(resolved).extracting(BaseAttribute::getName).containsExactly("connector-attr");
         verify(extendedAttributeService).listCertificateRequestAttributes(any());
+    }
+
+    @Test
+    void withProfileOnCvcOnlyAuthorityReturnsTheHolderReferenceAttribute() throws Exception {
+        // given: an authority that issues card verifiable certificates only
+        RaProfile raProfile = newProfileWithAuthority("4", AttributeSetMergeMode.MERGE);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+
+        // when
+        List<BaseAttribute> resolved = certificateService
+                .getCsrGenerationAttributes(SecuredUUID.fromUUID(raProfile.getUuid()));
+
+        // then: the fixed CVC set, and no X.509 request attribute set is resolved
+        assertThat(resolved)
+                .extracting(BaseAttribute::getName)
+                .containsExactly(CvcRequestAttributes.HOLDER_REFERENCE_ATTRIBUTE_NAME);
+        verify(extendedAttributeService, never()).listCertificateRequestAttributes(any());
     }
 
     @Test
