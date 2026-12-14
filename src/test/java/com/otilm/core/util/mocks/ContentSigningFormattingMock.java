@@ -15,6 +15,7 @@ import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.error.ProblemDetailExtended;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
@@ -93,9 +94,13 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
 
     /** Answers {@code validateProfile}, which Signing Profile save calls, with one error for {@code attributeName}. */
     public ContentSigningFormattingMock stubValidateProfileReporting(String attributeName, String reason) {
-        return stubValidateProfile(new ValidateSigningProfileResponseDto(
-                List.of(new SigningProfileAttributeErrorDto(attributeName, reason)),
-                Set.of(DocumentTransferMode.INLINE)));
+        return stubValidateProfileReporting(new SigningProfileAttributeErrorDto(attributeName, reason));
+    }
+
+    /** Answers {@code validateProfile}, which Signing Profile save calls, with {@code error}. */
+    public ContentSigningFormattingMock stubValidateProfileReporting(SigningProfileAttributeErrorDto error) {
+        return stubValidateProfile(
+                new ValidateSigningProfileResponseDto(List.of(error), Set.of(DocumentTransferMode.INLINE)));
     }
 
     /** Drops the connection on {@code validateProfile}, as an unreachable connector does to Signing Profile save. */
@@ -142,8 +147,13 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
 
     /** Answers {@code computeDtbs} with a problem+json refusal carrying {@code errorCode}. */
     public ContentSigningFormattingMock stubComputeDtbsRefusal(ErrorCode errorCode) {
+        return stubComputeDtbsRefusal(errorCode, List.of());
+    }
+
+    /** Answers {@code computeDtbs} with a problem+json refusal carrying {@code errorCode} and {@code causes}. */
+    public ContentSigningFormattingMock stubComputeDtbsRefusal(ErrorCode errorCode, List<ProblemCauseDto> causes) {
         ProblemDetailExtended problem = ProblemDetailExtended
-                .fromErrorCode(errorCode, "refused by the mock", null, null);
+                .withCauses(errorCode, "refused by the mock", null, null, causes);
         server
                 .stubFor(WireMock
                         .post(WireMock

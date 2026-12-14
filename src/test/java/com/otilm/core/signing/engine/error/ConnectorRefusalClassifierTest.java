@@ -3,7 +3,11 @@ package com.otilm.core.signing.engine.error;
 import com.otilm.api.exception.ConnectorClientException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
+import com.otilm.api.model.common.error.ProblemDetailExtended;
 import com.otilm.core.signing.engine.error.ConnectorRefusalClassifier.Classification;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Nested;
@@ -99,6 +103,97 @@ class ConnectorRefusalClassifierTest {
             assertThat(classification)
                     .isEqualTo(new Classification(SigningEngineFailure.INVALID_INPUT,
                             ErrorCode.ATTRIBUTES_REJECTED.getTitle()));
+        }
+
+        @Test
+        void forwardsTheConnectorsCauses_whenTheConnectorRejectsTheAttributes() {
+            // given
+            var missingPlacement = new ProblemCauseDto("visibleSignature", "no placement mode is set");
+            missingPlacement.setRule("required");
+            missingPlacement.setFillableBy("visible_signature_placement");
+            var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
+            var rejectedAttributes = problemRefusal(ErrorCode.ATTRIBUTES_REJECTED,
+                    List.of(missingPlacement, blankText));
+
+            // when
+            Classification classification = ConnectorRefusalClassifier.classify(rejectedAttributes, UNCLASSIFIED);
+
+            // then
+            assertThat(classification.causes()).containsExactly(missingPlacement, blankText);
+        }
+
+        @Test
+        void givesACauseTheErrorCodesTitle_whenTheConnectorGaveItNoReason() {
+            // given
+            var noReason = new ProblemCauseDto("google.protobuf.StringValue", null);
+            var rejectedAttributes = problemRefusal(ErrorCode.ATTRIBUTES_REJECTED, List.of(noReason));
+
+            // when
+            Classification classification = ConnectorRefusalClassifier.classify(rejectedAttributes, UNCLASSIFIED);
+
+            // then
+            assertThat(classification.causes())
+                    .containsExactly(new ProblemCauseDto(noReason.getName(), ErrorCode.ATTRIBUTES_REJECTED.getTitle()));
+        }
+
+        @Test
+        void dropsANullCause_whenTheConnectorListsOneBesideAValidCause() {
+            // given
+            var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
+            var causesWithANull = new ArrayList<ProblemCauseDto>();
+            causesWithANull.add(null);
+            causesWithANull.add(blankText);
+            var problem = ProblemDetailExtended.fromErrorCode(ErrorCode.ATTRIBUTES_REJECTED, null, null, null);
+            problem.setCauses(causesWithANull);
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(problem);
+
+            // then
+            assertThat(causes).containsExactly(blankText);
+        }
+
+        @Test
+        void givesACauseCoresFallbackReason_whenTheProblemCarriesNoCode() {
+            // given
+            var problem = new ProblemDetailExtended();
+            problem.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            problem.setTitle("connector's own title");
+            problem.setCauses(List.of(new ProblemCauseDto("signatureText", " ")));
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(problem);
+
+            // then
+            assertThat(causes).containsExactly(new ProblemCauseDto("signatureText", "The connector gave no reason."));
+        }
+
+        @Test
+        void forwardsOneNamelessCoreCause_whenTheConnectorRefusesCoresOwnRequest() {
+            // given
+            var refusedRequest = problemRefusal(ErrorCode.VALIDATION_FAILED,
+                    List.of(new ProblemCauseDto("/formattingAttributes/0/content", "must be provided")));
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier
+                    .forwardedCauses(refusedRequest.getProblemDetail());
+
+            // then
+            assertThat(causes)
+                    .containsExactly(new ProblemCauseDto(null, "The connector refused the request Core built for it."));
+        }
+
+        @Test
+        void forwardsNoCauses_whenTheConnectorFailedOnItsOwnSide() {
+            // given
+            var connectorSideFailure = problemRefusal(ErrorCode.VALIDATION_FAILED,
+                    List.of(new ProblemCauseDto("/csr", "must be provided")));
+
+            // when
+            Classification classification = ConnectorRefusalClassifier.classify(connectorSideFailure, UNCLASSIFIED);
+
+            // then
+            assertThat(classification.causes()).isEmpty();
         }
 
         @ParameterizedTest

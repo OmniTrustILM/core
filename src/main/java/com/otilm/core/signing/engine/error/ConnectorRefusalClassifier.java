@@ -4,10 +4,14 @@ import com.otilm.api.exception.ConnectorClientException;
 import com.otilm.api.exception.ConnectorProblemException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.error.ProblemDetailExtended;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpStatus;
@@ -34,14 +38,21 @@ public final class ConnectorRefusalClassifier {
     private static final Set<ErrorCode> CONTRACT_BREACHES = EnumSet
             .of(ErrorCode.VALIDATION_FAILED, ErrorCode.CONTEXT_MISMATCH);
 
+    private static final String NO_REASON_GIVEN = "The connector gave no reason.";
+    private static final String CORE_REQUEST_REFUSED = "The connector refused the request Core built for it.";
+
     private static final Classification UNSUPPORTED_CONFIGURATION = new Classification(
             SigningEngineFailure.MISCONFIGURED, "Signing configuration is not supported.");
 
     private ConnectorRefusalClassifier() {
     }
 
-    /** A failure class with the wire-safe text a caller reads for it. */
-    public record Classification(SigningEngineFailure failure, String clientMessage) {
+    /** A failure class with the wire-safe text a caller reads for it, and the causes the connector reported. */
+    public record Classification(SigningEngineFailure failure, String clientMessage, List<ProblemCauseDto> causes) {
+
+        public Classification(SigningEngineFailure failure, String clientMessage) {
+            this(failure, clientMessage, List.of());
+        }
     }
 
     /**
@@ -83,7 +94,34 @@ public final class ConnectorRefusalClassifier {
             return new Classification(SigningEngineFailure.CONNECTOR_FAULT, unclassified.clientMessage());
         }
         SigningEngineFailure failure = FAILURE_BY_CODE.get(errorCode);
-        return failure == null ? unclassified : new Classification(failure, errorCode.getTitle());
+        return failure == null
+                ? unclassified
+                : new Classification(failure, errorCode.getTitle(), forwardedCauses(problem));
+    }
+
+    /**
+     * The causes Core forwards to the caller. When the connector blames Core's own request, which the caller cannot
+     * fix, Core reports one cause of its own.
+     */
+    public static List<ProblemCauseDto> forwardedCauses(ProblemDetailExtended problem) {
+        ErrorCode errorCode = problem.getErrorCode();
+        if (CONTRACT_BREACHES.contains(errorCode)) {
+            return List.of(new ProblemCauseDto(null, CORE_REQUEST_REFUSED));
+        }
+        List<ProblemCauseDto> causes = problem.getCauses();
+        if (causes == null) {
+            return List.of();
+        }
+        String missingReason = errorCode == null ? NO_REASON_GIVEN : errorCode.getTitle();
+        return causes.stream().filter(Objects::nonNull).map(cause -> withReason(cause, missingReason)).toList();
+    }
+
+    private static ProblemCauseDto withReason(ProblemCauseDto cause, String missingReason) {
+        ProblemCauseDto forwarded = new ProblemCauseDto(cause.getName(),
+                StringUtils.isBlank(cause.getReason()) ? missingReason : cause.getReason());
+        forwarded.setRule(cause.getRule());
+        forwarded.setFillableBy(cause.getFillableBy());
+        return forwarded;
     }
 
     /** A connector's 422 without a problem document, or a platform check failing ahead of the connector call. */

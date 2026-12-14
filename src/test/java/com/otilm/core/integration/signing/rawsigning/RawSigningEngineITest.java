@@ -493,8 +493,8 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages)
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(reasons)
                     .containsExactly("The signing certificate of Signing Profile '%s' is not the one the request names"
                             .formatted(profile.getName()));
             v2Token.connectorMock().verifyNoOperationRequest("sign");
@@ -513,8 +513,8 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages)
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(reasons)
                     .containsExactly("The cryptography provider of this Signing Profile's signing key cannot sign "
                             + "data digests; the Signing Profile needs a key on a provider registered through a v2 "
                             + "connector that supports data digest signing");
@@ -534,8 +534,8 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages).containsExactly("Raw signing takes digests; data signing is not supported");
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(reasons).containsExactly("Raw signing takes digests; data signing is not supported");
             v2Token.connectorMock().verifyNoOperationRequest("sign");
             assertThat(loadRecords(profile)).isEmpty();
         }
@@ -551,8 +551,8 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages).singleElement().asString().contains(notTheProfilesDigest.getCode());
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(reasons).singleElement().asString().contains(notTheProfilesDigest.getCode());
             v2Token.connectorMock().verifyNoOperationRequest("sign");
         }
 
@@ -568,8 +568,8 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages).containsExactly("A request may carry at most %d items".formatted(cap));
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(reasons).containsExactly("A request may carry at most %d items".formatted(cap));
             v2Token.connectorMock().verifyNoOperationRequest("sign");
         }
 
@@ -586,9 +586,12 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages)
-                    .containsExactly("items[1].data data length must match the digest size of digestAlgorithm");
+            List<String> names = read(response, "$.causes[*].name");
+            List<String> reasons = read(response, "$.causes[*].reason");
+            String itemIdentifier = read(response, "$.itemIdentifier");
+            assertThat(names).containsExactly("items[1].data");
+            assertThat(reasons).containsExactly("data length must match the digest size of digestAlgorithm");
+            assertThat(itemIdentifier).isEqualTo(request.getItems().get(1).getIdentifier());
             v2Token.connectorMock().verifyNoOperationRequest("sign");
         }
 
@@ -604,10 +607,13 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages)
-                    .containsExactly(
-                            "items[1].identifier identifiers must be unique within the request; duplicates item at index 0");
+            List<String> names = read(response, "$.causes[*].name");
+            List<String> reasons = read(response, "$.causes[*].reason");
+            Map<String, Object> problem = read(response, "$");
+            assertThat(names).containsExactly("items[1].identifier");
+            assertThat(reasons)
+                    .containsExactly("identifiers must be unique within the request; duplicates item at index 0");
+            assertThat(problem).doesNotContainKey("itemIdentifier");
             v2Token.connectorMock().verifyNoOperationRequest("sign");
         }
 
@@ -621,8 +627,8 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages).singleElement().asString().contains("does not have the ILM_NATIVE protocol enabled");
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(reasons).singleElement().asString().contains("does not have the ILM_NATIVE protocol enabled");
             v2Token.connectorMock().verifyNoOperationRequest("sign");
         }
 
@@ -642,8 +648,8 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages)
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(reasons)
                     .singleElement()
                     .asString()
                     .contains("is not a %s profile".formatted(SigningWorkflowType.RAW_SIGNING.getCode()));

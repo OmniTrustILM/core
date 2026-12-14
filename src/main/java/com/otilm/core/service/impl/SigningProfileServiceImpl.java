@@ -41,6 +41,7 @@ import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
@@ -77,6 +78,7 @@ import com.otilm.core.dao.repository.signing.SigningProfileRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.dao.repository.signing.TimeQualityConfigurationRepository;
 import com.otilm.core.enums.FilterField;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.mapper.signing.SigningProfileMapper;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.crypto.AttributesWithOwner;
@@ -160,6 +162,9 @@ import org.springframework.transaction.interceptor.TransactionAspectSupport;
 @Service(Resource.Codes.SIGNING_PROFILE)
 @Slf4j
 public class SigningProfileServiceImpl implements SigningProfileExternalService, SigningProfileInternalService {
+
+    /** Names the cause of an undeclared allowed entry, because that entry matches no declared attribute. */
+    private static final String ALLOWED_SIGNING_REQUEST_ATTRIBUTES_FIELD = "workflow.allowedSigningRequestAttributes";
 
     /**
      * Defines which signing protocols an operator may enable per workflow type. Only protocols a client can actually
@@ -1688,8 +1693,13 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
                 .undefinedNames(formattingDefinitions, attributes == null ? List.of() : attributes);
         if (!undefined.isEmpty()) {
             throw new ValidationException(
-                    ValidationError.create("Signature formatting connector does not define attributes {}", undefined));
+                    undefined.stream().map(SigningProfileServiceImpl::undefinedFormattingAttribute).toList());
         }
+    }
+
+    private static ValidationError undefinedFormattingAttribute(String name) {
+        String reason = "The signature formatting connector does not define %s".formatted(name);
+        return new ValidationErrorWithProblemCause(new ProblemCauseDto(name, reason));
     }
 
     /** Returns the UUID of the certificate's key, or null when that key has no private item. */
@@ -1751,10 +1761,15 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         List<String> undeclared = SigningRequestAttributesCheck
                 .undeclaredAllowedNames(definitions, Objects.requireNonNullElse(allowed, Set.of()));
         if (!undeclared.isEmpty()) {
-            throw new ValidationException(ValidationError
-                    .create("Entries {} in allowedSigningRequestAttributes must name a declared signing request attribute or "
-                            + "group", undeclared));
+            throw new ValidationException(
+                    undeclared.stream().map(SigningProfileServiceImpl::undeclaredAllowedEntry).toList());
         }
+    }
+
+    private static ValidationError undeclaredAllowedEntry(String entry) {
+        String reason = "%s names neither a declared signing request attribute nor a group".formatted(entry);
+        return new ValidationErrorWithProblemCause(
+                new ProblemCauseDto(ALLOWED_SIGNING_REQUEST_ATTRIBUTES_FIELD, reason));
     }
 
     /**

@@ -14,6 +14,7 @@ import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
@@ -1320,10 +1321,13 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages)
-                    .containsExactly(
-                            "items[1].identifier identifiers must be unique within the request; duplicates item at index 0");
+            List<String> names = read(response, "$.causes[*].name");
+            List<String> reasons = read(response, "$.causes[*].reason");
+            Map<String, Object> problem = read(response, "$");
+            assertThat(names).containsExactly("items[1].identifier");
+            assertThat(reasons)
+                    .containsExactly("identifiers must be unique within the request; duplicates item at index 0");
+            assertThat(problem).doesNotContainKey("itemIdentifier");
             cryptographyProviderMock.verifyNoDataWasSigned();
             assertThat(recordEntitiesFor(contentProfile)).isEmpty();
         }
@@ -1359,8 +1363,38 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages).containsExactly("items[0].document document is required when transferMode is inline");
+            List<String> names = read(response, "$.causes[*].name");
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(names).containsExactly("items[0].document");
+            assertThat(reasons).containsExactly("document is required when transferMode is inline");
+            cryptographyProviderMock.verifyNoDataWasSigned();
+        }
+
+        @Test
+        void answers422WithTheFormattersCauses_whenTheFormatterReportsAPlacementGap() throws Exception {
+            // given
+            var missingPlacement = new ProblemCauseDto("visibleSignature", "no placement mode is set");
+            missingPlacement.setRule("required");
+            missingPlacement.setFillableBy("visible_signature_placement");
+            contentSigningFormattingMock
+                    .stubComputeDtbsRefusal(ErrorCode.ATTRIBUTES_REJECTED, List.of(missingPlacement));
+            SigningProfileDto contentProfile = createIlmNativeProfile("native-placement-gap-pades");
+
+            // when
+            MockHttpServletResponse response = signDocument(contentProfile.getUuid(),
+                    createInlineRequest("contract-1"));
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            assertThat(MediaType.parseMediaType(response.getContentType()))
+                    .isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+            String itemIdentifier = read(response, "$.itemIdentifier");
+            List<Map<String, Object>> causes = read(response, "$.causes");
+            assertThat(itemIdentifier).isEqualTo("contract-1");
+            assertThat(causes)
+                    .containsExactly(Map
+                            .of("name", "visibleSignature", "reason", "no placement mode is set", "rule", "required",
+                                    "fillableBy", "visible_signature_placement"));
             cryptographyProviderMock.verifyNoDataWasSigned();
         }
 
@@ -1376,8 +1410,8 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            List<String> messages = read(response, "$");
-            assertThat(messages).singleElement().asString().contains("does not have the ILM_NATIVE protocol enabled");
+            List<String> reasons = read(response, "$.causes[*].reason");
+            assertThat(reasons).singleElement().asString().contains("does not have the ILM_NATIVE protocol enabled");
             cryptographyProviderMock.verifyNoDataWasSigned();
         }
 

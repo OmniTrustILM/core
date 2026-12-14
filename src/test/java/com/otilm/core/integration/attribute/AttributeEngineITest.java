@@ -93,6 +93,7 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.OwnerAssociationRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.oid.OidHandler;
 import com.otilm.core.oid.OidRecord;
 import com.otilm.core.security.authz.SecuredUUID;
@@ -3052,6 +3053,58 @@ class AttributeEngineITest extends BaseSpringBootTest {
         AttributeDefinition claimed = storedDefinition(connectorUuid, definition);
         Assertions.assertEquals(AttributeOperation.SIGN, claimed.getOperation());
         Assertions.assertTrue(claimed.getUpdatedAt().isAfter(published), "updated_at: " + claimed.getUpdatedAt());
+    }
+
+    // ── RefusedAttributeNames ─────────────────────────────────────────────────
+
+    @Nested
+    class RefusedAttributeNames {
+
+        @Test
+        void namesTheAttribute_whenItIsSentInAnotherVersionThanItsDefinition() {
+            // given
+            DataAttributeV3 definition = aDataAttribute().withName("placement").build();
+            var sentAsV2 = new RequestAttributeV2(UUID.fromString(definition.getUuid()), definition.getName(),
+                    AttributeContentType.STRING, List.of(new StringAttributeContentV2("value")));
+            publish(null, null, definition);
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(sentAsV2));
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(refusedNames(refusal)).containsExactly("placement"))
+                    .hasMessageContaining("must be sent with");
+        }
+
+        @Test
+        void namesTheAttribute_whenARequiredAttributeIsMissing() {
+            // given
+            DataAttributeV3 requiredDefinition = aDataAttribute().withName("placement").build();
+            requiredDefinition.getProperties().setRequired(true);
+            publish(null, null, requiredDefinition);
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateUpdateDataAttributes(null, null, List.of(requiredDefinition), List.of());
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(refusedNames(refusal)).containsExactly("placement"))
+                    .hasMessageContaining("is not provided");
+        }
+
+        private List<String> refusedNames(ValidationException refusal) {
+            return refusal
+                    .getErrors()
+                    .stream()
+                    .filter(ValidationErrorWithProblemCause.class::isInstance)
+                    .map(error -> ((ValidationErrorWithProblemCause) error).cause().getName())
+                    .toList();
+        }
     }
 
     // ── DataAttributeIdentity ─────────────────────────────────────────────────

@@ -12,6 +12,7 @@ import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.BaseAttributeContentV3;
 import com.otilm.api.model.common.attribute.v3.content.FileAttributeContentV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.core.signing.engine.error.SigningEngineException;
 import com.otilm.core.signing.engine.error.SigningEngineFailure;
 import java.util.Collections;
@@ -152,6 +153,54 @@ class SigningRequestAttributesCheckTest {
 
             // then
             assertRefusalSays(check, LOCATION);
+        }
+
+        @Test
+        void namesEachRefusedAttributeInACauseOfItsOwn() {
+            // given
+            var undeclared = "data_contactInfo";
+            var requested = List.of(value(SUB_FILTER, "ETSI.CAdES.detached"), value(undeclared, "someone"));
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
+
+            // then
+            assertThatThrownBy(check)
+                    .isInstanceOfSatisfying(SigningEngineException.class,
+                            refusal -> assertThat(refusal.causes())
+                                    .extracting(ProblemCauseDto::getName)
+                                    .containsExactly(SUB_FILTER, undeclared));
+        }
+
+        @Test
+        void givesACauseTheReasonItsAttributeIsRefused() {
+            // given
+            var requested = List.of(value(LOCATION, "Prague"), value(LOCATION, "Brno"));
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
+
+            // then
+            assertThatThrownBy(check)
+                    .isInstanceOfSatisfying(SigningEngineException.class, refusal -> assertThat(refusal.causes())
+                            .containsExactly(new ProblemCauseDto(LOCATION, "'" + LOCATION + "' is sent 2 times")));
+        }
+
+        @Test
+        void reportsAnAttributeWithoutANameInANamelessCause() {
+            // given
+            var nameless = aCustomAttribute().withUuid(uuidOf(PAGE)).withStringContent("1").build();
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(VISIBLE_SIGNATURE), List.of(nameless));
+
+            // then
+            assertThatThrownBy(check)
+                    .isInstanceOfSatisfying(SigningEngineException.class, refusal -> assertThat(refusal.causes())
+                            .containsExactly(new ProblemCauseDto(null, "an attribute is sent without a name")));
         }
 
         @Test

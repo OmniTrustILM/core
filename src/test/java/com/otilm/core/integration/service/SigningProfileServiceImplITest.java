@@ -54,12 +54,14 @@ import com.otilm.api.model.common.enums.cryptography.KeyFormat;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.common.enums.cryptography.RsaSignatureScheme;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.connector.cryptography.v2.operations.SignatureAlgorithmAttribute;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
+import com.otilm.api.model.connector.signatures.formatting.v2.SigningProfileAttributeErrorDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
@@ -109,6 +111,7 @@ import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.enums.FilterField;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.helpers.TestCertificateAuthority;
 import com.otilm.core.integration.service.V2TokenFixture.V2Token;
@@ -364,6 +367,15 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                                 .withInternalTimestampSource(timestampSourceProfileUuid)
                                 .build())
                         .build());
+    }
+
+    private static List<ProblemCauseDto> causesOf(ValidationException refusal) {
+        return refusal
+                .getErrors()
+                .stream()
+                .filter(ValidationErrorWithProblemCause.class::isInstance)
+                .map(error -> ((ValidationErrorWithProblemCause) error).cause())
+                .toList();
     }
 
     private static String firstErrorMessage(ValidationException ex) {
@@ -1911,6 +1923,35 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
+        void namesTheAllowedListInACausePerUndeclaredEntry() {
+            // given
+            contentSigningFormattingMock
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(List
+                            .of(signingRequestAttributeDefinition(UUID.randomUUID(), "visibleSignaturePage",
+                                    "visibleSignature")));
+            var undeclaredGroup = "visible_signature_frame";
+            var undeclaredAttribute = "signatureColour";
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService
+                    .createSigningProfile(aManagedContentSigningProfile("ct-allowed-undeclared-entries")
+                            .withContentSigning(aManagedContentSigningWorkflow()
+                                    .withAllowedSigningRequestAttributes(undeclaredGroup, undeclaredAttribute)
+                                    .build())
+                            .build());
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(causesOf(refusal))
+                                    .allSatisfy(cause -> assertThat(cause.getName())
+                                            .isEqualTo("workflow.allowedSigningRequestAttributes"))
+                                    .extracting(ProblemCauseDto::getReason)
+                                    .satisfiesExactlyInAnyOrder(reason -> assertThat(reason).contains(undeclaredGroup),
+                                            reason -> assertThat(reason).contains(undeclaredAttribute)));
+        }
+
+        @Test
         void refusesTheProfile_whenItsValueOfASigningRequestAttributeBreaksTheDefinitionsConstraint() {
             // given
             var location = "location";
@@ -3264,6 +3305,27 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .hasMessageContaining(font)
                     .hasMessageContaining(reason);
             assertThat(signingProfileRepository.findByName(name)).isEmpty();
+        }
+
+        @Test
+        void reportsTheConnectorsErrorAsACauseOfTheRefusal() {
+            // given
+            var missingPlacement = new SigningProfileAttributeErrorDto("visibleSignature", "no placement mode is set",
+                    "visible_signature_placement");
+            contentSigningFormattingMock.stubValidateProfileReporting(missingPlacement);
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService
+                    .createSigningProfile(aManagedContentSigningProfile("ct-validate-refusal-cause")
+                            .withContentSigning(aManagedContentSigningWorkflow().build())
+                            .build());
+
+            // then
+            var expectedCause = new ProblemCauseDto(missingPlacement.getAttributeName(), missingPlacement.getReason());
+            expectedCause.setFillableBy(missingPlacement.getFillableBy());
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(causesOf(refusal)).containsExactly(expectedCause));
         }
 
         @Test
@@ -5444,6 +5506,30 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
             // then
             assertThatThrownBy(create).isInstanceOf(ValidationException.class).hasMessageContaining(retiredName);
+        }
+
+        @Test
+        void namesTheAttributeItsFormatterNoLongerDefinesInItsCause() throws Exception {
+            // given — a profile stored the attribute's definition before the formatter stopped publishing it
+            UUID retiredUuid = UUID.fromString("0000eeee-1111-2222-3333-444444444444");
+            var retiredName = "data_retiredContentScope";
+            contentSigningFormattingMock.stubPerOperationFormattingAttributeDefinition(retiredUuid, retiredName);
+            signingProfileService
+                    .createSigningProfile(aContentSigningProfileRequest("content-signing-scope-before-retirement",
+                            aStringAttribute(retiredUuid, retiredName, "scope-a")));
+            contentSigningFormattingMock.stubPerOperationFormattingAttributes();
+            var request = aContentSigningProfileRequest("content-signing-scope-after-retirement",
+                    aStringAttribute(retiredUuid, retiredName, "scope-b"));
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService.createSigningProfile(request);
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(causesOf(refusal))
+                                    .extracting(ProblemCauseDto::getName)
+                                    .containsExactly(retiredName));
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────

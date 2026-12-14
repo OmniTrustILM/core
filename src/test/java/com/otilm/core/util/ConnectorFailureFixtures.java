@@ -3,9 +3,11 @@ package com.otilm.core.util;
 import com.otilm.api.exception.ConnectorProblemException;
 import com.otilm.api.exception.ConnectorServerException;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.error.ProblemDetailExtended;
 import java.io.IOException;
 import java.net.URI;
+import java.util.List;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -27,6 +29,11 @@ public final class ConnectorFailureFixtures {
     /** A problem+json refusal with {@code errorCode} and the status that code defines. */
     public static ConnectorProblemException problemRefusal(ErrorCode errorCode) {
         return problemRefusal(errorCode, errorCode.getStatus().value());
+    }
+
+    public static ConnectorProblemException problemRefusal(ErrorCode errorCode, List<ProblemCauseDto> causes) {
+        return new ConnectorProblemException(
+                ProblemDetailExtended.withCauses(errorCode, "connector's own words", null, null, causes));
     }
 
     public static ConnectorProblemException problemRefusal(ErrorCode errorCode, int status) {

@@ -65,6 +65,7 @@ import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AttributeContentItemRepository;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.AttributeRelationRepository;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.extension.ExtensionValues;
 import com.otilm.core.extension.JerCodec;
 import com.otilm.core.model.AttributeDefinitionIdentity;
@@ -3460,8 +3461,9 @@ public class AttributeEngine {
             }
             String expected = AttributeVersion.fromIntVersion(definition.getVersion()).getCode();
             errors
-                    .add(ValidationError
-                            .create("Attribute {} is defined in version {} and must be sent with \"version\": \"{}\"",
+                    .add(ValidationErrorWithProblemCause
+                            .naming(attribute.getName(),
+                                    "Attribute {} is defined in version {} and must be sent with \"version\": \"{}\"",
                                     attribute.getName(), expected, expected));
         }
         return errors;
@@ -3496,8 +3498,8 @@ public class AttributeEngine {
         for (AttributeDefinition definition : definitionsMapping.values()) {
             if (Boolean.TRUE.equals(definition.isRequired())) {
                 errors
-                        .add(ValidationError
-                                .create("Content for required {} attribute {} is not provided.",
+                        .add(ValidationErrorWithProblemCause
+                                .naming(definition.getName(), "Content for required {} attribute {} is not provided.",
                                         definition.getType().getLabel(), definition.getName()));
             }
         }
