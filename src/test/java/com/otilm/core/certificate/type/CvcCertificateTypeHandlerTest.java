@@ -24,11 +24,10 @@ import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.CvcCertificateRequestEntity;
 import com.otilm.core.service.CryptographicOperationInternalService;
 import com.otilm.core.util.CvcMutatedFixtures;
+import com.otilm.core.util.PkiFixtures;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.Security;
 import java.security.Signature;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -1499,6 +1498,8 @@ class CvcCertificateTypeHandlerTest {
         }
     }
 
+    // ── GeneratingARequest ───────────────────────────────────────────────────
+
     @Nested
     @ExtendWith(MockitoExtension.class)
     class GeneratingARequest {
@@ -1525,7 +1526,7 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void returnsRequestThatReadRequestAccepts_whenChainAndHolderGiven() throws Exception {
             // given
-            KeyPair keyPair = ecKeyPair();
+            KeyPair keyPair = PkiFixtures.keyPair();
             givenTheTokenSignsWith(keyPair);
 
             // when
@@ -1629,12 +1630,6 @@ class CvcCertificateTypeHandlerTest {
                 signature.update(invocation.<byte[]>getArgument(3));
                 return signature.sign();
             });
-        }
-
-        private static KeyPair ecKeyPair() throws Exception {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", "BC");
-            generator.initialize(new ECGenParameterSpec("secp256r1"));
-            return generator.generateKeyPair();
         }
 
         private static List<RequestAttribute> holderReference(String value) {

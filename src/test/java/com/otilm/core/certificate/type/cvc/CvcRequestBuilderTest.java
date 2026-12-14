@@ -1,12 +1,12 @@
 package com.otilm.core.certificate.type.cvc;
 
+import com.otilm.core.util.CvcMutatedFixtures;
+import com.otilm.core.util.PkiFixtures;
 import java.math.BigInteger;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.Security;
 import java.security.Signature;
-import java.security.spec.ECGenParameterSpec;
 import java.util.Arrays;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -51,7 +51,7 @@ class CvcRequestBuilderTest {
     void buildsVerifiableRequest_whenKeyIsOnSupportedCurve(String curve, String hash, String algorithmOid,
             String signatureAlgorithm) throws Exception {
         // given
-        KeyPair keyPair = generate(curve);
+        KeyPair keyPair = PkiFixtures.keyPair(curve);
         CvcPublicKey key = CvcRequestBuilder.keyOf(keyPair.getPublic().getEncoded(), ecdsa(hash));
         byte[] body = CvcRequestBuilder.body(key, HOLDER, AUTHORITY);
         byte[] signature = sign(signatureAlgorithm, keyPair, body);
@@ -69,7 +69,7 @@ class CvcRequestBuilderTest {
     @Test
     void keepsReferencesWithLatinOneCharacters_whenBuildingTheBody() throws Exception {
         // given
-        KeyPair keyPair = generate("secp256r1");
+        KeyPair keyPair = PkiFixtures.keyPair("secp256r1");
         CvcPublicKey key = CvcRequestBuilder.keyOf(keyPair.getPublic().getEncoded(), ecdsa("SHA-256"));
         var holderWithUmlaut = "DEBÜRO00001";
         var authorityWithUmlaut = "DEBÜCA00001";
@@ -87,7 +87,7 @@ class CvcRequestBuilderTest {
     @Test
     void namesTheOidOfTheGivenHash_whenItDiffersFromTheUsualOneOfTheCurve() throws Exception {
         // given
-        KeyPair keyPair = generate("secp256r1");
+        KeyPair keyPair = PkiFixtures.keyPair("secp256r1");
         var hashOfTheCaller = "SHA-512";
 
         // when
@@ -100,9 +100,7 @@ class CvcRequestBuilderTest {
     @Test
     void refusesRsaKey_whenTheAlgorithmIsEcdsa() throws Exception {
         // given
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
-        byte[] rsaKey = generator.generateKeyPair().getPublic().getEncoded();
+        byte[] rsaKey = CvcMutatedFixtures.newRsaKeyPair(2048).getPublic().getEncoded();
 
         // when
         ThrowingCallable build = () -> CvcRequestBuilder.keyOf(rsaKey, ecdsa("SHA-256"));
@@ -114,7 +112,7 @@ class CvcRequestBuilderTest {
     @Test
     void refusesCurveOutsideTheSupportedSet_whenBuildingTheKeyObject() throws Exception {
         // given
-        byte[] unsupportedCurveKey = generate("secp256k1").getPublic().getEncoded();
+        byte[] unsupportedCurveKey = PkiFixtures.keyPair("secp256k1").getPublic().getEncoded();
 
         // when
         ThrowingCallable build = () -> CvcRequestBuilder.keyOf(unsupportedCurveKey, ecdsa("SHA-256"));
@@ -126,7 +124,7 @@ class CvcRequestBuilderTest {
     @Test
     void refusesUnknownHash_whenBuildingTheKeyObject() throws Exception {
         // given
-        byte[] key = generate("secp256r1").getPublic().getEncoded();
+        byte[] key = PkiFixtures.keyPair("secp256r1").getPublic().getEncoded();
         var hashWithoutCvcOid = "SHA3-256";
 
         // when
@@ -140,7 +138,8 @@ class CvcRequestBuilderTest {
     @MethodSource("curvesWithSignatureLength")
     void returnsTwiceTheOrderLength_whenAskedForTheSignatureLength(String curve, int expectedLength) throws Exception {
         // given
-        CvcPublicKey key = CvcRequestBuilder.keyOf(generate(curve).getPublic().getEncoded(), ecdsa("SHA-256"));
+        CvcPublicKey key = CvcRequestBuilder
+                .keyOf(PkiFixtures.keyPair(curve).getPublic().getEncoded(), ecdsa("SHA-256"));
 
         // when
         int length = CvcRequestBuilder.signatureLength(key);
@@ -176,7 +175,8 @@ class CvcRequestBuilderTest {
     @Test
     void padsRAndSOnTheLeft_whenTheSignerStrippedTheirLeadingZeros() throws Exception {
         // given
-        CvcPublicKey key = CvcRequestBuilder.keyOf(generate("secp256r1").getPublic().getEncoded(), ecdsa("SHA-256"));
+        CvcPublicKey key = CvcRequestBuilder
+                .keyOf(PkiFixtures.keyPair("secp256r1").getPublic().getEncoded(), ecdsa("SHA-256"));
         var shortR = BigInteger.valueOf(0x1234);
         var fullS = BigInteger.ONE.shiftLeft(255).add(BigInteger.TEN);
         byte[] der = new DERSequence(new ASN1Integer[]{new ASN1Integer(shortR), new ASN1Integer(fullS)}).getEncoded();
@@ -193,7 +193,8 @@ class CvcRequestBuilderTest {
     @Test
     void refusesTheSignature_whenItIsNotDer() throws Exception {
         // given
-        CvcPublicKey key = CvcRequestBuilder.keyOf(generate("secp256r1").getPublic().getEncoded(), ecdsa("SHA-256"));
+        CvcPublicKey key = CvcRequestBuilder
+                .keyOf(PkiFixtures.keyPair("secp256r1").getPublic().getEncoded(), ecdsa("SHA-256"));
         var notDer = new byte[]{1, 2, 3};
 
         // when
@@ -208,7 +209,7 @@ class CvcRequestBuilderTest {
     void buildsVerifiableRequest_whenKeyIsRsa(CvcSignatureAlgorithm algorithm, String algorithmOid,
             String signatureAlgorithm) throws Exception {
         // given
-        KeyPair keyPair = generateRsa();
+        KeyPair keyPair = CvcMutatedFixtures.newRsaKeyPair(2048);
         CvcPublicKey key = CvcRequestBuilder.keyOf(keyPair.getPublic().getEncoded(), algorithm);
         byte[] body = CvcRequestBuilder.body(key, HOLDER, AUTHORITY);
         byte[] signature = CvcRequestBuilder.plainSignature(sign(signatureAlgorithm, keyPair, body), key);
@@ -225,7 +226,7 @@ class CvcRequestBuilderTest {
     @Test
     void refusesEcKey_whenTheAlgorithmIsRsa() throws Exception {
         // given
-        byte[] ecKey = generate("secp256r1").getPublic().getEncoded();
+        byte[] ecKey = PkiFixtures.keyPair("secp256r1").getPublic().getEncoded();
         var rsa = new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5);
 
         // when
@@ -238,7 +239,7 @@ class CvcRequestBuilderTest {
     @Test
     void refusesHashWithoutRsaAlgorithm_whenBuildingTheRsaKeyObject() throws Exception {
         // given
-        byte[] rsaKey = generateRsa().getPublic().getEncoded();
+        byte[] rsaKey = CvcMutatedFixtures.newRsaKeyPair(2048).getPublic().getEncoded();
         var hashWithoutRsaAlgorithm = "SHA-384";
         var rsaWithThatHash = new CvcSignatureAlgorithm(hashWithoutRsaAlgorithm,
                 CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5);
@@ -254,7 +255,7 @@ class CvcRequestBuilderTest {
     void returnsTheModulusLength_whenAskedForTheSignatureLengthOfAnRsaKey() throws Exception {
         // given
         CvcPublicKey key = CvcRequestBuilder
-                .keyOf(generateRsa().getPublic().getEncoded(),
+                .keyOf(CvcMutatedFixtures.newRsaKeyPair(2048).getPublic().getEncoded(),
                         new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5));
 
         // when
@@ -268,7 +269,7 @@ class CvcRequestBuilderTest {
     void refusesTheSignature_whenItIsNotAsLongAsTheModulus() throws Exception {
         // given
         CvcPublicKey key = CvcRequestBuilder
-                .keyOf(generateRsa().getPublic().getEncoded(),
+                .keyOf(CvcMutatedFixtures.newRsaKeyPair(2048).getPublic().getEncoded(),
                         new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5));
         var shortSignature = new byte[100];
 
@@ -373,27 +374,29 @@ class CvcRequestBuilderTest {
                         named("without parameters", new AlgorithmIdentifier(PKCSObjectIdentifiers.id_RSASSA_PSS))),
                         arguments(named("SHA-1", pss(OIWObjectIdentifiers.idSHA1, 20))),
                         arguments(named("SHA-384", pss(NISTObjectIdentifiers.id_sha384, 48))),
-                        arguments(named("salt shorter than the hash", pss(NISTObjectIdentifiers.id_sha256, 20))));
+                        arguments(named("salt shorter than the hash", pss(NISTObjectIdentifiers.id_sha256, 20))),
+                        arguments(named("MGF1 over another hash than the signature",
+                                pss(NISTObjectIdentifiers.id_sha256, NISTObjectIdentifiers.id_sha512, 32))),
+                        arguments(named("a mask other than MGF1", pssWithMask(PKCSObjectIdentifiers.rsaEncryption))));
     }
 
     private static AlgorithmIdentifier pss(ASN1ObjectIdentifier hash, int saltLength) {
+        return pss(hash, hash, saltLength);
+    }
+
+    private static AlgorithmIdentifier pss(ASN1ObjectIdentifier hash, ASN1ObjectIdentifier maskHash, int saltLength) {
         AlgorithmIdentifier hashAlgorithm = new AlgorithmIdentifier(hash, DERNull.INSTANCE);
+        AlgorithmIdentifier maskHashAlgorithm = new AlgorithmIdentifier(maskHash, DERNull.INSTANCE);
         return new AlgorithmIdentifier(PKCSObjectIdentifiers.id_RSASSA_PSS,
                 new RSASSAPSSparams(hashAlgorithm,
-                        new AlgorithmIdentifier(PKCSObjectIdentifiers.id_mgf1, hashAlgorithm),
+                        new AlgorithmIdentifier(PKCSObjectIdentifiers.id_mgf1, maskHashAlgorithm),
                         new ASN1Integer(saltLength), new ASN1Integer(1)));
     }
 
-    private static KeyPair generateRsa() throws GeneralSecurityException {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA", "BC");
-        generator.initialize(2048);
-        return generator.generateKeyPair();
-    }
-
-    private static KeyPair generate(String curve) throws GeneralSecurityException {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", "BC");
-        generator.initialize(new ECGenParameterSpec(curve));
-        return generator.generateKeyPair();
+    private static AlgorithmIdentifier pssWithMask(ASN1ObjectIdentifier maskAlgorithm) {
+        AlgorithmIdentifier hashAlgorithm = new AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256, DERNull.INSTANCE);
+        return new AlgorithmIdentifier(PKCSObjectIdentifiers.id_RSASSA_PSS, new RSASSAPSSparams(hashAlgorithm,
+                new AlgorithmIdentifier(maskAlgorithm, hashAlgorithm), new ASN1Integer(32), new ASN1Integer(1)));
     }
 
     private static byte[] sign(String algorithm, KeyPair keyPair, byte[] data) throws GeneralSecurityException {

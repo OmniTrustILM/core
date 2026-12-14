@@ -34,15 +34,14 @@ import com.otilm.core.service.v2.ClientOperationExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.V3ConnectorStubs;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
 import com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.Security;
 import java.security.Signature;
-import java.security.spec.ECGenParameterSpec;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -128,7 +127,7 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
     @Test
     void storesRequestBuiltFromTheKey_whenRaProfileIsOnCvcAuthority() throws Exception {
         // given
-        KeyPair keyPair = ecKeyPair();
+        KeyPair keyPair = PkiFixtures.keyPair();
         CryptographicKey key = storeKey();
         givenTheTokenSignsWith(keyPair);
         ClientCertificateIssueRequestDto request = new ClientCertificateIssueRequestDto();
@@ -169,12 +168,6 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
             signature.update(invocation.<byte[]>getArgument(3));
             return signature.sign();
         });
-    }
-
-    private static KeyPair ecKeyPair() throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", "BC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        return generator.generateKeyPair();
     }
 
     private static List<RequestAttribute> holderReference(String value) {

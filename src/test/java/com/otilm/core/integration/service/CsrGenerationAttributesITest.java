@@ -200,7 +200,24 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
     }
 
     @Test
-    void withProfileOnCvcOnlyAuthorityReturnsTheHolderReferenceAttribute() throws Exception {
+    void returnsTheX509Attributes_whenTheAuthorityIssuesBothX509AndCvc() throws Exception {
+        // given: an authority that issues both types, which the fixed CVC set must not replace
+        RaProfile raProfile = newProfileWithAuthority("5", AttributeSetMergeMode.MERGE);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid()))
+                .thenReturn(Set.of(CertificateType.X509, CertificateType.CVC));
+        when(extendedAttributeService.listCertificateRequestAttributes(any()))
+                .thenReturn(List.of(def("c1", "connector-attr")));
+
+        // when
+        List<BaseAttribute> resolved = certificateService
+                .getCsrGenerationAttributes(SecuredUUID.fromUUID(raProfile.getUuid()));
+
+        // then
+        assertThat(resolved).extracting(BaseAttribute::getName).containsExactly("connector-attr");
+    }
+
+    @Test
+    void returnsTheHolderReferenceAttribute_whenTheAuthorityIssuesCvcOnly() throws Exception {
         // given: an authority that issues card verifiable certificates only
         RaProfile raProfile = newProfileWithAuthority("4", AttributeSetMergeMode.MERGE);
         when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));

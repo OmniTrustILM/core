@@ -795,7 +795,7 @@ class X509CertificateTypeHandlerTest {
         // then
         assertThatThrownBy(generate)
                 .isInstanceOf(CertificateException.class)
-                .hasMessageContaining("CRMF format is not supported");
+                .hasMessageContaining(unsupportedFormat.name() + " format is not supported");
     }
 
     @Test

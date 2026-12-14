@@ -24,6 +24,7 @@ import com.otilm.api.model.client.cryptography.operations.VerifyDataResponseDto;
 import com.otilm.api.model.client.cryptography.tokenprofile.EditTokenProfileRequestDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
+import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.content.data.ProtectionLevel;
 import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
@@ -81,14 +82,16 @@ import com.otilm.core.service.v2.ConnectorExternalService;
 import com.otilm.core.service.writer.TokenInstanceReferenceWriter;
 import com.otilm.core.service.writer.TokenProfileWriter;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.builders.DataAttributeV3Builder;
 import com.otilm.core.util.mocks.ConnectorMockFactory;
 import com.otilm.core.util.mocks.CryptographyProviderV2ConnectorMock;
+import com.otilm.core.util.seeders.CryptographicKeySeeder;
+import com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
-import java.security.spec.ECGenParameterSpec;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -154,6 +157,8 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
     private ConnectorExternalService connectorService;
     @Autowired
     private KeyOperationCache keyOperationCache;
+    @Autowired
+    private CryptographicKeySeeder cryptographicKeySeeder;
 
     private CryptographyProviderV2ConnectorMock connectorMock;
     private Connector connector;
@@ -930,14 +935,14 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         @Test
         void returnsHashOfSelectedAlgorithm_whenEcdsaWithSha384IsSelected() throws Exception {
             // given
-            KeyPair keyPair = ecKeyPair("secp384r1");
-            persistEcdsaKeyItems(keyPair.getPublic());
+            KeyPair keyPair = PkiFixtures.keyPair("secp384r1");
+            CryptographicKey ecdsaKey = seedEcdsaKey(keyPair.getPublic());
             var sha384 = SignatureAlgorithm.SHA384_WITH_ECDSA;
             connectorMock.stubSignatureAlgorithmAttribute(sha384);
 
             // when
             CvcSigningKey signingKey = internalOperationService
-                    .resolveCvcSigningKey(key.getUuid(), profile.getUuid(),
+                    .resolveCvcSigningKey(ecdsaKey.getUuid(), profile.getUuid(),
                             List.of(SignatureAlgorithmAttribute.request(sha384)));
 
             // then
@@ -967,8 +972,8 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         @Test
         void returnsPlainSignatureTheRequestVerifiesWith_whenEcdsaKeySigns() throws Exception {
             // given
-            KeyPair keyPair = ecKeyPair("secp256r1");
-            persistEcdsaKeyItems(keyPair.getPublic());
+            KeyPair keyPair = PkiFixtures.keyPair("secp256r1");
+            CryptographicKey ecdsaKey = seedEcdsaKey(keyPair.getPublic());
             var sha256 = SignatureAlgorithm.SHA256_WITH_ECDSA;
             connectorMock.stubSignatureAlgorithmAttribute(sha256).stubRealSigning(keyPair.getPrivate(), sha256);
             List<RequestAttribute> attributes = List.of(SignatureAlgorithmAttribute.request(sha256));
@@ -979,7 +984,7 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
 
             // when
             byte[] signature = internalOperationService
-                    .signCvcRequestBody(key.getUuid(), profile.getUuid(), attributes, body);
+                    .signCvcRequestBody(ecdsaKey.getUuid(), profile.getUuid(), attributes, body);
 
             // then
             CvcRequest request = CvcCodec.parseRequest(CvcRequestBuilder.request(body, signature));
@@ -989,20 +994,14 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        private static KeyPair ecKeyPair(String curve) throws Exception {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-            generator.initialize(new ECGenParameterSpec(curve));
-            return generator.generateKeyPair();
-        }
-
-        private void persistEcdsaKeyItems(PublicKey publicKey) {
-            privateKey.setKeyAlgorithm(KeyAlgorithm.ECDSA);
-            privateKey = cryptographicKeyItemRepository.save(privateKey);
-            CryptographicKeyItem publicItem = persistKeyItem(KeyType.PUBLIC_KEY, "hsm-key-17-pub");
-            publicItem.setKeyAlgorithm(KeyAlgorithm.ECDSA);
-            publicItem.setFormat(KeyFormat.SPKI);
-            publicItem.setKeyData(Base64.getEncoder().encodeToString(publicKey.getEncoded()));
-            cryptographicKeyItemRepository.save(publicItem);
+        private CryptographicKey seedEcdsaKey(PublicKey publicKey) {
+            return cryptographicKeySeeder
+                    .seedKey("v2-ecdsa-key", profile, token,
+                            KeyItemSpec.signingPrivateKey(KeyAlgorithm.ECDSA).withKeyMeta(providerHandle("hsm-key-17")),
+                            KeyItemSpec
+                                    .verifyingPublicKey(KeyAlgorithm.ECDSA)
+                                    .withMaterial(KeyFormat.SPKI,
+                                            Base64.getEncoder().encodeToString(publicKey.getEncoded())));
         }
     }
 
@@ -1064,7 +1063,7 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         key = cryptographicKeyRepository.save(key);
     }
 
-    private CryptographicKeyItem persistKeyItem(KeyType type, String opaqueHandle) {
+    private static List<MetadataAttribute> providerHandle(String opaqueHandle) {
         MetadataAttributeV3 handle = new MetadataAttributeV3();
         handle.setUuid(UUID.randomUUID().toString());
         handle.setName("provider-handle");
@@ -1072,6 +1071,10 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         handle.setContentType(AttributeContentType.STRING);
         handle.setProperties(new MetadataAttributeProperties());
         handle.setContent(List.of(new StringAttributeContentV3(opaqueHandle)));
+        return List.of(handle);
+    }
+
+    private CryptographicKeyItem persistKeyItem(KeyType type, String opaqueHandle) {
         CryptographicKeyItem value = new CryptographicKeyItem();
         value.setKey(key);
         value.setKeyUuid(key.getUuid());
@@ -1082,7 +1085,7 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         value.setState(KeyState.ACTIVE);
         value.setEnabled(true);
         value.setUsage(List.of(KeyUsage.SIGN, KeyUsage.VERIFY, KeyUsage.ENCRYPT, KeyUsage.DECRYPT));
-        value.setKeyMeta(List.of(handle));
+        value.setKeyMeta(providerHandle(opaqueHandle));
         return cryptographicKeyItemRepository.save(value);
     }
 

@@ -20,8 +20,14 @@ class CacheConfigTest {
 
     @Test
     void usesConfiguredTtlAndCapacity_whenCertificateCacheIsCreated() {
+        // given
+        int configuredTtlMinutes = 5;
+        int configuredCapacity = 500;
+        AuthCacheProperties authentication = new AuthCacheProperties(configuredTtlMinutes, configuredCapacity);
+
+        // when
         CacheManager manager = new CacheConfig()
-                .cacheManager(AUTHENTICATION_TTL_5, new AuthorizationCacheProperties(true, 5, 10, 10),
+                .cacheManager(authentication, new AuthorizationCacheProperties(true, 5, 10, 10),
                         new CertificateChainCacheProperties(5, 10), new ConnectorApiClientCacheProperties(5, 10),
                         new CryptographicKeyItemCacheProperties(5, 10), new IssuerChainCacheProperties(5, 10),
                         new SigningCertificateCacheProperties(5, 10), new SigningProfileCacheProperties(5, 10),
@@ -33,12 +39,14 @@ class CacheConfigTest {
                 .from(manager, CacheConfig.CERTIFICATE_AUTH_CACHE)
                 .getNativeCache()
                 .synchronous();
+
+        // then
         assertThat(certificateCache
                 .policy()
                 .expireAfterWrite()
                 .orElseThrow()
-                .getExpiresAfter(java.util.concurrent.TimeUnit.MINUTES)).isEqualTo(5);
-        assertThat(certificateCache.policy().eviction().orElseThrow().getMaximum()).isEqualTo(500);
+                .getExpiresAfter(java.util.concurrent.TimeUnit.MINUTES)).isEqualTo(configuredTtlMinutes);
+        assertThat(certificateCache.policy().eviction().orElseThrow().getMaximum()).isEqualTo(configuredCapacity);
         assertThat(certificateCache.policy().expireAfterAccess()).isEmpty();
     }
 
