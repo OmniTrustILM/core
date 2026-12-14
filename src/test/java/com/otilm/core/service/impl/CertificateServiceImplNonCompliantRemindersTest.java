@@ -45,11 +45,12 @@ class CertificateServiceImplNonCompliantRemindersTest {
         // given
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
+        var runTimestamp = OffsetDateTime.parse("2026-12-07T11:00:00Z");
         when(certificateRepository.findNonCompliantCertificatesWithReminders(any(OffsetDateTime.class)))
                 .thenReturn(List.of(first, second));
 
         // when
-        int handled = service.handleNonCompliantCertificatesReminders();
+        int handled = service.handleNonCompliantCertificatesReminders(runTimestamp);
 
         // then
         ArgumentCaptor<EventMessage> messages = ArgumentCaptor.forClass(EventMessage.class);
@@ -59,7 +60,10 @@ class CertificateServiceImplNonCompliantRemindersTest {
             assertThat(message.getEvent()).isEqualTo(ResourceEvent.CERTIFICATE_NOT_COMPLIANT);
             assertThat(message.getResource()).isEqualTo(Resource.CERTIFICATE);
             assertThat(message.getData())
-                    .isEqualTo(CertificateNotCompliantEventHandler.constructReminderEventMessage(first).getData());
+                    .isEqualTo(CertificateNotCompliantEventHandler
+                            .constructReminderEventMessage(first, runTimestamp)
+                            .getData());
+            assertThat(message.getEventTimestamp()).isEqualTo(runTimestamp);
         });
         assertThat(messages.getAllValues().stream().map(EventMessage::getObjectUuid)).containsExactly(first, second);
     }
@@ -71,7 +75,7 @@ class CertificateServiceImplNonCompliantRemindersTest {
                 .thenReturn(List.of());
 
         // when
-        int handled = service.handleNonCompliantCertificatesReminders();
+        int handled = service.handleNonCompliantCertificatesReminders(OffsetDateTime.now());
 
         // then
         assertThat(handled).isZero();

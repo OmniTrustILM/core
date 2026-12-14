@@ -15,6 +15,7 @@ import com.otilm.core.certificate.request.RequestAttributePolicyViolationExcepti
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.util.CertificateUtil;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.security.cert.CertificateException;
@@ -52,6 +53,16 @@ public interface CertificateTypeHandler {
      * the type, so that the same content can then be offered to {@link #parseRequest}.
      */
     Optional<ParsedCertificate> parseCertificate(byte[] content);
+
+    /** Reads the inventory or wire content as a certificate of this declared type. */
+    default ParsedCertificate readCertificateForStorage(String content) {
+        if (!storesCertificates()) {
+            throw UnsupportedCertificateTypeException.notStored(typeCode());
+        }
+        return parseCertificate(CertificateUtil.decodeCertificateContent(content))
+                .orElseThrow(() -> new CertificateTypeHandlerException(
+                        "Failed to parse the certificate: the content is not a certificate of type " + typeCode()));
+    }
 
     /** The content read as a certificate request of the type; empty when it is not one. */
     Optional<ParsedRequest> parseRequest(byte[] content);

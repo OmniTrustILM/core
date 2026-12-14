@@ -37,6 +37,22 @@ class TrustedCertificatesConfigTest {
     }
 
     @Test
+    void skipsTheEntry_whenTheBundleCarriesOneThatCannotBeParsed() throws Exception {
+        // given
+        var readable = CertificateGeneratorHelper.generateCACertificate(null, "CN=Test Root CA");
+        var unreadable = "-----BEGIN CERTIFICATE-----\nnot a certificate\n-----END CERTIFICATE-----";
+        System.setProperty(TRUSTED_CERTIFICATES_PROPERTY, unreadable + "\n" + X509ObjectToString.toPem(readable));
+        var config = new TrustedCertificatesConfig();
+
+        // when
+        config.configureGlobalTrustStore();
+        List<X509Certificate> trusted = config.getTrustedCertificates();
+
+        // then
+        assertThat(trusted).containsExactly(readable);
+    }
+
+    @Test
     void exposesNoCertificates_whenNoBundleIsProvided() throws Exception {
         // given — neither TRUSTED_CERTIFICATES nor trusted.certificates is set
         var config = new TrustedCertificatesConfig();

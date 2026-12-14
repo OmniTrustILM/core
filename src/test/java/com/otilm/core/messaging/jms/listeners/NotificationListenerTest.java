@@ -58,6 +58,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -241,7 +242,7 @@ class NotificationListenerTest {
         PendingNotificationWriter failingWriter = mock(PendingNotificationWriter.class);
         doThrow(new RuntimeException("suppression store unavailable"))
                 .when(failingWriter)
-                .recordSent(any(), any(), any(), any(), anyInt());
+                .recordSent(any(), any(), any(), any(), anyInt(), any(), any());
         TriggerInternalService triggerService = mock(TriggerInternalService.class);
 
         NotificationListener listener = new NotificationListener(JsonMapper.builder().findAndAddModules().build(),
@@ -253,7 +254,7 @@ class NotificationListenerTest {
                 mock(AuthorizationEnforcer.class));
 
         NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_EXPIRING, Resource.CERTIFICATE,
-                UUID.randomUUID(), List.of(profileUuid), List.of(), null, UUID.randomUUID(), null);
+                UUID.randomUUID(), List.of(profileUuid), List.of(), null, UUID.randomUUID(), null, null);
 
         // when
         listener.processMessage(message);
@@ -262,7 +263,7 @@ class NotificationListenerTest {
         verify(apiClient).sendNotification(any(), any(), any());
         verify(failingWriter)
                 .recordSent(eq(profileUuid), eq(Resource.CERTIFICATE), any(), eq(ResourceEvent.CERTIFICATE_EXPIRING),
-                        eq(1));
+                        eq(1), any(), any());
         // The failed suppression write is not a delivery failure: trigger history stays untouched.
         verifyNoInteractions(triggerService);
     }
@@ -524,7 +525,7 @@ class NotificationListenerTest {
             verify(apiClient).sendNotification(any(), any(), any());
             verify(writer)
                     .recordSent(eq(version.getNotificationProfileUuid()), eq(Resource.CERTIFICATE), any(),
-                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1));
+                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1), any(), any());
         }
 
         @Test
@@ -600,6 +601,78 @@ class NotificationListenerTest {
         }
 
         @Test
+        void sendsReminder_whenFrequencyHasPassedSinceTheRecordedEvent() throws Exception {
+            // given
+            NotificationProfileVersion version = createVersion(Duration.ofHours(1), null);
+            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
+            var recordedEventCreated = message.getEventTimestamp().minusHours(1);
+            var lastSentJustNow = OffsetDateTime.now();
+            stubExistingRow(version, createPendingNotification(version, 1, lastSentJustNow, recordedEventCreated));
+            stubSendingConnector(version);
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(apiClient).sendNotification(any(), any(), any());
+        }
+
+        @Test
+        void suppressesReminder_whenRecordedEventIsWithinTheFrequency() {
+            // given
+            NotificationProfileVersion version = createVersion(Duration.ofHours(1), null);
+            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
+            var recordedEventCreated = message.getEventTimestamp().minusMinutes(59);
+            var lastSentLongAgo = OffsetDateTime.now().minusDays(2);
+            stubExistingRow(version, createPendingNotification(version, 1, lastSentLongAgo, recordedEventCreated));
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verifyNoInteractions(instanceRefRepository, apiClient, writer);
+        }
+
+        @Test
+        void suppressesReminder_whenDelayedEventWasRaisedWithinTheFrequencyOfTheRecordedOne() {
+            // given
+            NotificationProfileVersion version = createVersion(Duration.ofHours(2), null);
+            var recordedEventCreated = OffsetDateTime.now().minusHours(4);
+            var delayedEventTimestamp = recordedEventCreated.plusHours(1);
+            stubExistingRow(version, createPendingNotification(version, 1, recordedEventCreated, recordedEventCreated));
+            NotificationMessage delayedMessage = new NotificationMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT,
+                    Resource.CERTIFICATE, UUID.randomUUID(), List.of(version.getNotificationProfileUuid()), List.of(),
+                    null, UUID.randomUUID(), null, delayedEventTimestamp);
+
+            // when
+            listener.processMessage(delayedMessage);
+
+            // then
+            verifyNoInteractions(instanceRefRepository, apiClient, writer);
+        }
+
+        @Test
+        void recordsTheEventTimestamp_whenReminderIsSent() throws Exception {
+            // given
+            NotificationProfileVersion version = createVersion(null, 3);
+            stubFirstSend(version);
+            var eventTimestamp = OffsetDateTime.parse("2026-12-07T10:00:00Z");
+            NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT,
+                    Resource.CERTIFICATE, UUID.randomUUID(), List.of(version.getNotificationProfileUuid()), List.of(),
+                    null, UUID.randomUUID(), null, eventTimestamp);
+            var readAt = OffsetDateTime.now();
+            message.setReadTimestamp(readAt);
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(writer)
+                    .recordSent(eq(version.getNotificationProfileUuid()), eq(Resource.CERTIFICATE), any(),
+                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1), eq(eventTimestamp), eq(readAt));
+        }
+
+        @Test
         void sendsOnEveryRaise_whenExpiringProfileSetsNoReminders() throws Exception {
             // given
             NotificationProfileVersion version = createVersion(null, null);
@@ -612,7 +685,7 @@ class NotificationListenerTest {
 
             // then
             verify(apiClient, times(2)).sendNotification(any(), any(), any());
-            verify(writer, never()).recordSent(any(), any(), any(), any(), anyInt());
+            verify(writer, never()).recordSent(any(), any(), any(), any(), anyInt(), any(), any());
         }
 
         @Test
@@ -629,7 +702,7 @@ class NotificationListenerTest {
             // then
             verify(writer)
                     .recordSent(eq(version.getNotificationProfileUuid()), eq(Resource.CERTIFICATE), any(),
-                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1));
+                            eq(ResourceEvent.CERTIFICATE_NOT_COMPLIANT), eq(1), any(), any());
         }
 
         @Test
@@ -658,7 +731,7 @@ class NotificationListenerTest {
             listener.processMessage(message);
 
             // then
-            verify(writer, never()).recordSent(any(), any(), any(), any(), anyInt());
+            verify(writer, never()).recordSent(any(), any(), any(), any(), anyInt(), any(), any());
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
@@ -680,6 +753,13 @@ class NotificationListenerTest {
         }
 
         private static PendingNotification createPendingNotification(NotificationProfileVersion version,
+                int repetitions, OffsetDateTime lastSentAt, OffsetDateTime eventCreated) {
+            PendingNotification pending = createPendingNotification(version, repetitions, lastSentAt);
+            ReflectionTestUtils.setField(pending, "eventCreated", eventCreated);
+            return pending;
+        }
+
+        private static PendingNotification createPendingNotification(NotificationProfileVersion version,
                 int repetitions, OffsetDateTime lastSentAt) {
             PendingNotification pending = new PendingNotification();
             pending.setNotificationProfileUuid(version.getNotificationProfileUuid());
@@ -692,7 +772,7 @@ class NotificationListenerTest {
 
         private static NotificationMessage createMessage(ResourceEvent event, NotificationProfileVersion version) {
             return new NotificationMessage(event, Resource.CERTIFICATE, UUID.randomUUID(),
-                    List.of(version.getNotificationProfileUuid()), List.of(), null, UUID.randomUUID(), null);
+                    List.of(version.getNotificationProfileUuid()), List.of(), null, UUID.randomUUID(), null, null);
         }
 
         private void stubFirstSend(NotificationProfileVersion version) throws Exception {

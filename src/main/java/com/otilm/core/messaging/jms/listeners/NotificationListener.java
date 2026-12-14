@@ -37,6 +37,7 @@ import com.otilm.api.model.core.auth.UserDetailDto;
 import com.otilm.api.model.core.notification.NotificationDataCategory;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.other.ResourceEvent;
+import com.otilm.core.aop.ReadTimestamped;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeVersionHelper;
 import com.otilm.core.client.ConnectorApiFactory;
@@ -133,6 +134,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
     }
 
     @Override
+    @ReadTimestamped
     public void processMessage(NotificationMessage message) {
         // Log only identifiers, never the whole message: after the JMS round-trip `data` is an untyped map, so
         // a payload secret (e.g. a registration credential) would print in cleartext despite the DTO's toString
@@ -205,11 +207,12 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
             return;
         }
 
-        if (!proceedWithNotifying(message.getEvent(), notificationProfileVersion, pendingNotification)) {
+        if (!proceedWithNotifying(message, notificationProfileVersion, pendingNotification)) {
             logger
-                    .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Notification sent last time at {} and was repeated {} times.",
+                    .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Last recorded notification: event created at {}, message read at {}, sent at {}, repeated {} times.",
                             pendingNotification.getResource().getLabel(), pendingNotification.getObjectUuid(),
                             notificationProfileVersion.getNotificationProfile().getName(), message.getEvent(),
+                            pendingNotification.getEventCreated(), pendingNotification.getEventRead(),
                             pendingNotification.getLastSentAt(), pendingNotification.getRepetitions());
             return;
         }
@@ -277,7 +280,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         try {
             pendingNotificationWriter
                     .recordSent(notificationProfileUuid, message.getResource(), message.getObjectUuid(),
-                            message.getEvent(), pinnedVersion);
+                            message.getEvent(), pinnedVersion, message.getEventTimestamp(), message.getReadTimestamp());
         } catch (RuntimeException e) {
             logger
                     .error("Notification for profile {} event {} on {} {} was sent but recording suppression state failed",
@@ -447,24 +450,40 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         return pendingNotification;
     }
 
-    private boolean proceedWithNotifying(ResourceEvent event, NotificationProfileVersion notificationProfileVersion,
-            PendingNotification pendingNotification) {
+    private boolean proceedWithNotifying(NotificationMessage message,
+            NotificationProfileVersion notificationProfileVersion, PendingNotification pendingNotification) {
         if (pendingNotification == null) {
             return true;
         }
 
-        if (event.isSingleNotificationWithoutReminders() && notificationProfileVersion.getFrequency() == null
+        if (message.getEvent().isSingleNotificationWithoutReminders()
+                && notificationProfileVersion.getFrequency() == null
                 && notificationProfileVersion.getRepetitions() == null) {
             return pendingNotification.getRepetitions() < 1;
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
-        return (notificationProfileVersion.getFrequency() == null || pendingNotification.getLastSentAt() == null
-                || Duration
-                        .between(pendingNotification.getLastSentAt(), now)
-                        .compareTo(notificationProfileVersion.getFrequency()) > 0)
+        return frequencyElapsed(message, notificationProfileVersion.getFrequency(), pendingNotification)
                 && (notificationProfileVersion.getRepetitions() == null
                         || pendingNotification.getRepetitions() < notificationProfileVersion.getRepetitions());
+    }
+
+    /**
+     * Whether the frequency has passed since the last recorded notification. Compares the two events' timestamps, so a
+     * message delayed in the queues is judged by when its event was raised. Rows without {@code event_created} fall
+     * back to {@code last_sent_at} against now.
+     */
+    private static boolean frequencyElapsed(NotificationMessage message, Duration frequency,
+            PendingNotification pendingNotification) {
+        if (frequency == null || pendingNotification.getLastSentAt() == null) {
+            return true;
+        }
+
+        OffsetDateTime recordedEventTimestamp = pendingNotification.getEventCreated();
+        if (recordedEventTimestamp != null) {
+            return Duration.between(recordedEventTimestamp, message.getEventTimestamp()).compareTo(frequency) >= 0;
+        }
+
+        return Duration.between(pendingNotification.getLastSentAt(), OffsetDateTime.now()).compareTo(frequency) > 0;
     }
 
     private List<NotificationRecipient> getRecipients(RecipientType recipientType, List<UUID> recipientUuids,

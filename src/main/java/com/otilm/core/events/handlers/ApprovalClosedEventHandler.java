@@ -48,7 +48,8 @@ public class ApprovalClosedEventHandler extends EventHandler<Approval> {
 
         NotificationMessage notificationMessage = new NotificationMessage(eventContext.getEvent(), Resource.APPROVAL,
                 approval.getUuid(), null,
-                NotificationRecipient.buildUserNotificationRecipient(approval.getCreatorUuid()), eventData);
+                NotificationRecipient.buildUserNotificationRecipient(approval.getCreatorUuid()), eventData,
+                eventContext.getEventTimestamp());
         applicationEventPublisher.publishEvent(notificationMessage);
 
         // produce only for certificates for now until refactoring and uniting of event history for all resources

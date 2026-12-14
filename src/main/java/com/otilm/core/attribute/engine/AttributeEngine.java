@@ -85,6 +85,7 @@ import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import com.otilm.core.util.StructuredExtensionCodec;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import java.time.DateTimeException;
 import java.util.ArrayList;
@@ -93,6 +94,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -535,7 +537,9 @@ public class AttributeEngine {
             });
 
             // Add content (requires raw cast because generics are invariant)
-            ((List) attribute.getContent()).add(contentItem);
+            ((List) attribute.getContent())
+                    .add(AttributeVersionHelper
+                            .toVersion(contentItem, definition.getVersion(), definition.getContentType()));
         }
 
         return mapping.values().stream().toList();
@@ -836,6 +840,96 @@ public class AttributeEngine {
         }
     }
 
+    /**
+     * Moves the definition's stored content up to the schema version its connector now declares, so that content is
+     * still read in its definition's version after a connector promotes the attribute. Plaintext rows are rewritten in
+     * place in one statement, which keeps their mappings and scales with the number of values. A row whose new value
+     * the definition already stores is folded into that value's row instead. An encrypted row converts only its
+     * placeholder.
+     */
+    private void convertStoredContentVersion(AttributeDefinition attributeDefinition, int version) {
+        if (attributeDefinition.getUuid() == null || attributeDefinition.getVersion() >= version) {
+            return;
+        }
+        logger
+                .info("Converting stored content of {} attribute {} with UUID {} of connector {} from version {} to {}",
+                        attributeDefinition.getType().getLabel(), attributeDefinition.getName(),
+                        attributeDefinition.getAttributeUuid(), attributeDefinition.getConnectorUuid(),
+                        attributeDefinition.getVersion(), version);
+        Map<UUID, AttributeContent> plaintext = new LinkedHashMap<>();
+        for (AttributeContentItemRepository.StoredValue stored : attributeContentItemRepository
+                .findByAttributeDefinitionUuidOrderByUuid(attributeDefinition.getUuid())) {
+            AttributeContent converted = AttributeVersionHelper
+                    .toVersion(stored.getJson(), version, attributeDefinition.getContentType());
+            if (converted == stored.getJson()) {
+                continue;
+            }
+            if (stored.getEncryptedData() != null) {
+                attributeContentItemWriter.replaceEncryptedPlaceholder(stored.getUuid(), converted);
+            } else {
+                plaintext.put(stored.getUuid(), converted);
+            }
+        }
+        int rewritten = attributeContentItemWriter.rewritePlaintext(plaintext);
+        if (rewritten < plaintext.size()) {
+            foldUnconvertedRows(attributeDefinition, version);
+        }
+    }
+
+    /**
+     * Folds each plaintext row still in the older version into the row holding its value in the new version. New values
+     * are stored in the order writes of the definition's content store them, so a promotion and a write storing the
+     * same new values wait on each other instead of each holding one the other needs.
+     */
+    private void foldUnconvertedRows(AttributeDefinition attributeDefinition, int version) {
+        List<ConvertedValue> unconverted = new ArrayList<>();
+        for (AttributeContentItemRepository.StoredValue stored : attributeContentItemRepository
+                .findByAttributeDefinitionUuidOrderByUuid(attributeDefinition.getUuid())) {
+            AttributeContent converted = AttributeVersionHelper
+                    .toVersion(stored.getJson(), version, attributeDefinition.getContentType());
+            if (converted != stored.getJson() && stored.getEncryptedData() == null) {
+                unconverted.add(new ConvertedValue(stored.getUuid(), converted));
+            }
+        }
+        unconverted.sort(Comparator.comparing(value -> AttributeContentJson.canonical(value.converted())));
+        Set<UUID> survivors = new HashSet<>();
+        for (ConvertedValue value : unconverted) {
+            attributeContentItemWriter.insertIfAbsent(attributeDefinition.getUuid(), value.converted());
+            UUID convertedUuid = attributeContentItemRepository
+                    .findPlaintextUuid(attributeDefinition.getUuid(), AttributeContentJson.render(value.converted()));
+            attributeContentItemWriter.foldInto(value.storedUuid(), convertedUuid);
+            survivors.add(convertedUuid);
+        }
+        survivors.forEach(attributeContentItemWriter::dropRepeatedMappings);
+    }
+
+    private record ConvertedValue(UUID storedUuid, AttributeContent converted) {
+    }
+
+    /**
+     * Content stored in a newer schema version cannot be read in an older one, so a data definition never moves back.
+     */
+    private static void refuseVersionDowngrade(AttributeDefinition attributeDefinition, DataAttribute dataAttribute,
+            UUID connectorUuid) throws AttributeException {
+        if (dataAttribute.getVersion() < attributeDefinition.getVersion()) {
+            throw new AttributeException(String
+                    .format("Connector attribute version changed to %d while stored attribute definition has version %d",
+                            dataAttribute.getVersion(), attributeDefinition.getVersion()),
+                    dataAttribute.getUuid(), dataAttribute.getName(), dataAttribute.getType(),
+                    connectorUuid == null ? null : connectorUuid.toString());
+        }
+    }
+
+    /** Content sent in an older schema version than its definition's, moved up to the definition's version. */
+    private static List<AttributeContent> inDefinitionVersion(AttributeDefinition attributeDefinition,
+            List<? extends AttributeContent> contentItems) {
+        return contentItems
+                .stream()
+                .map(item -> AttributeVersionHelper
+                        .toVersion(item, attributeDefinition.getVersion(), attributeDefinition.getContentType()))
+                .toList();
+    }
+
     private static List<AttributeContent> encryptDefaultAttributeContent(BaseAttribute baseAttribute,
             AttributeDefinition attributeDefinition, ProtectionLevel protectionLevel) throws AttributeException {
         if (protectionLevel == ProtectionLevel.ENCRYPTED && baseAttribute.getContent() != null) {
@@ -981,7 +1075,8 @@ public class AttributeEngine {
             List<RequestAttribute> values) throws AttributeException {
         deleteOperationObjectAttributesContent(AttributeType.DATA, info);
         for (var write : inDefinitionOrder(reportedContentWrites(info, values))) {
-            storeUnvalidatedObjectAttributeContent(write.definition(), info, write.content());
+            storeUnvalidatedObjectAttributeContent(write.definition(), info,
+                    write.content() == null ? null : inDefinitionVersion(write.definition(), write.content()));
         }
     }
 
@@ -1332,6 +1427,7 @@ public class AttributeEngine {
                             dataAttribute.getUuid(), dataAttribute.getName(), connectorUuid);
             attributeDefinition = registerNew(newDataDefinition(connectorUuid, operation, dataAttribute), lookup);
         }
+        lockUnlessUnchanged(attributeDefinition, dataAttribute, operation);
         // update definition when it was migrated from RequestAttribute
         if (attributeDefinition.getLabel().isEmpty() && attributeDefinition
                 .getDefinition()
@@ -1348,8 +1444,10 @@ public class AttributeEngine {
                     dataAttribute.getUuid(), dataAttribute.getName(), dataAttribute.getType(),
                     connectorUuid == null ? null : connectorUuid.toString());
         }
+        refuseVersionDowngrade(attributeDefinition, dataAttribute, connectorUuid);
         claimUnknownOperation(attributeDefinition, operation);
 
+        convertStoredContentVersion(attributeDefinition, dataAttribute.getVersion());
         attributeDefinition.setVersion(dataAttribute.getVersion());
         attributeDefinition.setLabel(dataAttribute.getProperties().getLabel());
         attributeDefinition.setRequired(dataAttribute.getProperties().isRequired());
@@ -1599,10 +1697,25 @@ public class AttributeEngine {
         // Skip the write when nothing changed. The entity's protection level is compared explicitly:
         // rows written before the level was persisted have it unset even though the serialized
         // definition already declares it, and those must fall through to be reconciled below.
-        if (Objects.equals(attributeDefinition.getLabel(), label)
-                && attributeDefinition.getProtectionLevel() == protectionLevel
-                && AttributeDefinitionValues.sameValue(attributeDefinition.getDefinition(), definitionCopy)) {
+        if (declarationChangesNothing(attributeDefinition, label, protectionLevel, definitionCopy)) {
             return attributeDefinition;
+        }
+        lockForUpdate(attributeDefinition);
+        reconcileMetadataVersion(attributeDefinition);
+        if (declarationChangesNothing(attributeDefinition, label, protectionLevel, definitionCopy)) {
+            return attributeDefinition;
+        }
+        // Metadata may be declared in different versions, as global metadata is by the connectors sharing it. It keeps
+        // the newest version and its definition, and content sent in an older version is moved up when it is stored.
+        if (definitionCopy.getVersion() < attributeDefinition.getVersion()) {
+            MetadataAttribute retained = ((MetadataAttribute) attributeDefinition.getDefinition()).copy();
+            applyNormalizedProtectionLevel(retained, protectionLevel);
+            retained.getProperties().setLabel(label);
+            attributeDefinition.setDefinition(retained);
+        } else {
+            convertStoredContentVersion(attributeDefinition, definitionCopy.getVersion());
+            attributeDefinition.setVersion(definitionCopy.getVersion());
+            attributeDefinition.setDefinition(definitionCopy);
         }
         // Re-protect stored content when the declared level diverges from the persisted one. This also
         // heals definitions whose content was stored in plaintext before the metadata protection level
@@ -1610,10 +1723,75 @@ public class AttributeEngine {
         encryptOrDecryptExistingContent(attributeDefinition, protectionLevel);
         attributeDefinition.setProtectionLevel(protectionLevel);
         attributeDefinition.setLabel(label);
-        attributeDefinition.setDefinition(definitionCopy);
         attributeDefinitionRepository.save(attributeDefinition);
 
         return attributeDefinition;
+    }
+
+    private void lockUnlessUnchanged(AttributeDefinition attributeDefinition, DataAttribute dataAttribute,
+            String operation) throws AttributeException {
+        if (!dataDeclarationChangesNothing(attributeDefinition, dataAttribute, operation)) {
+            lockForUpdate(attributeDefinition);
+        }
+    }
+
+    /**
+     * Whether a data declaration leaves its stored definition as it is, so registering it again needs no lock on the
+     * row. Connectors declare the same definitions on every use. Claiming an operation the definition has none for
+     * writes the row too.
+     */
+    private static boolean dataDeclarationChangesNothing(AttributeDefinition attributeDefinition,
+            DataAttribute dataAttribute, String operation) throws AttributeException {
+        DataAttributeProperties properties = dataAttribute.getProperties();
+        if (operation != null && attributeDefinition.getOperation() == null
+                || attributeDefinition.getVersion() != dataAttribute.getVersion()
+                || attributeDefinition.getContentType() != dataAttribute.getContentType()
+                || !Objects.equals(attributeDefinition.getLabel(), properties.getLabel())
+                || !Objects.equals(attributeDefinition.isRequired(), properties.isRequired())
+                || !Objects.equals(attributeDefinition.isReadOnly(), properties.isReadOnly())
+                || attributeDefinition.getProtectionLevel() != properties.getProtectionLevel()) {
+            return false;
+        }
+        if (!Boolean.TRUE.equals(attributeDefinition.isReadOnly()) && properties.isExtensibleList()) {
+            return AttributeDefinitionValues
+                    .sameValue(attributeDefinition.getDefinition(), copyWithoutContent(dataAttribute));
+        }
+        return storedDefinitionMatches(attributeDefinition, dataAttribute);
+    }
+
+    /**
+     * Metadata registered before its {@code version} column followed the declarations can hold a newer definition and
+     * content than the column says. The column and the content are brought up to the stored definition's version, so a
+     * declaration is compared with the version the definition really has.
+     */
+    private void reconcileMetadataVersion(AttributeDefinition attributeDefinition) {
+        int definitionVersion = attributeDefinition.getDefinition().getVersion();
+        if (definitionVersion > attributeDefinition.getVersion()) {
+            convertStoredContentVersion(attributeDefinition, definitionVersion);
+            attributeDefinition.setVersion(definitionVersion);
+        }
+    }
+
+    /**
+     * Whether a metadata declaration leaves its stored definition as it is. A declaration in an older version than the
+     * stored one only carries its label and protection level, since the definition keeps its newest version.
+     */
+    private static boolean declarationChangesNothing(AttributeDefinition attributeDefinition, String label,
+            ProtectionLevel protectionLevel, MetadataAttribute declaration) {
+        boolean sameVersion = attributeDefinition.getVersion() == declaration.getVersion();
+        return Objects.equals(attributeDefinition.getLabel(), label)
+                && attributeDefinition.getProtectionLevel() == protectionLevel
+                && (declaration.getVersion() < attributeDefinition.getVersion() || sameVersion
+                        && AttributeDefinitionValues.sameValue(attributeDefinition.getDefinition(), declaration));
+    }
+
+    /**
+     * Locks the definition's row and reloads it, so a registration decides on the version, protection level and content
+     * that another registration committed meanwhile, and saves nothing over them. It runs before any change to the
+     * entity, since reloading discards changes not yet written.
+     */
+    private void lockForUpdate(AttributeDefinition attributeDefinition) {
+        entityManager.refresh(attributeDefinition, LockModeType.PESSIMISTIC_WRITE);
     }
 
     /**
@@ -1732,7 +1910,10 @@ public class AttributeEngine {
                     attribute.setContent(new ArrayList<>());
                     mapping.put(uuid, attribute);
                 }
-                attribute.getContent().add((BaseAttributeContentV3<?>) contentItem);
+                attribute
+                        .getContent()
+                        .add((BaseAttributeContentV3<?>) AttributeVersionHelper
+                                .toVersion(contentItem, 3, attribute.getContentType()));
             }
         }
 
@@ -3056,8 +3237,11 @@ public class AttributeEngine {
                         attributeDefinition.getName(), attributeDefinition.getType().getLabel(),
                         objectAttributeContentInfo);
 
-        validateAttributeContent(attributeDefinition, attributeContentItems);
-        storeUnvalidatedObjectAttributeContent(attributeDefinition, objectAttributeContentInfo, attributeContentItems);
+        List<AttributeContent> contentItems = attributeContentItems == null
+                ? null
+                : inDefinitionVersion(attributeDefinition, attributeContentItems);
+        validateAttributeContent(attributeDefinition, contentItems);
+        storeUnvalidatedObjectAttributeContent(attributeDefinition, objectAttributeContentInfo, contentItems);
     }
 
     private void storeUnvalidatedObjectAttributeContent(AttributeDefinition attributeDefinition,
@@ -3151,7 +3335,7 @@ public class AttributeEngine {
         if (attributeContentItems == null || attributeDefinition.getProtectionLevel() == ProtectionLevel.ENCRYPTED) {
             return;
         }
-        attributeContentItems
+        inDefinitionVersion(attributeDefinition, List.copyOf(attributeContentItems))
                 .stream()
                 .sorted(Comparator.comparing(AttributeContentJson::canonical))
                 .forEach(content -> attributeContentItemWriter.insertIfAbsent(attributeDefinition.getUuid(), content));

@@ -9,8 +9,6 @@ import com.otilm.api.model.connector.signatures.contentsigning.common.ComputeDtb
 import com.otilm.api.model.connector.signatures.contentsigning.common.ComputeDtbsResponseDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.EmbedSignatureValueRequestDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.EmbedTimestampRequestDto;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ExtendToLevelRequestDto;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ExtendToLevelResponseDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.SignedDocumentRequestDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.SignedDocumentResponseDto;
 import com.otilm.api.model.connector.signatures.contentsigning.common.TimestampImprintResponseDto;
@@ -30,7 +28,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.ResponseEntity;
 import org.springframework.util.unit.DataSize;
 
 import static com.otilm.core.util.ConnectorFailureFixtures.oversizedResponse;
@@ -50,8 +47,7 @@ class ContentSigningFormattingClientTest {
     private static final byte[] SIGNED_DOCUMENT = {4, 5, 6};
     private static final byte[] IMPRINT = {7, 8, 9};
     private static final DataSize READ_LIMIT = DataSize.ofMegabytes(16);
-    private static final Set<String> CONNECTOR_SIZED_STEPS = Set
-            .of("computeSignatureTimestampImprint", "extendToLevel", "computeArchiveTimestampImprint");
+    private static final Set<String> CONNECTOR_SIZED_STEPS = Set.of("computeSignatureTimestampImprint");
     private static final ConnectorApiClientProperties CONNECTOR_API_CLIENT_PROPERTIES = new ConnectorApiClientProperties(
             Duration.ofSeconds(3), Duration.ofSeconds(35), 20, Duration.ofSeconds(10), READ_LIMIT);
 
@@ -128,88 +124,6 @@ class ContentSigningFormattingClientTest {
 
         // when
         SignedDocumentResponseDto result = client.embedSignatureTimestamp(connector, request);
-
-        // then
-        assertThat(result.getSignedDocument()).isEqualTo(SIGNED_DOCUMENT);
-    }
-
-    @Test
-    void returnsTheConnectorResponse_whenExtendingToALevel() throws Exception {
-        // given
-        ExtendToLevelRequestDto request = new ExtendToLevelRequestDto();
-        ExtendToLevelResponseDto response = new ExtendToLevelResponseDto();
-        response.setExtendedDocument(SIGNED_DOCUMENT);
-        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
-        given(apiClient.extendToLevel(eq(connector), same(request))).willReturn(ResponseEntity.ok(response));
-
-        // when
-        ExtendToLevelResponseDto result = client.extendToLevel(connector, request);
-
-        // then
-        assertThat(result.getExtendedDocument()).isEqualTo(SIGNED_DOCUMENT);
-    }
-
-    /** The platform asks for synchronous execution, so a tracking handle is a broken answer, not a result. */
-    @Test
-    void throwsConnectorFault_whenTheConnectorAcceptsTheExtensionAsynchronously() throws Exception {
-        // given
-        ExtendToLevelRequestDto request = new ExtendToLevelRequestDto();
-        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
-        given(apiClient.extendToLevel(eq(connector), same(request)))
-                .willReturn(ResponseEntity.accepted().body(new ExtendToLevelResponseDto()));
-
-        // when
-        ThrowingCallable extendToLevel = () -> client.extendToLevel(connector, request);
-
-        // then
-        assertThatThrownBy(extendToLevel)
-                .isInstanceOfSatisfying(SigningEngineException.class,
-                        thrown -> assertThat(thrown.failure()).isEqualTo(SigningEngineFailure.CONNECTOR_FAULT));
-    }
-
-    @Test
-    void throwsInternalError_whenTheExtensionResponseHasNoBody() throws Exception {
-        // given
-        ExtendToLevelRequestDto request = new ExtendToLevelRequestDto();
-        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
-        given(apiClient.extendToLevel(eq(connector), same(request))).willReturn(ResponseEntity.ok().build());
-
-        // when
-        ThrowingCallable extendToLevel = () -> client.extendToLevel(connector, request);
-
-        // then
-        assertThatThrownBy(extendToLevel)
-                .isInstanceOf(SigningEngineException.class)
-                .hasMessageContaining("Internal error");
-    }
-
-    @Test
-    void returnsTheConnectorResponse_whenComputingTheArchiveTimestampImprint() throws Exception {
-        // given
-        SignedDocumentRequestDto request = new SignedDocumentRequestDto();
-        TimestampImprintResponseDto response = new TimestampImprintResponseDto();
-        response.setImprint(IMPRINT);
-        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
-        given(apiClient.computeArchiveTimestampImprint(eq(connector), same(request))).willReturn(response);
-
-        // when
-        TimestampImprintResponseDto result = client.computeArchiveTimestampImprint(connector, request);
-
-        // then
-        assertThat(result.getImprint()).isEqualTo(IMPRINT);
-    }
-
-    @Test
-    void returnsTheConnectorResponse_whenEmbeddingTheArchiveTimestamp() throws Exception {
-        // given
-        EmbedTimestampRequestDto request = new EmbedTimestampRequestDto();
-        SignedDocumentResponseDto response = new SignedDocumentResponseDto();
-        response.setSignedDocument(SIGNED_DOCUMENT);
-        given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
-        given(apiClient.embedArchiveTimestamp(eq(connector), same(request))).willReturn(response);
-
-        // when
-        SignedDocumentResponseDto result = client.embedArchiveTimestamp(connector, request);
 
         // then
         assertThat(result.getSignedDocument()).isEqualTo(SIGNED_DOCUMENT);
@@ -308,7 +222,7 @@ class ContentSigningFormattingClientTest {
     @MethodSource("connectorSizedOperations")
     void reportsConnectorFault_whenAConnectorSizedResponseExceedsTheReadLimit(String step, ApiClientCall stubTarget,
             ClientCall operation) throws Exception {
-        // given — an imprint, or validation material the connector fetches, sizes the response
+        // given — the imprint the connector computes sizes the response
         var oversizedResponse = oversizedResponse();
         given(connectorApiFactory.getContentSigningApiClientV2(connector)).willReturn(apiClient);
         given(stubTarget.execute(apiClient)).willThrow(oversizedResponse);
@@ -354,18 +268,7 @@ class ContentSigningFormattingClientTest {
                         arguments("embedSignatureTimestamp",
                                 (ApiClientCall) api -> api.embedSignatureTimestamp(any(), any()),
                                 (ClientCall) (client, connector) -> client
-                                        .embedSignatureTimestamp(connector, new EmbedTimestampRequestDto())),
-                        arguments("extendToLevel", (ApiClientCall) api -> api.extendToLevel(any(), any()),
-                                (ClientCall) (client, connector) -> client
-                                        .extendToLevel(connector, new ExtendToLevelRequestDto())),
-                        arguments("computeArchiveTimestampImprint",
-                                (ApiClientCall) api -> api.computeArchiveTimestampImprint(any(), any()),
-                                (ClientCall) (client, connector) -> client
-                                        .computeArchiveTimestampImprint(connector, new SignedDocumentRequestDto())),
-                        arguments("embedArchiveTimestamp",
-                                (ApiClientCall) api -> api.embedArchiveTimestamp(any(), any()),
-                                (ClientCall) (client, connector) -> client
-                                        .embedArchiveTimestamp(connector, new EmbedTimestampRequestDto())));
+                                        .embedSignatureTimestamp(connector, new EmbedTimestampRequestDto())));
     }
 
     private static Stream<Arguments> documentSizedOperations() {

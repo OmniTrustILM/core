@@ -215,6 +215,78 @@ public class TrustedCertificateWriter {
     }
 
     /**
+     * Gives a row the platform purpose the deployment configuration sets, as the row stands under its lock. What
+     * managed platform trust left on the row, its platform identity, state and pending removal, is cleared. No platform
+     * state is set, since no platform confirms anything here, and validation and {@code trusted_ca} stay as they are.
+     *
+     * @return {@code UNCHANGED} when the row already had exactly that; {@code MISSING} when the row is gone, so the
+     * caller can trust the certificate again
+     */
+    @Transactional
+    public DeploymentTrustChange addDeploymentPlatformTrust(UUID trustUuid) {
+        Optional<TrustedCertificate> locked = lockedRow(trustUuid);
+        if (locked.isEmpty()) {
+            return DeploymentTrustChange.MISSING;
+        }
+        if (locked.get().isPlatform() && !hasManagedPlatformState(locked.get())) {
+            return DeploymentTrustChange.UNCHANGED;
+        }
+        TrustedCertificate row = locked.get();
+        row.setPlatform(true);
+        clearManagedPlatformState(row);
+        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        trustedCertificateRepository.saveAndFlush(row);
+        return DeploymentTrustChange.UPDATED;
+    }
+
+    /**
+     * Drops the platform purpose the deployment configuration no longer sets, as the row stands under its lock, with
+     * what managed platform trust left on it. A row left without validation is deleted; the inventory certificate
+     * stays. Unlike a managed drop, no removal is left pending, since no platform would ever confirm it.
+     *
+     * @return {@code UNCHANGED} when the row had nothing to drop, or is gone
+     */
+    @Transactional
+    public DeploymentTrustChange dropDeploymentPlatformTrust(UUID trustUuid) {
+        Optional<TrustedCertificate> locked = lockedRow(trustUuid);
+        if (locked.isEmpty() || !locked.get().isPlatform() && !hasManagedPlatformState(locked.get())) {
+            return DeploymentTrustChange.UNCHANGED;
+        }
+        TrustedCertificate row = locked.get();
+        if (!row.isValidation()) {
+            deleteRow(row);
+            return DeploymentTrustChange.DELETED;
+        }
+        row.setPlatform(false);
+        clearManagedPlatformState(row);
+        row.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        trustedCertificateRepository.saveAndFlush(row);
+        return DeploymentTrustChange.UPDATED;
+    }
+
+    private static boolean hasManagedPlatformState(TrustedCertificate row) {
+        return row.isPlatformRemovalPending() || row.getPlatformUuid() != null || row.getPlatformState() != null
+                || row.getPlatformStateMessage() != null || row.getPlatformStateCheckedAt() != null;
+    }
+
+    private static void clearManagedPlatformState(TrustedCertificate row) {
+        row.setPlatformRemovalPending(false);
+        row.setPlatformUuid(null);
+        row.setPlatformState(null);
+        row.setPlatformStateMessage(null);
+        row.setPlatformStateCheckedAt(null);
+    }
+
+    /** What a write of platform trust from the deployment configuration did to its row. */
+    public enum DeploymentTrustChange {
+        UNCHANGED,
+        UPDATED,
+        DELETED,
+        /** The row was gone when it was locked. */
+        MISSING
+    }
+
+    /**
      * A row whose platform removal is now pending, as it stood under its lock.
      *
      * @param platformUuid the platform's identifier of its certificate; {@code null} when none was recorded
@@ -254,6 +326,26 @@ public class TrustedCertificateWriter {
     @Transactional
     public void delete(UUID trustUuid) {
         deleteRow(lockedRow(trustUuid).orElseThrow());
+    }
+
+    /**
+     * Deletes a row unless, under its lock, it has the platform purpose: where the deployment configuration sets that
+     * purpose, only the bundle sync drops it, so a purpose a sync added after the caller read the row is kept.
+     *
+     * @return whether the row is gone, also when it was gone already; false when the locked row has the platform
+     * purpose
+     */
+    @Transactional
+    public boolean deleteUnlessTrustedForThePlatform(UUID trustUuid) {
+        Optional<TrustedCertificate> row = lockedRow(trustUuid);
+        if (row.isEmpty()) {
+            return true;
+        }
+        if (row.get().isPlatform()) {
+            return false;
+        }
+        deleteRow(row.get());
+        return true;
     }
 
     private void deleteRow(TrustedCertificate row) {

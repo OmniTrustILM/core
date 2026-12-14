@@ -15,9 +15,9 @@ import java.util.Set;
  * hand.
  *
  * <p>
- * A 1.7 {@code relatedCryptographicAssets} entry is preferred over the deprecated 1.6 field, as the certificate tier's
- * own key slot prefers it. Two entries of one kind are both recorded: the reference is ambiguous, and resolution treats
- * it as naming nothing rather than letting array order decide.
+ * A role-specific 1.7 {@code relatedCryptographicAssets} entry is preferred over the deprecated 1.6 field, as the
+ * certificate tier's own key slot prefers it. Two entries of one kind are both recorded: the reference is ambiguous,
+ * and resolution treats it as naming nothing rather than letting array order decide.
  *
  * <p>
  * A reference with no UTF-8 encoding is dropped rather than refusing the component: it cannot be stored, and the
@@ -71,13 +71,32 @@ public final class AssetReferences {
     }
 
     /**
-     * Every typed entry counts, whatever its ref looks like, as it does for the certificate tier's key slot: once the
-     * array states the kind, the 1.6 field is not consulted, and two entries are ambiguous. One entry with no usable
+     * Every role-specific entry counts, whatever its ref looks like. As with the certificate tier's key slot, once the
+     * array states the role, the 1.6 field is not consulted, and two entries are ambiguous. One entry with no usable
      * ref leaves the kind unrecorded; among several, it is kept as {@link #UNUSABLE_REF} so the count still reads as
-     * ambiguous rather than letting a sibling stand in for the whole kind.
+     * ambiguous rather than letting a sibling stand in for the whole kind. The CycloneDX 1.7 certificate example uses
+     * the generic {@code algorithm} type for its signature. That type does not say what role the algorithm has, so a
+     * dedicated signature reference takes precedence.
      */
     private static List<String> certificateRefs(JsonNode certificate, String relatedType, String legacyField) {
         JsonNode related = certificate.get("relatedCryptographicAssets");
+        List<Optional<String>> typed = relatedRefsOfType(related, relatedType);
+        if (typed.isEmpty()) {
+            Optional<String> legacy = textOf(certificate.get(legacyField));
+            if (legacy.isPresent()) {
+                return List.of(legacy.get());
+            }
+            if (SIGNATURE_ALGORITHM.equals(relatedType)) {
+                typed = relatedRefsOfType(related, "algorithm");
+            }
+        }
+        if (typed.size() == 1) {
+            return typed.get(0).map(List::of).orElse(List.of());
+        }
+        return typed.stream().map(ref -> ref.orElse(UNUSABLE_REF)).toList();
+    }
+
+    private static List<Optional<String>> relatedRefsOfType(JsonNode related, String relatedType) {
         List<Optional<String>> typed = new ArrayList<>();
         if (related != null && related.isArray()) {
             for (JsonNode entry : related) {
@@ -87,13 +106,7 @@ public final class AssetReferences {
                 }
             }
         }
-        if (typed.isEmpty()) {
-            return textOf(certificate.get(legacyField)).map(List::of).orElse(List.of());
-        }
-        if (typed.size() == 1) {
-            return typed.get(0).map(List::of).orElse(List.of());
-        }
-        return typed.stream().map(ref -> ref.orElse(UNUSABLE_REF)).toList();
+        return typed;
     }
 
     /** Stands in for a typed entry whose ref is missing, blank or unstorable, among several of its kind. */

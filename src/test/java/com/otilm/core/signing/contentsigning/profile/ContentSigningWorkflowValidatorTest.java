@@ -37,8 +37,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
 import static com.otilm.core.util.builders.SignatureFamilyDeclarationDtoBuilder.aFamilyDeclaration;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -162,75 +164,6 @@ class ContentSigningWorkflowValidatorTest {
 
             // then
             assertThatCode(validate).doesNotThrowAnyException();
-        }
-
-        @Test
-        void rejects_whenTheEngineCannotExecuteLongTerm() {
-            // given: a connector that declares LONG_TERM
-            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.LONG_TERM);
-            UUID tsaProfileUuid = UUID.randomUUID();
-
-            // when
-            ThrowingCallable validate = () -> validator
-                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.LONG_TERM, tsaProfileUuid),
-                            connector, SIGNATURE_ALGORITHM, null);
-
-            // then
-            assertThatThrownBy(validate)
-                    .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining("LONG_TERM is not available yet")
-                    .hasMessageContaining("TIMESTAMPED");
-        }
-
-        @Test
-        void rejects_whenLongTermIsAboveTheConnectorsDeclaredLevels() {
-            // given: the connector reaches TIMESTAMPED but not LONG_TERM
-            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
-            UUID tsaProfileUuid = UUID.randomUUID();
-
-            // when
-            ThrowingCallable validate = () -> validator
-                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.LONG_TERM, tsaProfileUuid),
-                            connector, SIGNATURE_ALGORITHM, null);
-
-            // then
-            assertThatThrownBy(validate)
-                    .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining("does not reach level LONG_TERM");
-        }
-
-        @Test
-        void rejects_whenTheEngineCannotExecuteArchival() {
-            // given: a connector that declares every level, including ARCHIVAL
-            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.ARCHIVAL);
-            UUID tsaProfileUuid = UUID.randomUUID();
-
-            // when
-            ThrowingCallable validate = () -> validator
-                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.ARCHIVAL, tsaProfileUuid),
-                            connector, SIGNATURE_ALGORITHM, null);
-
-            // then
-            assertThatThrownBy(validate)
-                    .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining("ARCHIVAL is not available yet");
-        }
-
-        @Test
-        void rejects_whenArchivalIsAboveTheConnectorsDeclaredLevels() {
-            // given: the connector reaches LONG_TERM but not ARCHIVAL
-            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.LONG_TERM);
-            UUID tsaProfileUuid = UUID.randomUUID();
-
-            // when
-            ThrowingCallable validate = () -> validator
-                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.ARCHIVAL, tsaProfileUuid),
-                            connector, SIGNATURE_ALGORITHM, null);
-
-            // then
-            assertThatThrownBy(validate)
-                    .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining("does not reach level ARCHIVAL");
         }
 
         @Test
@@ -398,19 +331,35 @@ class ContentSigningWorkflowValidatorTest {
         }
 
         @Test
-        void refuses_whenTheReferencedProfileIsBelowTheRecordFloor() {
+        void accepts_whenTheReferencedProfileRecordsNothing() {
             // given
             Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
-            UUID referenced = UUID.randomUUID();
-            stubTimestampingProfile(referenced, SigningRecordPersistenceMode.BEST_EFFORT, true);
+            UUID recordingOff = UUID.randomUUID();
+            stubTimestampingProfile(recordingOff, SigningRecordPersistenceMode.DEFERRED_DURABLE, false);
 
             // when
-            ThrowingCallable validate = () -> validator
-                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, referenced), connector,
-                            SIGNATURE_ALGORITHM, null);
+            Throwable thrown = catchThrowable(() -> validator
+                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, recordingOff),
+                            connector, SIGNATURE_ALGORITHM, null));
 
             // then
-            assertThatThrownBy(validate).isInstanceOf(ValidationException.class).hasMessageContaining("BEST_EFFORT");
+            assertThat(thrown).isNull();
+        }
+
+        @Test
+        void accepts_whenTheReferencedProfileRecordsOnABestEffortBasis() {
+            // given
+            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
+            UUID bestEffortRecording = UUID.randomUUID();
+            stubTimestampingProfile(bestEffortRecording, SigningRecordPersistenceMode.BEST_EFFORT, true);
+
+            // when
+            Throwable thrown = catchThrowable(() -> validator
+                    .validate(request(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED, bestEffortRecording),
+                            connector, SIGNATURE_ALGORITHM, null));
+
+            // then
+            assertThat(thrown).isNull();
         }
 
         @Test

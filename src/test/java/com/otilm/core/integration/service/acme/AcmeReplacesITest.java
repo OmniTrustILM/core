@@ -64,6 +64,7 @@ import java.security.KeyPairGenerator;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
@@ -439,8 +440,8 @@ class AcmeReplacesITest extends BaseSpringBootTest {
         reset(eventProducer);
 
         // when
-        certificateService.handleExpiringCertificates();
-        certificateService.handleRenewalDueCertificates();
+        certificateService.handleExpiringCertificates(OffsetDateTime.now());
+        certificateService.handleRenewalDueCertificates(OffsetDateTime.now());
 
         // then
         assertThat(certificateRepository.findByUuid(predecessor.getUuid()).orElseThrow().getState())

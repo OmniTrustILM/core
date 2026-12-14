@@ -18,11 +18,13 @@ import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.CustomAttribute;
+import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
 import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
 import com.otilm.api.model.common.attribute.v2.MetadataAttributeV2;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
+import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.BaseAttributeContentV3;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.scheduler.PaginationRequestDto;
@@ -248,24 +250,23 @@ public class AttributeServiceImpl implements AttributeExternalService, Attribute
     public GlobalMetadataDefinitionDetailDto editGlobalMetadata(UUID uuid, GlobalMetadataUpdateRequestDto request)
             throws NotFoundException, AttributeException {
         logger.debug("Update global metadata with uuid: {}, request: {}", uuid, request);
+        // Locked before the edit takes the protection level and version from it, so a connector changing either
+        // meanwhile waits for the edit instead of having it written back.
         AttributeDefinition definition = attributeDefinitionRepository
-                .findByUuidAndTypeAndGlobalTrue(uuid, AttributeType.META)
+                .findGlobalForUpdate(uuid, AttributeType.META)
                 .orElseThrow(() -> new NotFoundException(AttributeDefinition.class, uuid.toString()));
 
-        MetadataAttributeV2 attribute = new MetadataAttributeV2();
-        attribute.setUuid(definition.getAttributeUuid().toString());
-        attribute.setName(definition.getName());
-        attribute.setContentType(definition.getContentType());
-
-        attribute.setDescription(request.getDescription());
-        attribute.setProperties(new MetadataAttributeProperties());
-        attribute.getProperties().setGroup(request.getGroup());
-        attribute.getProperties().setLabel(request.getLabel());
-        attribute.getProperties().setVisible(request.isVisible());
-        attribute.getProperties().setGlobal(true);
+        MetadataAttributeProperties properties = new MetadataAttributeProperties();
+        properties.setGroup(request.getGroup());
+        properties.setLabel(request.getLabel());
+        properties.setVisible(request.isVisible());
+        properties.setGlobal(true);
         // The request carries no protection level, and the properties' default of NONE would decrypt every stored
         // value.
-        attribute.getProperties().setProtectionLevel(definition.getProtectionLevel());
+        properties.setProtectionLevel(definition.getProtectionLevel());
+        // The edit is declared in the definition's own schema version, which a declaration in an older one would not
+        // replace.
+        MetadataAttribute attribute = globalMetadataInVersion(definition, request.getDescription(), properties);
 
         GlobalMetadataDefinitionDetailDto edited = attributeEngine
                 .updateMetadataAttributeDefinition(attribute, null)
@@ -436,5 +437,27 @@ public class AttributeServiceImpl implements AttributeExternalService, Attribute
     @Override
     public void evaluatePermissionChain(SecuredUUID uuid) throws NotFoundException {
         // not necessary to evaluate permissions to update
+    }
+
+    private static MetadataAttribute globalMetadataInVersion(AttributeDefinition definition, String description,
+            MetadataAttributeProperties properties) {
+        // Metadata registered before its version column followed declarations can hold a newer definition than the
+        // column says.
+        if (Math.max(definition.getVersion(), definition.getDefinition().getVersion()) == 3) {
+            MetadataAttributeV3 attribute = new MetadataAttributeV3();
+            attribute.setUuid(definition.getAttributeUuid().toString());
+            attribute.setName(definition.getName());
+            attribute.setContentType(definition.getContentType());
+            attribute.setDescription(description);
+            attribute.setProperties(properties);
+            return attribute;
+        }
+        MetadataAttributeV2 attribute = new MetadataAttributeV2();
+        attribute.setUuid(definition.getAttributeUuid().toString());
+        attribute.setName(definition.getName());
+        attribute.setContentType(definition.getContentType());
+        attribute.setDescription(description);
+        attribute.setProperties(properties);
+        return attribute;
     }
 }

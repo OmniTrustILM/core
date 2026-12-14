@@ -383,6 +383,7 @@ public class ManagedContentSigningEngine {
         dtbsRequest.setSignerCertificateChain(run.signerChain());
         dtbsRequest.setSigningTime(run.signingTime().atOffset(ZoneOffset.UTC));
         dtbsRequest.setSignatureAlgorithm(run.signatureAlgorithm());
+        dtbsRequest.setTargetLevel(profile.level());
         return formattingClient.computeDtbs(profile.signatureFormattingConnector(), dtbsRequest);
     }
 

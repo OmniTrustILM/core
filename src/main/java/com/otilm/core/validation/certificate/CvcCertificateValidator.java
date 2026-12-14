@@ -32,13 +32,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * Sets the validation status of a CVC from its dates, its signature and its chain. A CVC is not revoked, so the status
- * says whether the certificate is valid, not yet valid, expiring or expired, counting the whole expiration date as
- * valid, unless its signature does not verify or its chain is refused, which makes it invalid. A terminal certificate
- * that exceeds the access rights or the validity of its Document Verifier is invalid, and one that has expired stays
- * expired when its Document Verifier has expired as well. A CVCA link certificate is never expiring or expired, because
- * chips accept it after it expired. Without this validator the status stays "not checked", and a CVC is never reported
- * as expiring or expired, and gets no expiry notification.
+ * Sets the validation status of a CVC from its dates, its signature and its chain.
+ *
+ * <p>
+ * <b>Overall status</b>: a signature that does not verify, a refused chain, or a terminal certificate that exceeds the
+ * access rights or the validity of its Document Verifier makes the CVC invalid. A CVC whose signature or chain could
+ * not be checked, for want of its issuer, stays "not checked" unless its dates already make it expired, expiring or not
+ * yet valid. An expired terminal certificate stays expired when its Document Verifier has expired as well.
+ *
+ * <p>
+ * <b>Expiry notifications</b>: a CVC is not revoked, so the status says whether the certificate is valid, not yet
+ * valid, expiring or expired, counting the whole expiration date as valid. A CVCA link certificate is never expiring or
+ * expired, see {@link CvcValidityCheck}. Without this validator the status stays "not checked", and a CVC is never
+ * reported as expiring or expired, and gets no expiry notification.
  */
 @Service("CVC")
 public class CvcCertificateValidator implements ICertificateValidator {
@@ -102,16 +108,20 @@ public class CvcCertificateValidator implements ICertificateValidator {
         output
                 .put(CertificateValidationCheck.CERTIFICATE_CHAIN,
                         authorization == null ? chain : both(chain, authorization));
-        CertificateValidationCheckDto check = validity;
-        boolean expired = validity.getStatus() == CertificateValidationStatus.EXPIRED;
+        CertificateValidationStatus status = validity.getStatus();
+        boolean expired = status == CertificateValidationStatus.EXPIRED;
         if (signature.getStatus() == CertificateValidationStatus.INVALID) {
-            check = signature;
+            status = CertificateValidationStatus.INVALID;
         } else if (chain.getStatus() == CertificateValidationStatus.INVALID && (!expired
                 || !CvcChainCheck.isRefusedForTheDatesOfTheIssuerOnly(parsed, parsedIssuer, issuerStatus))) {
-            check = chain;
+            status = CertificateValidationStatus.INVALID;
         } else if (authorization != null && authorization.getStatus() == CertificateValidationStatus.INVALID
                 && !expired) {
-            check = authorization;
+            status = CertificateValidationStatus.INVALID;
+        } else if (status == CertificateValidationStatus.VALID
+                && (signature.getStatus() == CertificateValidationStatus.NOT_CHECKED
+                        || chain.getStatus() == CertificateValidationStatus.NOT_CHECKED)) {
+            status = CertificateValidationStatus.NOT_CHECKED;
         }
         String resultJson;
         try {
@@ -121,11 +131,11 @@ public class CvcCertificateValidator implements ICertificateValidator {
             throw new CertificateException("Error in serialization of validation output for " + certificate, e);
         }
         OffsetDateTime validatedAt = OffsetDateTime.now();
-        validationWriter.applyValidationResult(certificate.getUuid(), check.getStatus(), validatedAt, resultJson);
-        certificate.setValidationStatus(check.getStatus());
+        validationWriter.applyValidationResult(certificate.getUuid(), status, validatedAt, resultJson);
+        certificate.setValidationStatus(status);
         certificate.setStatusValidationTimestamp(validatedAt);
         certificate.setCertificateValidationResult(resultJson);
-        return check.getStatus();
+        return status;
     }
 
     private static CvcCertificate parse(Certificate certificate) {

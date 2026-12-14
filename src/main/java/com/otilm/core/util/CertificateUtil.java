@@ -13,6 +13,7 @@ import com.otilm.api.model.connector.v3.certificate.GeneralNameEntry;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationResultDto;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.certificate.GeneralNameType;
@@ -22,6 +23,7 @@ import com.otilm.api.model.core.oid.SystemOid;
 import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
+import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.certificate.type.X509CertificateTypeHandler;
 import com.otilm.core.container.KeystoreDetection;
 import com.otilm.core.dao.entity.Certificate;
@@ -57,6 +59,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1InputStream;
@@ -345,6 +348,16 @@ public class CertificateUtil {
         }
     }
 
+    /** The alternative key of a hybrid X.509 certificate; no other type has one. */
+    public static Optional<byte[]> alternativeKeyOf(ParsedCertificate certificate) throws CertificateException {
+        if (!CertificateType.X509.getCode().equals(certificate.typeCode())) {
+            return Optional.empty();
+        }
+        return Optional
+                .ofNullable(getX509Certificate(certificate.encoded())
+                        .getExtensionValue(Extension.subjectAltPublicKeyInfo.getId()));
+    }
+
     public static X509Certificate parseCertificate(String cert) throws CertificateException {
         return getX509Certificate(decodeCertificateContent(cert));
     }
@@ -387,29 +400,15 @@ public class CertificateUtil {
                 .replace("\n", "");
     }
 
-    public static DiscoveryCertificate prepareDiscoveryCertificate(Certificate entry, X509Certificate certificate) {
-        DiscoveryCertificate discoveryCertificate = new DiscoveryCertificate();
-        if (entry != null) {
-            discoveryCertificate.setCommonName(entry.getCommonName());
-            discoveryCertificate.setSerialNumber(entry.getSerialNumber());
-            discoveryCertificate.setIssuerCommonName(entry.getIssuerCommonName());
-            discoveryCertificate.setNotAfter(entry.getNotAfter());
-            discoveryCertificate.setNotBefore(entry.getNotBefore());
-            discoveryCertificate.setCertificateContent(entry.getCertificateContent());
-        } else {
-            X509CertificateEntity certificateModal = new X509CertificateEntity();
-            setSubjectDNParams(certificateModal, X500Name
-                    .getInstance(new PlatformX500NameStyle(false), certificate.getSubjectX500Principal().getEncoded()));
-            setIssuerDNParams(certificateModal, X500Name
-                    .getInstance(new PlatformX500NameStyle(false), certificate.getIssuerX500Principal().getEncoded()));
-            discoveryCertificate.setCommonName(certificateModal.getCommonName());
-            discoveryCertificate.setIssuerCommonName(certificateModal.getIssuerCommonName());
-            discoveryCertificate.setSerialNumber(certificate.getSerialNumber().toString(16));
-            discoveryCertificate.setNotAfter(certificate.getNotAfter());
-            discoveryCertificate.setNotBefore(certificate.getNotBefore());
-        }
-
-        return discoveryCertificate;
+    public static DiscoveryCertificate prepareDiscoveryCertificate(Certificate certificate, String identifier) {
+        DiscoveryCertificate discovered = new DiscoveryCertificate();
+        discovered.setCommonName(certificate.getCommonName());
+        // Discovery's required serial field carries the type's identifier when it has no serial number.
+        discovered.setSerialNumber(certificate.getSerialNumber() != null ? certificate.getSerialNumber() : identifier);
+        discovered.setIssuerCommonName(certificate.getIssuerCommonName());
+        discovered.setNotAfter(certificate.getNotAfter());
+        discovered.setNotBefore(certificate.getNotBefore());
+        return discovered;
     }
 
     public static void prepareIssuedCertificate(X509CertificateEntity modal, X509Certificate certificate) {

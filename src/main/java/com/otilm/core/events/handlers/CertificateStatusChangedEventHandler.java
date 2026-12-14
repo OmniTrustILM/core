@@ -54,7 +54,7 @@ public class CertificateStatusChangedEventHandler extends CertificateEventsHandl
                                 ? null
                                 : certificate.getGroups().stream().map(UniquelyIdentifiedAndAudited::getUuid).toList());
         NotificationMessage notificationMessage = new NotificationMessage(eventContext.getEvent(), Resource.CERTIFICATE,
-                certificate.getUuid(), null, recipients, eventData);
+                certificate.getUuid(), null, recipients, eventData, eventContext.getEventTimestamp());
         applicationEventPublisher.publishEvent(notificationMessage);
 
         // handle certificate event history record

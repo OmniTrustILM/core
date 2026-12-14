@@ -10,20 +10,42 @@ import com.otilm.core.dao.entity.workflows.Rule;
 import com.otilm.core.dao.entity.workflows.Trigger;
 import com.otilm.core.dao.entity.workflows.TriggerAssociation;
 import com.otilm.core.dao.entity.workflows.TriggerHistory;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 public interface ITriggerEvaluator<T> {
 
+    /**
+     * Evaluates a Trigger on an Object without custom attributes pending on it.
+     *
+     * @see #evaluateTrigger(Trigger, TriggerAssociation, Object, UUID, Object, EventHistory, List, OffsetDateTime)
+     */
     default TriggerHistory evaluateTrigger(Trigger trigger, TriggerAssociation triggerAssociation, T object,
-            UUID referenceObjectUuid, Object data, EventHistory eventHistory) throws RuleException {
-        return evaluateTrigger(trigger, triggerAssociation, object, referenceObjectUuid, data, eventHistory, null);
+            UUID referenceObjectUuid, Object data, EventHistory eventHistory, OffsetDateTime eventTimestamp)
+            throws RuleException {
+        return evaluateTrigger(trigger, triggerAssociation, object, referenceObjectUuid, data, eventHistory, null,
+                eventTimestamp);
     }
 
+    /**
+     * Evaluates a Trigger's Rules on an Object. If they match, an action trigger performs its Actions; an ignore
+     * trigger performs none and sets {@code actionsPerformed} so the caller stops processing the object.
+     *
+     * @param trigger Trigger to evaluate
+     * @param triggerAssociation association through which the Trigger applies to the event
+     * @param object Object to evaluate the Trigger on
+     * @param referenceObjectUuid UUID of the object the Trigger History refers to, if any
+     * @param data Data associated with event associated with trigger
+     * @param eventHistory Event History the Trigger History belongs to
+     * @param pendingCustomAttributes custom attributes not yet stored on the Object, if any
+     * @param eventTimestamp timestamp of the triggering event, carried by any notification the Trigger sends
+     * @return Trigger History of the evaluation
+     */
     TriggerHistory evaluateTrigger(Trigger trigger, TriggerAssociation triggerAssociation, T object,
             UUID referenceObjectUuid, Object data, EventHistory eventHistory,
-            List<RequestAttribute> pendingCustomAttributes) throws RuleException;
+            List<RequestAttribute> pendingCustomAttributes, OffsetDateTime eventTimestamp) throws RuleException;
 
     /**
      * Method to evaluate a list of Rules on an Object
@@ -71,7 +93,9 @@ public interface ITriggerEvaluator<T> {
      * @param triggerHistory Trigger History to fill action results records for
      * @param object Object to perform Actions in Trigger on
      * @param data Data associated with event associated with trigger
+     * @param eventTimestamp timestamp of the triggering event, carried by any notification the Actions send
      */
-    void performActions(Trigger trigger, TriggerHistory triggerHistory, T object, Object data) throws RuleException;
+    void performActions(Trigger trigger, TriggerHistory triggerHistory, T object, Object data,
+            OffsetDateTime eventTimestamp) throws RuleException;
 
 }

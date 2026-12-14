@@ -66,7 +66,7 @@ public class CertificateRegisteredEventHandler extends CertificateEventsHandler 
                 .buildUsersAndGroupsNotificationRecipients(
                         certificate.getOwner() == null ? null : List.of(certificate.getOwner().getUuid()), null);
         NotificationMessage notificationMessage = new NotificationMessage(eventContext.getEvent(), Resource.CERTIFICATE,
-                certificate.getUuid(), null, recipients, internalData);
+                certificate.getUuid(), null, recipients, internalData, eventContext.getEventTimestamp());
         applicationEventPublisher.publishEvent(notificationMessage);
     }
 

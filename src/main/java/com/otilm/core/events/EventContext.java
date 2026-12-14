@@ -6,6 +6,7 @@ import com.otilm.core.dao.entity.UniquelyIdentifiedObject;
 import com.otilm.core.evaluator.TriggerEvaluator;
 import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.tasks.ScheduledJobInfo;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +29,7 @@ public class EventContext<T extends UniquelyIdentifiedObject> {
     private final List<Object> resourceObjectsEventData = new ArrayList<>();
     private final EventContextTriggers platformTriggers;
     private final Map<String, EventContextTriggers> overridingResourceTriggers = new HashMap<>();
+    private final OffsetDateTime eventTimestamp;
 
     private UUID currentUserUuid;
 
@@ -51,5 +53,6 @@ public class EventContext<T extends UniquelyIdentifiedObject> {
             this.resourceObjects.add(resourceObject);
             this.resourceObjectsEventData.add(resourceObjectEventData);
         }
+        this.eventTimestamp = eventMessage.getEventTimestamp();
     }
 }

@@ -79,7 +79,8 @@ public class DiscoveryFinishedEventHandler extends EventHandler<Discovery> {
         Object eventData = eventContext.getResourceObjectsEventData().getFirst();
         NotificationMessage notificationMessage = new NotificationMessage(eventContext.getEvent(), Resource.DISCOVERY,
                 discovery.getUuid(), null,
-                NotificationRecipient.buildUserNotificationRecipient(eventContext.getUserUuid()), eventData);
+                NotificationRecipient.buildUserNotificationRecipient(eventContext.getUserUuid()), eventData,
+                eventContext.getEventTimestamp());
         applicationEventPublisher.publishEvent(notificationMessage);
 
         // if discovery was scheduled, raise application event to notify that scheduled discovery has finished
