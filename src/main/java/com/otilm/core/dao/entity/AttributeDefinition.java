@@ -11,11 +11,11 @@ import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.AttributeVersion;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.CustomAttribute;
+import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.content.data.ProtectionLevel;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
 import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
-import com.otilm.api.model.common.attribute.v2.MetadataAttributeV2;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
 import com.otilm.core.attribute.engine.AttributeDefinitionProperties;
 import com.otilm.core.attribute.engine.AttributeVersionHelper;
@@ -218,7 +218,7 @@ public class AttributeDefinition extends UniquelyIdentified implements ObjectAcc
 
     public AttributeDefinitionDto mapToGlobalMetadataDefinitionDto() {
         AttributeDefinitionDto dto = new AttributeDefinitionDto();
-        MetadataAttributeV2 attribute = (MetadataAttributeV2) this.definition;
+        MetadataAttribute attribute = (MetadataAttribute) this.definition;
         dto.setUuid(uuid.toString());
         dto.setLabel(label);
         dto.setName(attribute.getName());
@@ -269,7 +269,7 @@ public class AttributeDefinition extends UniquelyIdentified implements ObjectAcc
     }
 
     public GlobalMetadataDefinitionDetailDto mapToGlobalMetadataDefinitionDetailDto() {
-        MetadataAttributeV2 attribute = (MetadataAttributeV2) this.definition;
+        MetadataAttribute attribute = (MetadataAttribute) this.definition;
         GlobalMetadataDefinitionDetailDto dto = new GlobalMetadataDefinitionDetailDto();
         dto.setUuid(uuid.toString());
         dto.setName(attribute.getName());

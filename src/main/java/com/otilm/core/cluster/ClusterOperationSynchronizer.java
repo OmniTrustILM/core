@@ -57,6 +57,22 @@ public class ClusterOperationSynchronizer {
     }
 
     /**
+     * Acquires the cluster-wide lock for the given operation, blocking until it becomes available.
+     * <p>
+     * The waiting counterpart of {@link #tryLock(Operation)}, on the same lock: for an operation every node must run in
+     * turn rather than skip while another node runs it. The wait is bounded only by the surrounding transaction's
+     * timeout, which cancels the statement.
+     * <p>
+     * Must be called inside a transaction, for the reason {@link #tryLock(Operation)} gives.
+     */
+    public void lock(Operation operation) {
+        entityManager
+                .createNativeQuery("SELECT pg_advisory_xact_lock(:key)")
+                .setParameter("key", operation.lockKey)
+                .getSingleResult();
+    }
+
+    /**
      * Tries to acquire a cluster-wide lock keyed on {@code key} without blocking.
      * <p>
      * The non-blocking counterpart of {@link #lock(String)}, for work that is scoped to one entity and that a node may

@@ -722,6 +722,31 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
+        void sendsTheValueOfOneAllowedAttributeOfAGroupToComputeDtbs_whenTheProfileAllowsItByName() throws Exception {
+            // given
+            contentSigningFormattingMock
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(List
+                            .of(signingRequestAttributeDefinition(PAGE_UUID, PAGE, VISIBLE_SIGNATURE),
+                                    signingRequestAttributeDefinition(TEXT_UUID, TEXT, VISIBLE_SIGNATURE)));
+            SigningProfileDto contentProfile = createProfileAllowing("allows-the-page-alone", PAGE);
+            var requestedPage = "2";
+
+            // when
+            engine
+                    .sign(signingRequestSetting(List.of(stringValue(PAGE_UUID, PAGE, requestedPage))),
+                            modelOf(contentProfile), resolvedContentSigningProfile(contentProfile),
+                            SigningProtocol.CSC_API);
+
+            // then
+            assertThat(contentSigningFormattingMock.signingRequestAttributesReceivedByComputeDtbs())
+                    .singleElement()
+                    .satisfies(attributes -> {
+                        assertThat(attributes.findValuesAsText("name")).containsExactly(PAGE);
+                        assertThat(attributes.findValuesAsText("data")).containsExactly(requestedPage);
+                    });
+        }
+
+        @Test
         void sendsAnAllowedValueToComputeDtbs_whenTheFormatterDeclaresNoGroup() throws Exception {
             // given
             contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinition(LOCATION_UUID, LOCATION);
