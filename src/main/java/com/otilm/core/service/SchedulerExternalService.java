@@ -17,10 +17,10 @@ public interface SchedulerExternalService {
 
     ScheduledJobDetailDto getScheduledJobDetail(String uuid) throws NotFoundException;
 
-    void deleteScheduledJob(String uuid);
+    void deleteScheduledJob(String uuid) throws NotFoundException;
 
     ScheduledJobHistoryResponseDto getScheduledJobHistory(SecurityFilter filter, PaginationRequestDto pagination,
-            String uuid);
+            String uuid) throws NotFoundException;
 
     void enableScheduledJob(String uuid) throws SchedulerException, NotFoundException;
 
