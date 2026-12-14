@@ -56,6 +56,7 @@ import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.certificate.type.cvc.CvcPublicKey;
 import com.otilm.core.certificate.type.cvc.CvcRequest;
 import com.otilm.core.certificate.type.cvc.CvcRequestBuilder;
+import com.otilm.core.certificate.type.cvc.CvcSignatureAlgorithm;
 import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
@@ -940,24 +941,26 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
                             List.of(SignatureAlgorithmAttribute.request(sha384)));
 
             // then
-            assertThat(signingKey.hash()).isEqualTo("SHA-384");
+            assertThat(signingKey.algorithm())
+                    .isEqualTo(new CvcSignatureAlgorithm("SHA-384", CvcSignatureAlgorithm.Scheme.ECDSA));
             assertThat(signingKey.publicKeyInfo()).isEqualTo(keyPair.getPublic().getEncoded());
             connectorMock.verifyNoOperationRequest("sign");
         }
 
         @Test
-        void refusesKey_whenTheSelectedAlgorithmIsRsa() throws Exception {
+        void returnsRsaAlgorithm_whenRsaWithSha256IsSelected() throws Exception {
             // given
             persistPublicKeyItem(rsaKeyPair().getPublic());
             connectorMock.stubOperationAttributes("sign", signSchema());
             List<RequestAttribute> rsaAttributes = sha256WithRsa();
 
             // when
-            ThrowingCallable resolve = () -> internalOperationService
+            CvcSigningKey signingKey = internalOperationService
                     .resolveCvcSigningKey(key.getUuid(), profile.getUuid(), rsaAttributes);
 
             // then
-            assertThatThrownBy(resolve).isInstanceOf(ValidationException.class).hasMessageContaining("ECDSA");
+            assertThat(signingKey.algorithm())
+                    .isEqualTo(new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5));
             connectorMock.verifyNoOperationRequest("sign");
         }
 
@@ -969,7 +972,9 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
             var sha256 = SignatureAlgorithm.SHA256_WITH_ECDSA;
             connectorMock.stubSignatureAlgorithmAttribute(sha256).stubRealSigning(keyPair.getPrivate(), sha256);
             List<RequestAttribute> attributes = List.of(SignatureAlgorithmAttribute.request(sha256));
-            CvcPublicKey cvcKey = CvcRequestBuilder.keyOf(keyPair.getPublic().getEncoded(), "SHA-256");
+            CvcPublicKey cvcKey = CvcRequestBuilder
+                    .keyOf(keyPair.getPublic().getEncoded(),
+                            new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.ECDSA));
             byte[] body = CvcRequestBuilder.body(cvcKey, "SEILMTERM00005", "SEILMDV00001");
 
             // when

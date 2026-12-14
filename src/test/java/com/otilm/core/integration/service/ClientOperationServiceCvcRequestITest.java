@@ -13,6 +13,7 @@ import com.otilm.core.attribute.CvcRequestAttributes;
 import com.otilm.core.certificate.type.cvc.CvcCodec;
 import com.otilm.core.certificate.type.cvc.CvcCrypto;
 import com.otilm.core.certificate.type.cvc.CvcRequest;
+import com.otilm.core.certificate.type.cvc.CvcSignatureAlgorithm;
 import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
@@ -165,7 +166,8 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
 
     private void givenTheTokenSignsWith(KeyPair keyPair) throws Exception {
         when(cryptographicOperationService.resolveCvcSigningKey(any(), any(), any()))
-                .thenReturn(new CvcSigningKey(keyPair.getPublic().getEncoded(), "SHA-256"));
+                .thenReturn(new CvcSigningKey(keyPair.getPublic().getEncoded(),
+                        new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.ECDSA)));
         when(cryptographicOperationService.signCvcRequestBody(any(), any(), any(), any())).thenAnswer(invocation -> {
             Signature signature = Signature.getInstance("SHA256withPLAIN-ECDSA", "BC");
             signature.initSign(keyPair.getPrivate());

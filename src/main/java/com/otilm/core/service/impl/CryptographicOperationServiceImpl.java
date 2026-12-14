@@ -28,6 +28,7 @@ import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.certificate.type.cvc.CvcFormatException;
 import com.otilm.core.certificate.type.cvc.CvcPublicKey;
 import com.otilm.core.certificate.type.cvc.CvcRequestBuilder;
+import com.otilm.core.certificate.type.cvc.CvcSignatureAlgorithm;
 import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.config.TokenContentSigner;
 import com.otilm.core.dao.entity.CryptographicKey;
@@ -620,9 +621,9 @@ public class CryptographicOperationServiceImpl
                 .algorithmIdentifier();
         try {
             byte[] publicKeyInfo = Base64.getDecoder().decode(keyPair.publicKey());
-            String hash = CvcRequestBuilder.hashOf(algorithm);
-            CvcRequestBuilder.keyOf(publicKeyInfo, hash);
-            return new CvcSigningKey(publicKeyInfo, hash);
+            CvcSignatureAlgorithm cvcAlgorithm = CvcRequestBuilder.algorithmOf(algorithm);
+            CvcRequestBuilder.keyOf(publicKeyInfo, cvcAlgorithm);
+            return new CvcSigningKey(publicKeyInfo, cvcAlgorithm);
         } catch (CvcFormatException e) {
             throw new ValidationException(ValidationError.create(e.getMessage()));
         }
@@ -636,7 +637,7 @@ public class CryptographicOperationServiceImpl
         try {
             CvcPublicKey key = CvcRequestBuilder
                     .keyOf(Base64.getDecoder().decode(keyPair.publicKey()),
-                            CvcRequestBuilder.hashOf(signer.getAlgorithmIdentifier()));
+                            CvcRequestBuilder.algorithmOf(signer.getAlgorithmIdentifier()));
             try (OutputStream out = signer.getOutputStream()) {
                 out.write(body);
             }

@@ -183,7 +183,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         try {
             CvcSigningKey signingKey = cryptographicOperationService
                     .resolveCvcSigningKey(signing.keyUuid(), signing.tokenProfileUuid(), signing.signatureAttributes());
-            CvcPublicKey key = CvcRequestBuilder.keyOf(signingKey.publicKeyInfo(), signingKey.hash());
+            CvcPublicKey key = CvcRequestBuilder.keyOf(signingKey.publicKeyInfo(), signingKey.algorithm());
             byte[] body = CvcRequestBuilder.body(key, holderReference, authorityReference);
             byte[] signature = cryptographicOperationService
                     .signCvcRequestBody(signing.keyUuid(), signing.tokenProfileUuid(), signing.signatureAttributes(),
