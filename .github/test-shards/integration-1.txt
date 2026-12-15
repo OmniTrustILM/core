@@ -5,6 +5,7 @@ com/otilm/core/integration/api/web/CommentControllerAuditITest.java
 com/otilm/core/integration/api/web/CommentSortDirectionBindingITest.java
 com/otilm/core/integration/api/web/CryptographicAssetAuthorizationHttpITest.java
 com/otilm/core/integration/api/web/CryptographicAssetControllerITest.java
+com/otilm/core/integration/api/web/CryptographicAssetObservationSearchHttpITest.java
 com/otilm/core/integration/api/web/CustomOidEntrySystemControllerITest.java
 com/otilm/core/integration/api/web/ExternalAuthorizationHttpITest.java
 com/otilm/core/integration/api/web/ListViewControllerAuditITest.java

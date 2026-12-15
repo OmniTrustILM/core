@@ -104,7 +104,9 @@ public class SearchHelper {
                         FilterField.CBOM_ASSET_CURVE, FilterField.CBOM_ASSET_MODE, FilterField.CBOM_ASSET_PADDING,
                         FilterField.CBOM_ASSET_VARIANT, FilterField.CBOM_ASSET_RULESET_VERSION,
                         FilterField.CBOM_ASSET_OID_REFUTED, FilterField.CBOM_ASSET_SOURCE_CBOM,
-                        FilterField.CBOM_ASSET_FREE_TEXT);
+                        FilterField.CBOM_ASSET_FREE_TEXT, FilterField.CBOM_ASSET_APPLICATION,
+                        FilterField.CBOM_ASSET_PRODUCER_HOST, FilterField.CBOM_ASSET_SERVICE,
+                        FilterField.CBOM_ASSET_PORT);
 
         private FilterFieldSets() {
         }
@@ -199,6 +201,9 @@ public class SearchHelper {
      * available values.
      */
     public static List<FilterConditionOperator> availableConditions(final FilterField filterField) {
+        if (filterField.isObservationSearch()) {
+            return List.of(FilterConditionOperator.EQUALS);
+        }
         if (filterField == FilterField.CBOM_HAS_CONTRIBUTED_ASSETS || filterField == FilterField.CVC_ACCESS_RIGHT) {
             return List.of(FilterConditionOperator.EQUALS, FilterConditionOperator.NOT_EQUALS);
         }

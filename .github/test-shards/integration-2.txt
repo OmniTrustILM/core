@@ -43,6 +43,7 @@ com/otilm/core/integration/migration/CertificateRequestPerCertificateMigrationIT
 com/otilm/core/integration/migration/CertificateTypeDiscriminatorMigrationITest.java
 com/otilm/core/integration/migration/CrlDropUnverifiedMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetInventoryMigrationITest.java
+com/otilm/core/integration/migration/CryptoAssetOccurrenceSearchMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetPqcRuleSetReviewMigrationITest.java
 com/otilm/core/integration/migration/DiscoveryCertificateTypeMigrationITest.java
 com/otilm/core/integration/migration/DiscoveryProtectedMetadataMigrationITest.java

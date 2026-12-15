@@ -510,13 +510,19 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
     // ---- the ratified search surface ----
 
     @Test
-    void theCryptoAssetFieldsAreRoutableUnderTheirOwnResource() {
+    void routesCryptoAssetFields_whenResolvingResources() {
+        // given
+        Resource inventory = Resource.CRYPTO_ASSET;
+
+        // when
+        List<FilterField> inventoryFields = FilterField.getEnumsForResource(inventory);
         List<FilterField> cryptoAssetFields = Arrays
                 .stream(FilterField.values())
                 .filter(field -> field.getFieldAttribute() != null)
                 .filter(field -> field.getFieldAttribute().getDeclaringType().getJavaType() == CryptoAsset.class)
                 .toList();
 
+        // then
         assertThat(cryptoAssetFields)
                 .describedAs("the whole crypto-asset filter set is declared, and identity_key is not in it")
                 .containsExactly(FilterField.CBOM_ASSET_TYPE, FilterField.CBOM_ASSET_NAME, FilterField.CBOM_ASSET_OID,
@@ -529,9 +535,8 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
                 .describedAs("every crypto-asset field roots at the ratified CRYPTO_ASSET resource, so the inventory "
                         + "gets its own search surface rather than borrowing the CBOM one")
                 .allSatisfy(field -> assertThat(field.getRootResource()).isEqualTo(Resource.CRYPTO_ASSET));
-        // FREE_TEXT has no fieldAttribute and SOURCE_CBOM's declares on Cbom, not CryptoAsset, so neither is in
-        // cryptoAssetFields above; both still root at CRYPTO_ASSET and belong in its declared search surface.
-        assertThat(FilterField.getEnumsForResource(Resource.CRYPTO_ASSET))
+        // Free text and source observation fields still root at CRYPTO_ASSET even when they read other tables.
+        assertThat(inventoryFields)
                 .describedAs("CRYPTO_ASSET serves the crypto-asset fields and nothing else")
                 .containsExactly(FilterField.CBOM_ASSET_TYPE, FilterField.CBOM_ASSET_NAME, FilterField.CBOM_ASSET_OID,
                         FilterField.CBOM_ASSET_ALGORITHM_FAMILY, FilterField.CBOM_ASSET_PRIMITIVE,
@@ -539,7 +544,9 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
                         FilterField.CBOM_ASSET_PADDING, FilterField.CBOM_ASSET_VARIANT,
                         FilterField.CBOM_ASSET_PQC_VERDICT, FilterField.CBOM_ASSET_RULESET_VERSION,
                         FilterField.CBOM_ASSET_SOURCE_COUNT, FilterField.CBOM_ASSET_FREE_TEXT,
-                        FilterField.CBOM_ASSET_OID_REFUTED, FilterField.CBOM_ASSET_SOURCE_CBOM);
+                        FilterField.CBOM_ASSET_OID_REFUTED, FilterField.CBOM_ASSET_SOURCE_CBOM,
+                        FilterField.CBOM_ASSET_APPLICATION, FilterField.CBOM_ASSET_PRODUCER_HOST,
+                        FilterField.CBOM_ASSET_SERVICE, FilterField.CBOM_ASSET_PORT);
 
         for (Resource resource : Resource.values()) {
             if (resource == Resource.CRYPTO_ASSET) {

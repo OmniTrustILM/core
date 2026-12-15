@@ -90,17 +90,21 @@ class CbomAssetIngestServiceTest {
     private final CbomHeaderCountsWriter headerCountsWriter = mock(CbomHeaderCountsWriter.class);
 
     @Test
-    void everyAssetIsStoredWithItsSourceAndTheCbomReadsSynced() {
+    void storesAssetSources_whenCbomSyncSucceeds() {
+        // given
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
         UUID firstAsset = UUID.randomUUID();
         UUID secondAsset = UUID.randomUUID();
         when(assetWriter.upsertIdentity(anyString(), any(), any())).thenReturn(firstAsset, secondAsset);
 
+        // when
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 1);
 
+        // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         verify(assetWriter, times(2)).upsertIdentity(anyString(), any(), any());
-        verify(sourceWriter, times(2)).upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), eq(SEEN_AT));
+        verify(sourceWriter, times(2))
+                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any(), any(), eq(SEEN_AT));
         verify(stateWriter).markInProgress(CBOM);
         verify(stateWriter).markSynced(CBOM, SEEN_AT, Set.of(firstAsset, secondAsset));
         verify(stateWriter, never()).markFailed(any(), anyString());
@@ -563,7 +567,9 @@ class CbomAssetIngestServiceTest {
         // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         InOrder order = inOrder(sourceWriter, detachService, stateWriter);
-        order.verify(sourceWriter, atLeastOnce()).upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any());
+        order
+                .verify(sourceWriter, atLeastOnce())
+                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any(), any(), any());
         order.verify(detachService).withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize());
         order.verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 2));
     }
@@ -646,16 +652,20 @@ class CbomAssetIngestServiceTest {
      * a time the last component would replace the first's payload and count; folded here they add up.
      */
     @Test
-    void componentsThatKeyAsOneAssetAreWrittenOnce() {
+    void writesOneSource_whenComponentsShareAnAsset() {
+        // given
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
 
+        // when
         ingest(theSameAlgorithmTwice(), 100);
 
+        // then
         ArgumentCaptor<Integer> occurrences = ArgumentCaptor.forClass(Integer.class);
         ArgumentCaptor<List<Map<String, Object>>> evidence = ArgumentCaptor.forClass(List.class);
         verify(sourceWriter, times(1))
-                .upsertSource(any(), eq(CBOM), any(), evidence.capture(), occurrences.capture(), any(), eq(SEEN_AT));
+                .upsertSource(any(), eq(CBOM), any(), evidence.capture(), occurrences.capture(), any(), any(), any(),
+                        eq(SEEN_AT));
         verify(assetWriter, times(1)).upsertIdentity(anyString(), any(), any());
         assertThat(occurrences.getValue()).isEqualTo(2);
         assertThat(evidence.getValue()).hasSize(2);
@@ -664,19 +674,22 @@ class CbomAssetIngestServiceTest {
     /** The refs travel with the asset to its source row, folded per asset: they are what the CBOM page links by. */
     @Test
     @SuppressWarnings("unchecked")
-    void eachAssetsFoldedBomRefsReachItsSourceRow() {
+    void writesFoldedBomRefs_whenComponentsShareAnAsset() {
+        // given
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
 
+        // when
         ingest(CbomIngestTestFixtures
                 .documentOf(CbomIngestTestFixtures.algorithmWithRef("AES-256", "crypto/aes"),
                         CbomIngestTestFixtures.algorithmWithRef("RSA-2048", "crypto/rsa"),
                         CbomIngestTestFixtures.algorithmWithRef("AES-256", "crypto/aes-again")),
                 100);
 
+        // then
         ArgumentCaptor<List<String>> refs = ArgumentCaptor.forClass(List.class);
         verify(sourceWriter, times(2))
-                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), eq(SEEN_AT));
+                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), any(), any(), eq(SEEN_AT));
         assertThat(refs.getAllValues())
                 .containsExactlyInAnyOrder(List.of("crypto/aes", "crypto/aes-again"), List.of("crypto/rsa"));
     }
@@ -688,7 +701,8 @@ class CbomAssetIngestServiceTest {
      */
     @Test
     @SuppressWarnings("unchecked")
-    void aRefTooLongToStoreIsLeftOffTheRowAndStillResolvesAReference() {
+    void resolvesReference_whenBomRefExceedsStorageLimit() {
+        // given
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         final Map<String, UUID> uuidByKey = new HashMap<>();
         when(assetWriter.upsertIdentity(anyString(), any(), any()))
@@ -700,14 +714,16 @@ class CbomAssetIngestServiceTest {
                 .documentOf(CbomIngestTestFixtures.algorithmWithRef("SHA256withRSA", tooLong),
                         certificateSignedWith(tooLong));
 
+        // when
         ingest(document, 100);
 
+        // then
         final UUID algorithm = uuidByKey.get(keyOfComponentNamed(document, "SHA256withRSA"));
         final UUID certificate = uuidByKey.get(keyOfComponentNamed(document, "example.com"));
         assertThat(algorithm).isNotNull().isNotEqualTo(certificate);
         ArgumentCaptor<List<String>> refs = ArgumentCaptor.forClass(List.class);
         verify(sourceWriter, times(2))
-                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), eq(SEEN_AT));
+                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), any(), any(), eq(SEEN_AT));
         assertThat(refs.getAllValues()).containsExactlyInAnyOrder(List.of(), List.of("cert"));
         ArgumentCaptor<List<ResolvedAssetReference>> resolved = ArgumentCaptor.forClass(List.class);
         verify(referenceWriter).replaceReferences(eq(certificate), eq(CBOM), eq(SEEN_AT), resolved.capture());

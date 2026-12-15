@@ -8,6 +8,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.ForeignKey;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.time.OffsetDateTime;
@@ -105,6 +106,12 @@ public class CryptoAssetSource extends UniquelyIdentified {
     @Column(name = "bom_refs", columnDefinition = "TEXT[]", nullable = false)
     @JdbcTypeCode(SqlTypes.ARRAY)
     private List<String> bomRefs = List.of();
+
+    @Column(name = "application", columnDefinition = "TEXT")
+    private String application;
+
+    @OneToMany(mappedBy = "source")
+    private List<CryptoAssetSearchOccurrence> searchOccurrences = List.of();
 
     @Column(name = "first_seen_at", nullable = false)
     private OffsetDateTime firstSeenAt;

@@ -81,6 +81,8 @@ import com.otilm.core.dao.entity.X509CertificateEntity_;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity_;
 import com.otilm.core.dao.entity.acme.AcmeAccount_;
 import com.otilm.core.dao.entity.acme.AcmeProfile_;
+import com.otilm.core.dao.entity.cbom.CryptoAssetSearchOccurrence_;
+import com.otilm.core.dao.entity.cbom.CryptoAssetSource_;
 import com.otilm.core.dao.entity.cbom.CryptoAsset_;
 import com.otilm.core.dao.entity.cmp.CmpProfile_;
 import com.otilm.core.dao.entity.est.EstProfile_;
@@ -495,6 +497,15 @@ public enum FilterField {
     CBOM_ASSET_SOURCE_CBOM(Resource.CRYPTO_ASSET, Resource.CBOM, null, Cbom_.serialNumber, "Source CBOM",
             SearchFieldTypeEnum.LIST),
 
+    CBOM_ASSET_APPLICATION(Resource.CRYPTO_ASSET, Resource.CBOM, null, CryptoAssetSource_.application, "Application",
+            SearchFieldTypeEnum.LIST),
+    CBOM_ASSET_PRODUCER_HOST(Resource.CRYPTO_ASSET, Resource.CBOM, null, CryptoAssetSearchOccurrence_.producerHost,
+            "Producer Host", SearchFieldTypeEnum.LIST),
+    CBOM_ASSET_SERVICE(Resource.CRYPTO_ASSET, Resource.CBOM, null, CryptoAssetSearchOccurrence_.service,
+            "Observed Service", SearchFieldTypeEnum.LIST),
+    CBOM_ASSET_PORT(Resource.CRYPTO_ASSET, Resource.CBOM, null, CryptoAssetSearchOccurrence_.port, "Observed Port",
+            SearchFieldTypeEnum.NUMBER),
+
     // Signing Profile
     SIGNING_PROFILE_NAME(Resource.SIGNING_PROFILE, null, null, SigningProfile_.name, "Name",
             SearchFieldTypeEnum.STRING),
@@ -632,6 +643,13 @@ public enum FilterField {
         this.enumValues = enumValues;
         this.settable = settable;
         this.expectedValue = expectedValue;
+    }
+
+    public boolean isObservationSearch() {
+        return switch (this) {
+            case CBOM_ASSET_APPLICATION, CBOM_ASSET_PRODUCER_HOST, CBOM_ASSET_SERVICE, CBOM_ASSET_PORT -> true;
+            default -> false;
+        };
     }
 
     /**

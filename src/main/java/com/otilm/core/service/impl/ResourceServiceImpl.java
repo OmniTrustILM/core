@@ -254,8 +254,8 @@ public class ResourceServiceImpl implements ResourceExternalService, ResourceInt
         List<SearchFieldDataDto> fieldDataDtos = new ArrayList<>();
         for (FilterField filterField : filterFields) {
             // Listing-only predicates and JSON paths cannot be evaluated as rule conditions.
-            if (LISTING_ONLY_FIELDS.contains(filterField) || filterField.getJsonPath() != null
-                    || (settable && !filterField.isSettable())) {
+            if (LISTING_ONLY_FIELDS.contains(filterField) || filterField.isObservationSearch()
+                    || filterField.getJsonPath() != null || (settable && !filterField.isSettable())) {
                 continue;
             }
             // Filter field has a single value, don't need to provide list

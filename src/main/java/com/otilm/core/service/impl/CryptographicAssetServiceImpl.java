@@ -12,9 +12,11 @@ import com.otilm.api.model.core.cryptoasset.CryptographicAssetDetailDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetEvidenceDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetNormalizedFieldsDto;
+import com.otilm.api.model.core.cryptoasset.CryptographicAssetObservationDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetOidDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetPqcExplanationDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetSourceDto;
+import com.otilm.api.model.core.cryptoasset.CryptographicAssetSourceMatchDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetVerdictDto;
 import com.otilm.api.model.core.cryptoasset.PqcExplanationStepDto;
@@ -61,6 +63,9 @@ import com.otilm.core.security.authz.ObjectFilterAspect;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.security.authz.SecurityResourceFilter;
+import com.otilm.core.service.CryptoAssetObservationSearch;
+import com.otilm.core.service.CryptoAssetObservationSearch.CbomAccess;
+import com.otilm.core.service.CryptoAssetObservationSearch.Filters;
 import com.otilm.core.service.CryptographicAssetExternalService;
 import com.otilm.core.service.ResourceExtensionService;
 import com.otilm.core.util.CbomAssetSourcePredicates;
@@ -125,6 +130,13 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
     private CryptoAssetSourceRepository cryptoAssetSourceRepository;
 
     private CbomRepository cbomRepository;
+
+    private CryptoAssetObservationSearch observationSearch;
+
+    @Autowired
+    public void setObservationSearch(CryptoAssetObservationSearch observationSearch) {
+        this.observationSearch = observationSearch;
+    }
 
     private ObjectFilterAspect objectFilterAspect;
     private CbomRevisionEvidenceReader revisionEvidenceReader;
@@ -194,27 +206,21 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
     @ExternalAuthorization(resource = Resource.CRYPTO_ASSET, action = ResourceAction.LIST)
     public PaginationResponseDto<CbomContributedAssetDto> listCbomContributedAssets(UUID cbomUuid,
             SearchRequestDto request, SecurityFilter filter) {
-        return findInventoryPage(filter, request, (root, cb, query) -> contributedBy(cbomUuid, root, cb, query),
-                uuids -> loadContributedRows(cbomUuid, uuids));
+        return findInventoryPage(filter, request, cbomUuid, uuids -> loadContributedRows(cbomUuid, uuids));
     }
 
     /**
      * The one query pipeline behind every listing in the inventory's shape, so they validate, filter, order, count and
-     * project alike and a client pages them the same way. {@code scope} narrows the inventory before the request's
-     * filters apply, or is {@code null} for the whole inventory; it must keep the plain count below correct, as an
-     * EXISTS does and a join would not. {@code rowsOf} serves the page's uuids as the operation's rows, in page order.
+     * project alike and a client pages them the same way. {@code exactCbom} narrows the inventory before the request's
+     * filters apply, or is {@code null} for the whole inventory. {@code rowsOf} serves the page's UUIDs in page order.
      */
     private <T extends CryptographicAssetDto> PaginationResponseDto<T> findInventoryPage(SecurityFilter filter,
-            SearchRequestDto request,
-            TriFunction<Root<CryptoAsset>, CriteriaBuilder, CriteriaQuery<?>, Predicate> scope,
-            Function<List<UUID>, List<T>> rowsOf) {
+            SearchRequestDto request, UUID exactCbom, Function<List<UUID>, List<T>> rowsOf) {
         RequestValidatorHelper.revalidateSearchRequestDto(request, Resource.CRYPTO_ASSET);
+        Filters filters = CryptoAssetObservationSearch.split(request.getFilters());
+        CbomAccess cbomAccess = filters.active() ? observationAccess(listScope(Resource.CBOM)) : null;
         final Supplier<CustomAttributeContentFilter> contentFilter = attributeEngine.customAttributeContentFilterOnce();
-        TriFunction<Root<CryptoAsset>, CriteriaBuilder, CriteriaQuery<?>, Predicate> where = (root, cb, query) -> {
-            Predicate filters = FilterPredicatesBuilder
-                    .getFiltersPredicate(cb, query, root, request.getFilters(), contentFilter);
-            return scope == null ? filters : cb.and(scope.apply(root, cb, query), filters);
-        };
+        var where = inventoryPredicate(filters, cbomAccess, exactCbom, contentFilter);
         Pageable page = PageRequest.of(request.getPageNumber() - 1, request.getItemsPerPage());
         SortSpecification sort = listingSortResolver.resolve(Resource.CRYPTO_ASSET, request.getSort(), contentFilter);
         // A column whose cell serves a derived value is ordered by that value rather than resolved by the repository
@@ -232,10 +238,28 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         // count(DISTINCT) forfeits parallel aggregation, which at millions of rows is seconds per page request.
         long totalItems = cryptoAssetRepository.countRowsUsingSecurityFilter(filter, where);
         List<T> items = rowsOf.apply(pageUuids);
+        if (filters.active() && !items.isEmpty()) {
+            Map<UUID, CryptographicAssetSourceMatchDto> matches = observationSearch
+                    .matchingSources(pageUuids, filters, cbomAccess, exactCbom);
+            items.forEach(item -> item.setMatchingSource(matches.get(item.getUuid())));
+        }
         attributeColumnProjector
                 .project(Resource.CRYPTO_ASSET, request.getColumns(), items, CryptographicAssetDto::getUuid,
                         contentFilter);
         return PaginationResponseMapper.toDto(items, request.getPageNumber(), request.getItemsPerPage(), totalItems);
+    }
+
+    private TriFunction<Root<CryptoAsset>, CriteriaBuilder, CriteriaQuery<?>, Predicate> inventoryPredicate(
+            Filters filters, CbomAccess cbomAccess, UUID exactCbom,
+            Supplier<CustomAttributeContentFilter> contentFilter) {
+        return (root, cb, query) -> {
+            Predicate inventory = FilterPredicatesBuilder
+                    .getFiltersPredicate(cb, query, root, filters.inventory(), contentFilter);
+            if (filters.active()) {
+                return cb.and(inventory, observationSearch.predicate(cb, query, root, filters, cbomAccess, exactCbom));
+            }
+            return exactCbom == null ? inventory : cb.and(inventory, contributedBy(exactCbom, root, cb, query));
+        };
     }
 
     /**
@@ -472,6 +496,7 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
     @Override
     @ExternalAuthorization(resource = Resource.CRYPTO_ASSET, action = ResourceAction.LIST)
     public List<SearchFieldDataByGroupDto> getSearchableFieldInformationByGroup() {
+        SecurityFilter cbomFilter = listScope(Resource.CBOM);
         List<SearchFieldDataByGroupDto> groups = attributeEngine
                 .getResourceSearchableFields(Resource.CRYPTO_ASSET, false);
         List<SearchFieldDataDto> fields = List
@@ -501,9 +526,12 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
                                         cryptoAssetRepository.findDistinctVariant()),
                         SearchHelper.prepareSearch(FilterField.CBOM_ASSET_PQC_VERDICT),
                         SearchHelper.prepareSearch(FilterField.CBOM_ASSET_RULESET_VERSION),
-                        SearchHelper.prepareSearch(FilterField.CBOM_ASSET_SOURCE_COUNT), SearchHelper
-                                .prepareSearch(FilterField.CBOM_ASSET_SOURCE_CBOM, cbomSerialNumbersScopedToCaller()));
+                        SearchHelper.prepareSearch(FilterField.CBOM_ASSET_SOURCE_COUNT),
+                        SearchHelper
+                                .prepareSearch(FilterField.CBOM_ASSET_SOURCE_CBOM,
+                                        cbomSerialNumbersScopedToCaller(cbomFilter)));
         List<SearchFieldDataDto> sorted = new ArrayList<>(fields);
+        sorted.addAll(observationSearch.catalogue(observationAccess(cbomFilter), listScope(Resource.CRYPTO_ASSET)));
         sorted.sort(new SearchFieldDataComparator());
         groups.add(new SearchFieldDataByGroupDto(sorted, FilterFieldSource.PROPERTY));
         return groups;
@@ -605,11 +633,10 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         final Supplier<CustomAttributeContentFilter> contentFilter = attributeEngine.customAttributeContentFilterOnce();
         // A search typed into the role editor's picker arrives as filters; honour them the way the inventory list
         // does (the entity-instance extension is the platform's filter-honouring precedent).
+        Filters search = CryptoAssetObservationSearch.split(filters);
+        CbomAccess cbomAccess = search.active() ? observationAccess(listScope(Resource.CBOM)) : null;
         TriFunction<Root<CryptoAsset>, CriteriaBuilder, CriteriaQuery<?>, Predicate> where = filters == null
-                || filters.isEmpty()
-                        ? null
-                        : (root, cb, criteriaQuery) -> FilterPredicatesBuilder
-                                .getFiltersPredicate(cb, criteriaQuery, root, filters, contentFilter);
+                || filters.isEmpty() ? null : inventoryPredicate(search, cbomAccess, null, contentFilter);
         return cryptoAssetRepository
                 .listResourceObjects(filter, CryptographicAssetServiceImpl::displayLabel, where, pagination);
     }
@@ -630,15 +657,29 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
      * resources: a caller without CBOM access gets an empty value list (the filter itself keeps working by hand), never
      * the platform's whole document inventory.
      */
-    private List<String> cbomSerialNumbersScopedToCaller() {
-        SecurityFilter cbomFilter = SecurityFilter.create();
-        objectFilterAspect.populateSecurityFilter(Resource.CBOM, ResourceAction.LIST, null, null, cbomFilter);
+    private List<String> cbomSerialNumbersScopedToCaller(SecurityFilter cbomFilter) {
         return cbomRepository
                 .countGroupedUsingSecurityFilter(cbomFilter, null, Cbom_.serialNumber, null, null)
                 .keySet()
                 .stream()
                 .sorted()
                 .toList();
+    }
+
+    private CbomAccess observationAccess(SecurityFilter cbomList) {
+        return new CbomAccess(cbomList, cbomDetailScope());
+    }
+
+    private SecurityFilter cbomDetailScope() {
+        SecurityFilter cbomDetail = SecurityFilter.create();
+        objectFilterAspect.populateSecurityFilter(Resource.CBOM, ResourceAction.DETAIL, null, null, cbomDetail);
+        return cbomDetail;
+    }
+
+    private SecurityFilter listScope(Resource resource) {
+        SecurityFilter scope = SecurityFilter.create();
+        objectFilterAspect.populateSecurityFilter(resource, ResourceAction.LIST, null, null, scope);
+        return scope;
     }
 
     /** The list rows for a page of uuids, in the page's order; a uuid whose row vanished in between is skipped. */
@@ -763,7 +804,7 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         return dto;
     }
 
-    private static CryptographicAssetDetailDto toDetailDto(CryptoAsset asset, List<CryptoAssetSource> sources,
+    private CryptographicAssetDetailDto toDetailDto(CryptoAsset asset, List<CryptoAssetSource> sources,
             Set<UUID> visibleCbomUuids) {
         CryptographicAssetDetailDto dto = new CryptographicAssetDetailDto();
         dto.setUuid(asset.getUuid());
@@ -792,14 +833,32 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
      * {@link #cbomSerialNumbersScopedToCaller} -- so a source is served only for a CBOM the caller may see. Visible
      * rows are then capped at {@link #MAX_SERVED_SOURCES}, oldest-first: {@code sources} already arrives in that order
      * (see {@code CryptoAssetSourceRepository#findWithCbomByAssetUuid}), so filtering before limiting keeps it.
+     * Application and observation details also require CBOM Detail on the same revision.
      */
-    private static List<CryptographicAssetSourceDto> servedSources(List<CryptoAssetSource> sources,
+    private List<CryptographicAssetSourceDto> servedSources(List<CryptoAssetSource> sources,
             Set<UUID> visibleCbomUuids) {
-        return sources
+        List<CryptoAssetSource> visible = sources
                 .stream()
                 .filter(source -> visibleCbomUuids.contains(source.getCbomUuid()))
                 .limit(MAX_SERVED_SOURCES)
-                .map(CryptographicAssetServiceImpl::toSourceDto)
+                .toList();
+        if (visible.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> visibleRevisions = visible.stream().map(CryptoAssetSource::getCbomUuid).collect(Collectors.toSet());
+        Set<UUID> readableRevisions = new HashSet<>(cbomRepository
+                .findUuidsUsingSecurityFilter(cbomDetailScope(),
+                        (root, cb, query) -> root.get(Cbom_.uuid).in(visibleRevisions), null, null));
+        Map<UUID, List<CryptographicAssetObservationDto>> observations = observationSearch
+                .detailObservations(visible
+                        .stream()
+                        .filter(source -> readableRevisions.contains(source.getCbomUuid()))
+                        .map(CryptoAssetSource::getUuid)
+                        .collect(Collectors.toSet()));
+        return visible
+                .stream()
+                .map(source -> toSourceDto(source, readableRevisions.contains(source.getCbomUuid()),
+                        observations.get(source.getUuid())))
                 .toList();
     }
 
@@ -872,7 +931,8 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         return dto;
     }
 
-    private static CryptographicAssetSourceDto toSourceDto(CryptoAssetSource source) {
+    private static CryptographicAssetSourceDto toSourceDto(CryptoAssetSource source, boolean canReadDetails,
+            List<CryptographicAssetObservationDto> observations) {
         Cbom cbom = source.getCbom();
         CryptographicAssetSourceDto dto = new CryptographicAssetSourceDto();
         dto.setCbomUuid(source.getCbomUuid());
@@ -880,6 +940,10 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         dto.setVersion(cbom.getVersion());
         dto.setOccurrenceCount(source.getOccurrenceCount());
         dto.setSource(cbom.getSource());
+        if (canReadDetails) {
+            dto.setApplication(source.getApplication());
+            dto.setObservations(observations);
+        }
         dto.setPayload(source.getOriginalCryptoProperties());
         dto.setEvidence(toEvidenceDtos(source.getEvidence()));
         return dto;
