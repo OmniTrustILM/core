@@ -389,7 +389,7 @@ public class CbomAssetIngestService {
                     ? CbomScanCoverage.read(document).completeLocations()
                     : List.of();
             transitioned = transactionHandler.runInNewTransaction(() -> {
-                int updated = stateWriter.markSynced(cbomUuid, seenAt);
+                int updated = stateWriter.markSynced(cbomUuid, seenAt, assets.size());
                 if (updated != 0) {
                     detachService.assessRevisionEvidence(cbomUuid, completeLocations, policy.assetBatchSize());
                 }

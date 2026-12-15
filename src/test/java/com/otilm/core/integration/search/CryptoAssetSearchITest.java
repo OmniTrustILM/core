@@ -486,7 +486,7 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
         Cbom pending = newCbom("urn:uuid:pending");
         Cbom synced = newCbom("urn:uuid:synced");
         OffsetDateTime syncedAt = OffsetDateTime.now();
-        syncStateWriter.markSynced(synced.getUuid(), syncedAt);
+        syncStateWriter.markSynced(synced.getUuid(), syncedAt, 0);
 
         assertThat(FilterField.getEnumsForResource(Resource.CBOM))
                 .contains(FilterField.CBOM_ASSET_SYNC_STATE, FilterField.CBOM_ASSETS_SYNCED_AT);

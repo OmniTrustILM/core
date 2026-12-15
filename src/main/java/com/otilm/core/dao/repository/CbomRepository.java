@@ -301,7 +301,8 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
      * which clears the error, so the re-ingest that follows records its success normally.
      *
      * @param notOverError the error text this write refuses to displace
-     * @return 1 if the row transitioned to the requested state, 0 if already there, superseded, or carrying that error
+     * @param expectedSources the number of source rows written, rechecked to detect a concurrent withdrawal
+     * @return 1 if the row transitioned, 0 if a guard made it ineligible
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
@@ -313,6 +314,8 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
              WHERE c.uuid = :uuid
                AND c.assetSyncState <> :state
                AND (c.assetSyncError IS NULL OR c.assetSyncError <> :notOverError)
+               AND :expectedSources = (
+                   SELECT COUNT(s) FROM CryptoAssetSource s WHERE s.cbomUuid = c.uuid)
                AND NOT EXISTS (
                    SELECT newer.uuid FROM Cbom newer
                    WHERE newer.serialNumber = c.serialNumber
@@ -320,7 +323,8 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
                      AND newer.assetSyncState = :state)
             """)
     int updateAssetSyncStateUnlessError(@Param("uuid") UUID uuid, @Param("state") CbomAssetSyncState state,
-            @Param("syncedAt") OffsetDateTime syncedAt, @Param("notOverError") String notOverError);
+            @Param("syncedAt") OffsetDateTime syncedAt, @Param("notOverError") String notOverError,
+            @Param("expectedSources") long expectedSources);
 
     /**
      * Records a failure that is not an ingest attempt, so it leaves the attempt clock alone.

@@ -125,21 +125,24 @@ public class CbomAssetSyncStateWriter {
      * {@link CbomRepository#updateAssetSyncStateUnlessError}. A recovery updates the sync timestamp but does not
      * publish again when this CBOM already completed an ingest.
      *
-     * @return 1 if the state transitioned to SYNCED, 0 if already synced, superseded, or withdrawn
+     * @param expectedSources the number of coalesced source rows written by this ingest
+     * @return 1 if the row was marked SYNCED, 0 if ineligible or the expected source count changed
      */
     @Transactional
-    public int markSynced(UUID cbomUuid, OffsetDateTime syncedAt) {
+    public int markSynced(UUID cbomUuid, OffsetDateTime syncedAt, long expectedSources) {
         String serialNumber = cbomRepository.findSerialNumberByUuid(cbomUuid).orElse(null);
         if (serialNumber == null) {
             return 0;
         }
-        // Versions share the first lock; batches and withdrawals share the second. Keep this acquisition order.
+        // Versions share the first lock, and batches and withdrawals share the second.
         clusterSynchronizer.lock("cbom-asset-sync-serial:" + serialNumber);
         clusterSynchronizer.lock(CbomAssetIngestService.assetSyncLockKey(cbomUuid));
+        // Alias changes can move source rows too. Evidence assessment uses this lock in the same transaction.
+        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
         boolean completedBefore = cbomRepository.hasCompletedAssetSync(cbomUuid);
         int transitioned = cbomRepository
                 .updateAssetSyncStateUnlessError(cbomUuid, CbomAssetSyncState.SYNCED, syncedAt,
-                        DELETION_WITHDREW_THE_INVENTORY);
+                        DELETION_WITHDREW_THE_INVENTORY, expectedSources);
         if (transitioned == 1 && !completedBefore) {
             applicationEventPublisher
                     .publishEvent(CbomSyncedEventHandler
