@@ -667,9 +667,13 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
     }
 
     private CbomAccess observationAccess(SecurityFilter cbomList) {
+        return new CbomAccess(cbomList, cbomDetailScope());
+    }
+
+    private SecurityFilter cbomDetailScope() {
         SecurityFilter cbomDetail = SecurityFilter.create();
         objectFilterAspect.populateSecurityFilter(Resource.CBOM, ResourceAction.DETAIL, null, null, cbomDetail);
-        return new CbomAccess(cbomList, cbomDetail);
+        return cbomDetail;
     }
 
     private SecurityFilter listScope(Resource resource) {
@@ -829,6 +833,7 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
      * {@link #cbomSerialNumbersScopedToCaller} -- so a source is served only for a CBOM the caller may see. Visible
      * rows are then capped at {@link #MAX_SERVED_SOURCES}, oldest-first: {@code sources} already arrives in that order
      * (see {@code CryptoAssetSourceRepository#findWithCbomByAssetUuid}), so filtering before limiting keeps it.
+     * Application and observation details also require CBOM Detail on the same revision.
      */
     private List<CryptographicAssetSourceDto> servedSources(List<CryptoAssetSource> sources,
             Set<UUID> visibleCbomUuids) {
@@ -837,9 +842,24 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
                 .filter(source -> visibleCbomUuids.contains(source.getCbomUuid()))
                 .limit(MAX_SERVED_SOURCES)
                 .toList();
+        if (visible.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> visibleRevisions = visible.stream().map(CryptoAssetSource::getCbomUuid).collect(Collectors.toSet());
+        Set<UUID> readableRevisions = new HashSet<>(cbomRepository
+                .findUuidsUsingSecurityFilter(cbomDetailScope(),
+                        (root, cb, query) -> root.get(Cbom_.uuid).in(visibleRevisions), null, null));
         Map<UUID, List<CryptographicAssetObservationDto>> observations = observationSearch
-                .detailObservations(visible.stream().map(CryptoAssetSource::getUuid).collect(Collectors.toSet()));
-        return visible.stream().map(source -> toSourceDto(source, observations.get(source.getUuid()))).toList();
+                .detailObservations(visible
+                        .stream()
+                        .filter(source -> readableRevisions.contains(source.getCbomUuid()))
+                        .map(CryptoAssetSource::getUuid)
+                        .collect(Collectors.toSet()));
+        return visible
+                .stream()
+                .map(source -> toSourceDto(source, readableRevisions.contains(source.getCbomUuid()),
+                        observations.get(source.getUuid())))
+                .toList();
     }
 
     /**
@@ -911,7 +931,7 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         return dto;
     }
 
-    private static CryptographicAssetSourceDto toSourceDto(CryptoAssetSource source,
+    private static CryptographicAssetSourceDto toSourceDto(CryptoAssetSource source, boolean canReadDetails,
             List<CryptographicAssetObservationDto> observations) {
         Cbom cbom = source.getCbom();
         CryptographicAssetSourceDto dto = new CryptographicAssetSourceDto();
@@ -920,8 +940,10 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         dto.setVersion(cbom.getVersion());
         dto.setOccurrenceCount(source.getOccurrenceCount());
         dto.setSource(cbom.getSource());
-        dto.setApplication(source.getApplication());
-        dto.setObservations(observations);
+        if (canReadDetails) {
+            dto.setApplication(source.getApplication());
+            dto.setObservations(observations);
+        }
         dto.setPayload(source.getOriginalCryptoProperties());
         dto.setEvidence(toEvidenceDtos(source.getEvidence()));
         return dto;

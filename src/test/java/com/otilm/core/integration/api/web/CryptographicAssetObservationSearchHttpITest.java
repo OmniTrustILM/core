@@ -160,6 +160,13 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
                 .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(1),
                         jsonPath("$.items[0].matchingSource").doesNotExist());
         mockMvc.perform(get("/v1/cboms/" + visible.getUuid())).andExpect(status().isForbidden());
+        mockMvc
+                .perform(get(INVENTORY + "/" + assetUuid))
+                .andExpectAll(status().isOk(), jsonPath("$.sourceCbomCount").value(2),
+                        jsonPath("$.sources[0].serialNumber").value(visible.getSerialNumber()),
+                        jsonPath("$.sources[0].occurrenceCount").value(2), jsonPath("$.sources[0].payload").isMap(),
+                        jsonPath("$.sources[*].application").isEmpty(),
+                        jsonPath("$.sources[*].observations").isEmpty());
     }
 
     @Test
@@ -169,6 +176,12 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
 
         expectNoMatch(eq("APPLICATION", "[\"payments\",\"internal-payroll\"]"));
         assertThat(catalogue()).doesNotContain("payments", "frontdoor", "internal-payroll", "backoffice");
+        mockMvc
+                .perform(get(INVENTORY + "/" + assetUuid))
+                .andExpectAll(status().isOk(), jsonPath("$.sources.length()").value(1),
+                        jsonPath("$.sources[0].cbomUuid").value(visible.getUuid().toString()),
+                        jsonPath("$.sources[0].application").doesNotExist(),
+                        jsonPath("$.sources[0].observations").doesNotExist());
 
         restrictObjectAccess(Resource.CBOM, ResourceAction.DETAIL, List.of(visible.getUuid(), hidden.getUuid()));
         String response = search(eq("APPLICATION", "[\"payments\",\"internal-payroll\"]"), eq("PORT", "[443,8443]"))
@@ -181,6 +194,25 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
                 .getContentAsString();
         verifyExactRevisionLookup(JsonPath.read(response, "$.items[0].matchingSource.cbomUuid"));
         assertThat(catalogue()).contains("payments", "frontdoor").doesNotContain("internal-payroll", "backoffice");
+    }
+
+    @Test
+    void showsAuthorizedObservationsAndApplicationOnlySourcesInAssetDetail() throws Exception {
+        Cbom applicationOnly = cbom("application-only", 13);
+        observe(applicationOnly, "catalogue", OffsetDateTime.now());
+        restrictObjectAccess(Resource.CBOM, ResourceAction.DETAIL,
+                List.of(visible.getUuid(), applicationOnly.getUuid()));
+
+        mockMvc
+                .perform(get(INVENTORY + "/" + assetUuid))
+                .andExpectAll(status().isOk(), jsonPath("$.sources.length()").value(3),
+                        jsonPath("$.sources[?(@.version == 7)].application").value("payments"),
+                        jsonPath("$.sources[?(@.version == 7)].observations[?(@.port == 443)].service")
+                                .value("frontdoor"),
+                        jsonPath("$.sources[?(@.version == 11)].application").isEmpty(),
+                        jsonPath("$.sources[?(@.version == 11)].observations").isEmpty(),
+                        jsonPath("$.sources[?(@.version == 13)].application").value("catalogue"),
+                        jsonPath("$.sources[?(@.version == 13)].observations").isEmpty());
     }
 
     @Test

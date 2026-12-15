@@ -11,7 +11,7 @@ Core reads search evidence from the exact CBOM revision. Asset identity and merg
 
 An application subject belongs to the revision. Host, service and port belong to individual occurrences. Tool names, certificate subjects, remote endpoint hosts and unfamiliar namespaced properties do not supply producer-host evidence. Core projects the recognized Lens fields above and discards `additionalContext` from stored occurrence evidence. Missing, invalid and ambiguous values stay unknown. Queries with both service and port apply both filters to the same observation.
 
-The four occurrence search filters, their suggested values, and matching-source previews require CBOM List and Detail access to the same supporting revision. Crypto Assets listing also requires its own access.
+The four occurrence search filters, their suggested values, matching-source previews, and the application and observation fields on asset source details require CBOM List and Detail access to the same supporting revision. Access to the corresponding Crypto Assets operation is also required.
 
 When an observation falls beyond the general evidence cap, its search row can still point to the exact CBOM revision, component reference when available, and zero-based occurrence index. Search stores the sanitized location and the mapped values. Location sanitization removes URI user information, query text and fragments.
 
