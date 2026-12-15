@@ -217,6 +217,22 @@ class ProblemDtoExceptionHandlingAdviceTest {
         assertThat(JsonPath.<List<String>>read(response.getContentAsString(), "$")).containsExactly(disabled);
     }
 
+    @Test
+    void answersAsTheGlobalAdvice_whenAnUnmarkedMethodMeetsAConnectorRefusal() throws Exception {
+        // given
+        var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
+        controller.failWith(problemRefusal(ErrorCode.ATTRIBUTES_REJECTED, List.of(blankText)));
+
+        // when
+        MockHttpServletResponse response = postTo(UNMARKED_PATH);
+
+        // then
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
+        assertThat(MediaType.parseMediaType(response.getContentType())).isEqualTo(MediaType.APPLICATION_JSON);
+        assertThat(read(response, "$.message")).contains("connector's own words");
+        assertThat(response.getContentAsString()).doesNotContain("causes");
+    }
+
     @ParameterizedTest
     @MethodSource("endpointsAnsweringAProblemDocument")
     void carriesTheMark_whenTheEndpointAnswersAProblemDocument(Method endpoint) {
