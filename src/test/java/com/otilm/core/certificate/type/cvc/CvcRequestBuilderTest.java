@@ -34,6 +34,8 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class CvcRequestBuilderTest {
 
+    private static final int TAG_PUBLIC_KEY = 0x7F49;
+    private static final int TAG_SECOND_COEFFICIENT = 0x83;
     private static final String HOLDER = "SEILMTERM00005";
     private static final String AUTHORITY = "SEILMDV00001";
     private static final String ECDSA_SHA_224 = "0.4.0.127.0.7.2.2.2.2.2";
@@ -107,6 +109,50 @@ class CvcRequestBuilderTest {
 
         // then
         assertThatThrownBy(build).isInstanceOf(CvcFormatException.class).hasMessageContaining("elliptic curve");
+    }
+
+    @Test
+    void encodesTheCurveCoefficientsAtTheirMinimumWidth_whenTheFieldIsWiderThanTheCoefficient() {
+        // given
+        KeyPair keyPair = PkiFixtures.keyPair("secp521r1");
+        CvcPublicKey key = CvcRequestBuilder.keyOf(keyPair.getPublic().getEncoded(), ecdsa("SHA-512"));
+        BigInteger secondCoefficient = key.parameters().getCurve().getB().toBigInteger();
+
+        // when
+        byte[] body = CvcRequestBuilder.body(key, HOLDER, AUTHORITY);
+
+        // then
+        byte[] encodedCoefficient = fieldOf(body, TAG_SECOND_COEFFICIENT);
+        assertThat(encodedCoefficient).hasSize((secondCoefficient.bitLength() + 7) / 8);
+        assertThat(new BigInteger(1, encodedCoefficient)).isEqualTo(secondCoefficient);
+    }
+
+    @Test
+    void refusesEcKeyWithoutDomainParameters_whenBuildingTheBody() {
+        // given
+        KeyPair keyPair = PkiFixtures.keyPair("secp256r1");
+        CvcPublicKey withParameters = CvcRequestBuilder.keyOf(keyPair.getPublic().getEncoded(), ecdsa("SHA-256"));
+        CvcPublicKey pointOnly = new CvcPublicKey(withParameters.oid(), withParameters.point(), null);
+
+        // when
+        ThrowingCallable build = () -> CvcRequestBuilder.body(pointOnly, HOLDER, AUTHORITY);
+
+        // then
+        assertThatThrownBy(build).isInstanceOf(CvcFormatException.class).hasMessageContaining("domain parameters");
+    }
+
+    @Test
+    void namesNoParserDetail_whenTheStoredPublicKeyCannotBeRead() {
+        // given
+        byte[] unreadableKey = {1, 2, 3};
+
+        // when
+        ThrowingCallable build = () -> CvcRequestBuilder.keyOf(unreadableKey, ecdsa("SHA-256"));
+
+        // then
+        assertThatThrownBy(build)
+                .isInstanceOf(CvcFormatException.class)
+                .hasMessage("The stored public key cannot be read");
     }
 
     @Test
@@ -305,6 +351,23 @@ class CvcRequestBuilderTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static byte[] fieldOf(byte[] body, int fieldTag) {
+        byte[] bodyContent = BerTlv.readAll(body).getFirst().value();
+        BerTlv publicKey = BerTlv
+                .readAll(bodyContent)
+                .stream()
+                .filter(tlv -> tlv.tag() == TAG_PUBLIC_KEY)
+                .findFirst()
+                .orElseThrow();
+        return BerTlv
+                .readAll(publicKey.value())
+                .stream()
+                .filter(tlv -> tlv.tag() == fieldTag)
+                .findFirst()
+                .orElseThrow()
+                .value();
+    }
 
     private static Stream<Arguments> curvesWithTheirHash() {
         return Stream

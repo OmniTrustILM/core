@@ -86,7 +86,6 @@ import com.otilm.core.certificate.request.IssuanceDefinitionResolver;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
-import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.certificate.type.ParsedRequest;
@@ -2464,7 +2463,7 @@ public class CertificateServiceImpl
         }
         try {
             return authorityCertificateTypes.supportedTypes(raProfile.getUuid()).equals(Set.of(CertificateType.CVC));
-        } catch (NotFoundException | CertificateTypesUnavailableException e) {
+        } catch (NotFoundException e) {
             return false;
         }
     }

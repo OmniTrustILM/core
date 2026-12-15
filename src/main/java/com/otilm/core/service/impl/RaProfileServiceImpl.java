@@ -31,6 +31,7 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.SupportedCertificateTypeDto;
+import com.otilm.api.model.core.raprofile.AttributeSetMergeMode;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateValidationSettingsUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileDto;
@@ -42,7 +43,6 @@ import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
-import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.dao.entity.ApprovalProfileRelation;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
@@ -286,7 +286,6 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         updateRaProfile(raProfile, authorityInstanceRef, request);
         raProfileRepository.save(raProfile);
         requireAuthorityLeftUnchanged(raProfile.getUuid(), authorityLeftUuid);
-        cacheEvictor.evict(CacheConfig.ISSUER_CHAIN_CACHE, raProfile.getUuid());
 
         RaProfileDto raProfileDto = toDto(raProfile);
         raProfileDto
@@ -370,12 +369,12 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                 .execute(status -> raProfileRepository.findWithAuthorityByUuid(raProfileUuid.getValue()))
                 .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
         requireUnderAuthority(raProfile, authorityUuid, raProfileUuid);
-        boolean definesAttributes = !Objects.requireNonNullElse(request.getRequestAttributes(), List.of()).isEmpty();
+        boolean configuresRequestAttributes = configuresRequestAttributes(request);
         UUID checkedAuthorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
-        if (definesAttributes && issuesOnlyCvc(raProfile)) {
+        if (configuresRequestAttributes && issuesOnlyCvc(raProfile)) {
             throw new ValidationException(
                     "The RA profile issues only CVC certificates, whose request attributes are fixed, so it takes no "
-                            + "request attributes of its own");
+                            + "request attribute configuration of its own");
         }
         Optional<RaProfileDto> updated = transactionTemplate.execute(status -> {
             requireAuthorityLeftUnchanged(raProfile.getUuid(), checkedAuthorityUuid);
@@ -387,6 +386,14 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             });
         });
         return Objects.requireNonNull(updated).orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+    }
+
+    /** Whether the request sets anything about request attributes, as opposed to clearing it. */
+    private static boolean configuresRequestAttributes(RaProfileCertificateRequestAttributesUpdateDto request) {
+        return !Objects.requireNonNullElse(request.getRequestAttributes(), List.of()).isEmpty()
+                || request.getMergeMode() != null && request.getMergeMode() != AttributeSetMergeMode.STATIC_ONLY
+                || !Objects.requireNonNullElse(request.getValueSourceBindings(), List.of()).isEmpty()
+                || request.getExternalCsrValidationStrict() != null;
     }
 
     /**

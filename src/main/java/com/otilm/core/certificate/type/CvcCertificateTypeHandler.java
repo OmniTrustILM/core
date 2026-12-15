@@ -39,6 +39,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -179,6 +180,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
             throw new CertificateTypeHandlerException("A CVC request is built in the format "
                     + CertificateRequestFormat.CVC.getCode() + ", not in " + format.getCode());
         }
+        requireNoAlternativeKey(signing);
         String holderReference = holderReferenceOf(requestAttributes);
         String authorityReference = authorityReferenceOf(issuerChain);
         try {
@@ -189,28 +191,50 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
             byte[] signature = cryptographicOperationService
                     .signCvcRequestBody(signing.keyUuid(), signing.tokenProfileUuid(), signing.signatureAttributes(),
                             body);
-            return Base64.getEncoder().encodeToString(CvcRequestBuilder.request(body, signature));
+            byte[] request = CvcRequestBuilder.request(body, signature);
+            if (!CvcCrypto.verifyInner(CvcCodec.parseRequest(request))) {
+                throw new CertificateTypeHandlerException(
+                        "The signature of the CVC request does not verify with the public key of the request");
+            }
+            return Base64.getEncoder().encodeToString(request);
         } catch (CvcFormatException e) {
             throw new CertificateTypeHandlerException("The CVC request cannot be built: " + e.getMessage());
         }
     }
 
+    private static void requireNoAlternativeKey(RequestSigning signing) {
+        boolean hasAlternativeKey = signing.altKeyUuid() != null || signing.altTokenProfileUuid() != null
+                || signing.altSignatureAttributes() != null && !signing.altSignatureAttributes().isEmpty();
+        if (hasAlternativeKey) {
+            throw new ValidationException("A CVC request is signed with one key and has no alternative key");
+        }
+    }
+
     private static String holderReferenceOf(List<RequestAttribute> requestAttributes) {
-        String holderReference = null;
+        List<String> holderReferences = new ArrayList<>();
         for (RequestAttribute attribute : requestAttributes == null ? List.<RequestAttribute>of() : requestAttributes) {
             boolean isHolderReference = CvcRequestAttributes.HOLDER_REFERENCE_UUID
                     .equals(String.valueOf(attribute.getUuid()))
                     || CvcRequestAttributes.HOLDER_REFERENCE_ATTRIBUTE_NAME.equals(attribute.getName());
             List<?> content = attribute.getContent();
-            if (isHolderReference && content != null && !content.isEmpty()
-                    && content.getFirst() instanceof BaseAttributeContentV3<?> item
-                    && item.getData() instanceof String value) {
-                holderReference = value;
+            if (!isHolderReference || content == null) {
+                continue;
+            }
+            for (Object item : content) {
+                if (item instanceof BaseAttributeContentV3<?> value && value.getData() instanceof String data
+                        && !data.isBlank()) {
+                    holderReferences.add(data);
+                }
             }
         }
-        if (holderReference == null || holderReference.isBlank()) {
+        if (holderReferences.isEmpty()) {
             throw new CertificateTypeHandlerException("The holder reference of the CVC request is missing");
         }
+        if (holderReferences.size() > 1) {
+            throw new CertificateTypeHandlerException(
+                    "The CVC request takes one holder reference, not " + holderReferences.size());
+        }
+        String holderReference = holderReferences.getFirst();
         if (!CvcRequestAttributes.isHolderReference(holderReference)) {
             throw new CertificateTypeHandlerException("The holder reference " + holderReference
                     + " is not a country code, a mnemonic of up to 9 characters and a 5 character sequence number");

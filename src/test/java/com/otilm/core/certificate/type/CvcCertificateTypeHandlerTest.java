@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Month;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.EnumSet;
@@ -1616,6 +1617,61 @@ class CvcCertificateTypeHandlerTest {
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining(x509Format.getCode());
             verifyNoInteractions(crypto);
+        }
+
+        @Test
+        void refuses_whenTheRequestNamesAnAlternativeKey() {
+            // given
+            var withAlternativeKey = new RequestSigning(UUID.randomUUID(), UUID.randomUUID(), List.of(),
+                    UUID.randomUUID(), UUID.randomUUID(), List.of());
+
+            // when
+            ThrowingCallable generate = () -> generating
+                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC,
+                            withAlternativeKey, dvChain());
+
+            // then
+            assertThatThrownBy(generate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("no alternative key");
+            verifyNoInteractions(crypto);
+        }
+
+        @Test
+        void refuses_whenTheRequestNamesTwoHolderReferences() {
+            // given
+            List<RequestAttribute> twoHolderReferences = new ArrayList<>(holderReference(HOLDER));
+            twoHolderReferences.addAll(holderReference("SEILMTERM00010"));
+
+            // when
+            ThrowingCallable generate = () -> generating
+                    .generateRequest(List.of(), twoHolderReferences, CertificateRequestFormat.CVC, signing, dvChain());
+
+            // then
+            assertThatThrownBy(generate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("one holder reference");
+            verifyNoInteractions(crypto);
+        }
+
+        @Test
+        void refuses_whenTheTokenSignatureDoesNotVerifyWithTheKeyOfTheRequest() throws Exception {
+            // given
+            KeyPair keyPair = PkiFixtures.keyPair();
+            when(crypto.resolveCvcSigningKey(any(), any(), any()))
+                    .thenReturn(new CvcSigningKey(keyPair.getPublic().getEncoded(),
+                            new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.ECDSA)));
+            when(crypto.signCvcRequestBody(any(), any(), any(), any())).thenReturn(new byte[64]);
+
+            // when
+            ThrowingCallable generate = () -> generating
+                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC, signing,
+                            dvChain());
+
+            // then
+            assertThatThrownBy(generate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("does not verify");
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────

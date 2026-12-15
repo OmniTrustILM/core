@@ -124,7 +124,6 @@ import com.otilm.core.service.handler.authority.AdapterOperationOutcome;
 import com.otilm.core.service.handler.authority.AdapterOperationResult;
 import com.otilm.core.service.handler.authority.AsyncOperationCapability;
 import com.otilm.core.service.handler.authority.AuthorityIssuerChain;
-import com.otilm.core.service.handler.authority.AuthorityIssuerChainCache;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.handler.authority.AuthorityRevokeFailures;
@@ -275,12 +274,6 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private ResourceObjectAssociationService objectAssociationService;
     private CertificateRequestWriter certificateRequestWriter;
     private AuthorityIssuerChain authorityIssuerChain;
-    private AuthorityIssuerChainCache authorityIssuerChainCache;
-
-    @Autowired
-    public void setAuthorityIssuerChainCache(AuthorityIssuerChainCache authorityIssuerChainCache) {
-        this.authorityIssuerChainCache = authorityIssuerChainCache;
-    }
 
     @Autowired
     public void setAuthorityIssuerChain(AuthorityIssuerChain authorityIssuerChain) {
@@ -623,9 +616,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         // manual approval). Ordering constraint: the uploaded-CSR attribute validation inside prepareRequest
         // must run before the issue-attribute merge.
         CertificateTypeHandler handler = handlerOf(certificateType);
-        PreparedRequest prepared = prepareRequest(handler, request, raProfile);
+        List<ParsedCertificate> issuerChain = raProfile != null && handler.needsIssuerChain()
+                ? authorityIssuerChain.read(raProfile, handler)
+                : List.of();
+        PreparedRequest prepared = prepareRequest(handler, request, raProfile, issuerChain);
         String certificateRequest = prepared.csr();
-        checkAgainstAuthorityChain(handler, certificateRequest, request.getFormat(), raProfile);
+        checkAgainstAuthorityChain(handler, certificateRequest, request.getFormat(), issuerChain);
         claimSignAttributeSchemas(certificateRequest, request, certificateType);
         if (raProfile != null) {
             extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueAttributes());
@@ -696,11 +692,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * anything is sent, and registers the certificates of the chain that the inventory lacks.
      */
     void checkAgainstAuthorityChain(CertificateTypeHandler handler, String certificateRequest,
-            CertificateRequestFormat format, RaProfile raProfile) throws CertificateRequestException {
-        if (raProfile == null || certificateRequest == null || !handler.needsIssuerChain()) {
+            CertificateRequestFormat format, List<ParsedCertificate> chain) throws CertificateRequestException {
+        if (certificateRequest == null || !handler.needsIssuerChain()) {
             return;
         }
-        List<ParsedCertificate> chain = authorityIssuerChain.read(raProfile, handler);
         handler.checkRequestForIssuer(handler.readRequest(certificateRequest, format), chain);
         authorityIssuerChain.store(chain);
     }
@@ -4006,7 +4001,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     private PreparedRequest prepareRequest(CertificateTypeHandler handler, ClientCertificateRequestDto request,
-            RaProfile raProfile)
+            RaProfile raProfile, List<ParsedCertificate> issuerChain)
             throws NotFoundException, CertificateException, AttributeException, ConnectorException {
         CertificateRequestFormat requestFormat = request.getFormat();
         String csr;
@@ -4029,15 +4024,17 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                 definitions = issuanceDefinitionResolver.resolve(raProfile);
             }
 
+            List<RequestAttribute> csrAttributes = Objects.requireNonNullElse(request.getCsrAttributes(), List.of());
+
             // validate and update definitions of certificate request attributes with the attribute engine
-            attributeEngine.validateUpdateDataAttributes(null, null, definitions, request.getCsrAttributes());
+            attributeEngine.validateUpdateDataAttributes(null, null, definitions, csrAttributes);
 
             csr = handler
-                    .generateRequest(definitions, request.getCsrAttributes(), requestFormat,
+                    .generateRequest(definitions, csrAttributes, requestFormat,
                             new RequestSigning(request.getKeyUuid(), request.getTokenProfileUuid(),
                                     request.getSignatureAttributes(), request.getAltKeyUuid(),
                                     request.getAltTokenProfileUuid(), request.getAltSignatureAttributes()),
-                            issuerChainForGeneration(handler, raProfile));
+                            issuerChain);
         }
         try {
             // TODO: CRMF request should be checked and encoded, not just blindly returned
@@ -4699,9 +4696,5 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             transactionManager.rollback(cleanupTx);
             throw e;
         }
-    }
-
-    List<ParsedCertificate> issuerChainForGeneration(CertificateTypeHandler handler, RaProfile raProfile) {
-        return handler.needsIssuerChain() ? authorityIssuerChainCache.read(raProfile, handler) : List.of();
     }
 }

@@ -13,6 +13,7 @@ import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.raprofile.AttributeSetMergeMode;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileDto;
+import com.otilm.api.model.core.raprofile.ValueSourceBindingDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.settings.SettingsSectionCategory;
 import com.otilm.core.attribute.CvcRequestAttributes;
@@ -247,6 +248,23 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
     }
 
     @Test
+    void failsTheRead_whenTheCertificateTypesOfTheAuthorityCannotBeRead() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("13", AttributeSetMergeMode.MERGE);
+        Connector connector = raProfile.getAuthorityInstanceReference().getConnector();
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid()))
+                .thenThrow(new CertificateTypesUnavailableException(raProfile.getName(), connector,
+                        new ConnectorException("connector is down")));
+
+        // when
+        ThrowingCallable reading = () -> certificateService
+                .getCsrGenerationAttributes(SecuredUUID.fromUUID(raProfile.getUuid()));
+
+        // then
+        assertThatThrownBy(reading).isInstanceOf(CertificateTypesUnavailableException.class);
+    }
+
+    @Test
     void refusesRequestAttributes_whenTheAuthorityIssuesCvcOnly() throws Exception {
         // given: an authority that issues card verifiable certificates only
         RaProfile raProfile = newProfileWithAuthority("6", AttributeSetMergeMode.MERGE);
@@ -295,6 +313,61 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refusesTheMergeMode_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("10", AttributeSetMergeMode.STATIC_ONLY);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+        RaProfileCertificateRequestAttributesUpdateDto merging = updateWith();
+        merging.setMergeMode(AttributeSetMergeMode.MERGE);
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                        merging);
+
+        // then
+        assertThatThrownBy(saving).isInstanceOf(ValidationException.class).hasMessageContaining("only CVC");
+    }
+
+    @Test
+    void refusesTheExternalRequestStrictness_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("11", AttributeSetMergeMode.STATIC_ONLY);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+        RaProfileCertificateRequestAttributesUpdateDto strict = updateWith();
+        strict.setMergeMode(AttributeSetMergeMode.STATIC_ONLY);
+        strict.setExternalCsrValidationStrict(true);
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                        strict);
+
+        // then
+        assertThatThrownBy(saving).isInstanceOf(ValidationException.class).hasMessageContaining("only CVC");
+    }
+
+    @Test
+    void refusesValueSourceBindings_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("12", AttributeSetMergeMode.STATIC_ONLY);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+        ValueSourceBindingDto binding = new ValueSourceBindingDto();
+        binding.setAttributeName("server");
+        RaProfileCertificateRequestAttributesUpdateDto withBinding = updateWith();
+        withBinding.setMergeMode(AttributeSetMergeMode.STATIC_ONLY);
+        withBinding.setValueSourceBindings(List.of(binding));
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                        withBinding);
+
+        // then
+        assertThatThrownBy(saving).isInstanceOf(ValidationException.class).hasMessageContaining("only CVC");
+    }
+
+    @Test
     void clearsTheRequestAttributes_whenTheAuthorityIssuesCvcOnly() throws Exception {
         // given
         RaProfile raProfile = newProfileWithAuthority("8", AttributeSetMergeMode.MERGE);
@@ -303,6 +376,7 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
                         AttributeSetMergeMode.MERGE, null);
         when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
         RaProfileCertificateRequestAttributesUpdateDto noAttributes = updateWith();
+        noAttributes.setMergeMode(AttributeSetMergeMode.STATIC_ONLY);
 
         // when
         RaProfileDto updated = raProfileService

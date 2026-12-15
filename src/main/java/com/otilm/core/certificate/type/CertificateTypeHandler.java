@@ -78,7 +78,8 @@ public interface CertificateTypeHandler {
     /**
      * Builds the request for a new certificate from its request attributes and signs it.
      *
-     * @param definitions the definitions of the request attributes of the RA profile
+     * @param definitions the definitions the request attributes are validated against, which the type fixes itself or
+     * the RA profile resolves
      * @param issuerChain the issuing certificate of the authority first, for a type whose requests name their issuer
      * (see {@link #needsIssuerChain()}); empty for any other
      * @return the request in Base64

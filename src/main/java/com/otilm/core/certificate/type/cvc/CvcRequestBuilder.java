@@ -180,7 +180,7 @@ public final class CvcRequestBuilder {
         try {
             key = PublicKeyFactory.createKey(publicKeyInfo);
         } catch (IOException | IllegalArgumentException e) {
-            throw new CvcFormatException("The public key cannot be read: " + e.getMessage());
+            throw new CvcFormatException("The stored public key cannot be read");
         }
         boolean rsaAlgorithm = algorithm.scheme() != CvcSignatureAlgorithm.Scheme.ECDSA;
         if (rsaAlgorithm) {
@@ -249,15 +249,15 @@ public final class CvcRequestBuilder {
                     concat(algorithm, tlv(TAG_RSA_MODULUS, key.modulus()), tlv(TAG_RSA_EXPONENT, key.exponent())));
         }
         if (parameters == null) {
-            return tlv(TAG_PUBLIC_KEY, concat(algorithm, tlv(TAG_PUBLIC_POINT, key.point())));
+            throw new CvcFormatException("A CVC request carries the domain parameters of its key");
         }
-        int fieldLength = (parameters.getCurve().getFieldSize() + 7) / 8;
+        BigInteger prime = parameters.getCurve().getField().getCharacteristic();
+        BigInteger firstCoefficient = parameters.getCurve().getA().toBigInteger();
+        BigInteger secondCoefficient = parameters.getCurve().getB().toBigInteger();
         return tlv(TAG_PUBLIC_KEY,
-                concat(algorithm,
-                        tlv(TAG_PRIME_MODULUS,
-                                unsigned(parameters.getCurve().getField().getCharacteristic(), fieldLength)),
-                        tlv(TAG_FIRST_COEFFICIENT, unsigned(parameters.getCurve().getA().toBigInteger(), fieldLength)),
-                        tlv(TAG_SECOND_COEFFICIENT, unsigned(parameters.getCurve().getB().toBigInteger(), fieldLength)),
+                concat(algorithm, tlv(TAG_PRIME_MODULUS, unsigned(prime, byteLength(prime))),
+                        tlv(TAG_FIRST_COEFFICIENT, unsigned(firstCoefficient, byteLength(firstCoefficient))),
+                        tlv(TAG_SECOND_COEFFICIENT, unsigned(secondCoefficient, byteLength(secondCoefficient))),
                         tlv(TAG_BASE_POINT, parameters.getG().getEncoded(false)),
                         tlv(TAG_ORDER, unsigned(parameters.getN(), byteLength(parameters.getN()))),
                         tlv(TAG_PUBLIC_POINT, key.point()),

@@ -45,6 +45,7 @@ import java.security.Signature;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +55,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -154,6 +156,29 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
         assertThat(cvcRequest.getAuthorityReference()).isEqualTo(AUTHORITY);
         CvcRequest parsed = CvcCodec.parseRequest(Base64.getDecoder().decode(storedRequest.getContent()));
         assertThat(CvcCrypto.verifyInner(parsed)).isTrue();
+    }
+
+    @Test
+    void namesTheHolderReferenceAsMissing_whenTheRequestAttributesAreOmitted() throws Exception {
+        // given
+        KeyPair keyPair = PkiFixtures.keyPair();
+        CryptographicKey key = storeKey();
+        givenTheTokenSignsWith(keyPair);
+        ClientCertificateIssueRequestDto request = new ClientCertificateIssueRequestDto();
+        request.setCertificateType(CertificateType.CVC);
+        request.setKeyUuid(key.getUuid());
+        request.setTokenProfileUuid(key.getTokenProfile().getUuid());
+        request.setSignatureAttributes(List.of());
+        request.setCsrAttributes(null);
+        request.setAttributes(List.of());
+
+        // when
+        ThrowingCallable issuing = () -> clientOperationService
+                .issueCertificate(authority.authority().getSecuredParentUuid(), authority.raProfile().getSecuredUuid(),
+                        request, null);
+
+        // then
+        assertThatThrownBy(issuing).hasMessageContaining("required Data attribute holderReference is not provided");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

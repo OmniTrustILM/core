@@ -615,9 +615,7 @@ public class CryptographicOperationServiceImpl
     public CvcSigningKey resolveCvcSigningKey(UUID keyUuid, UUID tokenProfileUuid,
             List<RequestAttribute> signatureAttributes) throws NotFoundException {
         CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
-        if (keyPair.privateKeyItem().hasConnectorInterface()) {
-            requireUsage(keyPair.privateKeyItem(), KeyUsage.SIGN);
-        }
+        requireUsage(keyPair.privateKeyItem(), KeyUsage.SIGN);
         AlgorithmIdentifier algorithm = adapterFor(keyPair.privateKeyItem())
                 .resolveSignatureAlgorithm(keyPair.privateKeyItem(), keyPair.publicKeyItem(), signatureAttributes)
                 .algorithmIdentifier();
@@ -637,6 +635,7 @@ public class CryptographicOperationServiceImpl
     public byte[] signCvcRequestBody(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes,
             byte[] body) throws NotFoundException {
         CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
+        requireUsage(keyPair.privateKeyItem(), KeyUsage.SIGN);
         ContentSigner signer = csrSigner(keyPair, signatureAttributes);
         try {
             CvcPublicKey key = CvcRequestBuilder
