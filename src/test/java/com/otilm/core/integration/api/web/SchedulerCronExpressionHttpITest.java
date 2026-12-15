@@ -2,26 +2,33 @@ package com.otilm.core.integration.api.web;
 
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import com.jayway.jsonpath.JsonPath;
 import com.otilm.core.dao.entity.ScheduledJob;
 import com.otilm.core.dao.repository.DiscoveryRepository;
 import com.otilm.core.dao.repository.ScheduledJobsRepository;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.WireMockPorts;
+import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * A scheduled job's cron expression is required on update and on scheduling a discovery: a missing one is refused with
@@ -29,8 +36,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @AutoConfigureMockMvc
 class SchedulerCronExpressionHttpITest extends BaseSpringBootTest {
-
-    private static final String ORIGINAL_CRON = "0 0 * * * ?";
 
     private static final String MISSING_CRON = "cronExpression must not be blank";
 
@@ -49,66 +54,125 @@ class SchedulerCronExpressionHttpITest extends BaseSpringBootTest {
     @Autowired
     private DiscoveryRepository discoveryRepository;
 
-    private ScheduledJob job;
+    // ── UpdateScheduledJob ────────────────────────────────────────────────────
 
-    @BeforeEach
-    void seedJob() {
-        job = new ScheduledJob();
-        job.setJobName("cron-validation-job");
-        job.setCronExpression(ORIGINAL_CRON);
-        job.setJobClassName("com.otilm.core.tasks.DiscoveryCertificateTask");
-        job.setEnabled(true);
-        job.setOneTime(false);
-        job.setSystem(false);
-        job = scheduledJobsRepository.save(job);
+    @Nested
+    class UpdateScheduledJob {
+
+        private static final String ORIGINAL_CRON = "0 0 * * * ?";
+
+        private ScheduledJob job;
+
+        @BeforeEach
+        void createUserJob() {
+            job = new ScheduledJob();
+            job.setJobName("cron-validation-job");
+            job.setCronExpression(ORIGINAL_CRON);
+            job.setJobClassName("com.otilm.core.tasks.DiscoveryCertificateTask");
+            job.setEnabled(true);
+            job.setOneTime(false);
+            job.setSystem(false);
+            job = scheduledJobsRepository.save(job);
+        }
+
+        @ParameterizedTest
+        @MethodSource("bodiesWithoutCron")
+        void rejectsWithUnprocessableContent_whenCronExpressionIsMissing(String bodyWithoutCron) throws Exception {
+            // given — the user job created with ORIGINAL_CRON
+
+            // when
+            MockHttpServletResponse response = mockMvc
+                    .perform(put("/v1/scheduler/jobs/{uuid}", job.getUuid())
+                            .contentType("application/json")
+                            .content(bodyWithoutCron))
+                    .andReturn()
+                    .getResponse();
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            assertThat(errorsOf(response)).containsExactly(MISSING_CRON);
+            assertThat(schedulerMock.getAllServeEvents()).isEmpty();
+            assertThat(scheduledJobsRepository.findByJobName(job.getJobName()))
+                    .hasValueSatisfying(stored -> assertThat(stored.getCronExpression()).isEqualTo(ORIGINAL_CRON));
+        }
+
+        @Test
+        void updatesTheCron_whenCronExpressionIsGiven() throws Exception {
+            // given
+            var updatedCron = "0 0/30 * * * ?";
+            schedulerMock
+                    .stubFor(WireMock.any(WireMock.urlPathEqualTo("/v1/scheduler/update")).willReturn(WireMock.ok()));
+
+            // when
+            MockHttpServletResponse response = mockMvc
+                    .perform(put("/v1/scheduler/jobs/{uuid}", job.getUuid())
+                            .contentType("application/json")
+                            .content("{\"cronExpression\": \"" + updatedCron + "\"}"))
+                    .andReturn()
+                    .getResponse();
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
+            assertThat(cronOf(response)).isEqualTo(updatedCron);
+            assertThat(schedulerMock.findAll(WireMock.anyRequestedFor(WireMock.urlPathEqualTo("/v1/scheduler/update"))))
+                    .hasSize(1);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        static Stream<Arguments> bodiesWithoutCron() {
+            return Stream
+                    .of(arguments(named("cron omitted", "{}")),
+                            arguments(named("cron null", "{\"cronExpression\": null}")),
+                            arguments(named("cron empty", "{\"cronExpression\": \"\"}")),
+                            arguments(named("cron blank", "{\"cronExpression\": \"   \"}")));
+        }
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "{}",
-            "{\"cronExpression\": null}",
-            "{\"cronExpression\": \"\"}",
-            "{\"cronExpression\": \"   \"}"})
-    void updateWithoutACronExpressionIsRefusedAndLeavesTheJobAlone(String body) throws Exception {
-        mockMvc
-                .perform(put("/v1/scheduler/jobs/{uuid}", job.getUuid()).contentType("application/json").content(body))
-                .andExpectAll(status().isUnprocessableContent(), jsonPath("$.length()").value(1),
-                        jsonPath("$[0]").value(MISSING_CRON));
+    // ── ScheduleDiscovery ─────────────────────────────────────────────────────
 
-        assertThat(schedulerMock.getAllServeEvents()).isEmpty();
-        assertThat(scheduledJobsRepository.findByJobName(job.getJobName()))
-                .hasValueSatisfying(stored -> assertThat(stored.getCronExpression()).isEqualTo(ORIGINAL_CRON));
+    @Nested
+    class ScheduleDiscovery {
+
+        @ParameterizedTest
+        @MethodSource("cronFieldsWithoutCron")
+        void rejectsWithUnprocessableContent_whenCronExpressionIsMissing(String cronFieldWithoutCron) throws Exception {
+            // given
+            var body = "{" + cronFieldWithoutCron + "\"jobName\": \"nightly\", \"oneTime\": false, \"request\": {"
+                    + "\"name\": \"nightly-scan\", \"connectorUuid\": \"c2f685d4-6a3e-11ec-90d6-0242ac120003\", "
+                    + "\"kind\": \"IP-HostName\"}}";
+
+            // when
+            MockHttpServletResponse response = mockMvc
+                    .perform(post("/v1/discoveries/schedule").contentType("application/json").content(body))
+                    .andReturn()
+                    .getResponse();
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            assertThat(errorsOf(response)).containsExactly(MISSING_CRON);
+            assertThat(schedulerMock.getAllServeEvents()).isEmpty();
+            assertThat(scheduledJobsRepository.count()).isZero();
+            assertThat(discoveryRepository.count()).isZero();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        static Stream<Arguments> cronFieldsWithoutCron() {
+            return Stream
+                    .of(arguments(named("cron omitted", "")),
+                            arguments(named("cron null", "\"cronExpression\": null, ")),
+                            arguments(named("cron empty", "\"cronExpression\": \"\", ")));
+        }
     }
 
-    @Test
-    void updateWithACronExpressionReachesTheScheduler() throws Exception {
-        schedulerMock.stubFor(WireMock.any(WireMock.urlPathEqualTo("/v1/scheduler/update")).willReturn(WireMock.ok()));
-        final String updatedCron = "0 0/30 * * * ?";
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
-        mockMvc
-                .perform(put("/v1/scheduler/jobs/{uuid}", job.getUuid())
-                        .contentType("application/json")
-                        .content("{\"cronExpression\": \"" + updatedCron + "\"}"))
-                .andExpectAll(status().isOk(), jsonPath("$.cronExpression").value(updatedCron));
-
-        schedulerMock.verify(1, WireMock.anyRequestedFor(WireMock.urlPathEqualTo("/v1/scheduler/update")));
+    private static List<String> errorsOf(MockHttpServletResponse response) throws Exception {
+        return JsonPath.read(response.getContentAsString(), "$");
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"", "\"cronExpression\": null, ", "\"cronExpression\": \"\", "})
-    void scheduleDiscoveryWithoutACronExpressionIsRefusedAndCreatesNothing(String cronField) throws Exception {
-        scheduledJobsRepository.deleteAll();
-        final String body = "{" + cronField + "\"jobName\": \"nightly\", \"oneTime\": false, \"request\": {"
-                + "\"name\": \"nightly-scan\", \"connectorUuid\": \"c2f685d4-6a3e-11ec-90d6-0242ac120003\", "
-                + "\"kind\": \"IP-HostName\"}}";
-
-        mockMvc
-                .perform(post("/v1/discoveries/schedule").contentType("application/json").content(body))
-                .andExpectAll(status().isUnprocessableContent(), jsonPath("$.length()").value(1),
-                        jsonPath("$[0]").value(MISSING_CRON));
-
-        assertThat(schedulerMock.getAllServeEvents()).isEmpty();
-        assertThat(scheduledJobsRepository.count()).isZero();
-        assertThat(discoveryRepository.count()).isZero();
+    private static String cronOf(MockHttpServletResponse response) throws Exception {
+        return JsonPath.read(response.getContentAsString(), "$.cronExpression");
     }
 }
