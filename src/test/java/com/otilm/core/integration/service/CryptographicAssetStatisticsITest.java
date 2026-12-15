@@ -33,6 +33,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -140,7 +141,7 @@ class CryptographicAssetStatisticsITest extends BaseSpringBootTest {
         // a is left PENDING (the entity default)
         syncStateWriter.markInProgress(b.getUuid());
         OffsetDateTime t1 = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-        syncStateWriter.markSynced(c.getUuid(), t1, 0);
+        syncStateWriter.markSynced(c.getUuid(), t1, Set.of());
         syncStateWriter.markFailed(d.getUuid(), "boom");
         UUID contributor = seedTyped(CryptographicAssetType.ALGORITHM, "contributor");
         sourceWriter
@@ -161,7 +162,7 @@ class CryptographicAssetStatisticsITest extends BaseSpringBootTest {
                 .isEqualTo(1L);
 
         OffsetDateTime t2later = t1.plusSeconds(30);
-        syncStateWriter.markSynced(d.getUuid(), t2later, 0);
+        syncStateWriter.markSynced(d.getUuid(), t2later, Set.of());
         CryptographicAssetStatisticsDto after = cryptographicAssetService
                 .getCryptographicAssetStatistics(SecurityFilter.create());
         assertThat(after.getSyncCompleteness().getLastCompletedSyncAt()).isEqualTo(t2later);
@@ -196,7 +197,7 @@ class CryptographicAssetStatisticsITest extends BaseSpringBootTest {
         Cbom untracked = newCbom("urn:uuid:filter-untracked");
         untracked.setTotalAssetsCount(7);
         cbomRepository.save(untracked);
-        syncStateWriter.markSynced(untracked.getUuid(), OffsetDateTime.now(ZoneOffset.UTC), 0);
+        syncStateWriter.markSynced(untracked.getUuid(), OffsetDateTime.now(ZoneOffset.UTC), Set.of());
         sourceWriter
                 .upsertSource(assetA, contributing.getUuid(), Map.of("name", "filter-a"),
                         List.of(Map.of("location", "a.c")), OffsetDateTime.now());
@@ -309,7 +310,8 @@ class CryptographicAssetStatisticsITest extends BaseSpringBootTest {
         seedTyped(CryptographicAssetType.CERTIFICATE, "cbom-restricted-2");
         Cbom cbom = newCbom("urn:uuid:cbom-restricted");
         syncStateWriter
-                .markSynced(cbom.getUuid(), OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS), 0);
+                .markSynced(cbom.getUuid(), OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS),
+                        Set.of());
         sourceWriter
                 .upsertSource(asset1, cbom.getUuid(), Map.of("name", "cbom-restricted-1"),
                         List.of(Map.of("location", "a.c")), OffsetDateTime.now());
@@ -338,8 +340,8 @@ class CryptographicAssetStatisticsITest extends BaseSpringBootTest {
         Cbom visible = newCbom("urn:uuid:cbom-partial-visible");
         Cbom hidden = newCbom("urn:uuid:cbom-partial-hidden");
         OffsetDateTime syncedAt = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-        syncStateWriter.markSynced(visible.getUuid(), syncedAt, 0);
-        syncStateWriter.markSynced(hidden.getUuid(), syncedAt, 0);
+        syncStateWriter.markSynced(visible.getUuid(), syncedAt, Set.of());
+        syncStateWriter.markSynced(hidden.getUuid(), syncedAt, Set.of());
         sourceWriter
                 .upsertSource(asset1, visible.getUuid(), Map.of("name", "cbom-partial-1"),
                         List.of(Map.of("location", "a.c")), OffsetDateTime.now());

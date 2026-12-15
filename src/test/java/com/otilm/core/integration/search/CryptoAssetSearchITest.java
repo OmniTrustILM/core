@@ -28,6 +28,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
@@ -486,7 +487,7 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
         Cbom pending = newCbom("urn:uuid:pending");
         Cbom synced = newCbom("urn:uuid:synced");
         OffsetDateTime syncedAt = OffsetDateTime.now();
-        syncStateWriter.markSynced(synced.getUuid(), syncedAt, 0);
+        syncStateWriter.markSynced(synced.getUuid(), syncedAt, Set.of());
 
         assertThat(FilterField.getEnumsForResource(Resource.CBOM))
                 .contains(FilterField.CBOM_ASSET_SYNC_STATE, FilterField.CBOM_ASSETS_SYNCED_AT);

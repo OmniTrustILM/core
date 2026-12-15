@@ -341,10 +341,12 @@ public class CbomAssetIngestService {
 
         final List<CbomAssetExtractor.ExtractedAsset> assets = CbomAssetExtractor.ExtractedAsset
                 .coalesceByIdentity(extraction.assets(), CbomAssetIngestService::leafCountOf);
+        final Set<UUID> writtenSources = new LinkedHashSet<>();
         try {
             for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(assets, policy.assetBatchSize())) {
-                final BatchOutcome outcome = transactionHandler
+                final AssetBatchResult batchResult = transactionHandler
                         .runInNewTransaction(() -> writeBatchUnderClusterLock(cbomUuid, batch, seenAt));
+                final BatchOutcome outcome = batchResult.outcome();
                 if (outcome == BatchOutcome.LOCKED_ELSEWHERE) {
                     return lockedElsewhere(cbomUuid, entryState);
                 }
@@ -358,6 +360,7 @@ public class CbomAssetIngestService {
                 if (outcome == BatchOutcome.ALREADY_SYNCED) {
                     return IngestOutcome.INGESTED;
                 }
+                writtenSources.addAll(batchResult.written());
             }
             final BatchOutcome referenced = writeReferences(cbomUuid, assets, seenAt, policy.assetBatchSize());
             if (referenced == BatchOutcome.LOCKED_ELSEWHERE) {
@@ -389,7 +392,7 @@ public class CbomAssetIngestService {
                     ? CbomScanCoverage.read(document).completeLocations()
                     : List.of();
             transitioned = transactionHandler.runInNewTransaction(() -> {
-                int updated = stateWriter.markSynced(cbomUuid, seenAt, assets.size());
+                int updated = stateWriter.markSynced(cbomUuid, seenAt, writtenSources);
                 if (updated != 0) {
                     detachService.assessRevisionEvidence(cbomUuid, completeLocations, policy.assetBatchSize());
                 }
@@ -533,14 +536,17 @@ public class CbomAssetIngestService {
         return null;
     }
 
+    private record AssetBatchResult(BatchOutcome outcome, Set<UUID> written) {
+    }
+
     /**
      * One batch, inside the transaction that holds the cluster lock.
      */
-    private BatchOutcome writeBatchUnderClusterLock(UUID cbomUuid, List<CbomAssetExtractor.ExtractedAsset> batch,
+    private AssetBatchResult writeBatchUnderClusterLock(UUID cbomUuid, List<CbomAssetExtractor.ExtractedAsset> batch,
             OffsetDateTime seenAt) {
         final BatchOutcome refused = claimBatch(cbomUuid);
         if (refused != null) {
-            return refused;
+            return new AssetBatchResult(refused, Set.of());
         }
 
         // A set, not a list: the verdict pass reads each row back once, after every source of the batch has been
@@ -579,7 +585,7 @@ public class CbomAssetIngestService {
             written.add(assetUuid);
         }
         stampVerdicts(written);
-        return BatchOutcome.WRITTEN;
+        return new AssetBatchResult(BatchOutcome.WRITTEN, written);
     }
 
     /** The kinds a certificate names one of; two of a kind are ambiguous and resolve to nothing. */

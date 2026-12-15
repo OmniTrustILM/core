@@ -77,6 +77,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -100,7 +101,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doAnswer;
@@ -290,7 +290,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         assertNull(beforeSync.getItems().getFirst().getAssetSyncedAt());
 
         // When
-        syncStateWriter.markSynced(cbom.getUuid(), syncedAt, 0);
+        syncStateWriter.markSynced(cbom.getUuid(), syncedAt, Set.of());
 
         // Then
         PaginationResponseDto<CbomDto> afterSync = cbomService.listCboms(filter, search);
@@ -400,7 +400,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         assertNull(beforeSync.getAssetSyncedAt());
 
         // When
-        syncStateWriter.markSynced(uuid.getValue(), syncedAt, 0);
+        syncStateWriter.markSynced(uuid.getValue(), syncedAt, Set.of());
 
         // Then
         CbomDetailDto afterSync = cbomService.getCbomDetail(uuid);
@@ -2280,7 +2280,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(1, syncStateWriter.markWithdrawnButNotDeleted(savedUuid));
 
         Assertions
-                .assertEquals(0, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), 0),
+                .assertEquals(0, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), Set.of()),
                         "the ingest's claim is stale: the inventory it synced has since been withdrawn");
 
         Cbom stillOwing = cbomRepository.findById(savedUuid).orElseThrow();
@@ -2290,7 +2290,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         // And it is not a trap: the next backlog pass claims the row, which clears the error, and its ingest records
         // success normally.
         syncStateWriter.markInProgress(savedUuid);
-        Assertions.assertEquals(1, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), 0));
+        Assertions.assertEquals(1, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), Set.of()));
         Assertions
                 .assertEquals(CbomAssetSyncState.SYNCED,
                         cbomRepository.findById(savedUuid).orElseThrow().getAssetSyncState());
@@ -2492,7 +2492,7 @@ class CbomServiceITest extends BaseSpringBootTest {
     @Test
     void aFailureDoesNotOverwriteACbomAnotherRunHasAlreadySynced() {
         Cbom cbom = savePendingHeader("serial-raced");
-        syncStateWriter.markSynced(cbom.getUuid(), OffsetDateTime.now(), 0);
+        syncStateWriter.markSynced(cbom.getUuid(), OffsetDateTime.now(), Set.of());
 
         int written = syncStateWriter.markFailed(cbom.getUuid(), "a stale claim's verdict");
 
@@ -2518,7 +2518,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         newer.setVersion(2);
         newer.setSpecVersion("1.6");
         newer = cbomRepository.save(newer);
-        syncStateWriter.markSynced(newer.getUuid(), OffsetDateTime.now(), 0);
+        syncStateWriter.markSynced(newer.getUuid(), OffsetDateTime.now(), Set.of());
 
         mockSearchResponse(List.of());
 
@@ -2602,7 +2602,7 @@ class CbomServiceITest extends BaseSpringBootTest {
             reached.countDown();
             assertThat(resume.await(10, TimeUnit.SECONDS)).isTrue();
             return invocation.callRealMethod();
-        }).when(syncStateWriterSpy).markSynced(eq(cbom), any(), anyLong());
+        }).when(syncStateWriterSpy).markSynced(eq(cbom), any(), any());
     }
 
     private Cbom savePendingHeader(String serialNumber) {
