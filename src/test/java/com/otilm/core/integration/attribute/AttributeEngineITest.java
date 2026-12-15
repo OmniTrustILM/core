@@ -58,6 +58,7 @@ import com.otilm.api.model.common.attribute.v3.mapping.RdnMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.SanMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.ValueSource;
 import com.otilm.api.model.common.attribute.v3.mapping.ValueSourceType;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.core.auth.AttributeResource;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
@@ -3097,6 +3098,33 @@ class AttributeEngineITest extends BaseSpringBootTest {
                     .hasMessageContaining("is not provided");
         }
 
+        @Test
+        void namesTheAttributeWithItsDefinitionsMessage_whenItsContentBreaksAConstraint() {
+            // given
+            DataAttributeV3 definition = aDataAttribute().withName("unicodeVersion").build();
+            definition
+                    .setConstraints(List
+                            .of(new RegexpAttributeConstraint(null, "Unicode version must be six digits",
+                                    "^[0-9]{6}$")));
+            var request = aCustomAttribute()
+                    .withUuid(UUID.fromString(definition.getUuid()))
+                    .withName(definition.getName())
+                    .withStringContent("abc")
+                    .build();
+            publish(null, null, definition);
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(request));
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractRefusedCauses(refusal))
+                                    .containsExactly(new ProblemCauseDto("unicodeVersion",
+                                            "Unicode version must be six digits")));
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
 
         private static List<String> extractRefusedNames(ValidationException refusal) {
@@ -3105,6 +3133,15 @@ class AttributeEngineITest extends BaseSpringBootTest {
                     .stream()
                     .filter(ValidationErrorWithProblemCause.class::isInstance)
                     .map(error -> ((ValidationErrorWithProblemCause) error).cause().getName())
+                    .toList();
+        }
+
+        private static List<ProblemCauseDto> extractRefusedCauses(ValidationException refusal) {
+            return refusal
+                    .getErrors()
+                    .stream()
+                    .filter(ValidationErrorWithProblemCause.class::isInstance)
+                    .map(error -> ((ValidationErrorWithProblemCause) error).cause())
                     .toList();
         }
     }

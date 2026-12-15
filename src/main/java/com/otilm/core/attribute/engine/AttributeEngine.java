@@ -3488,7 +3488,7 @@ public class AttributeEngine {
             try {
                 validateAttributeContent(definition, attribute.getContent());
             } catch (AttributeException e) {
-                errors.add(ValidationError.create(e.getMessage()));
+                errors.add(ValidationErrorWithProblemCause.naming(attribute.getName(), "{}", e.getReason()));
             }
 
             definitionsMapping.remove(attribute.getName());

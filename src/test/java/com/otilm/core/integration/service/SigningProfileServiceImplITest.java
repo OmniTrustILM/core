@@ -1966,7 +1966,9 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                             .build());
 
             // then
-            assertThatThrownBy(create).isInstanceOf(ValidationException.class).hasMessageContaining(notLettersOnly);
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class, refusal -> assertThat(extractCauses(refusal))
+                            .containsExactly(new ProblemCauseDto(location, "Location must hold letters only")));
         }
 
         @ParameterizedTest(name = "{0}")
