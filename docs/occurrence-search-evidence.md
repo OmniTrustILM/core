@@ -15,4 +15,6 @@ The four occurrence search filters, their suggested values, matching-source prev
 
 When an observation falls beyond the general evidence cap, its search row can still point to the exact CBOM revision, component reference when available, and zero-based occurrence index. Search stores the sanitized location and the mapped values. Location sanitization removes URI user information, query text and fragments.
 
+Core indexes the first 1,024 attributable observations in document order per asset and CBOM revision. It logs a warning once per ingest attempt when sources exceed that limit. The reported occurrence count still covers the full input, and the original CBOM revision remains available for positions beyond the search limit.
+
 On upgrade, the asset sync backlog re-reads current contributing revisions. Fields appear as those revisions are reprocessed. A deployment upgrading from an earlier writer should complete the writer rollout before running the backlog on those revisions.

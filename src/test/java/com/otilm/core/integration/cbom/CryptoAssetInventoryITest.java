@@ -57,6 +57,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1670,6 +1671,31 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         assertThat(projectedServices(sourceUuid)).isEmpty();
         assertThat(source(assetUuid, secondCbom).getApplication()).isEqualTo("second-app");
         assertThat(projectedServices(source(assetUuid, secondCbom).getUuid())).containsExactly("back-service");
+    }
+
+    @Test
+    void sourceWriterBoundsIndexedObservationsWithoutChangingTheReportedCount() {
+        int limit = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
+        int reported = limit + 3;
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID cbomUuid = leanCbom.getUuid();
+        List<OccurrenceSearchProjection.Observation> observations = IntStream
+                .range(0, reported)
+                .mapToObj(index -> new OccurrenceSearchProjection.Observation(null, "source-ref", index,
+                        "tcp://endpoint.test:8443/" + index, null, null, 8443))
+                .toList();
+
+        sourceWriter
+                .upsertSource(assetUuid, cbomUuid, null, List.of(), reported, List.of("source-ref"), "first-app",
+                        observations, NOW);
+
+        CryptoAssetSource source = source(assetUuid, cbomUuid);
+        assertThat(source.getOccurrenceCount()).isEqualTo(reported);
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT occurrence_index FROM %s.crypto_asset_search_occurrence WHERE source_uuid = ?
+                ORDER BY occurrence_index
+                """.formatted(dbSchema), Integer.class, source.getUuid()))
+                .containsExactlyElementsOf(IntStream.range(0, limit).boxed().toList());
     }
 
     private List<String> projectedServices(UUID sourceUuid) {

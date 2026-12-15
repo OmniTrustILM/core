@@ -21,6 +21,11 @@ import java.util.regex.Pattern;
 /** Derives searchable location facts from a CBOM without projecting producer context verbatim. */
 public final class OccurrenceSearchProjection {
 
+    public static final int MAX_INDEXED_OBSERVATIONS = 1024;
+
+    // Keep one extra candidate so ingest can detect truncation without scanning the remainder.
+    static final int MAX_COLLECTED_OBSERVATIONS = MAX_INDEXED_OBSERVATIONS + 1;
+
     private static final String LENS_TOOL = "CBOM-Lens";
     private static final String LENS_SOURCE_ID = "cbom-lens:source:id";
     private static final int MAX_CONTEXT_LENGTH = 8192;
@@ -77,7 +82,7 @@ public final class OccurrenceSearchProjection {
         List<Observation> observations = new ArrayList<>();
         String componentRef = text(component.path("bom-ref"), 1024);
         int objectIndex = 0;
-        for (int index = 0; index < occurrences.size(); index++) {
+        for (int index = 0; index < occurrences.size() && observations.size() < MAX_COLLECTED_OBSERVATIONS; index++) {
             JsonNode occurrence = occurrences.get(index);
             if (!occurrence.isObject()) {
                 continue;

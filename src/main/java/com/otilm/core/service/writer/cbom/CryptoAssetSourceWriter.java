@@ -3,6 +3,7 @@ package com.otilm.core.service.writer.cbom;
 import com.otilm.core.cbom.asset.CryptoPropertiesDigest;
 import com.otilm.core.cbom.asset.JsonColumnText;
 import com.otilm.core.cbom.asset.OccurrenceEvidenceCapper;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
 import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection.Observation;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
@@ -126,6 +127,7 @@ public class CryptoAssetSourceWriter {
         int evidenceSize = evidence == null ? 0 : evidence.size();
         List<Observation> searchEvidence = searchOccurrences
                 .stream()
+                .limit(OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS)
                 .map(observation -> observation.withinEvidence(evidenceSize))
                 .toList();
         sourceRepository

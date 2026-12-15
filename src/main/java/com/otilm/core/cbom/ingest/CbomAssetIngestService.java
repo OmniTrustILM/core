@@ -9,6 +9,7 @@ import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.asset.CryptoPropertiesDigest;
 import com.otilm.core.cbom.asset.identity.AssetReferences;
 import com.otilm.core.cbom.asset.identity.CbomAssetExtractor;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
 import com.otilm.core.cbom.pqc.PqcDecision;
 import com.otilm.core.cbom.pqc.PqcEvaluator;
 import com.otilm.core.cbom.pqc.PqcReferenceReader;
@@ -341,6 +342,15 @@ public class CbomAssetIngestService {
 
         final List<CbomAssetExtractor.ExtractedAsset> assets = CbomAssetExtractor.ExtractedAsset
                 .coalesceByIdentity(extraction.assets(), CbomAssetIngestService::leafCountOf);
+        long truncatedSources = assets
+                .stream()
+                .filter(asset -> asset.searchOccurrences().size() > OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS)
+                .count();
+        if (truncatedSources > 0) {
+            log
+                    .warn("CBOM asset ingest: CBOM {} exceeded {} search observations for {} asset sources", cbomUuid,
+                            OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS, truncatedSources);
+        }
         final Set<UUID> writtenSources = new LinkedHashSet<>();
         try {
             for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(assets, policy.assetBatchSize())) {

@@ -141,6 +141,52 @@ class OccurrenceSearchProjectionTest {
                         null, null, 9050));
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {0, 3})
+    void collectsAtMostOneOverflowObservationForAComponent(int extra) {
+        int limit = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
+        ObjectNode document = MAPPER.createObjectNode();
+        var components = document.putArray("components");
+        appendAlgorithm(components.addObject(), "first", limit + extra);
+
+        var extracted = EXTRACTOR.extract(document).assets().getFirst();
+        assertThat(extracted.reportedOccurrences()).isEqualTo(limit + extra);
+        int collected = limit + Math.min(extra, 1);
+        assertThat(extracted.searchOccurrences()).hasSize(collected);
+        assertThat(extracted.searchOccurrences().getLast().occurrenceIndex()).isEqualTo(collected - 1);
+    }
+
+    @Test
+    void coalescingKeepsTheDocumentOrderPrefixAndOverflowAcrossIdenticalComponents() {
+        int limit = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
+        int firstCount = limit / 2;
+        ObjectNode document = MAPPER.createObjectNode();
+        var components = document.putArray("components");
+        appendAlgorithm(components.addObject(), "first", firstCount);
+        appendAlgorithm(components.addObject(), "second", limit);
+        appendAlgorithm(components.addObject(), "third", 2);
+
+        var assets = EXTRACTOR.extract(document).assets();
+        var coalesced = CbomAssetExtractor.ExtractedAsset.coalesceByIdentity(assets, asset -> 0).getFirst();
+
+        assertThat(coalesced.reportedOccurrences()).isEqualTo(firstCount + limit + 2);
+        var search = coalesced.searchOccurrences();
+        assertThat(search).hasSize(limit + 1);
+        assertThat(search.get(firstCount - 1).componentRef()).isEqualTo("first");
+        assertThat(search.get(firstCount).componentRef()).isEqualTo("second");
+        assertThat(search.getLast().componentRef()).isEqualTo("second");
+        assertThat(search.getLast().occurrenceIndex()).isEqualTo(limit - firstCount);
+    }
+
+    private static void appendAlgorithm(ObjectNode component, String ref, int occurrences) {
+        component.put("type", "cryptographic-asset").put("name", "AES-256-GCM").put("bom-ref", ref);
+        component.putObject("cryptoProperties").put("assetType", "algorithm");
+        var locations = component.putObject("evidence").putArray("occurrences");
+        IntStream
+                .range(0, occurrences)
+                .forEach(index -> locations.addObject().put("location", "tcp://endpoint.test:8443/" + index));
+    }
+
     private static JsonNode lensDocument(String sourceId, boolean lensTool) throws JsonProcessingException {
         var document = (ObjectNode) MAPPER.readTree("""
                 {

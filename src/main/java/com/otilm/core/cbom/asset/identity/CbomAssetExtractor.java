@@ -196,12 +196,18 @@ public final class CbomAssetExtractor {
             ExtractedAsset richer = richness.applyAsInt(next) > richness.applyAsInt(first) ? next : first;
             List<String> bomRefs = new ArrayList<>(first.bomRefs);
             bomRefs.addAll(next.bomRefs);
-            int evidenceOffset = first.evidence == null ? 0 : first.evidence.size();
-            List<OccurrenceSearchProjection.Observation> searchOccurrences = new ArrayList<>(first.searchOccurrences);
-            next.searchOccurrences
-                    .stream()
-                    .map(observation -> observation.shiftEvidenceIndex(evidenceOffset))
-                    .forEach(searchOccurrences::add);
+            List<OccurrenceSearchProjection.Observation> searchOccurrences = first.searchOccurrences;
+            int remaining = OccurrenceSearchProjection.MAX_COLLECTED_OBSERVATIONS - searchOccurrences.size();
+            if (remaining > 0 && !next.searchOccurrences.isEmpty()) {
+                int evidenceOffset = first.evidence == null ? 0 : first.evidence.size();
+                var combined = new ArrayList<>(searchOccurrences);
+                next.searchOccurrences
+                        .stream()
+                        .limit(remaining)
+                        .map(observation -> observation.shiftEvidenceIndex(evidenceOffset))
+                        .forEach(combined::add);
+                searchOccurrences = combined;
+            }
             // The richer component's, beside the richer payload they were read from.
             return new ExtractedAsset(first.identityKey, richer.chainStep, richer.normalized, first.componentName,
                     richer.retainedProperties, List.copyOf(evidence),
