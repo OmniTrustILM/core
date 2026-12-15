@@ -225,7 +225,7 @@ public final class CvcRequestBuilder {
                         tlv(TAG_HOLDER_REFERENCE, holderReference.getBytes(StandardCharsets.ISO_8859_1))));
     }
 
-    /** The request: the body followed by the signature, which is plain r and s, each as long as the curve order. */
+    /** The request: the body followed by the plain signature, see {@link #plainSignature}. */
     public static byte[] request(byte[] body, byte[] signature) {
         return tlv(TAG_REQUEST, concat(body, tlv(TAG_SIGNATURE, signature)));
     }

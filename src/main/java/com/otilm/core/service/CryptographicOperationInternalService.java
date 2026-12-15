@@ -111,10 +111,11 @@ public interface CryptographicOperationInternalService {
             InvalidKeySpecException, IOException, AttributeException;
 
     /**
-     * The public key and the hash a key signs a CVC request with, under the signature attributes.
+     * The public key and the algorithm a key signs a CVC request with, under the signature attributes.
      *
-     * @throws ValidationException when the key cannot sign a CVC request: it is no elliptic curve key, or the
-     * attributes select anything but ECDSA with SHA-224, SHA-256, SHA-384 or SHA-512
+     * @throws ValidationException when the key cannot sign a CVC request: the attributes select anything but ECDSA with
+     * SHA-224, SHA-256, SHA-384 or SHA-512, or RSA (PKCS#1 v1.5 or PSS) with SHA-256 or SHA-512, or the key does not
+     * fit the algorithm
      */
     CvcSigningKey resolveCvcSigningKey(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes)
             throws NotFoundException;
@@ -123,7 +124,7 @@ public interface CryptographicOperationInternalService {
      * Signs the body of a CVC request with a key of a token profile, as {@link #generateCsr} signs a certificate
      * request.
      *
-     * @return the signature in the plain form of a CVC, r and s side by side
+     * @return the signature in the plain form of a CVC: r and s side by side for ECDSA, as long as the modulus for RSA
      */
     byte[] signCvcRequestBody(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes,
             byte[] body) throws NotFoundException;
