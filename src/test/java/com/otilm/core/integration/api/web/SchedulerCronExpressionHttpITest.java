@@ -90,7 +90,7 @@ class SchedulerCronExpressionHttpITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            assertThat(errorsOf(response)).containsExactly(MISSING_CRON);
+            assertThat(readErrors(response)).containsExactly(MISSING_CRON);
             assertThat(schedulerMock.getAllServeEvents()).isEmpty();
             assertThat(scheduledJobsRepository.findByJobName(job.getJobName()))
                     .hasValueSatisfying(stored -> assertThat(stored.getCronExpression()).isEqualTo(ORIGINAL_CRON));
@@ -102,6 +102,10 @@ class SchedulerCronExpressionHttpITest extends BaseSpringBootTest {
             var updatedCron = "0 0/30 * * * ?";
             schedulerMock
                     .stubFor(WireMock.any(WireMock.urlPathEqualTo("/v1/scheduler/update")).willReturn(WireMock.ok()));
+            schedulerMock
+                    .stubFor(WireMock
+                            .get(WireMock.urlPathEqualTo("/v1/scheduler/list"))
+                            .willReturn(WireMock.okJson("{\"schedulerStatus\":\"OK\",\"schedulerJobList\":[]}")));
 
             // when
             MockHttpServletResponse response = mockMvc
@@ -113,19 +117,23 @@ class SchedulerCronExpressionHttpITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
-            assertThat(cronOf(response)).isEqualTo(updatedCron);
+            assertThat(readCron(response)).isEqualTo(updatedCron);
             assertThat(schedulerMock.findAll(WireMock.anyRequestedFor(WireMock.urlPathEqualTo("/v1/scheduler/update"))))
                     .hasSize(1);
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        static Stream<Arguments> bodiesWithoutCron() {
+        private static Stream<Arguments> bodiesWithoutCron() {
             return Stream
                     .of(arguments(named("cron omitted", "{}")),
                             arguments(named("cron null", "{\"cronExpression\": null}")),
                             arguments(named("cron empty", "{\"cronExpression\": \"\"}")),
                             arguments(named("cron blank", "{\"cronExpression\": \"   \"}")));
+        }
+
+        private static String readCron(MockHttpServletResponse response) throws Exception {
+            return JsonPath.read(response.getContentAsString(), "$.cronExpression");
         }
     }
 
@@ -150,7 +158,7 @@ class SchedulerCronExpressionHttpITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            assertThat(errorsOf(response)).containsExactly(MISSING_CRON);
+            assertThat(readErrors(response)).containsExactly(MISSING_CRON);
             assertThat(schedulerMock.getAllServeEvents()).isEmpty();
             assertThat(scheduledJobsRepository.count()).isZero();
             assertThat(discoveryRepository.count()).isZero();
@@ -158,7 +166,7 @@ class SchedulerCronExpressionHttpITest extends BaseSpringBootTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        static Stream<Arguments> cronFieldsWithoutCron() {
+        private static Stream<Arguments> cronFieldsWithoutCron() {
             return Stream
                     .of(arguments(named("cron omitted", "")),
                             arguments(named("cron null", "\"cronExpression\": null, ")),
@@ -168,11 +176,7 @@ class SchedulerCronExpressionHttpITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static List<String> errorsOf(MockHttpServletResponse response) throws Exception {
+    private static List<String> readErrors(MockHttpServletResponse response) throws Exception {
         return JsonPath.read(response.getContentAsString(), "$");
-    }
-
-    private static String cronOf(MockHttpServletResponse response) throws Exception {
-        return JsonPath.read(response.getContentAsString(), "$.cronExpression");
     }
 }
