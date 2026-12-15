@@ -111,6 +111,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aCustomAttributeFilter;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -728,11 +729,12 @@ class CbomCryptoAssetCustomAttributesITest extends BaseSpringBootTest {
                                 OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS));
 
         assertEquals(survivorUuid, assetByName("aes-256").getUuid());
-        assertEquals(0, assetRepository.findById(orphanUuid).orElseThrow().getSourceCount());
+        assertThat(assetRepository.findById(orphanUuid).orElseThrow().getSourceCount()).isZero();
         assertEquals("alice", firstValue(
                 assetService.getCryptographicAsset(SecuredUUID.fromUUID(survivorUuid)).getCustomAttributes()));
-        assertEquals("bob",
-                firstValue(assetService.getCryptographicAsset(SecuredUUID.fromUUID(orphanUuid)).getCustomAttributes()));
+        assertThat(
+                firstValue(assetService.getCryptographicAsset(SecuredUUID.fromUUID(orphanUuid)).getCustomAttributes()))
+                .isEqualTo("bob");
     }
 
     @Test
