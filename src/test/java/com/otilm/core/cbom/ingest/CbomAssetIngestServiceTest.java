@@ -210,6 +210,21 @@ class CbomAssetIngestServiceTest {
     }
 
     @Test
+    void aFailedEvidenceAssessmentLeavesTheRevisionOwingAnIngest() {
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+        when(stateWriter.markSynced(CBOM, SEEN_AT)).thenReturn(1);
+        doThrow(new IllegalStateException("assessment failed"))
+                .when(detachService)
+                .assessRevisionEvidence(CBOM, List.of(), POLICY.assetBatchSize());
+
+        assertThat(ingest(oneAlgorithm(), POLICY.assetBatchSize()))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
+
+        verify(stateWriter).markFailed(eq(CBOM), anyString());
+    }
+
+    @Test
     void aNewerVersionFinishingAtTheFinalStateWriteSuppressesCbomSynced() {
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
@@ -477,7 +492,7 @@ class CbomAssetIngestServiceTest {
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
         when(cbomRepository.findSupersededVersionUuids(CBOM)).thenReturn(List.of(earlier));
-        when(detachService.withdraw(earlier, POLICY.assetBatchSize()))
+        when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(2, 1, 0, true));
 
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
@@ -485,7 +500,7 @@ class CbomAssetIngestServiceTest {
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         InOrder order = inOrder(sourceWriter, detachService, stateWriter);
         order.verify(sourceWriter, atLeastOnce()).upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any());
-        order.verify(detachService).withdraw(earlier, POLICY.assetBatchSize());
+        order.verify(detachService).withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize());
         order.verify(stateWriter).markSynced(CBOM, SEEN_AT);
     }
 
@@ -500,7 +515,7 @@ class CbomAssetIngestServiceTest {
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
         when(cbomRepository.findSupersededVersionUuids(CBOM)).thenReturn(List.of(earlier));
-        when(detachService.withdraw(earlier, POLICY.assetBatchSize()))
+        when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(2, 1, 0, true));
 
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
@@ -520,7 +535,7 @@ class CbomAssetIngestServiceTest {
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
         when(cbomRepository.findSupersededVersionUuids(CBOM)).thenReturn(List.of(earlier));
-        when(detachService.withdraw(earlier, POLICY.assetBatchSize()))
+        when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, false));
 
         ingest(twoAlgorithms(), 100);
@@ -540,7 +555,7 @@ class CbomAssetIngestServiceTest {
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
         when(cbomRepository.findSupersededVersionUuids(CBOM)).thenReturn(List.of(earlier));
-        when(detachService.withdraw(earlier, POLICY.assetBatchSize()))
+        when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, false));
 
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);

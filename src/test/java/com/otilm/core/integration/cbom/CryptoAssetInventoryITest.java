@@ -1230,13 +1230,13 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         assertThat(sourceRepository.findAssetUuidsByCbomUuid(first.getUuid()))
                 .describedAs("the superseded version sources nothing")
                 .isEmpty();
-        assertThat(assetRepository.findAll())
-                .describedAs("the asset the new version stopped naming is collected, the one it still names is not")
-                .singleElement()
-                .satisfies(surviving -> {
-                    assertThat(surviving.getName()).isEqualTo("aes-256");
-                    assertThat(surviving.getSourceCount()).isEqualTo(1);
-                });
+        assertThat(assetRepository.findAll()).satisfiesExactlyInAnyOrder(current -> {
+            assertThat(current.getName()).isEqualTo("aes-256");
+            assertThat(current.getSourceCount()).isEqualTo(1);
+        }, unverified -> {
+            assertThat(unverified.getName()).isEqualTo("rsa-2048");
+            assertThat(unverified.getSourceCount()).isZero();
+        });
         assertThat(cbom(first.getUuid()).getAssetSyncState())
                 .describedAs("SYNCED here means the row owes no ingest, not that its assets are in the inventory: it "
                         + "sources nothing at all, and the version that superseded it owns what it used to say")

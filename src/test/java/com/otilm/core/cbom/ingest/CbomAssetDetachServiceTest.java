@@ -2,9 +2,11 @@ package com.otilm.core.cbom.ingest;
 
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetRevisionEvidenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import java.util.List;
@@ -40,6 +42,10 @@ class CbomAssetDetachServiceTest {
     private final CryptoAssetWriter assetWriter = mock(CryptoAssetWriter.class);
     private final CryptoAssetSourceRepository sourceRepository = mock(CryptoAssetSourceRepository.class);
     private final CryptoAssetRepository assetRepository = mock(CryptoAssetRepository.class);
+    private final CryptoAssetRevisionEvidenceRepository revisionEvidence = mock(
+            CryptoAssetRevisionEvidenceRepository.class);
+    private final CryptoAssetRevisionEvidenceWriter revisionEvidenceWriter = mock(
+            CryptoAssetRevisionEvidenceWriter.class);
     private final ClusterOperationSynchronizer synchronizer = mock(ClusterOperationSynchronizer.class);
 
     /**
@@ -329,6 +335,6 @@ class CbomAssetDetachServiceTest {
 
     private CbomAssetDetachService service() {
         return new CbomAssetDetachService(sourceWriter, assetWriter, sourceRepository, assetRepository, synchronizer,
-                new TransactionHandler());
+                new TransactionHandler(), revisionEvidence, revisionEvidenceWriter);
     }
 }

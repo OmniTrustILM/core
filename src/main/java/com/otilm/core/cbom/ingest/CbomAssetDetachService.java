@@ -3,9 +3,11 @@ package com.otilm.core.cbom.ingest;
 import com.otilm.api.exception.PlatformException;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetRevisionEvidenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import java.util.List;
@@ -27,12 +29,11 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>
  * <b>The orphan rule.</b> An asset whose last source is withdrawn is deleted, unless an alias is <em>pointed at</em> it
  * -- that is, its key is some alias's canonical key -- in which case the row is kept with {@code source_count} at zero
- * and its payload cleared. The inventory is meant to say what the documents currently say, and a row nothing sources
- * any more says nothing; but an alias is an operator's decision about which assets are the same asset,
- * {@code crypto_asset_alias} cascades from the canonical row, and a sweep no operator asked for must not discard that
- * decision silently. The absorbed side carries no such risk -- the alias table has no foreign key on
- * {@code absorbed_key}, and an absorbed row that no longer exists is its normal state -- so an orphan named only there
- * is collected like any other.
+ * and its payload cleared. A row is also kept while its earlier evidence remains unverified. An alias is an operator's
+ * decision about which assets are the same asset, {@code crypto_asset_alias} cascades from the canonical row, and a
+ * sweep no operator asked for must not discard that decision silently. The absorbed side carries no such risk -- the
+ * alias table has no foreign key on {@code absorbed_key}, and an absorbed row that no longer exists is its normal state
+ * -- so an orphan named only there is collected like any other.
  *
  * <p>
  * <b>A kept orphan is a row state nothing produced before this class.</b> {@code source_count = 0} with no payload is
@@ -87,16 +88,22 @@ public class CbomAssetDetachService {
     private final CryptoAssetRepository assetRepository;
     private final ClusterOperationSynchronizer clusterSynchronizer;
     private final TransactionHandler transactionHandler;
+    private final CryptoAssetRevisionEvidenceRepository revisionEvidence;
+    private final CryptoAssetRevisionEvidenceWriter revisionEvidenceWriter;
 
     public CbomAssetDetachService(CryptoAssetSourceWriter sourceWriter, CryptoAssetWriter assetWriter,
             CryptoAssetSourceRepository sourceRepository, CryptoAssetRepository assetRepository,
-            ClusterOperationSynchronizer clusterSynchronizer, TransactionHandler transactionHandler) {
+            ClusterOperationSynchronizer clusterSynchronizer, TransactionHandler transactionHandler,
+            CryptoAssetRevisionEvidenceRepository revisionEvidence,
+            CryptoAssetRevisionEvidenceWriter revisionEvidenceWriter) {
         this.sourceWriter = sourceWriter;
         this.assetWriter = assetWriter;
         this.sourceRepository = sourceRepository;
         this.assetRepository = assetRepository;
         this.clusterSynchronizer = clusterSynchronizer;
         this.transactionHandler = transactionHandler;
+        this.revisionEvidence = revisionEvidence;
+        this.revisionEvidenceWriter = revisionEvidenceWriter;
     }
 
     /**
@@ -131,7 +138,7 @@ public class CbomAssetDetachService {
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Withdrawal withdraw(UUID cbomUuid, int batchSize) {
-        return withdrawInBatches(cbomUuid, Contention.SKIP, batchSize);
+        return withdrawInBatches(cbomUuid, Contention.SKIP, batchSize, null);
     }
 
     /**
@@ -155,11 +162,47 @@ public class CbomAssetDetachService {
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Withdrawal withdrawWaiting(UUID cbomUuid, int batchSize) {
-        final Withdrawal withdrawn = withdrawInBatches(cbomUuid, Contention.WAIT, batchSize);
+        final Withdrawal withdrawn = withdrawInBatches(cbomUuid, Contention.WAIT, batchSize, null);
         if (!withdrawn.complete()) {
             throw new IllegalStateException("A waiting withdrawal cannot be abandoned");
         }
         return withdrawn;
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Withdrawal withdrawSuperseded(UUID older, UUID newer, int batchSize) {
+        return withdrawInBatches(older, Contention.SKIP, batchSize, newer);
+    }
+
+    /** Finalize evidence in the same transaction that marks the assessing revision synced. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void assessRevisionEvidence(UUID cbomUuid, List<String> completeLocations, int batchSize) {
+        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        List<UUID> candidates = revisionEvidence.unverifiedAssetsBefore(cbomUuid);
+        if (!candidates.isEmpty()) {
+            revisionEvidenceWriter.assess(cbomUuid, completeLocations);
+            collectOrphans(candidates, batchSize);
+        }
+    }
+
+    /** An explicit deletion withdraws the selected document's observations. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void removeRevisionEvidence(UUID cbomUuid, int batchSize) {
+        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        List<UUID> candidates = revisionEvidence.unverifiedAssetsObservedBy(cbomUuid);
+        revisionEvidenceWriter.removeForCbom(cbomUuid);
+        collectOrphans(candidates, batchSize);
+    }
+
+    private void collectOrphans(List<UUID> candidates, int batchSize) {
+        for (int first = 0; first < candidates.size(); first += batchSize) {
+            List<UUID> batch = candidates.subList(first, Math.min(first + batchSize, candidates.size()));
+            assetRepository
+                    .orphansAmong(batch)
+                    .stream()
+                    .filter(orphan -> !orphan.namedByAnAlias())
+                    .forEach(orphan -> assetWriter.delete(orphan.uuid()));
+        }
     }
 
     /** What a batch does when another node holds the withdrawn CBOM's asset-sync lock. */
@@ -168,13 +211,14 @@ public class CbomAssetDetachService {
         WAIT
     }
 
-    private Withdrawal withdrawInBatches(UUID cbomUuid, Contention contention, int batchSize) {
+    private Withdrawal withdrawInBatches(UUID cbomUuid, Contention contention, int batchSize, UUID newer) {
         Withdrawal total = Withdrawal.NOTHING;
         while (true) {
             final Batch done;
             try {
                 done = transactionHandler
-                        .runInNewTransaction(() -> withdrawBatchUnderClusterLock(cbomUuid, contention, batchSize));
+                        .runInNewTransaction(
+                                () -> withdrawBatchUnderClusterLock(cbomUuid, contention, batchSize, newer));
             } catch (RuntimeException e) {
                 throw new WithdrawalFailedException(total, e);
             }
@@ -193,7 +237,11 @@ public class CbomAssetDetachService {
     }
 
     /** One batch, inside the transaction that holds the cluster lock. Null when another node holds it. */
-    private Batch withdrawBatchUnderClusterLock(UUID cbomUuid, Contention contention, int batchSize) {
+    private Batch withdrawBatchUnderClusterLock(UUID cbomUuid, Contention contention, int batchSize, UUID newer) {
+        if (newer != null && (!clusterSynchronizer.tryLock(CbomAssetIngestService.assetSyncLockKey(newer))
+                || !revisionEvidence.existsCbom(newer))) {
+            return null;
+        }
         final String lockKey = CbomAssetIngestService.assetSyncLockKey(cbomUuid);
         if (contention == Contention.WAIT) {
             clusterSynchronizer.lock(lockKey);
@@ -210,6 +258,16 @@ public class CbomAssetDetachService {
         // cascade, so this transaction may decide about aliases as well as rows.
         clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
 
+        if (newer != null) {
+            try {
+                revisionEvidenceWriter.retain(cbomUuid, newer, assets);
+            } catch (RuntimeException e) {
+                log
+                        .warn("CBOM asset withdrawal: retaining observations failed for CBOM {} ({})", cbomUuid,
+                                e.getClass().getSimpleName());
+                throw new IllegalStateException("Recording prior CBOM observations failed");
+            }
+        }
         int detached = 0;
         for (UUID assetUuid : assets) {
             detached += sourceWriter.detachCbom(assetUuid, cbomUuid);

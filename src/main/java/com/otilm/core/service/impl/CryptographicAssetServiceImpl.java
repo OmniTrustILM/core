@@ -29,8 +29,10 @@ import com.otilm.core.attribute.engine.AttributeColumnProjector;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeEngine.CustomAttributeContentFilter;
 import com.otilm.core.attribute.engine.ListingSortResolver;
+import com.otilm.core.cbom.asset.CbomOccurrenceDtoMapper;
 import com.otilm.core.cbom.asset.CompositeCurve;
 import com.otilm.core.cbom.asset.ServedAssetType;
+import com.otilm.core.cbom.ingest.CbomRevisionEvidenceReader;
 import com.otilm.core.cbom.pqc.PqcExplanation;
 import com.otilm.core.cbom.pqc.PqcRules;
 import com.otilm.core.cbom.pqc.PqcVerdictExplainer;
@@ -125,6 +127,7 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
     private CbomRepository cbomRepository;
 
     private ObjectFilterAspect objectFilterAspect;
+    private CbomRevisionEvidenceReader revisionEvidenceReader;
 
     private AttributeEngine attributeEngine;
 
@@ -172,6 +175,11 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
     @Autowired
     public void setObjectFilterAspect(ObjectFilterAspect objectFilterAspect) {
         this.objectFilterAspect = objectFilterAspect;
+    }
+
+    @Autowired
+    public void setRevisionEvidenceReader(CbomRevisionEvidenceReader revisionEvidenceReader) {
+        this.revisionEvidenceReader = revisionEvidenceReader;
     }
 
     @Override
@@ -290,6 +298,9 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         List<CryptoAssetSource> sources = cryptoAssetSourceRepository.findWithCbomByAssetUuid(asset.getUuid());
         Set<UUID> visibleCbomUuids = visibleCbomUuids(asset.getUuid());
         CryptographicAssetDetailDto detail = toDetailDto(asset, sources, visibleCbomUuids);
+        CbomRevisionEvidenceReader.EvidencePage retained = revisionEvidenceReader.forAsset(asset.getUuid());
+        detail.setRevisionEvidence(retained.items());
+        detail.setRevisionEvidenceTruncated(retained.truncated());
         detail
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.CRYPTO_ASSET, asset.getUuid()));
@@ -878,45 +889,7 @@ public class CryptographicAssetServiceImpl implements CryptographicAssetExternal
         if (stored == null) {
             return null;
         }
-        return stored.stream().map(CryptographicAssetServiceImpl::toEvidenceDto).toList();
-    }
-
-    /** Stored evidence is the capped producer occurrence array; the keys are CycloneDX occurrence field names. */
-    private static CryptographicAssetEvidenceDto toEvidenceDto(Map<String, Object> occurrence) {
-        CryptographicAssetEvidenceDto dto = new CryptographicAssetEvidenceDto();
-        // location is contract-REQUIRED; the write side (OccurrenceEvidenceCapper#sanitizeLocation) already
-        // established "" as the absent-location representation, so the read side must not serve null here either.
-        dto.setLocation(Objects.requireNonNullElse(asServedText(occurrence.get("location")), ""));
-        dto.setLine(asServedInteger(occurrence.get("line")));
-        dto.setOffset(asServedInteger(occurrence.get("offset")));
-        dto.setSymbol(asServedText(occurrence.get("symbol")));
-        return dto;
-    }
-
-    /** A producer occasionally emits a numeric evidence field as a string; the value still names a real position. */
-    private static Integer asServedInteger(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value instanceof String text) {
-            try {
-                return Integer.valueOf(text.trim());
-            } catch (NumberFormatException e) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    /** A locator or symbol served verbatim when textual, or in its decimal form when a producer emitted a number. */
-    private static String asServedText(Object value) {
-        if (value instanceof String text) {
-            return text;
-        }
-        if (value instanceof Number number) {
-            return String.valueOf(number);
-        }
-        return null;
+        return stored.stream().map(CbomOccurrenceDtoMapper::toEvidenceDto).toList();
     }
 
     private static List<CryptographicAssetOidDto> toOidDtos(CryptoAsset asset) {

@@ -706,7 +706,7 @@ class CbomCryptoAssetCustomAttributesITest extends BaseSpringBootTest {
     }
 
     @Test
-    void supersedingCbomPreservesSurvivorContentAndRemovesOrphanContent() throws Exception {
+    void supersedingCbomPreservesCurrentAndUnverifiedAssetContent() throws Exception {
         String serial = "urn:uuid:" + UUID.randomUUID();
         Cbom first = newCbom(serial, 1);
         assertEquals(CbomAssetIngestService.IngestOutcome.INGESTED,
@@ -728,12 +728,11 @@ class CbomCryptoAssetCustomAttributesITest extends BaseSpringBootTest {
                                 OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS));
 
         assertEquals(survivorUuid, assetByName("aes-256").getUuid());
-        assertFalse(assetRepository.existsById(orphanUuid));
+        assertEquals(0, assetRepository.findById(orphanUuid).orElseThrow().getSourceCount());
         assertEquals("alice", firstValue(
                 assetService.getCryptographicAsset(SecuredUUID.fromUUID(survivorUuid)).getCustomAttributes()));
-        assertTrue(attributeEngine
-                .getObjectCustomAttributesContentForSystemContext(Resource.CRYPTO_ASSET, orphanUuid)
-                .isEmpty());
+        assertEquals("bob",
+                firstValue(assetService.getCryptographicAsset(SecuredUUID.fromUUID(orphanUuid)).getCustomAttributes()));
     }
 
     @Test

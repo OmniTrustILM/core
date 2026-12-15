@@ -483,6 +483,8 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
               AND NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_source s WHERE s.asset_uuid = a.uuid)
               AND NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_alias al
                               WHERE al.canonical_key = a.identity_key)
+              AND NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_revision_evidence e
+                              WHERE e.asset_uuid = a.uuid AND e.status = 'UNVERIFIED')
             """, nativeQuery = true)
     int deleteAsset(@Param("uuid") UUID uuid);
 

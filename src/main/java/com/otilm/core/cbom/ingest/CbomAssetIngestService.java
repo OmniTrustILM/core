@@ -383,7 +383,24 @@ public class CbomAssetIngestService {
             return fail(cbomUuid, "storing the cryptographic assets failed: " + safeReason(e));
         }
 
-        int transitioned = transactionHandler.runInNewTransaction(() -> stateWriter.markSynced(cbomUuid, seenAt));
+        int transitioned;
+        try {
+            List<String> completeLocations = extraction.skips().isEmpty() && !extraction.depthLimitReached()
+                    ? CbomScanCoverage.read(document).completeLocations()
+                    : List.of();
+            transitioned = transactionHandler.runInNewTransaction(() -> {
+                int updated = stateWriter.markSynced(cbomUuid, seenAt);
+                if (updated != 0) {
+                    detachService.assessRevisionEvidence(cbomUuid, completeLocations, policy.assetBatchSize());
+                }
+                return updated;
+            });
+        } catch (RuntimeException e) {
+            log
+                    .warn("CBOM asset ingest: finalizing revision evidence failed for CBOM {} ({})", cbomUuid,
+                            e.getClass().getSimpleName());
+            return fail(cbomUuid, "the cryptographic asset revision evidence could not be finalized");
+        }
         if (transitioned == 0 && cbomRepository.hasIngestedLaterVersion(cbomUuid)) {
             return supersede(cbomUuid, entryState, policy);
         }
@@ -434,8 +451,8 @@ public class CbomAssetIngestService {
     }
 
     /**
-     * Hands the URN to this version: every earlier version's links are withdrawn, and the assets they leave without a
-     * source are settled by {@link CbomAssetDetachService}'s orphan rule.
+     * Hands the URN to this version. Each earlier revision's current links are withdrawn after its positive
+     * observations have been retained with their own provenance.
      *
      * <p>
      * After the new version's own sources are written, not before. A run that dies in between leaves an asset sourced
@@ -452,7 +469,7 @@ public class CbomAssetIngestService {
     private boolean withdrawSupersededVersions(UUID cbomUuid, CbomSyncPolicy policy) {
         for (UUID superseded : cbomRepository.findSupersededVersionUuids(cbomUuid)) {
             final CbomAssetDetachService.Withdrawal withdrawn = detachService
-                    .withdraw(superseded, policy.assetBatchSize());
+                    .withdrawSuperseded(superseded, cbomUuid, policy.assetBatchSize());
             if (withdrawn.detached() > 0) {
                 log
                         .debug("CBOM asset ingest: CBOM {} superseded version {}, withdrawing {} links ({} assets deleted, {} kept for an alias)",
