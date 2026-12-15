@@ -1603,7 +1603,8 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     }
 
     @Test
-    void reofferedRevisionProjectsTheExactDocumentThroughNormalIngest() {
+    void projectsExactDocument_whenCurrentRevisionIsReoffered() {
+        // given
         UUID cbomUuid = leanCbom.getUuid();
         String endpoint = "tcp://observed.test:8443";
         Map<String, Object> document = Map
@@ -1624,14 +1625,19 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
         jdbcTemplate
                 .update("UPDATE %s.cbom SET asset_sync_state = 'PENDING' WHERE uuid = ?".formatted(dbSchema), cbomUuid);
-        assertThat(ingestService.ingest(cbomUuid, document, NOW.plusSeconds(1), POLICY))
-                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        // when
+        CbomAssetIngestService.IngestOutcome replayed = ingestService
+                .ingest(cbomUuid, document, NOW.plusSeconds(1), POLICY);
+
+        // then
+        assertThat(replayed).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         assertThat(source(assetUuid, cbomUuid).getApplication()).isEqualTo("observed-app");
         assertThat(projectedServices(sourceUuid)).containsExactly("fixture-listener");
     }
 
     @Test
-    void sourceSearchEvidenceIsRefreshedAtomicallyPerRevisionAndWithdrawnWithTheSource() {
+    void maintainsRevisionEvidence_whenSourceIsRefreshedAndDetached() {
+        // given
         UUID assetUuid = upsert(rsa2048(), null);
         UUID firstCbom = leanCbom.getUuid();
         UUID secondCbom = richCbom.getUuid();
@@ -1649,9 +1655,12 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                         List.of("source-ref"), "second-app", List.of(replacement), observed);
         UUID sourceUuid = source(assetUuid, firstCbom).getUuid();
 
+        // when
         sourceWriter
                 .upsertSource(assetUuid, firstCbom, null, List.of(), 0, List.of(), "older-app", List.of(),
                         observed.minusSeconds(1));
+
+        // then
         assertThat(source(assetUuid, firstCbom).getApplication()).isEqualTo("first-app");
         assertThat(projectedServices(sourceUuid)).containsExactly("front-service");
 
@@ -1674,7 +1683,8 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     }
 
     @Test
-    void sourceWriterBoundsIndexedObservationsWithoutChangingTheReportedCount() {
+    void boundsIndexedObservations_whenReportedCountExceedsTheLimit() {
+        // given
         int limit = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
         int reported = limit + 3;
         UUID assetUuid = upsert(rsa2048(), null);
@@ -1685,10 +1695,12 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                         "tcp://endpoint.test:8443/" + index, null, null, 8443))
                 .toList();
 
+        // when
         sourceWriter
                 .upsertSource(assetUuid, cbomUuid, null, List.of(), reported, List.of("source-ref"), "first-app",
                         observations, NOW);
 
+        // then
         CryptoAssetSource source = source(assetUuid, cbomUuid);
         assertThat(source.getOccurrenceCount()).isEqualTo(reported);
         assertThat(jdbcTemplate.queryForList("""

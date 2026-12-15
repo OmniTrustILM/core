@@ -20,7 +20,8 @@ class OccurrenceSearchProjectionTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"1.6", "1.7"})
-    void projectsOnlyObservedEndpointsWithoutProducerExtensions(String specVersion) throws JsonProcessingException {
+    void projectsObservedEndpoints_whenProducerHasNoExtensions(String specVersion) throws Exception {
+        // given
         JsonNode document = MAPPER.readTree("""
                 {
                     "bomFormat":"CycloneDX","specVersion":"%s",
@@ -46,8 +47,11 @@ class OccurrenceSearchProjectionTest {
                     ]
                 }
                 """.formatted(specVersion));
-        var extracted = EXTRACTOR.extract(document).assets().getFirst();
 
+        // when
+        CbomAssetExtractor.ExtractedAsset extracted = EXTRACTOR.extract(document).assets().getFirst();
+
+        // then
         assertThat(extracted.application()).isEqualTo("orders-app");
         assertThat(extracted.searchOccurrences())
                 .containsExactly(
@@ -61,10 +65,14 @@ class OccurrenceSearchProjectionTest {
     }
 
     @Test
-    void lensUsesStructuredOccurrenceHostAndMatchingServiceRef() throws JsonProcessingException {
+    void projectsLensFacts_whenStructuredEvidenceMatches() throws Exception {
+        // given
         var document = lensDocument("build-host.test", true);
-        var extracted = EXTRACTOR.extract(document).assets().getFirst();
 
+        // when
+        CbomAssetExtractor.ExtractedAsset extracted = EXTRACTOR.extract(document).assets().getFirst();
+
+        // then
         assertThat(extracted.application()).isNull();
         assertThat(extracted.searchOccurrences())
                 .containsExactly(
@@ -79,10 +87,14 @@ class OccurrenceSearchProjectionTest {
     }
 
     @Test
-    void missingOrUnfamiliarProducerMetadataLeavesAmbiguousServiceAndHostUnknown() throws JsonProcessingException {
+    void omitsAmbiguousFacts_whenProducerMetadataIsUnfamiliar() throws Exception {
+        // given
         var document = lensDocument("build-host.test", false);
-        var extracted = EXTRACTOR.extract(document).assets().getFirst();
 
+        // when
+        CbomAssetExtractor.ExtractedAsset extracted = EXTRACTOR.extract(document).assets().getFirst();
+
+        // then
         assertThat(extracted.application()).isNull();
         assertThat(extracted.searchOccurrences()).hasSize(3).allSatisfy(observation -> {
             assertThat(observation.producerHost()).isNull();
@@ -92,7 +104,8 @@ class OccurrenceSearchProjectionTest {
     }
 
     @Test
-    void arbitraryOptionalTextCannotBlockExtractionOrSupplyASearchFact() throws JsonProcessingException {
+    void omitsSearchFacts_whenOptionalMetadataIsInvalid() throws Exception {
+        // given
         JsonNode document = MAPPER.readTree("""
                 {"metadata":{"component":{"type":"application","name":"ignored"},
                   "properties":[{"name":"unknown:observation:v1","value":"arbitrary"}]},
@@ -101,15 +114,18 @@ class OccurrenceSearchProjectionTest {
                 """);
         ((ObjectNode) document.path("metadata").path("component")).put("name", "a\0b");
 
-        var extracted = EXTRACTOR.extract(document).assets().getFirst();
+        // when
+        CbomAssetExtractor.ExtractedAsset extracted = EXTRACTOR.extract(document).assets().getFirst();
 
+        // then
         assertThat(extracted.componentName()).isEqualTo("known-asset");
         assertThat(extracted.application()).isNull();
         assertThat(extracted.searchOccurrences()).isEmpty();
     }
 
     @Test
-    void occurrencePointersSurviveEvidenceCappingAndCoalescence() throws JsonProcessingException {
+    void preservesOccurrencePointers_whenEvidenceIsCappedAndCoalesced() throws Exception {
+        // given
         var document = (ObjectNode) MAPPER.readTree("""
                 {"components":[
                   {"type":"cryptographic-asset","name":"AES-256-GCM","bom-ref":"first",
@@ -127,10 +143,14 @@ class OccurrenceSearchProjectionTest {
                 .range(0, 51)
                 .forEach(index -> occurrences.addObject().put("location", "tcp://endpoint.test:" + (9000 + index)));
 
-        var assets = EXTRACTOR.extract(document).assets();
-        var coalesced = CbomAssetExtractor.ExtractedAsset.coalesceByIdentity(assets, asset -> 0).getFirst();
+        // when
+        List<CbomAssetExtractor.ExtractedAsset> assets = EXTRACTOR.extract(document).assets();
+        CbomAssetExtractor.ExtractedAsset coalesced = CbomAssetExtractor.ExtractedAsset
+                .coalesceByIdentity(assets, asset -> 0)
+                .getFirst();
         List<OccurrenceSearchProjection.Observation> search = coalesced.searchOccurrences();
 
+        // then
         assertThat(search).hasSize(52);
         assertThat(search.get(1))
                 .isEqualTo(new OccurrenceSearchProjection.Observation(1, "second", 1, "tcp://endpoint.test:9000", null,
@@ -143,13 +163,17 @@ class OccurrenceSearchProjectionTest {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 3})
-    void collectsAtMostOneOverflowObservationForAComponent(int extra) {
+    void boundsProjectedObservations_whenComponentReachesTheLimit(int extra) {
+        // given
         int limit = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
         ObjectNode document = MAPPER.createObjectNode();
         var components = document.putArray("components");
         appendAlgorithm(components.addObject(), "first", limit + extra);
 
-        var extracted = EXTRACTOR.extract(document).assets().getFirst();
+        // when
+        CbomAssetExtractor.ExtractedAsset extracted = EXTRACTOR.extract(document).assets().getFirst();
+
+        // then
         assertThat(extracted.reportedOccurrences()).isEqualTo(limit + extra);
         int collected = limit + Math.min(extra, 1);
         assertThat(extracted.searchOccurrences()).hasSize(collected);
@@ -157,7 +181,8 @@ class OccurrenceSearchProjectionTest {
     }
 
     @Test
-    void coalescingKeepsTheDocumentOrderPrefixAndOverflowAcrossIdenticalComponents() {
+    void preservesDocumentOrder_whenCoalescingBeyondTheLimit() {
+        // given
         int limit = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
         int firstCount = limit / 2;
         ObjectNode document = MAPPER.createObjectNode();
@@ -166,11 +191,15 @@ class OccurrenceSearchProjectionTest {
         appendAlgorithm(components.addObject(), "second", limit);
         appendAlgorithm(components.addObject(), "third", 2);
 
-        var assets = EXTRACTOR.extract(document).assets();
-        var coalesced = CbomAssetExtractor.ExtractedAsset.coalesceByIdentity(assets, asset -> 0).getFirst();
+        // when
+        List<CbomAssetExtractor.ExtractedAsset> assets = EXTRACTOR.extract(document).assets();
+        CbomAssetExtractor.ExtractedAsset coalesced = CbomAssetExtractor.ExtractedAsset
+                .coalesceByIdentity(assets, asset -> 0)
+                .getFirst();
 
+        // then
         assertThat(coalesced.reportedOccurrences()).isEqualTo(firstCount + limit + 2);
-        var search = coalesced.searchOccurrences();
+        List<OccurrenceSearchProjection.Observation> search = coalesced.searchOccurrences();
         assertThat(search).hasSize(limit + 1);
         assertThat(search.get(firstCount - 1).componentRef()).isEqualTo("first");
         assertThat(search.get(firstCount).componentRef()).isEqualTo("second");

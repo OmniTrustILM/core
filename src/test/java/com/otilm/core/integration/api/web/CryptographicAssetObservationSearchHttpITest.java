@@ -29,8 +29,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
@@ -83,45 +87,100 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
         observe(hidden, "internal-payroll", OffsetDateTime.now(), observation("scanner-two.test", "backoffice", 8443));
     }
 
-    @Test
-    void searchesFieldsAndRequiresTheSameOccurrenceWithoutDuplicatingTheAsset() throws Exception {
-        expectMatch(eq("APPLICATION", "\"payments\""));
-        expectMatch(eq("PRODUCER_HOST", "\"scanner-one.test\""));
-        expectMatch(eq("SERVICE", "\"frontdoor\""));
-        expectMatch(eq("PORT", "443"));
-        expectMatch(eq("SERVICE", "\"frontdoor\""), eq("PORT", "443"));
+    @ParameterizedTest
+    @MethodSource("matchingFilters")
+    void matchesAsset_whenObservationFiltersMatch(List<String> terms) throws Exception {
+        // given — two current source revisions share the asset
+        String[] filters = terms.toArray(String[]::new);
 
-        expectNoMatch(eq("SERVICE", "\"frontdoor\""), eq("PORT", "9443"));
-        expectNoMatch(eq("SERVICE", "\"frontdoor\""), eq("PORT", "8443"));
-        expectNoMatch(eq("APPLICATION", "\"payments\""), eq("PORT", "8443"));
-        expectNoMatch(eq("PRODUCER_HOST", "\"endpoint.test\""));
-        expectNoMatch(eq("PRODUCER_HOST", "\"ecdsa\""));
-        expectNoMatch(eq("SERVICE", "\"unrelated\""));
-        search(eq("PORT", "443.5")).andExpect(status().isUnprocessableContent());
-        search(eq("PORT", "65536")).andExpect(status().isUnprocessableContent());
+        // when
+        ResultActions response = search(filters);
+
+        // then
+        response
+                .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(1),
+                        jsonPath("$.items[0].uuid").value(assetUuid.toString()));
+    }
+
+    @ParameterizedTest
+    @MethodSource("nonmatchingFilters")
+    void omitsAsset_whenFiltersLackSameOccurrenceEvidence(List<String> terms) throws Exception {
+        // given — attributes of the observations differ across current sources
+        String[] filters = terms.toArray(String[]::new);
+
+        // when
+        ResultActions response = search(filters);
+
+        // then
+        assertNoMatch(response);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidObservationFilters")
+    void rejectsFilter_whenObservationValueOrOperatorIsInvalid(String filter) throws Exception {
+        // given — the request names an invalid observation operand or operator
+
+        // when
+        ResultActions response = search(filter);
+
+        // then
+        response.andExpect(status().isUnprocessableContent());
     }
 
     @Test
-    void limitsMatchesCatalogueValuesAndProvenanceToAllowedSources() throws Exception {
+    void returnsPreview_whenTheMatchingSourceIsVisible() throws Exception {
+        // given
         restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
 
-        search(eq("SERVICE", "\"frontdoor\""), eq("PORT", "443"))
+        // when
+        ResultActions response = search(eq("SERVICE", "\"frontdoor\""), eq("PORT", "443"));
+
+        // then
+        response
                 .andExpectAll(status().isOk(),
                         jsonPath("$.items[0].matchingSource.cbomUuid").value(visible.getUuid().toString()),
                         jsonPath("$.items[0].matchingSource.version").value(7),
                         jsonPath("$.items[0].matchingSource.observation.port").value(443),
                         jsonPath("$.items[0].matchingSource.observation.componentRef").value("certificate-component"));
-        expectNoMatch(eq("SERVICE", "\"backoffice\""));
-        expectNoMatch(eq("APPLICATION", "\"internal-payroll\""));
-        expectNoMatch(eq("PRODUCER_HOST", "\"scanner-two.test\""));
-        expectNoMatch(eq("PORT", "8443"));
+    }
 
-        String catalogue = catalogue();
-        assertThat(catalogue)
+    @ParameterizedTest
+    @MethodSource("hiddenSourceFilters")
+    void omitsAsset_whenTheMatchingSourceIsHidden(String filter) throws Exception {
+        // given
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
+
+        // when
+        ResultActions response = search(filter);
+
+        // then
+        assertNoMatch(response);
+    }
+
+    @Test
+    void offersOnlyVisibleSuggestions_whenOneSourceIsHidden() throws Exception {
+        // given
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
+
+        // when
+        String values = catalogue();
+
+        // then
+        assertThat(values)
                 .contains("payments", "frontdoor", "scanner-one.test")
                 .doesNotContain("backoffice", "internal-payroll", "scanner-two.test");
-        mockMvc
-                .perform(get(INVENTORY + "/" + assetUuid))
+    }
+
+    @Test
+    void returnsOnlyVisibleProvenance_whenOneSourceIsHidden() throws Exception {
+        // given
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
+
+        // when
+        ResultActions response = mockMvc.perform(get(INVENTORY + "/" + assetUuid));
+
+        // then
+        response
                 .andExpectAll(status().isOk(), jsonPath("$.sources.length()").value(1),
                         jsonPath("$.sources[0].cbomUuid").value(visible.getUuid().toString()),
                         jsonPath("$.sources[0].version").value(7),
@@ -131,37 +190,120 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
                                 .value("certificate-component"),
                         jsonPath("$.sources[0].observations[?(@.port == 443)].location")
                                 .value("https://endpoint.test:443"));
-
-        denyObjectAccess(Resource.CBOM, ResourceAction.LIST);
-        expectNoMatch(eq("SERVICE", "\"frontdoor\""));
-        String emptyCatalogue = catalogue();
-        assertThat(emptyCatalogue).contains("CBOM_ASSET_SERVICE").doesNotContain("frontdoor");
-        mockMvc
-                .perform(get(INVENTORY + "/" + assetUuid))
-                .andExpectAll(status().isOk(), jsonPath("$.sources").isEmpty());
     }
 
     @Test
-    void listOnlyCallerCannotUseNewObservationFiltersOrSeeSuggestions() throws Exception {
-        denyObjectAccess(Resource.CBOM, ResourceAction.DETAIL);
-        denyResourceAccess(Resource.CBOM, ResourceAction.DETAIL);
+    void hidesEverythingFromObservationSearch_whenCbomListIsDenied() throws Exception {
+        // given
+        denyObjectAccess(Resource.CBOM, ResourceAction.LIST);
 
-        expectNoMatch(eq("APPLICATION", "\"payments\""));
-        expectNoMatch(eq("PRODUCER_HOST", "\"scanner-one.test\""));
-        expectNoMatch(eq("SERVICE", "\"frontdoor\""));
-        expectNoMatch(eq("PORT", "443"));
-        searchPage("/v1/cboms/" + visible.getUuid() + "/assets", 1, eq("SERVICE", "\"frontdoor\""))
-                .andExpect(status().isForbidden());
+        // when
+        ResultActions response = search(eq("SERVICE", "\"frontdoor\""));
 
-        assertThat(catalogue())
+        // then
+        assertNoMatch(response);
+    }
+
+    @Test
+    void hidesSuggestedValues_whenCbomListIsDenied() throws Exception {
+        // given
+        denyObjectAccess(Resource.CBOM, ResourceAction.LIST);
+
+        // when
+        String values = catalogue();
+
+        // then
+        assertThat(values).contains("CBOM_ASSET_SERVICE").doesNotContain("frontdoor");
+    }
+
+    @Test
+    void hidesSourcesOnAssetDetail_whenCbomListIsDenied() throws Exception {
+        // given
+        denyObjectAccess(Resource.CBOM, ResourceAction.LIST);
+
+        // when
+        ResultActions response = mockMvc.perform(get(INVENTORY + "/" + assetUuid));
+
+        // then
+        response.andExpectAll(status().isOk(), jsonPath("$.sources").isEmpty());
+    }
+
+    @ParameterizedTest
+    @MethodSource("listOnlyFilters")
+    void omitsAssetFromObservationSearch_whenCallerOnlyHasCbomList(String filter) throws Exception {
+        // given
+        denyCbomDetail();
+
+        // when
+        ResultActions response = search(filter);
+
+        // then
+        assertNoMatch(response);
+    }
+
+    @Test
+    void deniesRevisionContributionListing_whenCallerOnlyHasCbomList() throws Exception {
+        // given
+        denyCbomDetail();
+        String contributed = "/v1/cboms/" + visible.getUuid() + "/assets";
+
+        // when
+        ResultActions response = searchPage(contributed, 1, eq("SERVICE", "\"frontdoor\""));
+
+        // then
+        response.andExpect(status().isForbidden());
+    }
+
+    @Test
+    void hidesSuggestions_whenCallerOnlyHasCbomList() throws Exception {
+        // given
+        denyCbomDetail();
+
+        // when
+        String values = catalogue();
+
+        // then
+        assertThat(values)
                 .contains("CBOM_ASSET_APPLICATION", "CBOM_ASSET_PRODUCER_HOST", "CBOM_ASSET_SERVICE", "CBOM_ASSET_PORT")
                 .doesNotContain("payments", "scanner-one.test", "frontdoor", "internal-payroll");
-        search(eq("SOURCE_CBOM", "\"urn:uuid:allowed\""))
+    }
+
+    @Test
+    void preservesLegacySourceFilter_whenCallerOnlyHasCbomList() throws Exception {
+        // given
+        denyCbomDetail();
+
+        // when
+        ResultActions response = search(eq("SOURCE_CBOM", "\"urn:uuid:allowed\""));
+
+        // then
+        response
                 .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(1),
                         jsonPath("$.items[0].matchingSource").doesNotExist());
-        mockMvc.perform(get("/v1/cboms/" + visible.getUuid())).andExpect(status().isForbidden());
-        mockMvc
-                .perform(get(INVENTORY + "/" + assetUuid))
+    }
+
+    @Test
+    void deniesCbomDetail_whenCallerOnlyHasCbomList() throws Exception {
+        // given
+        denyCbomDetail();
+
+        // when
+        ResultActions response = mockMvc.perform(get("/v1/cboms/" + visible.getUuid()));
+
+        // then
+        response.andExpect(status().isForbidden());
+    }
+
+    @Test
+    void preservesLegacyFieldsOnAssetDetail_whenCallerOnlyHasCbomList() throws Exception {
+        // given
+        denyCbomDetail();
+
+        // when
+        ResultActions response = mockMvc.perform(get(INVENTORY + "/" + assetUuid));
+
+        // then
+        response
                 .andExpectAll(status().isOk(), jsonPath("$.sourceCbomCount").value(2),
                         jsonPath("$.sources[0].serialNumber").value(visible.getSerialNumber()),
                         jsonPath("$.sources[0].occurrenceCount").value(2), jsonPath("$.sources[0].payload").isMap(),
@@ -170,21 +312,61 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
     }
 
     @Test
-    void intersectsListAndDetailGrantsOnTheSameSupportingRevision() throws Exception {
+    void omitsAssetFromObservationSearch_whenListAndDetailGrantsAreDisjoint() throws Exception {
+        // given
         restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
         restrictObjectAccess(Resource.CBOM, ResourceAction.DETAIL, List.of(hidden.getUuid()));
 
-        expectNoMatch(eq("APPLICATION", "[\"payments\",\"internal-payroll\"]"));
-        assertThat(catalogue()).doesNotContain("payments", "frontdoor", "internal-payroll", "backoffice");
-        mockMvc
-                .perform(get(INVENTORY + "/" + assetUuid))
+        // when
+        ResultActions response = search(eq("APPLICATION", "[\"payments\",\"internal-payroll\"]"));
+
+        // then
+        assertNoMatch(response);
+    }
+
+    @Test
+    void hidesSuggestions_whenListAndDetailGrantsAreDisjoint() throws Exception {
+        // given
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
+        restrictObjectAccess(Resource.CBOM, ResourceAction.DETAIL, List.of(hidden.getUuid()));
+
+        // when
+        String values = catalogue();
+
+        // then
+        assertThat(values).doesNotContain("payments", "frontdoor", "internal-payroll", "backoffice");
+    }
+
+    @Test
+    void hidesObservationDetails_whenListAndDetailGrantsAreDisjoint() throws Exception {
+        // given
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
+        restrictObjectAccess(Resource.CBOM, ResourceAction.DETAIL, List.of(hidden.getUuid()));
+
+        // when
+        ResultActions response = mockMvc.perform(get(INVENTORY + "/" + assetUuid));
+
+        // then
+        response
                 .andExpectAll(status().isOk(), jsonPath("$.sources.length()").value(1),
                         jsonPath("$.sources[0].cbomUuid").value(visible.getUuid().toString()),
                         jsonPath("$.sources[0].application").doesNotExist(),
                         jsonPath("$.sources[0].observations").doesNotExist());
+    }
 
+    @Test
+    void opensExactRevision_whenListAndDetailGrantsOverlap() throws Exception {
+        // given
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
         restrictObjectAccess(Resource.CBOM, ResourceAction.DETAIL, List.of(visible.getUuid(), hidden.getUuid()));
-        String response = search(eq("APPLICATION", "[\"payments\",\"internal-payroll\"]"), eq("PORT", "[443,8443]"))
+        String application = eq("APPLICATION", "[\"payments\",\"internal-payroll\"]");
+        String port = eq("PORT", "[443,8443]");
+
+        // when
+        ResultActions result = search(application, port);
+
+        // then
+        String response = result
                 .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(1),
                         jsonPath("$.items[0].matchingSource.cbomUuid").value(visible.getUuid().toString()),
                         jsonPath("$.items[0].matchingSource.version").value(7),
@@ -193,18 +375,34 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
                 .getResponse()
                 .getContentAsString();
         verifyExactRevisionLookup(JsonPath.read(response, "$.items[0].matchingSource.cbomUuid"));
-        assertThat(catalogue()).contains("payments", "frontdoor").doesNotContain("internal-payroll", "backoffice");
     }
 
     @Test
-    void showsAuthorizedObservationsAndApplicationOnlySourcesInAssetDetail() throws Exception {
+    void offersOnlyAuthorizedSuggestions_whenListAndDetailGrantsOverlap() throws Exception {
+        // given
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
+        restrictObjectAccess(Resource.CBOM, ResourceAction.DETAIL, List.of(visible.getUuid(), hidden.getUuid()));
+
+        // when
+        String values = catalogue();
+
+        // then
+        assertThat(values).contains("payments", "frontdoor").doesNotContain("internal-payroll", "backoffice");
+    }
+
+    @Test
+    void returnsAuthorizedSourceFacts_whenAssetHasMixedCoverageAndPermissions() throws Exception {
+        // given
         Cbom applicationOnly = cbom("application-only", 13);
         observe(applicationOnly, "catalogue", OffsetDateTime.now());
         restrictObjectAccess(Resource.CBOM, ResourceAction.DETAIL,
                 List.of(visible.getUuid(), applicationOnly.getUuid()));
 
-        mockMvc
-                .perform(get(INVENTORY + "/" + assetUuid))
+        // when
+        ResultActions response = mockMvc.perform(get(INVENTORY + "/" + assetUuid));
+
+        // then
+        response
                 .andExpectAll(status().isOk(), jsonPath("$.sources.length()").value(3),
                         jsonPath("$.sources[?(@.version == 7)].application").value("payments"),
                         jsonPath("$.sources[?(@.version == 7)].observations[?(@.port == 443)].service")
@@ -216,35 +414,68 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
     }
 
     @Test
-    void validatesObservationValuesAndOperators() throws Exception {
-        expectMatch(eq("PORT", "[443,9443]"));
-        search(eq("PORT", "null")).andExpect(status().isUnprocessableContent());
-        search(eq("PORT", "[]")).andExpect(status().isUnprocessableContent());
-        search(eq("PORT", "0")).andExpect(status().isUnprocessableContent());
-        search(eq("APPLICATION", "42")).andExpect(status().isUnprocessableContent());
-        search(eq("APPLICATION", "\" \"")).andExpect(status().isUnprocessableContent());
-        search(eq("APPLICATION", "\"\\u0000\"")).andExpect(status().isUnprocessableContent());
-        search(eq("SERVICE", "\"frontdoor\"").replace("EQUALS", "NOT_EQUALS"))
-                .andExpect(status().isUnprocessableContent());
-    }
+    void acceptsPortChoices_whenMultipleValidValuesAreSent() throws Exception {
+        // given
+        String filter = eq("PORT", "[443,9443]");
 
-    @Test
-    void scopesExactRevisionListingsAndSuggestionsToBothResourceScopes() throws Exception {
-        String contributed = "/v1/cboms/" + visible.getUuid() + "/assets";
-        searchPage(contributed, 1, eq("SERVICE", "\"backoffice\""))
-                .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(0));
-        searchPage(contributed, 1, eq("SERVICE", "\"frontdoor\""))
+        // when
+        ResultActions response = search(filter);
+
+        // then
+        response
                 .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(1),
-                        jsonPath("$.items[0].matchingSource.cbomUuid").value(visible.getUuid().toString()));
+                        jsonPath("$.items[0].uuid").value(assetUuid.toString()));
+    }
 
-        restrictObjectAccess(Resource.CRYPTO_ASSET, ResourceAction.LIST, List.of());
-        expectNoMatch(eq("SERVICE", "\"frontdoor\""));
-        String catalogue = catalogue();
-        assertThat(catalogue).contains("CBOM_ASSET_SERVICE").doesNotContain("frontdoor", "payments");
+    @ParameterizedTest
+    @ValueSource(strings = {"backoffice", "frontdoor"})
+    void scopesContributedAssets_whenFilteringAnExactRevision(String service) throws Exception {
+        // given
+        String contributed = "/v1/cboms/" + visible.getUuid() + "/assets";
+        String filter = eq("SERVICE", "\"" + service + "\"");
+
+        // when
+        ResultActions response = searchPage(contributed, 1, filter);
+
+        // then
+        if ("frontdoor".equals(service)) {
+            response
+                    .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(1),
+                            jsonPath("$.items[0].matchingSource.cbomUuid").value(visible.getUuid().toString()));
+        } else {
+            response.andExpectAll(status().isOk(), jsonPath("$.totalItems").value(0));
+        }
     }
 
     @Test
-    void pagesSharedClaimsByAssetAndServesTheSameTotalForAnEmptyPage() throws Exception {
+    void omitsAssetFromObservationSearch_whenAssetListIsDenied() throws Exception {
+        // given
+        restrictObjectAccess(Resource.CRYPTO_ASSET, ResourceAction.LIST, List.of());
+        String filter = eq("SERVICE", "\"frontdoor\"");
+
+        // when
+        ResultActions response = search(filter);
+
+        // then
+        assertNoMatch(response);
+    }
+
+    @Test
+    void hidesSuggestedValues_whenAssetListIsDenied() throws Exception {
+        // given
+        restrictObjectAccess(Resource.CRYPTO_ASSET, ResourceAction.LIST, List.of());
+
+        // when
+        String values = catalogue();
+
+        // then
+        assertThat(values).contains("CBOM_ASSET_SERVICE").doesNotContain("frontdoor", "payments");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3})
+    void preservesAssetTotal_whenPagingSharedClaims(int page) throws Exception {
+        // given
         CryptoAssetIdentityFields identity = new CryptoAssetIdentityFields(CryptographicAssetType.ALGORITHM, "SHA-256",
                 "2.16.840.1.101.3.4.2.1", "sha2", "hash", null, null, null, null, null);
         UUID secondAsset = assetWriter.upsertIdentity(AssetRowKeys.forFields(identity), identity, null);
@@ -252,20 +483,24 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
         sourceWriter
                 .upsertSource(secondAsset, visible.getUuid(), Map.of(), List.of(), 1, List.of("certificate-component"),
                         "payments", List.of(another), OffsetDateTime.now());
-
         String filter = eq("PRODUCER_HOST", "\"SCANNER-ONE.TEST\"");
-        searchPage(INVENTORY, 1, filter)
-                .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(2),
-                        jsonPath("$.items[0].uuid").value(assetUuid.toString()));
-        searchPage(INVENTORY, 2, filter)
-                .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(2),
-                        jsonPath("$.items[0].uuid").value(secondAsset.toString()));
-        searchPage(INVENTORY, 3, filter)
-                .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(2), jsonPath("$.items").isEmpty());
+
+        // when
+        ResultActions response = searchPage(INVENTORY, page, filter);
+
+        // then
+        response.andExpectAll(status().isOk(), jsonPath("$.totalItems").value(2));
+        if (page == 3) {
+            response.andExpect(jsonPath("$.items").isEmpty());
+        } else {
+            UUID expectedAsset = page == 1 ? assetUuid : secondAsset;
+            response.andExpect(jsonPath("$.items[0].uuid").value(expectedAsset.toString()));
+        }
     }
 
     @Test
-    void showsTheSupportingObservationBeyondTheDetailSample() throws Exception {
+    void returnsSupportingObservation_whenMatchIsBeyondDetailSample() throws Exception {
+        // given
         List<Observation> observations = IntStream
                 .range(0, 60)
                 .mapToObj(index -> new Observation(null, "certificate-component", index,
@@ -279,7 +514,12 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
         mockMvc
                 .perform(get(INVENTORY + "/" + assetUuid))
                 .andExpectAll(status().isOk(), jsonPath("$.sources[0].observations.length()").value(50));
-        search(eq("PORT", "41059"))
+
+        // when
+        ResultActions response = search(eq("PORT", "41059"));
+
+        // then
+        response
                 .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(1),
                         jsonPath("$.items[0].matchingSource.cbomUuid").value(visible.getUuid().toString()),
                         jsonPath("$.items[0].matchingSource.observation.occurrenceIndex").value(59),
@@ -287,7 +527,8 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
     }
 
     @Test
-    void incompleteLensReplayPreservesHistoryWithoutMakingItSearchableAsCurrent() throws Exception {
+    void preservesRetainedEvidence_whenAnIncompleteLensRevisionIsReplayed() throws Exception {
+        // given
         Cbom initial = cbom("lens-revision", 1);
         JsonNode observed = lensObservation(initial, "original-lens-app", "original-producer.test", "original-tls");
         OffsetDateTime seen = OffsetDateTime.now().minusMinutes(5);
@@ -306,6 +547,7 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
         String observedAsset = JsonPath.read(response, "$.items[0].uuid");
         assertThat(catalogue()).contains("original-lens-app", "original-producer.test", "original-tls");
 
+        // when
         Cbom interrupted = cbom("lens-revision", 2);
         JsonNode incomplete = CbomIngestTestFixtures
                 .read("""
@@ -321,6 +563,8 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
         assertThat(
                 ingestService.ingest(interrupted.getUuid(), incomplete, seen.plusMinutes(1), CbomSyncPolicy.DEFAULTS))
                 .isEqualTo(IngestOutcome.INGESTED);
+
+        // then
         assertNoOriginalObservationMatch();
         assertThat(catalogue()).doesNotContain("original-lens-app", "original-producer.test", "original-tls");
         mockMvc
@@ -369,6 +613,46 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
                 .perform(get(INVENTORY + "/" + observedAsset))
                 .andExpectAll(status().isOk(), jsonPath("$.sources[0].cbomUuid").value(resumed.getUuid().toString()),
                         jsonPath("$.revisionEvidence").isEmpty());
+    }
+
+    private static Stream<List<String>> matchingFilters() {
+        return Stream
+                .of(List.of(eq("APPLICATION", "\"payments\"")), List.of(eq("PRODUCER_HOST", "\"scanner-one.test\"")),
+                        List.of(eq("SERVICE", "\"frontdoor\"")), List.of(eq("PORT", "443")),
+                        List.of(eq("SERVICE", "\"frontdoor\""), eq("PORT", "443")));
+    }
+
+    private static Stream<List<String>> nonmatchingFilters() {
+        return Stream
+                .of(List.of(eq("SERVICE", "\"frontdoor\""), eq("PORT", "9443")),
+                        List.of(eq("SERVICE", "\"frontdoor\""), eq("PORT", "8443")),
+                        List.of(eq("APPLICATION", "\"payments\""), eq("PORT", "8443")),
+                        List.of(eq("PRODUCER_HOST", "\"endpoint.test\"")), List.of(eq("PRODUCER_HOST", "\"ecdsa\"")),
+                        List.of(eq("SERVICE", "\"unrelated\"")));
+    }
+
+    private static Stream<String> invalidObservationFilters() {
+        return Stream
+                .of(eq("PORT", "443.5"), eq("PORT", "65536"), eq("PORT", "null"), eq("PORT", "[]"), eq("PORT", "0"),
+                        eq("APPLICATION", "42"), eq("APPLICATION", "\" \""), eq("APPLICATION", "\"\\u0000\""),
+                        eq("SERVICE", "\"frontdoor\"").replace("EQUALS", "NOT_EQUALS"));
+    }
+
+    private static Stream<String> hiddenSourceFilters() {
+        return Stream
+                .of(eq("SERVICE", "\"backoffice\""), eq("APPLICATION", "\"internal-payroll\""),
+                        eq("PRODUCER_HOST", "\"scanner-two.test\""), eq("PORT", "8443"));
+    }
+
+    private static Stream<String> listOnlyFilters() {
+        return Stream
+                .of(eq("APPLICATION", "\"payments\""), eq("PRODUCER_HOST", "\"scanner-one.test\""),
+                        eq("SERVICE", "\"frontdoor\""), eq("PORT", "443"));
+    }
+
+    private void denyCbomDetail() {
+        denyObjectAccess(Resource.CBOM, ResourceAction.DETAIL);
+        denyResourceAccess(Resource.CBOM, ResourceAction.DETAIL);
     }
 
     private void assertNoOriginalObservationMatch() throws Exception {
@@ -432,14 +716,12 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
                                 producer));
     }
 
-    private void expectMatch(String... filters) throws Exception {
-        search(filters)
-                .andExpectAll(status().isOk(), jsonPath("$.totalItems").value(1),
-                        jsonPath("$.items[0].uuid").value(assetUuid.toString()));
+    private void expectNoMatch(String... filters) throws Exception {
+        assertNoMatch(search(filters));
     }
 
-    private void expectNoMatch(String... filters) throws Exception {
-        search(filters).andExpectAll(status().isOk(), jsonPath("$.totalItems").value(0), jsonPath("$.items").isEmpty());
+    private static void assertNoMatch(ResultActions response) throws Exception {
+        response.andExpectAll(status().isOk(), jsonPath("$.totalItems").value(0), jsonPath("$.items").isEmpty());
     }
 
     private ResultActions search(String... filters) throws Exception {

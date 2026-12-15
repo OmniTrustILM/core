@@ -2,6 +2,7 @@ package com.otilm.core.integration.migration;
 
 import com.otilm.core.util.BaseSpringBootTest;
 import java.nio.charset.StandardCharsets;
+import java.sql.ResultSet;
 import javax.sql.DataSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -19,7 +20,8 @@ class CryptoAssetOccurrenceSearchMigrationITest extends BaseSpringBootTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void reoffersOnlyCurrentContributionsOnUpgrade(boolean seeded) throws Exception {
+    void reoffersCurrentContributions_whenUpgrading(boolean seeded) throws Exception {
+        // given
         try (var connection = dataSource.getConnection(); var sql = connection.createStatement()) {
             connection.setAutoCommit(false);
             try {
@@ -47,8 +49,12 @@ class CryptoAssetOccurrenceSearchMigrationITest extends BaseSpringBootTest {
                             SELECT uuid FROM cbom WHERE serial_number IN ('serial', 'failed');
                             """);
                 }
+
+                // when
                 sql.execute(new ClassPathResource(MIGRATION).getContentAsString(StandardCharsets.UTF_8));
-                try (var rows = sql.executeQuery("""
+
+                // then
+                try (ResultSet rows = sql.executeQuery("""
                         SELECT count(s.application) AS projected_subjects,
                                (SELECT count(*) FROM crypto_asset_search_occurrence) AS projected_occurrences,
                                (SELECT count(*) FROM cbom WHERE asset_sync_state = 'PENDING') AS pending,

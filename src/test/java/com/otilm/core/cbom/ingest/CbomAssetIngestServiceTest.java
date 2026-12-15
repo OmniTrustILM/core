@@ -90,14 +90,17 @@ class CbomAssetIngestServiceTest {
     private final CbomHeaderCountsWriter headerCountsWriter = mock(CbomHeaderCountsWriter.class);
 
     @Test
-    void everyAssetIsStoredWithItsSourceAndTheCbomReadsSynced() {
+    void storesAssetSources_whenCbomSyncSucceeds() {
+        // given
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
         UUID firstAsset = UUID.randomUUID();
         UUID secondAsset = UUID.randomUUID();
         when(assetWriter.upsertIdentity(anyString(), any(), any())).thenReturn(firstAsset, secondAsset);
 
+        // when
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 1);
 
+        // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         verify(assetWriter, times(2)).upsertIdentity(anyString(), any(), any());
         verify(sourceWriter, times(2))
@@ -649,12 +652,15 @@ class CbomAssetIngestServiceTest {
      * a time the last component would replace the first's payload and count; folded here they add up.
      */
     @Test
-    void componentsThatKeyAsOneAssetAreWrittenOnce() {
+    void writesOneSource_whenComponentsShareAnAsset() {
+        // given
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
 
+        // when
         ingest(theSameAlgorithmTwice(), 100);
 
+        // then
         ArgumentCaptor<Integer> occurrences = ArgumentCaptor.forClass(Integer.class);
         ArgumentCaptor<List<Map<String, Object>>> evidence = ArgumentCaptor.forClass(List.class);
         verify(sourceWriter, times(1))
@@ -668,16 +674,19 @@ class CbomAssetIngestServiceTest {
     /** The refs travel with the asset to its source row, folded per asset: they are what the CBOM page links by. */
     @Test
     @SuppressWarnings("unchecked")
-    void eachAssetsFoldedBomRefsReachItsSourceRow() {
+    void writesFoldedBomRefs_whenComponentsShareAnAsset() {
+        // given
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
 
+        // when
         ingest(CbomIngestTestFixtures
                 .documentOf(CbomIngestTestFixtures.algorithmWithRef("AES-256", "crypto/aes"),
                         CbomIngestTestFixtures.algorithmWithRef("RSA-2048", "crypto/rsa"),
                         CbomIngestTestFixtures.algorithmWithRef("AES-256", "crypto/aes-again")),
                 100);
 
+        // then
         ArgumentCaptor<List<String>> refs = ArgumentCaptor.forClass(List.class);
         verify(sourceWriter, times(2))
                 .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), any(), any(), eq(SEEN_AT));
@@ -692,7 +701,8 @@ class CbomAssetIngestServiceTest {
      */
     @Test
     @SuppressWarnings("unchecked")
-    void aRefTooLongToStoreIsLeftOffTheRowAndStillResolvesAReference() {
+    void resolvesReference_whenBomRefExceedsStorageLimit() {
+        // given
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         final Map<String, UUID> uuidByKey = new HashMap<>();
         when(assetWriter.upsertIdentity(anyString(), any(), any()))
@@ -704,8 +714,10 @@ class CbomAssetIngestServiceTest {
                 .documentOf(CbomIngestTestFixtures.algorithmWithRef("SHA256withRSA", tooLong),
                         certificateSignedWith(tooLong));
 
+        // when
         ingest(document, 100);
 
+        // then
         final UUID algorithm = uuidByKey.get(keyOfComponentNamed(document, "SHA256withRSA"));
         final UUID certificate = uuidByKey.get(keyOfComponentNamed(document, "example.com"));
         assertThat(algorithm).isNotNull().isNotEqualTo(certificate);

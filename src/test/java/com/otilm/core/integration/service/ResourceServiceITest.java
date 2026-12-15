@@ -367,9 +367,15 @@ class ResourceServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void cryptoAssetObservationFiltersAreNotOfferedAsRuleConditions() throws NotFoundException {
-        assertThat(resourceService
-                .listResourceRuleFilterFields(Resource.CRYPTO_ASSET, false)
+    void omitsObservationFilters_whenListingCryptoAssetRuleConditions() throws Exception {
+        // given
+        Resource inventory = Resource.CRYPTO_ASSET;
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService.listResourceRuleFilterFields(inventory, false);
+
+        // then
+        assertThat(fields
                 .stream()
                 .flatMap(group -> group.getSearchFieldData().stream())
                 .map(SearchFieldDataDto::getFieldIdentifier))

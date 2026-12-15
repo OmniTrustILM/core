@@ -510,13 +510,19 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
     // ---- the ratified search surface ----
 
     @Test
-    void theCryptoAssetFieldsAreRoutableUnderTheirOwnResource() {
+    void routesCryptoAssetFields_whenResolvingResources() {
+        // given
+        Resource inventory = Resource.CRYPTO_ASSET;
+
+        // when
+        List<FilterField> inventoryFields = FilterField.getEnumsForResource(inventory);
         List<FilterField> cryptoAssetFields = Arrays
                 .stream(FilterField.values())
                 .filter(field -> field.getFieldAttribute() != null)
                 .filter(field -> field.getFieldAttribute().getDeclaringType().getJavaType() == CryptoAsset.class)
                 .toList();
 
+        // then
         assertThat(cryptoAssetFields)
                 .describedAs("the whole crypto-asset filter set is declared, and identity_key is not in it")
                 .containsExactly(FilterField.CBOM_ASSET_TYPE, FilterField.CBOM_ASSET_NAME, FilterField.CBOM_ASSET_OID,
@@ -530,7 +536,7 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
                         + "gets its own search surface rather than borrowing the CBOM one")
                 .allSatisfy(field -> assertThat(field.getRootResource()).isEqualTo(Resource.CRYPTO_ASSET));
         // Free text and source observation fields still root at CRYPTO_ASSET even when they read other tables.
-        assertThat(FilterField.getEnumsForResource(Resource.CRYPTO_ASSET))
+        assertThat(inventoryFields)
                 .describedAs("CRYPTO_ASSET serves the crypto-asset fields and nothing else")
                 .containsExactly(FilterField.CBOM_ASSET_TYPE, FilterField.CBOM_ASSET_NAME, FilterField.CBOM_ASSET_OID,
                         FilterField.CBOM_ASSET_ALGORITHM_FAMILY, FilterField.CBOM_ASSET_PRIMITIVE,

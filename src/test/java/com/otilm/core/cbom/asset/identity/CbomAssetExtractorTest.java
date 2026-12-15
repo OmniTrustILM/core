@@ -40,15 +40,20 @@ class CbomAssetExtractorTest {
     // ---------------------------------------------------------------- extraction
 
     @Test
-    void anApplicationSubjectIsProjectedWithTheAssetSource() {
-        var extraction = EXTRACTOR.extract(read("""
+    void projectsApplication_whenMetadataNamesAnApplication() {
+        // given
+        JsonNode document = read("""
                 {"metadata":{"component":{"type":"application","name":"sample-payment-app"}},
                  "components":[{"type":"cryptographic-asset","name":"AES-256-GCM",
                                 "cryptoProperties":{"assetType":"algorithm"}}]}
-                """));
+                """);
 
+        // when
+        CbomAssetExtractor.Extraction extraction = EXTRACTOR.extract(document);
+
+        // then
         assertThat(extraction.assets()).hasSize(1);
-        var asset = extraction.assets().getFirst();
+        CbomAssetExtractor.ExtractedAsset asset = extraction.assets().getFirst();
         assertThat(asset.application()).isEqualTo("sample-payment-app");
     }
 
