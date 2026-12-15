@@ -150,6 +150,43 @@ class CbomScanCoverageTest {
     }
 
     @Test
+    void leavesExactLocationsUnconfirmed_whenLensPropertyIsDuplicated() {
+        // given
+        String failedLoopback = """
+                {"sources":[{"kind":"network","scope":"loopback","outcome":"failed"}]}
+                """;
+        ObjectNode document = documentWithLens(failedLoopback);
+        document
+                .withArray("properties")
+                .addObject()
+                .put("name", "cbom-lens:scan:coverage:v1")
+                .put("value", failedLoopback);
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
+        assertThat(coverage.completeLocations()).isEmpty();
+        assertThat(coverage.scopes())
+                .filteredOn(scope -> "location".equals(scope.kind()))
+                .extracting(CbomScanCoverageDto::outcome)
+                .containsOnly("unknown");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{", "", "null", "{\"sources\":{}}"})
+    void leavesExactLocationsUnconfirmed_whenPresentLensPropertyIsMalformed(String lens) {
+        // given
+        ObjectNode document = documentWithLens(lens);
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
+        assertThat(coverage.completeLocations()).isEmpty();
+    }
+
+    @Test
     void keepsOnlyFileLocationsComplete_whenIncompleteNetworkScopeIsUnknown() {
         // given
         ObjectNode document = documentWithLens("""

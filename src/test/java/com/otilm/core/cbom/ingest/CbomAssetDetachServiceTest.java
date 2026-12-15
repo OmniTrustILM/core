@@ -312,6 +312,33 @@ class CbomAssetDetachServiceTest {
                 .matches(e -> !((CbomAssetDetachService.WithdrawalFailedException) e).withdrewSomething());
     }
 
+    @Test
+    void collectsOrphansInDatabaseOrder_whenAssessmentSpansMultipleBatches() {
+        // given
+        UUID low = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID middle = UUID.fromString("7fffffff-ffff-ffff-ffff-ffffffffffff");
+        UUID high = UUID.fromString("80000000-0000-0000-0000-000000000000");
+        when(revisionEvidence.unverifiedAssetsBefore(CBOM)).thenReturn(List.of(high, low, middle));
+        when(assetRepository.orphansWithoutUnverifiedEvidenceAmong(List.of(low, middle)))
+                .thenReturn(List
+                        .of(new CryptoAssetRepository.OrphanRow(middle, false),
+                                new CryptoAssetRepository.OrphanRow(low, false)));
+        when(assetRepository.orphansWithoutUnverifiedEvidenceAmong(List.of(high)))
+                .thenReturn(List.of(new CryptoAssetRepository.OrphanRow(high, false)));
+
+        // when
+        service().assessRevisionEvidence(CBOM, List.of(), 2);
+
+        // then
+        InOrder order = inOrder(assetRepository, assetWriter);
+        order.verify(assetRepository).orphansWithoutUnverifiedEvidenceAmong(List.of(low, middle));
+        order.verify(assetWriter).delete(low);
+        order.verify(assetWriter).delete(middle);
+        order.verify(assetRepository).orphansWithoutUnverifiedEvidenceAmong(List.of(high));
+        order.verify(assetWriter).delete(high);
+        order.verifyNoMoreInteractions();
+    }
+
     private UUID sourcedAsset() {
         UUID asset = UUID.randomUUID();
         pages(100, List.of(asset));

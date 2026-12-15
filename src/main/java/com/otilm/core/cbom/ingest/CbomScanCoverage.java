@@ -101,12 +101,16 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
     }
 
     private static Set<String> incompleteLensScopes(JsonNode lens) {
-        if (lens.path("omittedSources").asInt() > 0) {
+        if (lens.isMissingNode()) {
+            return Set.of();
+        }
+        JsonNode sources = lens.path("sources");
+        if (!sources.isArray() || lens.path("omittedSources").asInt() > 0) {
             return LENS_KINDS;
         }
         boolean incomplete = lens.path("truncated").asBoolean();
         return StreamSupport
-                .stream(lens.path("sources").spliterator(), false)
+                .stream(sources.spliterator(), false)
                 .filter(source -> LENS_KINDS.contains(source.path("kind").asText()))
                 .filter(source -> incomplete || source.path("truncated").asBoolean()
                         || !COMPLETE.equals(source.path(OUTCOME_FIELD).asText()))
@@ -170,21 +174,23 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
                 }
                 JsonNode field = property.path("value");
                 if (value != null || !field.isTextual() || field.textValue().length() > MAX_PROPERTY_LENGTH) {
-                    return JSON.missingNode();
+                    return JSON.nullNode();
                 }
                 value = field.textValue();
             }
         }
-        try {
-            return value == null
-                    ? JSON.missingNode()
-                    : JSON
-                            .reader()
-                            .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
-                                    DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                            .readTree(value);
-        } catch (JsonProcessingException e) {
+        if (value == null) {
             return JSON.missingNode();
+        }
+        try {
+            JsonNode declaration = JSON
+                    .reader()
+                    .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
+                            DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(value);
+            return declaration != null && declaration.isObject() ? declaration : JSON.nullNode();
+        } catch (JsonProcessingException e) {
+            return JSON.nullNode();
         }
     }
 }

@@ -18,6 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.otilm.core.cbom.ingest.CbomAssetIngestService.DATABASE_UUID_ORDER;
+
 /**
  * Withdraws one CBOM's contribution to the cryptographic asset inventory, and settles what that withdrawal leaves
  * behind.
@@ -195,13 +197,17 @@ public class CbomAssetDetachService {
     }
 
     private void collectOrphans(List<UUID> candidates, int batchSize) {
-        for (int first = 0; first < candidates.size(); first += batchSize) {
-            List<UUID> batch = candidates.subList(first, Math.min(first + batchSize, candidates.size()));
+        // This transaction can hold locks across batches while the PQC sweep updates assets in database UUID order.
+        List<UUID> ordered = candidates.stream().sorted(DATABASE_UUID_ORDER).toList();
+        for (int first = 0; first < ordered.size(); first += batchSize) {
+            List<UUID> batch = ordered.subList(first, Math.min(first + batchSize, ordered.size()));
             assetRepository
                     .orphansWithoutUnverifiedEvidenceAmong(batch)
                     .stream()
                     .filter(orphan -> !orphan.namedByAnAlias())
-                    .forEach(orphan -> assetWriter.delete(orphan.uuid()));
+                    .map(CryptoAssetRepository.OrphanRow::uuid)
+                    .sorted(DATABASE_UUID_ORDER)
+                    .forEach(assetWriter::delete);
         }
     }
 

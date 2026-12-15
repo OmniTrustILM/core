@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -305,6 +306,27 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
     }
 
     @Test
+    void hidesAssetRevisionEvidence_whenObservingRevisionCannotBeListed() throws Exception {
+        // given
+        String serial = "urn:uuid:unlisted-observation";
+        Cbom observed = cbom(serial, 1);
+        ingest(observed, CbomIngestTestFixtures.algorithmSeenAt("RSA-2048", "tcp://127.0.0.1:50051"));
+        UUID asset = assetNamed("rsa-2048");
+        Cbom assessed = cbom(serial, 2);
+        ingest(assessed, CbomIngestTestFixtures.algorithmDocument("AES-256"));
+        assertThat(assetDetail(asset).getRevisionEvidence()).hasSize(1);
+        forbidObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(observed.getUuid()));
+
+        // when
+        CryptographicAssetDetailDto detail = assetDetail(asset);
+
+        // then
+        assertThat(revisionEvidenceReader.forCbom(assessed.getUuid()).items()).hasSize(1);
+        assertThat(detail.getRevisionEvidence()).isEmpty();
+        assertThat(detail.isRevisionEvidenceTruncated()).isFalse();
+    }
+
+    @Test
     void exposesOnlyVisibleLiveAssets_whenCbomEvidenceHasRestrictedAssetScope() {
         // given
         String serial = "urn:uuid:asset-scoped-revision-evidence";
@@ -342,11 +364,8 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
         ingest(visibleObservation, CbomIngestTestFixtures.algorithmDocument("RSA-2048"));
         UUID allowed = assetNamed("rsa-2048");
         for (int version = 2; version <= 3; version++) {
-            String[] locations = new String[OccurrenceEvidenceCapper.MAX_OCCURRENCES];
-            for (int index = 0; index < locations.length; index++) {
-                locations[index] = "filesystem:///fixture/%d-%d.pem".formatted(version, index);
-            }
-            ingest(cbom(serial, version), CbomIngestTestFixtures.algorithmSeenAt("AES-256", locations));
+            ingest(cbom(serial, version),
+                    algorithmWithLocations("AES-256", version, OccurrenceEvidenceCapper.MAX_OCCURRENCES));
         }
         UUID denied = assetNamed("aes-256");
         Cbom assessed = cbom(serial, 4);
@@ -360,6 +379,37 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
         // then
         assertThat(retained.items()).extracting(CbomRevisionEvidenceDto::assetUuid).containsExactly(allowed);
         assertThat(retained.truncated()).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,false,false", "1,false,true", "1,true,false"})
+    void limitsEachDetailToOneHundredRows_whenAccessibleEvidenceReachesTheBoundary(int additionalCount,
+            boolean hideAdditional, boolean truncated) throws Exception {
+        // given
+        String serial = "urn:uuid:bounded-revision-evidence";
+        int baseCount = OccurrenceEvidenceCapper.MAX_OCCURRENCES;
+        ingest(cbom(serial, 1), algorithmWithLocations("AES-256", 1, baseCount));
+        ingest(cbom(serial, 2), algorithmWithLocations("AES-256", 2, baseCount));
+        UUID asset = assetNamed("aes-256");
+        if (additionalCount > 0) {
+            Cbom additional = cbom(serial, 3);
+            ingest(additional, algorithmWithLocations("AES-256", 3, additionalCount));
+            if (hideAdditional) {
+                forbidObjectAccess(Resource.CBOM, ResourceAction.DETAIL, List.of(additional.getUuid()));
+            }
+        }
+        Cbom assessed = cbom(serial, 4);
+        ingest(assessed, CbomIngestTestFixtures.algorithmDocument("SHA-256"));
+
+        // when
+        CbomRevisionEvidenceReader.EvidencePage retained = revisionEvidenceReader.forCbom(assessed.getUuid());
+        CryptographicAssetDetailDto detail = assetDetail(asset);
+
+        // then
+        assertThat(retained.items()).hasSize(100);
+        assertThat(retained.truncated()).isEqualTo(truncated);
+        assertThat(detail.getRevisionEvidence()).hasSize(100);
+        assertThat(detail.isRevisionEvidenceTruncated()).isEqualTo(truncated);
     }
 
     @Test
@@ -833,6 +883,14 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
     }
 
     // Helpers ---------------------------------------------------------------------
+
+    private static JsonNode algorithmWithLocations(String name, int version, int count) {
+        String[] locations = new String[count];
+        for (int index = 0; index < locations.length; index++) {
+            locations[index] = "filesystem:///fixture/%d-%d.pem".formatted(version, index);
+        }
+        return CbomIngestTestFixtures.algorithmSeenAt(name, locations);
+    }
 
     private void assertConfirmedRemoval(Cbom observed, Cbom assessed, UUID asset, String location) {
         assertThat(revisionEvidenceReader.forCbom(assessed.getUuid()).items()).anySatisfy(row -> {
