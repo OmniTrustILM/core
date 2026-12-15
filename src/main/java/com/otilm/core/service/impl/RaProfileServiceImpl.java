@@ -365,15 +365,24 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throws NotFoundException {
         // Each database step in a transaction of its own, so that no connection stays bound while the connector is
         // asked which certificate types the authority issues.
-        RaProfile raProfile = transactionTemplate
-                .execute(status -> raProfileRepository.findWithAuthorityByUuid(raProfileUuid.getValue()))
-                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+        // Read together with the attributes the lookup of the certificate types uses, so that a move between the two
+        // cannot pass the comparison under the lock.
+        record Checked(RaProfile raProfile, UUID connectorUuid, String attributes) {
+        }
+        Checked checked = transactionTemplate
+                .execute(status -> raProfileRepository.findWithAuthorityByUuid(raProfileUuid.getValue()).map(found -> {
+                    UUID connector = found.getAuthorityInstanceReference() != null
+                            ? found.getAuthorityInstanceReference().getConnectorUuid()
+                            : null;
+                    return new Checked(found, connector, serializedAttributesOf(found.getUuid(), connector));
+                }).orElse(null));
+        if (checked == null) {
+            throw new NotFoundException(RaProfile.class, raProfileUuid);
+        }
+        RaProfile raProfile = checked.raProfile();
+        UUID connectorUuid = checked.connectorUuid();
+        String checkedAttributes = checked.attributes();
         requireUnderAuthority(raProfile, authorityUuid, raProfileUuid);
-        UUID connectorUuid = raProfile.getAuthorityInstanceReference() != null
-                ? raProfile.getAuthorityInstanceReference().getConnectorUuid()
-                : null;
-        String checkedAttributes = transactionTemplate
-                .execute(status -> serializedAttributesOf(raProfile.getUuid(), connectorUuid));
         boolean configuresRequestAttributes = configuresRequestAttributes(request);
         if (configuresRequestAttributes && issuesOnlyCvc(raProfile)) {
             throw new ValidationException(
