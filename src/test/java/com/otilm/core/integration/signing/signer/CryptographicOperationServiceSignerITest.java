@@ -137,7 +137,7 @@ class CryptographicOperationServiceSignerITest extends BaseSpringBootTest {
             ThrowingCallable signBatch = () -> signer.signAll(BATCH);
 
             // then
-            assertSignerFault(signBatch, "identifier is required");
+            assertSignerFault(signBatch, "The connector failed to sign the data");
             v2Token.connectorMock().verifyOperationRequests("sign", 1);
         }
 

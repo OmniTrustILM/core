@@ -662,6 +662,7 @@ public class CryptographicOperationServiceImpl
     /**
      * Requires both item snapshots to remain associated with the authorized CSR key and profile.
      */
+    // Access to the token profile is enough to sign a certificate request with its keys, for every certificate type.
     private CsrKeyPair getPublicAndPrivateKey(UUID tokenProfileUuid, UUID keyUuid) throws NotFoundException {
         authorizationEnforcer
                 .enforce(Resource.TOKEN_PROFILE, ResourceAction.DETAIL, SecuredUUID.fromUUID(tokenProfileUuid));

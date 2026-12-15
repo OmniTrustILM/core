@@ -152,6 +152,10 @@ public class KeyProviderV2Adapter implements KeyProviderAdapter {
     private static final String LIST_FAILED = "The connector failed to list the key pairs.";
     private static final String RESOLVE_REFUSED = "The connector refused to resolve the key pairs (%s).";
     private static final String RESOLVE_FAILED = "The connector failed to resolve the key pairs.";
+    private static final String SIGN_REFUSED = "The connector refused to sign the data (%s).";
+    private static final String SIGN_FAILED = "The connector failed to sign the data.";
+    private static final String SIGN_SCHEMA_REFUSED = "The connector refused to list the signature attributes (%s).";
+    private static final String SIGN_SCHEMA_FAILED = "The connector failed to list the signature attributes.";
     private static final String NAMED_ON_ONBOARDING = null;
     private static final KeyMaterial KEPT_ON_TOKEN = null;
     private static final String IDENTIFIED_BY_POSITION = null;
@@ -702,7 +706,8 @@ public class KeyProviderV2Adapter implements KeyProviderAdapter {
         body.setSignatureAttributes(connectorAttributes);
         body.setData(batch.items());
         body.setSignatureInputMode(inputMode);
-        ResponseEntity<SignDataResponseV2Dto> response = operationsApiClient.signData(connectorInfo, body);
+        ResponseEntity<SignDataResponseV2Dto> response = sendWithTokenSecrets(
+                signing -> operationsApiClient.signData(connectorInfo, signing), body, SIGN_REFUSED, SIGN_FAILED);
         SignDataResponseV2Dto responseBody = response.getBody();
         if (response.getStatusCode().value() != 200 || responseBody == null || responseBody.getSignatures() == null
                 || responseBody.getSignatures().isEmpty() || responseBody.getOperationMeta() != null) {
@@ -1191,9 +1196,9 @@ public class KeyProviderV2Adapter implements KeyProviderAdapter {
         List<BaseAttribute> definitions = operationCache
                 .signAttributeDefinitions(keyItem.keyItemUuid(), connectorInfo, scopeRows, () -> {
                     KeyScopedRequestV2Dto request = keyScoped(new KeyScopedRequestV2Dto(), keyItem, scope);
-                    List<BaseAttribute> answer = checkedSchema(
-                            schemaRequest -> operationsApiClient.listSignAttributes(connectorInfo, schemaRequest),
-                            request);
+                    List<BaseAttribute> answer = checkedSchema(schemaRequest -> sendWithTokenSecrets(
+                            listing -> operationsApiClient.listSignAttributes(connectorInfo, listing), schemaRequest,
+                            SIGN_SCHEMA_REFUSED, SIGN_SCHEMA_FAILED), request);
                     assertNoProtectedValueEchoed(scopeRows, scope, answer);
                     return answer;
                 });

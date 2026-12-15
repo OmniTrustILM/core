@@ -18,7 +18,7 @@ public class CvcRequestAttributes {
     public static final String HOLDER_REFERENCE_ATTRIBUTE_NAME = "holderReference";
     public static final String HOLDER_REFERENCE_ATTRIBUTE_LABEL = "Holder Reference";
 
-    private static final String HOLDER_REFERENCE_PATTERN = "^[A-Z]{2}[\\u0020-\\u007E\\u00A0-\\u00FF]{1,9}[0-9A-Z]{5}$";
+    private static final String HOLDER_REFERENCE_PATTERN = "^[A-Z]{2}[\\u0020-\\u007E]{1,9}[0-9A-Z]{5}$";
 
     private static final Pattern HOLDER_REFERENCE = Pattern.compile(HOLDER_REFERENCE_PATTERN);
 
@@ -37,7 +37,7 @@ public class CvcRequestAttributes {
     public static DataAttributeV3 holderReferenceAttribute() {
         List<BaseAttributeConstraint<?>> constraints = List
                 .of(new RegexpAttributeConstraint("Holder Reference Validation",
-                        "Holder Reference is a 2 letter country code, a mnemonic of up to 9 printable characters and a 5"
+                        "Holder Reference is a 2 letter country code, a mnemonic of up to 9 printable ASCII characters and a 5"
                                 + " character sequence number of digits and upper case letters",
                         HOLDER_REFERENCE_PATTERN));
         DataAttributeV3 attr = new DataAttributeV3();

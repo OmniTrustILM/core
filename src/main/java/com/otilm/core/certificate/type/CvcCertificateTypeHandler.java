@@ -237,7 +237,7 @@ public class CvcCertificateTypeHandler implements CertificateTypeHandler {
         String holderReference = holderReferences.getFirst();
         if (!CvcRequestAttributes.isHolderReference(holderReference)) {
             throw new CertificateTypeHandlerException("The holder reference " + holderReference
-                    + " is not a country code, a mnemonic of up to 9 characters and a 5 character sequence number");
+                    + " is not a country code, a mnemonic of up to 9 printable ASCII characters and a 5 character sequence number");
         }
         return holderReference;
     }

@@ -369,15 +369,19 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                 .execute(status -> raProfileRepository.findWithAuthorityByUuid(raProfileUuid.getValue()))
                 .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
         requireUnderAuthority(raProfile, authorityUuid, raProfileUuid);
+        UUID connectorUuid = raProfile.getAuthorityInstanceReference() != null
+                ? raProfile.getAuthorityInstanceReference().getConnectorUuid()
+                : null;
+        String checkedAttributes = transactionTemplate
+                .execute(status -> serializedAttributesOf(raProfile.getUuid(), connectorUuid));
         boolean configuresRequestAttributes = configuresRequestAttributes(request);
-        UUID checkedAuthorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
         if (configuresRequestAttributes && issuesOnlyCvc(raProfile)) {
             throw new ValidationException(
                     "The RA profile issues only CVC certificates, whose request attributes are fixed, so it takes no "
                             + "request attribute configuration of its own");
         }
         Optional<RaProfileDto> updated = transactionTemplate.execute(status -> {
-            requireAuthorityLeftUnchanged(raProfile.getUuid(), checkedAuthorityUuid);
+            requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
             return raProfileRepository.findByUuid(raProfileUuid).map(entity -> {
                 requestAttributeService.updateConfiguration(entity, request);
                 RaProfileDto dto = toDto(entity);
@@ -1334,16 +1338,27 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         }
     }
 
-    /** The authority of the RA profile and its attributes, as the lookup of the certificate types reads them. */
+    /**
+     * The authority of the RA profile and the attributes of both, as the lookup of the certificate types reads them.
+     */
     private String serializedAttributesOf(UUID raProfileUuid, UUID connectorUuid) {
         UUID authorityUuid = raProfileRepository.findAuthorityInstanceReferenceUuidByUuid(raProfileUuid).orElse(null);
         try {
-            return authorityUuid + ATTRIBUTE_SERIALIZER
-                    .writeValueAsString(attributeEngine
-                            .getObjectDataAttributesContent(ObjectAttributeContentInfo
-                                    .builder(Resource.RA_PROFILE, raProfileUuid)
-                                    .connector(connectorUuid)
-                                    .build()));
+            String authorityAttributes = authorityUuid == null
+                    ? ""
+                    : ATTRIBUTE_SERIALIZER
+                            .writeValueAsString(attributeEngine
+                                    .getObjectDataAttributesContent(ObjectAttributeContentInfo
+                                            .builder(Resource.AUTHORITY, authorityUuid)
+                                            .connector(connectorUuid)
+                                            .build()));
+            return authorityUuid + authorityAttributes
+                    + ATTRIBUTE_SERIALIZER
+                            .writeValueAsString(attributeEngine
+                                    .getObjectDataAttributesContent(ObjectAttributeContentInfo
+                                            .builder(Resource.RA_PROFILE, raProfileUuid)
+                                            .connector(connectorUuid)
+                                            .build()));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("The attributes of the RA Profile cannot be compared", e);
         }

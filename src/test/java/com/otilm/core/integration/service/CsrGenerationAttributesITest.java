@@ -439,7 +439,7 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
         // then
         assertThatThrownBy(saving)
                 .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("moved to another authority");
+                .hasMessageContaining("changed at the same time");
         assertThat(writerStoredSet(raProfile)).isEmpty();
     }
 
