@@ -44,8 +44,8 @@ class ConnectorRefusalClassifierTest {
 
             // then
             assertThat(classification)
-                    .isEqualTo(new Classification(SigningEngineFailure.MALFORMED_INPUT,
-                            ErrorCode.DOCUMENT_MALFORMED.getTitle()));
+                    .isEqualTo(buildRefusalWithItsTitle(SigningEngineFailure.MALFORMED_INPUT,
+                            ErrorCode.DOCUMENT_MALFORMED));
         }
 
         @ParameterizedTest
@@ -60,7 +60,7 @@ class ConnectorRefusalClassifierTest {
 
             // then
             assertThat(classification)
-                    .isEqualTo(new Classification(SigningEngineFailure.INVALID_INPUT, documentRule.getTitle()));
+                    .isEqualTo(buildRefusalWithItsTitle(SigningEngineFailure.INVALID_INPUT, documentRule));
         }
 
         @Test
@@ -73,8 +73,8 @@ class ConnectorRefusalClassifierTest {
 
             // then
             assertThat(classification)
-                    .isEqualTo(new Classification(SigningEngineFailure.MISCONFIGURED,
-                            ErrorCode.PARAMETER_UNSUPPORTED.getTitle()));
+                    .isEqualTo(buildRefusalWithItsTitle(SigningEngineFailure.MISCONFIGURED,
+                            ErrorCode.PARAMETER_UNSUPPORTED));
         }
 
         @Test
@@ -87,8 +87,8 @@ class ConnectorRefusalClassifierTest {
 
             // then
             assertThat(classification)
-                    .isEqualTo(new Classification(SigningEngineFailure.MISCONFIGURED,
-                            ErrorCode.SIGNATURE_TIMESTAMP_PLACEMENT_REJECTED.getTitle()));
+                    .isEqualTo(buildRefusalWithItsTitle(SigningEngineFailure.MISCONFIGURED,
+                            ErrorCode.SIGNATURE_TIMESTAMP_PLACEMENT_REJECTED));
         }
 
         @Test
@@ -101,8 +101,8 @@ class ConnectorRefusalClassifierTest {
 
             // then
             assertThat(classification)
-                    .isEqualTo(new Classification(SigningEngineFailure.INVALID_INPUT,
-                            ErrorCode.ATTRIBUTES_REJECTED.getTitle()));
+                    .isEqualTo(buildRefusalWithItsTitle(SigningEngineFailure.INVALID_INPUT,
+                            ErrorCode.ATTRIBUTES_REJECTED));
         }
 
         @Test
@@ -166,6 +166,19 @@ class ConnectorRefusalClassifierTest {
 
             // then
             assertThat(causes).containsExactly(new ProblemCauseDto("signatureText", "The connector gave no reason."));
+        }
+
+        @Test
+        void forwardsOneNamelessCauseWithTheCodesTitle_whenTheConnectorNamesNoCause() {
+            // given
+            var withoutCauses = problemRefusal(ErrorCode.PARAMETER_UNSUPPORTED,
+                    HttpStatus.UNPROCESSABLE_CONTENT.value());
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(withoutCauses.getProblemDetail());
+
+            // then
+            assertThat(causes).containsExactly(new ProblemCauseDto(null, ErrorCode.PARAMETER_UNSUPPORTED.getTitle()));
         }
 
         @Test
@@ -249,6 +262,11 @@ class ConnectorRefusalClassifierTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static Classification buildRefusalWithItsTitle(SigningEngineFailure failure, ErrorCode errorCode) {
+            return new Classification(failure, errorCode.getTitle(),
+                    List.of(new ProblemCauseDto(null, errorCode.getTitle())));
+        }
 
         private static Stream<Named<Exception>> refusalsWithoutACode() {
             return Stream

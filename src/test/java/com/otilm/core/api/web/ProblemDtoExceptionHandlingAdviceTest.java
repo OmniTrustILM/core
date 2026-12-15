@@ -77,11 +77,11 @@ class ProblemDtoExceptionHandlingAdviceTest {
         MockHttpServletResponse response = postTo(MARKED_PATH);
 
         // then
-        assertThat(causes(response)).containsExactly(Map.of("reason", disabled), Map.of("reason", inactive));
+        assertThat(extractCauses(response)).containsExactly(Map.of("reason", disabled), Map.of("reason", inactive));
     }
 
     @Test
-    void reportsTheCauseAValidationErrorCarries() throws Exception {
+    void reportsTheErrorsCause_whenAValidationErrorCarriesOne() throws Exception {
         // given
         var missingFont = new ProblemCauseDto("visibleSignature", "no font is set");
         missingFont.setRule("required");
@@ -92,7 +92,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
         MockHttpServletResponse response = postTo(MARKED_PATH);
 
         // then
-        assertThat(causes(response))
+        assertThat(extractCauses(response))
                 .containsExactly(Map
                         .of("name", "visibleSignature", "reason", "no font is set", "rule", "required", "fillableBy",
                                 "visible_signature_font"));
@@ -107,7 +107,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
         MockHttpServletResponse response = postTo(MARKED_PATH);
 
         // then
-        assertThat(causes(response)).containsExactly(Map.of("reason", REFUSED));
+        assertThat(extractCauses(response)).containsExactly(Map.of("reason", REFUSED));
     }
 
     @Test
@@ -126,11 +126,11 @@ class ProblemDtoExceptionHandlingAdviceTest {
 
         // then
         assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-        assertThat(causes(response)).containsExactly(Map.of("name", "reason", "reason", "reason is required"));
+        assertThat(extractCauses(response)).containsExactly(Map.of("name", "reason", "reason", "reason is required"));
     }
 
     @Test
-    void reportsADanglingReferenceAsANamelessCause() throws Exception {
+    void reportsANamelessCause_whenAReferencedObjectNoLongerExists() throws Exception {
         // given
         var dangling = "Timestamp source profile no longer exists";
         controller.failWith(new DanglingReferenceException(dangling));
@@ -140,7 +140,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
 
         // then
         assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-        assertThat(causes(response)).containsExactly(Map.of("reason", dangling));
+        assertThat(extractCauses(response)).containsExactly(Map.of("reason", dangling));
     }
 
     @Test
@@ -155,8 +155,24 @@ class ProblemDtoExceptionHandlingAdviceTest {
         // then
         assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
         assertThat(read(response, "$.detail")).isEqualTo("The connector refused the request.");
-        assertThat(causes(response)).containsExactly(Map.of("name", "signatureText", "reason", blankText.getReason()));
+        assertThat(extractCauses(response))
+                .containsExactly(Map.of("name", "signatureText", "reason", blankText.getReason()));
         assertThat(response.getContentAsString()).doesNotContain("connector's own words");
+    }
+
+    @Test
+    void reportsTheCodesTitleAsTheCause_whenTheConnectorRefusesWithoutCauses() throws Exception {
+        // given
+        var withoutCauses = ErrorCode.PARAMETER_UNSUPPORTED;
+        controller.failWith(problemRefusal(withoutCauses, HttpStatus.UNPROCESSABLE_CONTENT.value()));
+
+        // when
+        MockHttpServletResponse response = postTo(MARKED_PATH);
+
+        // then
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
+        assertThat(read(response, "$.detail")).isEqualTo("The connector refused the request.");
+        assertThat(extractCauses(response)).containsExactly(Map.of("reason", withoutCauses.getTitle()));
     }
 
     @Test
@@ -170,7 +186,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
 
         // then
         assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-        assertThat(causes(response))
+        assertThat(extractCauses(response))
                 .containsExactly(Map.of("reason", "The connector refused the request Core built for it."));
     }
 
@@ -203,7 +219,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
 
     @ParameterizedTest
     @MethodSource("endpointsAnsweringAProblemDocument")
-    void marksTheEndpointsThatAnswerAProblemDocument(Method endpoint) {
+    void carriesTheMark_whenTheEndpointAnswersAProblemDocument(Method endpoint) {
         // given — the controller method behind a 2.21.0 problem-document endpoint
 
         // when
@@ -223,7 +239,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
         return JsonPath.read(response.getContentAsString(), path);
     }
 
-    private static List<Map<String, Object>> causes(MockHttpServletResponse response) throws Exception {
+    private static List<Map<String, Object>> extractCauses(MockHttpServletResponse response) throws Exception {
         return JsonPath.read(response.getContentAsString(), "$.causes");
     }
 

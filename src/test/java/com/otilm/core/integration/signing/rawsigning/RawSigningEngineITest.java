@@ -596,6 +596,27 @@ class RawSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
+        void answers422NamingNoItem_whenDigestsOfTwoItemsHaveTheWrongLength() throws Exception {
+            // given
+            SigningProfileDto profile = createIlmNativeRawProfile("native-raw-two-short-digests", RSA_PKCS1_SHA256);
+            SignRawRequestDto request = buildSignRawRequest(DigestAlgorithm.SHA_256);
+            var tooShortForSha256 = new byte[31];
+            request.getItems().get(0).setData(tooShortForSha256);
+            request.getItems().get(2).setData(tooShortForSha256);
+
+            // when
+            MockHttpServletResponse response = signRaw(profile.getUuid(), request);
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            List<String> names = read(response, "$.causes[*].name");
+            Map<String, Object> problem = read(response, "$");
+            assertThat(names).containsExactlyInAnyOrder("items[0].data", "items[2].data");
+            assertThat(problem).doesNotContainKey("itemIdentifier");
+            v2Token.connectorMock().verifyNoOperationRequest("sign");
+        }
+
+        @Test
         void answers422NamingTheItem_whenTwoItemsShareAnIdentifier() throws Exception {
             // given
             SigningProfileDto profile = createIlmNativeRawProfile("native-raw-duplicate", RSA_PKCS1_SHA256);

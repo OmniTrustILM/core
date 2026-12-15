@@ -100,25 +100,27 @@ public final class ConnectorRefusalClassifier {
     }
 
     /**
-     * The causes Core forwards to the caller. When the connector blames Core's own request, which the caller cannot
-     * fix, Core reports one cause of its own.
+     * The causes Core forwards to the caller. A refusal that blames Core's own request, which the caller cannot fix, or
+     * that names no cause gets one nameless cause of Core's own.
      */
     public static List<ProblemCauseDto> forwardedCauses(ProblemDetailExtended problem) {
         ErrorCode errorCode = problem.getErrorCode();
         if (CONTRACT_BREACHES.contains(errorCode)) {
             return List.of(new ProblemCauseDto(null, CORE_REQUEST_REFUSED));
         }
-        List<ProblemCauseDto> causes = problem.getCauses();
-        if (causes == null) {
-            return List.of();
-        }
-        String missingReason = errorCode == null ? NO_REASON_GIVEN : errorCode.getTitle();
-        return causes.stream().filter(Objects::nonNull).map(cause -> withReason(cause, missingReason)).toList();
+        String coreReason = errorCode == null ? NO_REASON_GIVEN : errorCode.getTitle();
+        List<ProblemCauseDto> forwarded = Objects
+                .requireNonNullElse(problem.getCauses(), List.<ProblemCauseDto>of())
+                .stream()
+                .filter(Objects::nonNull)
+                .map(cause -> withReason(cause, coreReason))
+                .toList();
+        return forwarded.isEmpty() ? List.of(new ProblemCauseDto(null, coreReason)) : forwarded;
     }
 
-    private static ProblemCauseDto withReason(ProblemCauseDto cause, String missingReason) {
+    private static ProblemCauseDto withReason(ProblemCauseDto cause, String coreReason) {
         ProblemCauseDto forwarded = new ProblemCauseDto(cause.getName(),
-                StringUtils.isBlank(cause.getReason()) ? missingReason : cause.getReason());
+                StringUtils.isBlank(cause.getReason()) ? coreReason : cause.getReason());
         forwarded.setRule(cause.getRule());
         forwarded.setFillableBy(cause.getFillableBy());
         return forwarded;

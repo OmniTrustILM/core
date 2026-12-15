@@ -156,7 +156,7 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
-        void namesEachRefusedAttributeInACauseOfItsOwn() {
+        void namesEachAttributeInACauseOfItsOwn_whenSeveralAreRefused() {
             // given
             var undeclared = "data_contactInfo";
             var requested = List.of(value(SUB_FILTER, "ETSI.CAdES.detached"), value(undeclared, "someone"));
@@ -174,7 +174,7 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
-        void givesACauseTheReasonItsAttributeIsRefused() {
+        void givesTheCauseItsReason_whenAnAttributeIsSentTwice() {
             // given
             var requested = List.of(value(LOCATION, "Prague"), value(LOCATION, "Brno"));
 
@@ -189,7 +189,7 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
-        void reportsAnAttributeWithoutANameInANamelessCause() {
+        void reportsANamelessCause_whenAnAttributeIsSentWithoutAName() {
             // given
             var nameless = aCustomAttribute().withUuid(uuidOf(PAGE)).withStringContent("1").build();
 

@@ -369,15 +369,6 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                         .build());
     }
 
-    private static List<ProblemCauseDto> causesOf(ValidationException refusal) {
-        return refusal
-                .getErrors()
-                .stream()
-                .filter(ValidationErrorWithProblemCause.class::isInstance)
-                .map(error -> ((ValidationErrorWithProblemCause) error).cause())
-                .toList();
-    }
-
     private static String firstErrorMessage(ValidationException ex) {
         return ex.getErrors().stream().map(ValidationError::getErrorDescription).findFirst().orElse("");
     }
@@ -1923,7 +1914,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void namesTheAllowedListInACausePerUndeclaredEntry() {
+        void namesTheAllowedListInACausePerEntry_whenTheFormatterDeclaresNeither() {
             // given
             contentSigningFormattingMock
                     .stubComputeDtbsSigningRequestAttributeDefinitions(List
@@ -1943,7 +1934,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(create)
                     .isInstanceOfSatisfying(ValidationException.class,
-                            refusal -> assertThat(causesOf(refusal))
+                            refusal -> assertThat(extractCauses(refusal))
                                     .allSatisfy(cause -> assertThat(cause.getName())
                                             .isEqualTo("workflow.allowedSigningRequestAttributes"))
                                     .extracting(ProblemCauseDto::getReason)
@@ -3308,7 +3299,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void reportsTheConnectorsErrorAsACauseOfTheRefusal() {
+        void reportsTheErrorAsACause_whenTheConnectorRefusesTheProfile() {
             // given
             var missingPlacement = new SigningProfileAttributeErrorDto("visibleSignature", "no placement mode is set",
                     "visible_signature_placement");
@@ -3325,7 +3316,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             expectedCause.setFillableBy(missingPlacement.getFillableBy());
             assertThatThrownBy(create)
                     .isInstanceOfSatisfying(ValidationException.class,
-                            refusal -> assertThat(causesOf(refusal)).containsExactly(expectedCause));
+                            refusal -> assertThat(extractCauses(refusal)).containsExactly(expectedCause));
         }
 
         @Test
@@ -5509,7 +5500,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void namesTheAttributeItsFormatterNoLongerDefinesInItsCause() throws Exception {
+        void namesTheAttributeInItsCause_whenTheFormatterNoLongerDefinesIt() throws Exception {
             // given — a profile stored the attribute's definition before the formatter stopped publishing it
             UUID retiredUuid = UUID.fromString("0000eeee-1111-2222-3333-444444444444");
             var retiredName = "data_retiredContentScope";
@@ -5527,7 +5518,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(create)
                     .isInstanceOfSatisfying(ValidationException.class,
-                            refusal -> assertThat(causesOf(refusal))
+                            refusal -> assertThat(extractCauses(refusal))
                                     .extracting(ProblemCauseDto::getName)
                                     .containsExactly(retiredName));
         }
@@ -6438,6 +6429,15 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static List<ProblemCauseDto> extractCauses(ValidationException refusal) {
+        return refusal
+                .getErrors()
+                .stream()
+                .filter(ValidationErrorWithProblemCause.class::isInstance)
+                .map(error -> ((ValidationErrorWithProblemCause) error).cause())
+                .toList();
+    }
 
     private SigningProfileRequestDtoBuilder aManagedContentSigningProfile(String name) {
         return aSigningProfileRequest().withName(name).withStaticKeyManagedSigning(defaultSigningCertificate.getUuid());

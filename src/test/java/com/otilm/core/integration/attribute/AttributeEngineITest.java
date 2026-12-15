@@ -3075,7 +3075,7 @@ class AttributeEngineITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(validate)
                     .isInstanceOfSatisfying(ValidationException.class,
-                            refusal -> assertThat(refusedNames(refusal)).containsExactly("placement"))
+                            refusal -> assertThat(extractRefusedNames(refusal)).containsExactly("placement"))
                     .hasMessageContaining("must be sent with");
         }
 
@@ -3093,11 +3093,13 @@ class AttributeEngineITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(validate)
                     .isInstanceOfSatisfying(ValidationException.class,
-                            refusal -> assertThat(refusedNames(refusal)).containsExactly("placement"))
+                            refusal -> assertThat(extractRefusedNames(refusal)).containsExactly("placement"))
                     .hasMessageContaining("is not provided");
         }
 
-        private List<String> refusedNames(ValidationException refusal) {
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static List<String> extractRefusedNames(ValidationException refusal) {
             return refusal
                     .getErrors()
                     .stream()
