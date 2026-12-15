@@ -591,6 +591,15 @@ public class SecurityFilterRepositoryImpl<T, ID> extends SimpleJpaRepository<T, 
         }
     }
 
+    @Override
+    public Predicate objectAccessPredicate(SecurityFilter filter, Root<T> root, CriteriaBuilder cb,
+            CommonAbstractCriteria query) {
+        if (filter == null || filter.getResourceFilter() == null) {
+            return cb.disjunction();
+        }
+        return cb.and(getPredicates(filter, (Predicate) null, root, cb, query).toArray(Predicate[]::new));
+    }
+
     private List<Predicate> getPredicates(SecurityFilter filter, Predicate additionalWhereClause, Root<T> root,
             CriteriaBuilder cb, CommonAbstractCriteria query) {
         List<Predicate> predicates = new ArrayList<>();

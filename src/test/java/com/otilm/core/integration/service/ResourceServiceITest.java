@@ -367,6 +367,24 @@ class ResourceServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void omitsObservationFilters_whenListingCryptoAssetRuleConditions() throws Exception {
+        // given
+        Resource inventory = Resource.CRYPTO_ASSET;
+
+        // when
+        List<SearchFieldDataByGroupDto> fields = resourceService.listResourceRuleFilterFields(inventory, false);
+
+        // then
+        assertThat(fields
+                .stream()
+                .flatMap(group -> group.getSearchFieldData().stream())
+                .map(SearchFieldDataDto::getFieldIdentifier))
+                .contains(FilterField.CBOM_ASSET_NAME.name())
+                .doesNotContain(FilterField.CBOM_ASSET_APPLICATION.name(), FilterField.CBOM_ASSET_PRODUCER_HOST.name(),
+                        FilterField.CBOM_ASSET_SERVICE.name(), FilterField.CBOM_ASSET_PORT.name());
+    }
+
+    @Test
     void commentHostResourceOffersOnlyTheCommentableResources() throws NotFoundException {
         assertThat(offeredValues(Resource.COMMENT, FilterField.COMMENT_HOST_RESOURCE))
                 .containsExactlyInAnyOrder(Resource.getCommentableResources().toArray())

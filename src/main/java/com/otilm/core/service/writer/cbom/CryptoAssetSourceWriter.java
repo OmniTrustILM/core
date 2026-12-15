@@ -3,6 +3,8 @@ package com.otilm.core.service.writer.cbom;
 import com.otilm.core.cbom.asset.CryptoPropertiesDigest;
 import com.otilm.core.cbom.asset.JsonColumnText;
 import com.otilm.core.cbom.asset.OccurrenceEvidenceCapper;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection.Observation;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import java.time.OffsetDateTime;
@@ -81,8 +83,8 @@ public class CryptoAssetSourceWriter {
     @Transactional
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             List<Map<String, Object>> occurrences, OffsetDateTime seenAt) {
-        writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, occurrenceCount(occurrences), List.of(),
-                seenAt);
+        writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, occurrenceCount(occurrences), List.of(), null,
+                List.of(), seenAt);
     }
 
     /**
@@ -100,23 +102,39 @@ public class CryptoAssetSourceWriter {
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs,
             OffsetDateTime seenAt) {
-        writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, reportedOccurrences, bomRefs, seenAt);
+        writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, reportedOccurrences, bomRefs, null, List.of(),
+                seenAt);
+    }
+
+    /** Records the extracted source facts under the same observation recency rule as the retained evidence. */
+    @Transactional
+    public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
+            List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs, String application,
+            List<Observation> searchOccurrences, OffsetDateTime seenAt) {
+        writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, reportedOccurrences, bomRefs, application,
+                searchOccurrences, seenAt);
     }
 
     /**
-     * The one body both forms run, so neither calls the other through this bean: a call through {@code this} skips the
-     * proxy, and the callee's {@code @Transactional} would be a declaration nothing enforces.
+     * Shared by the transactional entry points so the source projection and merge bookkeeping move together.
      */
     private void writeSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
-            List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs,
-            OffsetDateTime seenAt) {
+            List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs, String application,
+            List<Observation> searchOccurrences, OffsetDateTime seenAt) {
         assetRepository.lockForSourceChange(assetUuid);
         CryptoPropertiesDigest digest = CryptoPropertiesDigest.of(cryptoProperties);
+        List<Map<String, Object>> evidence = OccurrenceEvidenceCapper.cap(occurrences);
+        int evidenceSize = evidence == null ? 0 : evidence.size();
+        List<Observation> searchEvidence = searchOccurrences
+                .stream()
+                .limit(OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS)
+                .map(observation -> observation.withinEvidence(evidenceSize))
+                .toList();
         sourceRepository
                 .upsertSource(UUID.randomUUID(), assetUuid, cbomUuid, JsonColumnText.render(cryptoProperties),
-                        digest.leafCount(), digest.hash(),
-                        JsonColumnText.render(OccurrenceEvidenceCapper.cap(occurrences)), reportedOccurrences,
-                        bomRefs == null ? new String[0] : bomRefs.toArray(String[]::new), seenAt);
+                        digest.leafCount(), digest.hash(), JsonColumnText.render(evidence), reportedOccurrences,
+                        bomRefs == null ? new String[0] : bomRefs.toArray(String[]::new), application,
+                        JsonColumnText.render(searchEvidence), seenAt);
         assetRepository.recomputeMergeFromSources(assetUuid);
     }
 

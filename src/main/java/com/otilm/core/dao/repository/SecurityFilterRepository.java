@@ -5,6 +5,7 @@ import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.core.scheduler.PaginationRequestDto;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import jakarta.persistence.criteria.CommonAbstractCriteria;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaDelete;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -32,6 +33,10 @@ public interface SecurityFilterRepository<T, ID> extends JpaRepository<T, ID> {
     Optional<T> findByUuid(SecuredUUID uuid, BiFunction<Root<T>, CriteriaBuilder, Predicate> additionalWhereClause);
 
     List<T> findUsingSecurityFilter(SecurityFilter filter);
+
+    /** Applies a populated object scope to this resource's root inside another query. */
+    Predicate objectAccessPredicate(SecurityFilter filter, Root<T> root, CriteriaBuilder cb,
+            CommonAbstractCriteria query);
 
     <R> List<R> findUsingSecurityFilter(SecurityFilter filter, Class<R> resultType,
             SecurityFilterProjection<T, R> projection);

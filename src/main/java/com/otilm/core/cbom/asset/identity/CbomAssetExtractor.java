@@ -105,11 +105,13 @@ public final class CbomAssetExtractor {
     public record ExtractedAsset(String identityKey, String chainStep, NormalizedAsset normalized, String componentName,
             JsonNode retainedProperties, List<Map<String, Object>> evidence, int reportedOccurrences,
             CryptoAssetIdentityGuard guard, List<String> findings, List<String> bomRefs,
-            List<AssetReferences.Reference> references) {
+            List<AssetReferences.Reference> references, String application,
+            List<OccurrenceSearchProjection.Observation> searchOccurrences) {
 
         public ExtractedAsset {
             bomRefs = bomRefs == null ? List.of() : List.copyOf(bomRefs);
             references = references == null ? List.of() : List.copyOf(references);
+            searchOccurrences = List.copyOf(searchOccurrences);
         }
 
         /**
@@ -194,11 +196,24 @@ public final class CbomAssetExtractor {
             ExtractedAsset richer = richness.applyAsInt(next) > richness.applyAsInt(first) ? next : first;
             List<String> bomRefs = new ArrayList<>(first.bomRefs);
             bomRefs.addAll(next.bomRefs);
+            List<OccurrenceSearchProjection.Observation> searchOccurrences = first.searchOccurrences;
+            int remaining = OccurrenceSearchProjection.MAX_COLLECTED_OBSERVATIONS - searchOccurrences.size();
+            if (remaining > 0 && !next.searchOccurrences.isEmpty()) {
+                int evidenceOffset = first.evidence == null ? 0 : first.evidence.size();
+                var combined = new ArrayList<>(searchOccurrences);
+                next.searchOccurrences
+                        .stream()
+                        .limit(remaining)
+                        .map(observation -> observation.shiftEvidenceIndex(evidenceOffset))
+                        .forEach(combined::add);
+                searchOccurrences = combined;
+            }
             // The richer component's, beside the richer payload they were read from.
             return new ExtractedAsset(first.identityKey, richer.chainStep, richer.normalized, first.componentName,
                     richer.retainedProperties, List.copyOf(evidence),
                     first.reportedOccurrences + next.reportedOccurrences,
-                    first.guard == null ? next.guard : first.guard, first.findings, bomRefs, richer.references);
+                    first.guard == null ? next.guard : first.guard, first.findings, bomRefs, richer.references,
+                    first.application, searchOccurrences);
         }
 
         /**
@@ -302,6 +317,7 @@ public final class CbomAssetExtractor {
         List<ExtractedAsset> assets = new ArrayList<>();
         List<Skip> skips = new ArrayList<>();
         Walk walk = walkComponents(document);
+        OccurrenceSearchProjection searchProjection = new OccurrenceSearchProjection(document);
         for (JsonNode component : walk.components()) {
             if (!isCryptographicAsset(component)) {
                 continue;
@@ -319,11 +335,14 @@ public final class CbomAssetExtractor {
                     continue;
                 }
                 List<JsonNode> occurrences = occurrencesOf(component);
+                List<Map<String, Object>> evidence = occurrences == null
+                        ? null
+                        : OccurrenceEvidenceCapper.cap(retainedOccurrences(occurrences));
                 ExtractedAsset asset = new ExtractedAsset(extracted.key(), extracted.step(), extracted.asset(),
-                        nameOf(component), extracted.redaction().storedPayload(),
-                        OccurrenceEvidenceCapper.cap(occurrences == null ? null : retainedOccurrences(occurrences)),
+                        nameOf(component), extracted.redaction().storedPayload(), evidence,
                         occurrences == null ? 0 : occurrences.size(), extracted.guard(), extracted.findings(),
-                        bomRefOf(component), AssetReferences.of(component));
+                        bomRefOf(component), AssetReferences.of(component), searchProjection.application(),
+                        searchProjection.observations(component, evidence == null ? 0 : evidence.size()));
                 requireEncodable(asset);
                 assets.add(asset);
             } catch (RuntimeException e) {

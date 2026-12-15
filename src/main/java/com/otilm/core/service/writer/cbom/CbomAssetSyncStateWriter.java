@@ -4,6 +4,7 @@ import com.otilm.api.model.core.cbom.CbomAssetSyncState;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.CbomRepository;
+import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.events.handlers.CbomSyncedEventHandler;
 import com.otilm.core.util.AuthHelper;
 import java.time.OffsetDateTime;
@@ -27,12 +28,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class CbomAssetSyncStateWriter {
 
     private final CbomRepository cbomRepository;
+    private final CryptoAssetSourceRepository sourceRepository;
     private final ClusterOperationSynchronizer clusterSynchronizer;
     private final ApplicationEventPublisher applicationEventPublisher;
 
-    public CbomAssetSyncStateWriter(CbomRepository cbomRepository, ClusterOperationSynchronizer clusterSynchronizer,
-            ApplicationEventPublisher applicationEventPublisher) {
+    public CbomAssetSyncStateWriter(CbomRepository cbomRepository, CryptoAssetSourceRepository sourceRepository,
+            ClusterOperationSynchronizer clusterSynchronizer, ApplicationEventPublisher applicationEventPublisher) {
         this.cbomRepository = cbomRepository;
+        this.sourceRepository = sourceRepository;
         this.clusterSynchronizer = clusterSynchronizer;
         this.applicationEventPublisher = applicationEventPublisher;
     }
@@ -125,17 +128,24 @@ public class CbomAssetSyncStateWriter {
      * {@link CbomRepository#updateAssetSyncStateUnlessError}. A recovery updates the sync timestamp but does not
      * publish again when this CBOM already completed an ingest.
      *
-     * @return 1 if the state transitioned to SYNCED, 0 if already synced, superseded, or withdrawn
+     * @param writtenSources asset UUIDs written by this ingest, checked again to detect a concurrent withdrawal
+     * @return 1 if the row was marked SYNCED, 0 if ineligible or a written source is missing
      */
     @Transactional
-    public int markSynced(UUID cbomUuid, OffsetDateTime syncedAt) {
+    public int markSynced(UUID cbomUuid, OffsetDateTime syncedAt, Set<UUID> writtenSources) {
         String serialNumber = cbomRepository.findSerialNumberByUuid(cbomUuid).orElse(null);
         if (serialNumber == null) {
             return 0;
         }
-        // Versions share the first lock; batches and withdrawals share the second. Keep this acquisition order.
+        // Versions share the first lock, and batches and withdrawals share the second.
         clusterSynchronizer.lock("cbom-asset-sync-serial:" + serialNumber);
         clusterSynchronizer.lock(CbomAssetIngestService.assetSyncLockKey(cbomUuid));
+        // Alias changes can move source rows too. Evidence assessment uses this lock in the same transaction.
+        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        if (!writtenSources.isEmpty()
+                && !sourceRepository.containsAllSources(cbomUuid, writtenSources.toArray(UUID[]::new))) {
+            return 0;
+        }
         boolean completedBefore = cbomRepository.hasCompletedAssetSync(cbomUuid);
         int transitioned = cbomRepository
                 .updateAssetSyncStateUnlessError(cbomUuid, CbomAssetSyncState.SYNCED, syncedAt,

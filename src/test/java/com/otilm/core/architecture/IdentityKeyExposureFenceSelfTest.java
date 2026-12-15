@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -116,6 +118,22 @@ class IdentityKeyExposureFenceSelfTest {
                         List.of("log.debug(\"keyed payload {}\", keyedPayload);")))
                 .describedAs("naming it is allowed here; logging it is allowed nowhere")
                 .hasSize(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "src/main/java/com/otilm/core/dao/entity/cbom/CryptoAssetRevisionEvidence.java",
+            "src/main/java/com/otilm/core/dao/repository/cbom/CryptoAssetRevisionEvidenceRepository.java"})
+    void rejectsLoggingStoredKey_whenSourcePersistsRevisionEvidence(String source) {
+        // given
+        Path path = Path.of(source);
+        List<String> loggedValue = List.of("logger.debug(\"retained asset {}\", assetIdentityKey);");
+
+        // when
+        List<String> violations = IdentityKeyExposureFence.sourceFileViolations(path, loggedValue);
+
+        // then
+        assertThat(violations).singleElement().asString().contains("logs the crypto-asset identity key");
     }
 
     @Test
