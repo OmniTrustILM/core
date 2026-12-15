@@ -1217,16 +1217,21 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
      * without it the revision that last named an asset would go on sourcing it for ever.
      */
     @Test
-    void theNewVersionOfAUrnTakesTheInventoryFromTheOldOne() {
+    void retainsUnverifiedAssets_whenNewRevisionOmitsThem() {
+        // given
         Cbom first = cbom("urn:uuid:app", 1);
         assertThat(ingestService.ingest(first.getUuid(), twoAlgorithms(), NOW, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         assertThat(assetRepository.count()).isEqualTo(2);
 
         Cbom second = cbom("urn:uuid:app", 2);
-        assertThat(ingestService.ingest(second.getUuid(), oneAlgorithm(), NOW, POLICY))
-                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
 
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingestService
+                .ingest(second.getUuid(), oneAlgorithm(), NOW, POLICY);
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         assertThat(sourceRepository.findAssetUuidsByCbomUuid(first.getUuid()))
                 .describedAs("the superseded version sources nothing")
                 .isEmpty();

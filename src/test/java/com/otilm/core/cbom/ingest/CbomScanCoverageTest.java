@@ -14,10 +14,17 @@ class CbomScanCoverageTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"partial", "failed", "excluded", "unknown", "future-state"})
-    void anInsufficientOutcomeCannotConfirmRemoval(String outcome) {
-        ObjectNode document = document("otilm:cbom:coverage:v1",
-                "{\"scopes\":[{\"location\":\"tcp://127.0.0.1:50051\",\"outcome\":\"%s\"}]}".formatted(outcome));
-        assertThat(CbomScanCoverage.read(document).completeLocations()).isEmpty();
+    void leavesLocationUnconfirmed_whenScopeOutcomeIsInsufficient(String outcome) {
+        // given
+        ObjectNode document = document("otilm:cbom:coverage:v1", """
+                {"scopes":[{"location":"tcp://127.0.0.1:50051","outcome":"%s"}]}
+                """.formatted(outcome));
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
+        assertThat(coverage.completeLocations()).isEmpty();
     }
 
     @ParameterizedTest
@@ -26,48 +33,77 @@ class CbomScanCoverageTest {
             "{\"scopes\":[{\"location\":\"tcp://127.0.0.1:50051\",\"outcome\":\"complete\"}]} null",
             "{\"scopes\":[{\"location\":\"tcp://127.0.0.1:50051\",\"outcome\":\"complete\"}],\"truncated\":true}",
             "{\"scopes\":[{\"location\":\"tcp://127.0.0.1:50051\",\"outcome\":\"complete\"},{\"location\":\"tcp://127.0.0.1:50051\"}]}"})
-    void ambiguousOrBroaderClaimsDoNotConfirmRemoval(String value) {
-        assertThat(CbomScanCoverage.read(document("otilm:cbom:coverage:v1", value)).completeLocations()).isEmpty();
+    void leavesLocationUnconfirmed_whenClaimIsAmbiguousOrBroader(String value) {
+        // given
+        ObjectNode document = document("otilm:cbom:coverage:v1", value);
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
+        assertThat(coverage.completeLocations()).isEmpty();
     }
 
     @Test
-    void lensOutcomeIsVisibleWithoutDeclaringAnExactLocation() {
+    void exposesLensOutcome_whenNoExactLocationWasDeclared() {
+        // given
         ObjectNode document = document("cbom-lens:scan:coverage:v1", """
                 {"sources":[{"kind":"network","scope":"loopback","outcome":"failed","reasons":["cancelled"]}]}
                 """);
+
+        // when
         CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
         assertThat(coverage.scopes())
                 .containsExactly(new CbomScanCoverageDto("network", "loopback", "failed", List.of("cancelled")));
         assertThat(coverage.completeLocations()).isEmpty();
     }
 
     @Test
-    void aggregateAndUnrecognizedMetadataDoNotDeclareAnExactLocation() {
+    void leavesLocationUnconfirmed_whenOnlyAggregateOrUnrecognizedCoverageIsPresent() {
+        // given
         ObjectNode document = document("vendor:scan:coverage:v1", """
                 {"scopes":[{"location":"tcp://127.0.0.1:50051","outcome":"complete"}]}
                 """);
         document.putArray("compositions").addObject().put("aggregate", "complete");
-        assertThat(CbomScanCoverage.read(document).completeLocations()).isEmpty();
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
+        assertThat(coverage.completeLocations()).isEmpty();
     }
 
     @Test
-    void onlyTheDeclaredLocationsAreComplete() {
-        CbomScanCoverage coverage = CbomScanCoverage.read(document("otilm:cbom:coverage:v1", """
+    void recordsOnlyExactCompleteLocations_whenDeclarationsHaveDifferentOutcomes() {
+        // given
+        ObjectNode document = document("otilm:cbom:coverage:v1", """
                 {"scopes":[
                   {"location":"tcp://127.0.0.1:50051","outcome":"complete"},
                   {"location":"filesystem:///some/file","outcome":"complete"},
                   {"location":"tcp://127.0.0.1:50050","outcome":"failed"}]}
-                """));
+                """);
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
         assertThat(coverage.completeLocations()).containsExactly("tcp://127.0.0.1:50051", "filesystem:///some/file");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"partial", "failed", "excluded", "unknown"})
-    void incompleteLoopbackCoverageMakesOnlyPotentiallyOverlappingDeclarationsUnknown(String outcome) {
-        CbomScanCoverage coverage = coverageWithLens("""
+    void marksOverlappingLocationsUnknown_whenLoopbackCoverageIsIncomplete(String outcome) {
+        // given
+        ObjectNode document = documentWithLens("""
                 {"sources":[{"kind":"network","scope":"loopback","outcome":"%s"}]}
                 """.formatted(outcome));
 
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
         assertThat(coverage.completeLocations()).containsExactly("tcp://192.0.2.1:50051", "filesystem:///some/file");
         assertThat(coverage.scopes())
                 .contains(new CbomScanCoverageDto("location", "tcp://127.5.0.2:50051", "unknown", List.of()),
@@ -79,32 +115,71 @@ class CbomScanCoverageTest {
     @ValueSource(strings = {"""
             {"sources":[{"kind":"network","scope":"loopback","outcome":"complete","truncated":true}]}
             """, """
-            {"sources":[{"kind":"network","scope":"loopback","outcome":"complete"}],"omittedSources":1}
-            """, """
             {"sources":[{"kind":"network","scope":"loopback","outcome":"complete"}],"truncated":true}
             """})
-    void missingLensSourceDataMakesOverlappingDeclarationsUnknown(String lens) {
-        assertThat(coverageWithLens(lens).completeLocations())
-                .containsExactly("tcp://192.0.2.1:50051", "filesystem:///some/file");
+    void marksOverlappingLocationsUnknown_whenKnownLensCoverageIsTruncated(String lens) {
+        // given
+        ObjectNode document = documentWithLens(lens);
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
+        assertThat(coverage.completeLocations()).containsExactly("tcp://192.0.2.1:50051", "filesystem:///some/file");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"""
+            {"sources":[{"kind":"network","scope":"loopback","outcome":"complete"}],"omittedSources":1}
+            """, """
+            {"sources":[],"omittedSources":1}
+            """})
+    void leavesBothKindsUnconfirmed_whenLensOmittedSourceRecords(String lens) {
+        // given
+        ObjectNode document = documentWithLens(lens);
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
+        assertThat(coverage.completeLocations()).isEmpty();
+        assertThat(coverage.scopes())
+                .filteredOn(scope -> "location".equals(scope.kind()))
+                .extracting(CbomScanCoverageDto::outcome)
+                .containsOnly("unknown");
     }
 
     @Test
-    void anUnlocatedIncompleteNetworkScopeLeavesOnlyTheUnrelatedFileComplete() {
-        CbomScanCoverage coverage = coverageWithLens("""
+    void keepsOnlyFileLocationsComplete_whenIncompleteNetworkScopeIsUnknown() {
+        // given
+        ObjectNode document = documentWithLens("""
                 {"sources":[{"kind":"network","outcome":"partial"}]}
                 """);
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
         assertThat(coverage.completeLocations()).containsExactly("filesystem:///some/file");
     }
 
     @Test
-    void incompleteFilesystemCoverageLeavesNetworkDeclarationsComplete() {
-        CbomScanCoverage coverage = coverageWithLens("""
+    void keepsNetworkLocationsComplete_whenFilesystemCoverageIsIncomplete() {
+        // given
+        ObjectNode document = documentWithLens("""
                 {"sources":[{"kind":"filesystem","scope":"filesystem_root","outcome":"failed"}]}
                 """);
+
+        // when
+        CbomScanCoverage coverage = CbomScanCoverage.read(document);
+
+        // then
         assertThat(coverage.completeLocations()).hasSize(4).doesNotContain("filesystem:///some/file");
     }
 
-    private static CbomScanCoverage coverageWithLens(String lens) {
+    // Helpers ---------------------------------------------------------------------
+
+    private static ObjectNode documentWithLens(String lens) {
         ObjectNode document = document("cbom-lens:scan:coverage:v1", lens);
         document.putArray("properties").addObject().put("name", "otilm:cbom:coverage:v1").put("value", """
                 {"scopes":[
@@ -114,7 +189,7 @@ class CbomScanCoverageTest {
                   {"location":"tcp://192.0.2.1:50051","outcome":"complete"},
                   {"location":"filesystem:///some/file","outcome":"complete"}]}
                 """);
-        return CbomScanCoverage.read(document);
+        return document;
     }
 
     private static ObjectNode document(String name, String value) {

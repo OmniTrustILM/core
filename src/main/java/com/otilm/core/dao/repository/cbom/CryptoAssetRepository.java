@@ -98,19 +98,32 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
             FROM {h-schema}crypto_asset a
             WHERE a.uuid IN (:uuids)
               AND NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_source s WHERE s.asset_uuid = a.uuid)
+              AND (:includeUnverified OR NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_revision_evidence e
+                      WHERE e.asset_uuid = a.uuid AND e.status = 'UNVERIFIED'))
             """, nativeQuery = true)
-    List<Object[]> findOrphanRows(@Param("uuids") Collection<UUID> uuids);
+    List<Object[]> findOrphanRows(@Param("uuids") Collection<UUID> uuids,
+            @Param("includeUnverified") boolean includeUnverified);
 
     /** One orphaned asset of a withdrawn batch, and whether an operator's merge decision points at it. */
     record OrphanRow(UUID uuid, boolean namedByAnAlias) {
     }
 
-    /** {@link #findOrphanRows}, mapped. Empty for an empty batch: {@code IN ()} is not valid SQL. */
     default List<OrphanRow> orphansAmong(Collection<UUID> uuids) {
+        return orphanRows(uuids, true);
+    }
+
+    default List<OrphanRow> orphansWithoutUnverifiedEvidenceAmong(Collection<UUID> uuids) {
+        return orphanRows(uuids, false);
+    }
+
+    private List<OrphanRow> orphanRows(Collection<UUID> uuids, boolean includeUnverified) {
         if (uuids.isEmpty()) {
             return List.of();
         }
-        return findOrphanRows(uuids).stream().map(row -> new OrphanRow((UUID) row[0], (Boolean) row[1])).toList();
+        return findOrphanRows(uuids, includeUnverified)
+                .stream()
+                .map(row -> new OrphanRow((UUID) row[0], (Boolean) row[1]))
+                .toList();
     }
 
     /**

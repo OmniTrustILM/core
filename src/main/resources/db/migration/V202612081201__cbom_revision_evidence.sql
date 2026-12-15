@@ -1,6 +1,8 @@
 CREATE TABLE crypto_asset_revision_evidence (
     uuid UUID PRIMARY KEY,
     asset_uuid UUID NOT NULL,
+    asset_identity_key TEXT NOT NULL,
+    asset_ruleset_version INT NOT NULL,
     asset_name TEXT,
     observed_cbom_uuid UUID NOT NULL REFERENCES cbom(uuid) ON DELETE CASCADE,
     assessed_cbom_uuid UUID REFERENCES cbom(uuid) ON DELETE SET NULL,
@@ -15,3 +17,5 @@ CREATE INDEX idx_crypto_asset_revision_evidence_observed
     ON crypto_asset_revision_evidence (observed_cbom_uuid);
 CREATE INDEX idx_crypto_asset_revision_evidence_assessed
     ON crypto_asset_revision_evidence (assessed_cbom_uuid);
+CREATE INDEX idx_crypto_asset_revision_evidence_identity
+    ON crypto_asset_revision_evidence (asset_identity_key, asset_ruleset_version);

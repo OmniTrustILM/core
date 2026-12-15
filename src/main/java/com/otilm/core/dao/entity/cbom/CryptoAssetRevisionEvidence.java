@@ -14,6 +14,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.util.Map;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.Check;
@@ -35,6 +36,16 @@ public class CryptoAssetRevisionEvidence extends UniquelyIdentified {
     // History stays readable even when the asset's final live source has been confirmed removed.
     @Column(name = "asset_uuid", nullable = false)
     private UUID assetUuid;
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    @Column(name = "asset_identity_key", nullable = false, updatable = false, columnDefinition = "TEXT")
+    private String assetIdentityKey;
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    @Column(name = "asset_ruleset_version", nullable = false, updatable = false)
+    private int assetRulesetVersion;
 
     @Column(name = "asset_name", columnDefinition = "TEXT")
     private String assetName;

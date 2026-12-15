@@ -95,39 +95,42 @@ class CryptoAssetInventoryMigrationITest extends BaseSpringBootTest {
     private DataSource dataSource;
 
     @Test
-    void revisionEvidenceKeepsItsOriginWhenTheAssessmentIsDeleted() throws Exception {
-        try (Connection connection = dataSource.getConnection()) {
+    void clearsAssessingRevision_whenAssessingCbomIsDeleted() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
             try {
-                applyMigrationToScratchSchema(connection);
-                try (Statement statement = connection.createStatement()) {
-                    statement
-                            .execute(new ClassPathResource("db/migration/V202612081201__cbom_revision_evidence.sql")
-                                    .getContentAsString(StandardCharsets.UTF_8));
-                    statement.execute("""
-                            INSERT INTO cbom (uuid, serial_number, version) VALUES
-                              ('11111111-0000-4000-8000-000000000001', 'urn:fixture:history', 1),
-                              ('11111111-0000-4000-8000-000000000002', 'urn:fixture:history', 2)
-                            """);
-                    statement.execute("""
-                            INSERT INTO crypto_asset_revision_evidence (
-                                uuid, asset_uuid, observed_cbom_uuid, assessed_cbom_uuid,
-                                location, position_key, evidence, status
-                            ) VALUES (
-                                '44444444-0000-4000-8000-000000000001', '22222222-0000-4000-8000-000000000001',
-                                '11111111-0000-4000-8000-000000000001', '11111111-0000-4000-8000-000000000002',
-                                'tcp://127.0.0.1:50051', 'position', '{}', 'UNVERIFIED'
-                            )
-                            """);
-                    statement.execute("DELETE FROM cbom WHERE version = 2");
-                    try (var row = statement
-                            .executeQuery("SELECT assessed_cbom_uuid FROM crypto_asset_revision_evidence")) {
-                        assertThat(row.next()).isTrue();
-                        assertThat(row.getString("assessed_cbom_uuid")).isNull();
-                    }
-                    statement.execute("DELETE FROM cbom WHERE version = 1");
-                    try (var row = statement.executeQuery("SELECT uuid FROM crypto_asset_revision_evidence")) {
-                        assertThat(row.next()).isFalse();
-                    }
+                // given
+                migrateAndSeedRevisionEvidence(connection, statement);
+
+                // when
+                statement.execute("DELETE FROM cbom WHERE version = 2");
+
+                // then
+                try (ResultSet row = statement
+                        .executeQuery(
+                                "SELECT observed_cbom_uuid, assessed_cbom_uuid FROM crypto_asset_revision_evidence")) {
+                    assertThat(row.next()).isTrue();
+                    assertThat(row.getString("observed_cbom_uuid")).isEqualTo(CBOM_UUID);
+                    assertThat(row.getString("assessed_cbom_uuid")).isNull();
+                }
+            } finally {
+                dropScratchSchema(connection);
+            }
+        }
+    }
+
+    @Test
+    void deletesRevisionEvidence_whenObservingCbomIsDeleted() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            try {
+                // given
+                migrateAndSeedRevisionEvidence(connection, statement);
+
+                // when
+                statement.execute("DELETE FROM cbom WHERE version = 1");
+
+                // then
+                try (ResultSet row = statement.executeQuery("SELECT uuid FROM crypto_asset_revision_evidence")) {
+                    assertThat(row.next()).isFalse();
                 }
             } finally {
                 dropScratchSchema(connection);
@@ -223,6 +226,31 @@ class CryptoAssetInventoryMigrationITest extends BaseSpringBootTest {
                 dropScratchSchema(connection);
             }
         }
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void migrateAndSeedRevisionEvidence(Connection connection, Statement statement) throws Exception {
+        applyMigrationToScratchSchema(connection);
+        statement
+                .execute(new ClassPathResource("db/migration/V202612081201__cbom_revision_evidence.sql")
+                        .getContentAsString(StandardCharsets.UTF_8));
+        statement.execute("""
+                INSERT INTO cbom (uuid, serial_number, version) VALUES
+                  ('11111111-0000-4000-8000-000000000001', 'urn:fixture:history', 1),
+                  ('11111111-0000-4000-8000-000000000002', 'urn:fixture:history', 2)
+                """);
+        statement.execute("""
+                INSERT INTO crypto_asset_revision_evidence (
+                    uuid, asset_uuid, asset_identity_key, asset_ruleset_version, observed_cbom_uuid, assessed_cbom_uuid,
+                    location, position_key, evidence, status
+                ) VALUES (
+                    '44444444-0000-4000-8000-000000000001', '22222222-0000-4000-8000-000000000001',
+                    repeat('a', 64), 3,
+                    '11111111-0000-4000-8000-000000000001', '11111111-0000-4000-8000-000000000002',
+                    'tcp://127.0.0.1:50051', 'position', '{}', 'UNVERIFIED'
+                )
+                """);
     }
 
     private void applyMigrationToScratchSchema(Connection connection) throws Exception {

@@ -101,7 +101,10 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
     }
 
     private static Set<String> incompleteLensScopes(JsonNode lens) {
-        boolean incomplete = lens.path("truncated").asBoolean() || lens.path("omittedSources").asInt() > 0;
+        if (lens.path("omittedSources").asInt() > 0) {
+            return LENS_KINDS;
+        }
+        boolean incomplete = lens.path("truncated").asBoolean();
         return StreamSupport
                 .stream(lens.path("sources").spliterator(), false)
                 .filter(source -> LENS_KINDS.contains(source.path("kind").asText()))

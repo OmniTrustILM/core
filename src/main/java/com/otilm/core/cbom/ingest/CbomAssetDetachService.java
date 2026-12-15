@@ -198,7 +198,7 @@ public class CbomAssetDetachService {
         for (int first = 0; first < candidates.size(); first += batchSize) {
             List<UUID> batch = candidates.subList(first, Math.min(first + batchSize, candidates.size()));
             assetRepository
-                    .orphansAmong(batch)
+                    .orphansWithoutUnverifiedEvidenceAmong(batch)
                     .stream()
                     .filter(orphan -> !orphan.namedByAnAlias())
                     .forEach(orphan -> assetWriter.delete(orphan.uuid()));

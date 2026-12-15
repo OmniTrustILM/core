@@ -1,6 +1,7 @@
 package com.otilm.core.cbom.ingest;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.cbom.CbomAssetSyncState;
@@ -210,7 +211,8 @@ class CbomAssetIngestServiceTest {
     }
 
     @Test
-    void aFailedEvidenceAssessmentLeavesTheRevisionOwingAnIngest() {
+    void marksIngestFailed_whenEvidenceAssessmentThrows() {
+        // given
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         when(stateWriter.markSynced(CBOM, SEEN_AT)).thenReturn(1);
@@ -218,10 +220,66 @@ class CbomAssetIngestServiceTest {
                 .when(detachService)
                 .assessRevisionEvidence(CBOM, List.of(), POLICY.assetBatchSize());
 
-        assertThat(ingest(oneAlgorithm(), POLICY.assetBatchSize()))
-                .isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(oneAlgorithm(), POLICY.assetBatchSize());
 
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
         verify(stateWriter).markFailed(eq(CBOM), anyString());
+    }
+
+    @Test
+    void withholdsCompleteCoverage_whenExtractionSkipsAnAsset() {
+        // given
+        String location = "tcp://127.0.0.1:50051";
+        ObjectNode document = documentDeclaringCompleteCoverage(location);
+        document.withArray("components").addObject().put("type", "cryptographic-asset").put("name", "unroutable");
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(document, POLICY.assetBatchSize());
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        verify(detachService).assessRevisionEvidence(CBOM, List.of(), POLICY.assetBatchSize());
+    }
+
+    @Test
+    void withholdsCompleteCoverage_whenExtractionReachesItsDepthLimit() {
+        // given
+        String location = "tcp://127.0.0.1:50051";
+        ObjectNode document = documentDeclaringCompleteCoverage(location);
+        ObjectNode parent = document;
+        int nestedComponentCount = 1_100;
+        for (int depth = 0; depth < nestedComponentCount; depth++) {
+            parent = parent.withArray("components").addObject().put("type", "library");
+        }
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(document, POLICY.assetBatchSize());
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        verify(detachService).assessRevisionEvidence(CBOM, List.of(), POLICY.assetBatchSize());
+    }
+
+    @Test
+    void passesCompleteCoverageToAssessment_whenExtractionIsComplete() {
+        // given
+        String location = "tcp://127.0.0.1:50051";
+        ObjectNode document = documentDeclaringCompleteCoverage(location);
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(document, POLICY.assetBatchSize());
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        verify(detachService).assessRevisionEvidence(CBOM, List.of(location), POLICY.assetBatchSize());
     }
 
     @Test
@@ -487,7 +545,8 @@ class CbomAssetIngestServiceTest {
      * written, so that a run dying in between overstates a count rather than losing the asset.
      */
     @Test
-    void theEarlierVersionsOfTheUrnAreWithdrawnAfterTheNewOneIsWritten() {
+    void withdrawsEarlierVersionsAfterWritingSources_whenNewRevisionSupersedesThem() {
+        // given
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
@@ -495,8 +554,10 @@ class CbomAssetIngestServiceTest {
         when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(2, 1, 0, true));
 
+        // when
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
 
+        // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         InOrder order = inOrder(sourceWriter, detachService, stateWriter);
         order.verify(sourceWriter, atLeastOnce()).upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any());
@@ -510,7 +571,8 @@ class CbomAssetIngestServiceTest {
      * report left beside a revision that now sources nothing describes assets it no longer contributes.
      */
     @Test
-    void theSupersededVersionsReportGoesWithTheLinksItDescribed() {
+    void clearsEarlierRevisionReport_whenWithdrawalCompletes() {
+        // given
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
@@ -518,8 +580,10 @@ class CbomAssetIngestServiceTest {
         when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(2, 1, 0, true));
 
+        // when
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
 
+        // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         verify(findingWriter).clear(earlier);
     }
@@ -529,7 +593,8 @@ class CbomAssetIngestServiceTest {
      * revision's links in place, so its report still describes them.
      */
     @Test
-    void aContendedWithdrawalLeavesTheSupersededVersionsReportAlone() {
+    void keepsEarlierRevisionReport_whenWithdrawalIsContended() {
+        // given
         when(cbomRepository.findAssetSyncState(CBOM)).thenReturn(Optional.of(CbomAssetSyncState.PENDING));
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
@@ -538,8 +603,10 @@ class CbomAssetIngestServiceTest {
         when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, false));
 
+        // when
         ingest(twoAlgorithms(), 100);
 
+        // then
         verify(findingWriter, never()).clear(earlier);
     }
 
@@ -549,7 +616,8 @@ class CbomAssetIngestServiceTest {
      * revisions of the same document.
      */
     @Test
-    void aContendedWithdrawalLeavesTheCbomOwingTheWholeUnit() {
+    void releasesSyncClaim_whenWithdrawalIsContended() {
+        // given
         when(cbomRepository.findAssetSyncState(CBOM)).thenReturn(Optional.of(CbomAssetSyncState.PENDING));
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
@@ -558,8 +626,10 @@ class CbomAssetIngestServiceTest {
         when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, false));
 
+        // when
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
 
+        // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.LOCKED_ELSEWHERE);
         verify(stateWriter, never()).markSynced(any(), any());
         verify(stateWriter, never()).markFailed(any(), anyString());
@@ -987,6 +1057,14 @@ class CbomAssetIngestServiceTest {
                 null, null, null, null,
                 "{\"assetType\":\"algorithm\",\"algorithmProperties\":{\"parameterSetIdentifier\":\"2048\"}}", 1L, null,
                 null);
+    }
+
+    private static ObjectNode documentDeclaringCompleteCoverage(String location) {
+        ObjectNode document = (ObjectNode) oneAlgorithm();
+        document.putArray("properties").addObject().put("name", "otilm:cbom:coverage:v1").put("value", """
+                {"scopes":[{"location":"%s","outcome":"complete"}]}
+                """.formatted(location));
+        return document;
     }
 
     private static JsonNode oneAlgorithm() {

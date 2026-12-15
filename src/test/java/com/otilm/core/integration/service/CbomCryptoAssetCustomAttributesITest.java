@@ -707,13 +707,14 @@ class CbomCryptoAssetCustomAttributesITest extends BaseSpringBootTest {
     }
 
     @Test
-    void supersedingCbomPreservesCurrentAndUnverifiedAssetContent() throws Exception {
+    void preservesCustomAttributes_whenRevisionLeavesUnverifiedEvidence() throws Exception {
+        // given
         String serial = "urn:uuid:" + UUID.randomUUID();
         Cbom first = newCbom(serial, 1);
-        assertEquals(CbomAssetIngestService.IngestOutcome.INGESTED,
-                ingestService
-                        .ingest(first.getUuid(), CbomIngestTestFixtures.algorithmDocument("AES-256", "RSA-2048"),
-                                OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS));
+        assertThat(ingestService
+                .ingest(first.getUuid(), CbomIngestTestFixtures.algorithmDocument("AES-256", "RSA-2048"),
+                        OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         UUID survivorUuid = assetByName("aes-256").getUuid();
         UUID orphanUuid = assetByName("rsa-2048").getUuid();
         attributeEngine
@@ -721,17 +722,20 @@ class CbomCryptoAssetCustomAttributesITest extends BaseSpringBootTest {
                         List.of(requestContent("alice")));
         attributeEngine
                 .updateObjectCustomAttributesContent(Resource.CRYPTO_ASSET, orphanUuid, List.of(requestContent("bob")));
-
         Cbom second = newCbom(serial, 2);
-        assertEquals(CbomAssetIngestService.IngestOutcome.INGESTED,
-                ingestService
-                        .ingest(second.getUuid(), CbomIngestTestFixtures.algorithmDocument("AES-256"),
-                                OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS));
 
-        assertEquals(survivorUuid, assetByName("aes-256").getUuid());
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingestService
+                .ingest(second.getUuid(), CbomIngestTestFixtures.algorithmDocument("AES-256"), OffsetDateTime.now(),
+                        CbomSyncPolicy.DEFAULTS);
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(assetByName("aes-256").getUuid()).isEqualTo(survivorUuid);
         assertThat(assetRepository.findById(orphanUuid).orElseThrow().getSourceCount()).isZero();
-        assertEquals("alice", firstValue(
-                assetService.getCryptographicAsset(SecuredUUID.fromUUID(survivorUuid)).getCustomAttributes()));
+        assertThat(firstValue(
+                assetService.getCryptographicAsset(SecuredUUID.fromUUID(survivorUuid)).getCustomAttributes()))
+                .isEqualTo("alice");
         assertThat(
                 firstValue(assetService.getCryptographicAsset(SecuredUUID.fromUUID(orphanUuid)).getCustomAttributes()))
                 .isEqualTo("bob");

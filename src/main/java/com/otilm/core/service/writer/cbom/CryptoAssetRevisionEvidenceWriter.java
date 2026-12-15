@@ -1,5 +1,6 @@
 package com.otilm.core.service.writer.cbom;
 
+import com.otilm.core.cbom.asset.identity.IdentityRuleset;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository;
 import java.util.List;
 import java.util.UUID;
@@ -22,7 +23,7 @@ public class CryptoAssetRevisionEvidenceWriter {
 
     @Transactional
     public void assess(UUID assessment, List<String> completeLocations) {
-        revisionEvidence.assess(assessment, completeLocations.toArray(String[]::new));
+        revisionEvidence.assess(assessment, completeLocations.toArray(String[]::new), IdentityRuleset.VERSION);
     }
 
     @Transactional
