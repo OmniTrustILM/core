@@ -61,6 +61,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEqualsFilter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * The assets one CBOM record contributed, read through the CBOM gate and the asset gate: what the page carries, which
@@ -603,6 +604,36 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
             assertThat(row.evidence().getLine()).isEqualTo(30);
             assertThat(row.status()).isEqualTo(CbomRevisionEvidenceStatus.UNVERIFIED);
         });
+    }
+
+    @Test
+    void matchesNumericSpellings_whenCompleteCoverageReportsTheSamePosition() {
+        // given
+        String serial = "urn:uuid:numeric-file-positions";
+        String file = "filesystem:///fixture/keys.pem";
+        Cbom observed = cbom(serial, 1);
+        ObjectNode baseline = (ObjectNode) CbomIngestTestFixtures.algorithmSeenAt("AES-256", file, file, file);
+        ArrayNode baselineOccurrences = (ArrayNode) baseline.at("/components/0/evidence/occurrences");
+        ((ObjectNode) baselineOccurrences.get(0)).put("line", 21.0).put("offset", 2048.0);
+        ((ObjectNode) baselineOccurrences.get(1)).put("line", 22.0).put("offset", 2048.0);
+        ((ObjectNode) baselineOccurrences.get(2)).put("line", 21.0).put("offset", 2049.0);
+        ingest(observed, baseline);
+        Cbom assessed = cbom(serial, 2);
+        ObjectNode followup = withCompleteCoverage(CbomIngestTestFixtures.algorithmSeenAt("AES-256", file, file), file);
+        ArrayNode followupOccurrences = (ArrayNode) followup.at("/components/0/evidence/occurrences");
+        ((ObjectNode) followupOccurrences.get(0)).put("line", 21).put("offset", 2048);
+        ((ObjectNode) followupOccurrences.get(1)).put("line", "unknown").put("offset", "unknown");
+
+        // when
+        ingest(assessed, followup);
+
+        // then
+        assertThat(revisionEvidenceReader.forCbom(observed.getUuid()).items())
+                .extracting(row -> row.evidence().getLine(), row -> row.evidence().getOffset(),
+                        CbomRevisionEvidenceDto::status)
+                .containsExactlyInAnyOrder(tuple(21, 2048, CbomRevisionEvidenceStatus.HISTORICAL),
+                        tuple(22, 2048, CbomRevisionEvidenceStatus.CONFIRMED_REMOVED),
+                        tuple(21, 2049, CbomRevisionEvidenceStatus.CONFIRMED_REMOVED));
     }
 
     @Test

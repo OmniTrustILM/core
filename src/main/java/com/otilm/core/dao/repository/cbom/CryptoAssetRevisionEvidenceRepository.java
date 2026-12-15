@@ -11,6 +11,17 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface CryptoAssetRevisionEvidenceRepository extends JpaRepository<CryptoAssetRevisionEvidence, UUID> {
 
+    // Both queries hash stored source JSON. Canonicalizing only numeric positions preserves the reported evidence.
+    String POSITION_HASH = """
+            encode(sha256(convert_to(CAST(jsonb_build_array(
+                COALESCE(item->>'location', ''),
+                CASE WHEN jsonb_typeof(item->'line') = 'number'
+                    THEN CAST(trim_scale(CAST(item->>'line' AS numeric)) AS text) ELSE item->>'line' END,
+                CASE WHEN jsonb_typeof(item->'offset') = 'number'
+                    THEN CAST(trim_scale(CAST(item->>'offset' AS numeric)) AS text) ELSE item->>'offset' END,
+                item->>'symbol') AS text), 'UTF8')), 'hex')
+            """;
+
     @Query("SELECT COUNT(c) > 0 FROM Cbom c WHERE c.uuid = :uuid")
     boolean existsCbom(UUID uuid);
 
@@ -27,24 +38,24 @@ public interface CryptoAssetRevisionEvidenceRepository extends JpaRepository<Cry
             SELECT gen_random_uuid(), s.asset_uuid, a.identity_key, a.ruleset_version, lower(a.asset_type), older.uuid, :newer,
                 COALESCE(item->>'location', ''),
                 CASE WHEN occurrence.unknown_remainder THEN 'unknown-remainder'
-                    ELSE encode(sha256(convert_to(CAST(jsonb_build_array(COALESCE(item->>'location', ''),
-                        item->>'line', item->>'offset', item->>'symbol') AS text), 'UTF8')), 'hex') END,
-                COALESCE(item, jsonb_build_object('location', '')), 'UNVERIFIED'
-            FROM {h-schema}crypto_asset_source s
-            JOIN {h-schema}crypto_asset a ON s.asset_uuid = a.uuid
-            JOIN {h-schema}cbom older ON older.uuid = s.cbom_uuid
-            LEFT JOIN LATERAL (
-                SELECT item, FALSE AS unknown_remainder
-                FROM jsonb_array_elements(COALESCE(s.evidence, CAST('[]' AS jsonb))) item
-                UNION ALL
-                SELECT CAST(NULL AS jsonb), TRUE
-                WHERE s.occurrence_count > jsonb_array_length(COALESCE(s.evidence, CAST('[]' AS jsonb)))
-            ) occurrence
-                ON TRUE
-            WHERE s.cbom_uuid = :older AND s.asset_uuid IN (:assets) AND older.assets_synced_at IS NOT NULL
-            ON CONFLICT (asset_uuid, observed_cbom_uuid, position_key) DO NOTHING
-            """,
-            nativeQuery = true)
+                    ELSE\s"""
+            + POSITION_HASH + """
+                        END,
+                        COALESCE(item, jsonb_build_object('location', '')), 'UNVERIFIED'
+                    FROM {h-schema}crypto_asset_source s
+                    JOIN {h-schema}crypto_asset a ON s.asset_uuid = a.uuid
+                    JOIN {h-schema}cbom older ON older.uuid = s.cbom_uuid
+                    LEFT JOIN LATERAL (
+                        SELECT item, FALSE AS unknown_remainder
+                        FROM jsonb_array_elements(COALESCE(s.evidence, CAST('[]' AS jsonb))) item
+                        UNION ALL
+                        SELECT CAST(NULL AS jsonb), TRUE
+                        WHERE s.occurrence_count > jsonb_array_length(COALESCE(s.evidence, CAST('[]' AS jsonb)))
+                    ) occurrence
+                        ON TRUE
+                    WHERE s.cbom_uuid = :older AND s.asset_uuid IN (:assets) AND older.assets_synced_at IS NOT NULL
+                    ON CONFLICT (asset_uuid, observed_cbom_uuid, position_key) DO NOTHING
+                    """, nativeQuery = true)
     void retain(UUID older, UUID newer, Collection<UUID> assets);
 
     @Query("""
@@ -68,8 +79,7 @@ public interface CryptoAssetRevisionEvidenceRepository extends JpaRepository<Cry
                         SELECT 1
                         FROM jsonb_array_elements(COALESCE(current.evidence, CAST('[]' AS jsonb))) item
                         WHERE item->>'location' = e.location
-                          AND e.position_key = encode(sha256(convert_to(CAST(jsonb_build_array(item->>'location',
-                              item->>'line', item->>'offset', item->>'symbol') AS text), 'UTF8')), 'hex')
+                          AND e.position_key =\s""" + POSITION_HASH + """
                     ) OR EXISTS (
                         SELECT 1
                         FROM {h-schema}crypto_asset_revision_evidence more_recent

@@ -182,7 +182,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         syncStateWriter.markFailed(leanCbom.getUuid(), "an earlier attempt stopped after writing a source");
 
         // when
-        var outcome = ingestService
+        CbomAssetIngestService.IngestOutcome outcome = ingestService
                 .ingest(leanCbom.getUuid(), CbomIngestTestFixtures.algorithmDocument("AES-256"), NOW, POLICY);
 
         // then
