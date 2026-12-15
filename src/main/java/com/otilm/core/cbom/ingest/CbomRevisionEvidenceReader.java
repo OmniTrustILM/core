@@ -4,13 +4,17 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.cbom.CbomRevisionEvidenceDto;
 import com.otilm.core.cbom.asset.CbomOccurrenceDtoMapper;
 import com.otilm.core.dao.entity.Cbom;
+import com.otilm.core.dao.entity.UniquelyIdentifiedAndAudited_;
 import com.otilm.core.dao.entity.UniquelyIdentified_;
+import com.otilm.core.dao.entity.cbom.CryptoAsset;
 import com.otilm.core.dao.entity.cbom.CryptoAssetRevisionEvidence;
 import com.otilm.core.dao.entity.cbom.CryptoAssetRevisionEvidence_;
 import com.otilm.core.dao.repository.CbomRepository;
+import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository.RevisionRow;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ObjectFilterAspect;
 import com.otilm.core.security.authz.SecurityFilter;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -34,12 +38,17 @@ public class CbomRevisionEvidenceReader {
 
     private final CryptoAssetRevisionEvidenceRepository repository;
     private final CbomRepository cbomRepository;
+    private final CryptoAssetRepository assetRepository;
+    private final AuthorizationEnforcer authorizationEnforcer;
     private final ObjectFilterAspect objectFilterAspect;
 
     public CbomRevisionEvidenceReader(CryptoAssetRevisionEvidenceRepository repository, CbomRepository cbomRepository,
+            CryptoAssetRepository assetRepository, AuthorizationEnforcer authorizationEnforcer,
             ObjectFilterAspect objectFilterAspect) {
         this.repository = repository;
         this.cbomRepository = cbomRepository;
+        this.assetRepository = assetRepository;
+        this.authorizationEnforcer = authorizationEnforcer;
         this.objectFilterAspect = objectFilterAspect;
     }
 
@@ -56,11 +65,25 @@ public class CbomRevisionEvidenceReader {
     }
 
     public EvidencePage forCbom(UUID cbom) {
-        if (!repository.existsByObservedCbomUuidOrAssessedCbomUuid(cbom, cbom)) {
+        if (!repository.existsByObservedCbomUuidOrAssessedCbomUuid(cbom, cbom)
+                || !authorizationEnforcer.isAuthorized(Resource.CRYPTO_ASSET, ResourceAction.LIST)) {
             return EvidencePage.EMPTY;
         }
         Set<UUID> visible = visibleRevisions(cbom, false);
-        return visible.isEmpty() ? EvidencePage.EMPTY : page(repository.findByCbom(cbom, visible, PROBE_LIMIT));
+        if (visible.isEmpty()) {
+            return EvidencePage.EMPTY;
+        }
+        SecurityFilter assetFilter = SecurityFilter.create();
+        objectFilterAspect.populateSecurityFilter(Resource.CRYPTO_ASSET, ResourceAction.LIST, null, null, assetFilter);
+        // Only an unrestricted list scope can cover an archived identifier whose live asset no longer exists.
+        boolean unrestrictedAssets = assetFilter.allowsEveryObject();
+        List<UUID> visibleAssets = unrestrictedAssets
+                ? List.of()
+                : assetRepository.findUuidsUsingSecurityFilter(assetFilter, referencesAsset(cbom), null, null);
+        if (!unrestrictedAssets && visibleAssets.isEmpty()) {
+            return EvidencePage.EMPTY;
+        }
+        return page(repository.findByCbom(cbom, visible, unrestrictedAssets, visibleAssets, PROBE_LIMIT));
     }
 
     private Set<UUID> visibleRevisions(UUID uuid, boolean assetScope) {
@@ -78,6 +101,27 @@ public class CbomRevisionEvidenceReader {
         return visible;
     }
 
+    private static TriFunction<Root<CryptoAsset>, CriteriaBuilder, CriteriaQuery<?>, Predicate> referencesAsset(
+            UUID cbom) {
+        return (root, cb, query) -> {
+            Subquery<Integer> related = query.subquery(Integer.class);
+            Root<CryptoAssetRevisionEvidence> evidence = related.from(CryptoAssetRevisionEvidence.class);
+            related
+                    .select(cb.literal(1))
+                    .where(belongsToCbom(cb, evidence, cbom),
+                            cb
+                                    .equal(evidence.get(CryptoAssetRevisionEvidence_.assetUuid),
+                                            root.get(UniquelyIdentifiedAndAudited_.uuid)));
+            return cb.exists(related);
+        };
+    }
+
+    private static Predicate belongsToCbom(CriteriaBuilder cb, Root<CryptoAssetRevisionEvidence> evidence, UUID cbom) {
+        return cb
+                .or(cb.equal(evidence.get(CryptoAssetRevisionEvidence_.observedCbomUuid), cbom),
+                        cb.equal(evidence.get(CryptoAssetRevisionEvidence_.assessedCbomUuid), cbom));
+    }
+
     private static TriFunction<Root<Cbom>, CriteriaBuilder, CriteriaQuery<?>, Predicate> referencesTo(UUID uuid,
             boolean assetScope) {
         return (root, cb, query) -> {
@@ -85,9 +129,7 @@ public class CbomRevisionEvidenceReader {
             Root<CryptoAssetRevisionEvidence> evidence = related.from(CryptoAssetRevisionEvidence.class);
             Predicate scope = assetScope
                     ? cb.equal(evidence.get(CryptoAssetRevisionEvidence_.assetUuid), uuid)
-                    : cb
-                            .or(cb.equal(evidence.get(CryptoAssetRevisionEvidence_.observedCbomUuid), uuid),
-                                    cb.equal(evidence.get(CryptoAssetRevisionEvidence_.assessedCbomUuid), uuid));
+                    : belongsToCbom(cb, evidence, uuid);
             related
                     .select(cb.literal(1))
                     .where(scope,

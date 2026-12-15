@@ -26,13 +26,20 @@ public interface CryptoAssetRevisionEvidenceRepository extends JpaRepository<Cry
                  assessed_cbom_uuid, location, position_key, evidence, status)
             SELECT gen_random_uuid(), s.asset_uuid, a.identity_key, a.ruleset_version, lower(a.asset_type), older.uuid, :newer,
                 COALESCE(item->>'location', ''),
-                encode(sha256(convert_to(CAST(jsonb_build_array(COALESCE(item->>'location', ''),
-                    item->>'line', item->>'offset', item->>'symbol') AS text), 'UTF8')), 'hex'),
+                CASE WHEN occurrence.unknown_remainder THEN 'unknown-remainder'
+                    ELSE encode(sha256(convert_to(CAST(jsonb_build_array(COALESCE(item->>'location', ''),
+                        item->>'line', item->>'offset', item->>'symbol') AS text), 'UTF8')), 'hex') END,
                 COALESCE(item, jsonb_build_object('location', '')), 'UNVERIFIED'
             FROM {h-schema}crypto_asset_source s
             JOIN {h-schema}crypto_asset a ON s.asset_uuid = a.uuid
             JOIN {h-schema}cbom older ON older.uuid = s.cbom_uuid
-            LEFT JOIN LATERAL jsonb_array_elements(COALESCE(s.evidence, CAST('[]' AS jsonb))) item
+            LEFT JOIN LATERAL (
+                SELECT item, FALSE AS unknown_remainder
+                FROM jsonb_array_elements(COALESCE(s.evidence, CAST('[]' AS jsonb))) item
+                UNION ALL
+                SELECT CAST(NULL AS jsonb), TRUE
+                WHERE s.occurrence_count > jsonb_array_length(COALESCE(s.evidence, CAST('[]' AS jsonb)))
+            ) occurrence
                 ON TRUE
             WHERE s.cbom_uuid = :older AND s.asset_uuid IN (:assets) AND older.assets_synced_at IS NOT NULL
             ON CONFLICT (asset_uuid, observed_cbom_uuid, position_key) DO NOTHING
@@ -56,6 +63,7 @@ public interface CryptoAssetRevisionEvidenceRepository extends JpaRepository<Cry
             UPDATE {h-schema}crypto_asset_revision_evidence e
             SET assessed_cbom_uuid = next.uuid,
                 status = CASE
+                    WHEN e.position_key = 'unknown-remainder' THEN 'UNVERIFIED'
                     WHEN (e.location = '' AND current.uuid IS NOT NULL) OR EXISTS (
                         SELECT 1
                         FROM jsonb_array_elements(COALESCE(current.evidence, CAST('[]' AS jsonb))) item
@@ -147,11 +155,13 @@ public interface CryptoAssetRevisionEvidenceRepository extends JpaRepository<Cry
             FROM CryptoAssetRevisionEvidence e JOIN e.observedCbom observed
             LEFT JOIN e.assessedCbom assessed
             WHERE (observed.uuid = :cbom OR assessed.uuid = :cbom)
+              AND (:unrestrictedAssets = true OR e.assetUuid IN :visibleAssets)
               AND observed.uuid IN :visible AND (assessed.uuid IN :visible OR assessed.uuid IS NULL)
               AND (assessed.assetsSyncedAt IS NOT NULL OR assessed.uuid IS NULL
                    OR e.status = com.otilm.api.model.core.cbom.CbomRevisionEvidenceStatus.UNVERIFIED)
             ORDER BY CASE WHEN e.status = com.otilm.api.model.core.cbom.CbomRevisionEvidenceStatus.HISTORICAL
                          THEN 1 ELSE 0 END, observed.version DESC, e.uuid
             """)
-    List<RevisionRow> findByCbom(UUID cbom, Collection<UUID> visible, Limit limit);
+    List<RevisionRow> findByCbom(UUID cbom, Collection<UUID> visible, boolean unrestrictedAssets,
+            Collection<UUID> visibleAssets, Limit limit);
 }

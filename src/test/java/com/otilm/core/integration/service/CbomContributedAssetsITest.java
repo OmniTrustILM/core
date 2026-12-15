@@ -1,6 +1,7 @@
 package com.otilm.core.integration.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
@@ -304,6 +305,83 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
     }
 
     @Test
+    void exposesOnlyVisibleLiveAssets_whenCbomEvidenceHasRestrictedAssetScope() {
+        // given
+        String serial = "urn:uuid:asset-scoped-revision-evidence";
+        String removedLocation = "filesystem:///fixture/removed.pem";
+        Cbom observed = cbom(serial, 1);
+        ObjectNode baseline = (ObjectNode) CbomIngestTestFixtures.algorithmDocument("RSA-2048", "AES-256");
+        baseline
+                .withArray("components")
+                .add(CbomIngestTestFixtures.algorithmSeenAt("SHA-256", removedLocation).path("components").get(0));
+        ingest(observed, baseline);
+        UUID allowed = assetNamed("rsa-2048");
+        UUID denied = assetNamed("aes-256");
+        UUID collected = assetNamed("sha-256");
+        Cbom assessed = cbom(serial, 2);
+        ingest(assessed, withCompleteCoverage(CbomIngestTestFixtures.algorithmDocument("SHA-512"), removedLocation));
+        assertThat(assetRepository.findById(collected)).isEmpty();
+        assertThat(revisionEvidenceReader.forCbom(assessed.getUuid()).items())
+                .extracting(CbomRevisionEvidenceDto::assetUuid)
+                .containsExactlyInAnyOrder(allowed, denied, collected);
+        forbidObjectAccess(Resource.CRYPTO_ASSET, ResourceAction.LIST, List.of(denied));
+
+        // when
+        CbomRevisionEvidenceReader.EvidencePage retained = revisionEvidenceReader.forCbom(assessed.getUuid());
+
+        // then
+        assertThat(retained.items()).extracting(CbomRevisionEvidenceDto::assetUuid).containsExactly(allowed);
+        assertThat(retained.truncated()).isFalse();
+    }
+
+    @Test
+    void appliesAssetScopeBeforeLimiting_whenHiddenEvidenceFillsAnUnrestrictedPage() {
+        // given
+        String serial = "urn:uuid:asset-scope-before-limit";
+        Cbom visibleObservation = cbom(serial, 1);
+        ingest(visibleObservation, CbomIngestTestFixtures.algorithmDocument("RSA-2048"));
+        UUID allowed = assetNamed("rsa-2048");
+        for (int version = 2; version <= 3; version++) {
+            String[] locations = new String[OccurrenceEvidenceCapper.MAX_OCCURRENCES];
+            for (int index = 0; index < locations.length; index++) {
+                locations[index] = "filesystem:///fixture/%d-%d.pem".formatted(version, index);
+            }
+            ingest(cbom(serial, version), CbomIngestTestFixtures.algorithmSeenAt("AES-256", locations));
+        }
+        UUID denied = assetNamed("aes-256");
+        Cbom assessed = cbom(serial, 4);
+        ingest(assessed, CbomIngestTestFixtures.algorithmDocument("SHA-256"));
+        assertThat(revisionEvidenceReader.forCbom(assessed.getUuid()).truncated()).isTrue();
+        forbidObjectAccess(Resource.CRYPTO_ASSET, ResourceAction.LIST, List.of(denied));
+
+        // when
+        CbomRevisionEvidenceReader.EvidencePage retained = revisionEvidenceReader.forCbom(assessed.getUuid());
+
+        // then
+        assertThat(retained.items()).extracting(CbomRevisionEvidenceDto::assetUuid).containsExactly(allowed);
+        assertThat(retained.truncated()).isFalse();
+    }
+
+    @Test
+    void hidesRevisionEvidence_whenAssetListActionIsDenied() {
+        // given
+        String serial = "urn:uuid:asset-list-denied";
+        Cbom observed = cbom(serial, 1);
+        ingest(observed, CbomIngestTestFixtures.algorithmDocument("RSA-2048"));
+        Cbom assessed = cbom(serial, 2);
+        ingest(assessed, CbomIngestTestFixtures.algorithmDocument("AES-256"));
+        assertThat(revisionEvidenceReader.forCbom(assessed.getUuid()).items()).hasSize(1);
+        denyResourceAccess(Resource.CRYPTO_ASSET, ResourceAction.LIST);
+
+        // when
+        CbomRevisionEvidenceReader.EvidencePage retained = revisionEvidenceReader.forCbom(assessed.getUuid());
+
+        // then
+        assertThat(retained.items()).isEmpty();
+        assertThat(retained.truncated()).isFalse();
+    }
+
+    @Test
     void keepsSightingUnverified_whenAssessmentIsDeleted() throws Exception {
         // given
         String serial = "urn:uuid:no-location";
@@ -540,6 +618,77 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
             assertThat(row.observedCbomUuid()).isEqualTo(observed.getUuid());
             assertThat(row.evidence().getLine()).isEqualTo(omittedLine);
             assertThat(row.status()).isEqualTo(CbomRevisionEvidenceStatus.UNVERIFIED);
+        });
+    }
+
+    @Test
+    void keepsUnknownRemainderUnverified_whenEveryKnownOccurrenceIsConfirmedRemoved() throws Exception {
+        // given
+        String serial = "urn:uuid:capped-observed-evidence";
+        String known = "filesystem:///fixture/keys.pem";
+        String seenAgain = "filesystem:///fixture/other.pem";
+        Cbom observed = cbom(serial, 1);
+        String[] locations = Collections
+                .nCopies(OccurrenceEvidenceCapper.MAX_OCCURRENCES, known)
+                .toArray(String[]::new);
+        ObjectNode baseline = (ObjectNode) CbomIngestTestFixtures.algorithmSeenAt("AES-256", locations);
+        ArrayNode occurrences = (ArrayNode) baseline.at("/components/0/evidence/occurrences");
+        for (int index = 0; index < locations.length; index++) {
+            ((ObjectNode) occurrences.get(index)).put("line", index + 1);
+        }
+        occurrences.addObject().put("location", "filesystem:///fixture/not-retained.pem");
+        ingest(observed, baseline);
+        UUID asset = assetNamed("aes-256");
+        assertThat(assetDetail(asset).getOccurrenceCount()).isEqualTo(locations.length + 1);
+        Cbom reobserved = cbom(serial, 2);
+        ingest(reobserved, CbomIngestTestFixtures.algorithmSeenAt("AES-256", seenAgain));
+        assertThat(revisionLocations(assetDetail(asset), observed, CbomRevisionEvidenceStatus.UNVERIFIED)).contains("");
+        Cbom assessed = cbom(serial, 3);
+        ObjectNode followup = (ObjectNode) CbomIngestTestFixtures.algorithmDocument("RSA-2048");
+        followup.putArray("properties").addObject().put("name", "otilm:cbom:coverage:v1").put("value", """
+                {"scopes":[{"location":"%s","outcome":"complete"},{"location":"%s","outcome":"complete"}]}
+                """.formatted(known, seenAgain));
+
+        // when
+        ingest(assessed, followup);
+
+        // then
+        CryptographicAssetDetailDto detail = assetDetail(asset);
+        assertThat(detail.getOccurrenceCount()).isZero();
+        assertThat(revisionLocations(detail, observed, CbomRevisionEvidenceStatus.CONFIRMED_REMOVED))
+                .hasSize(OccurrenceEvidenceCapper.MAX_OCCURRENCES)
+                .containsOnly(known);
+        assertThat(revisionLocations(detail, reobserved, CbomRevisionEvidenceStatus.CONFIRMED_REMOVED))
+                .containsExactly(seenAgain);
+        assertThat(revisionLocations(detail, observed, CbomRevisionEvidenceStatus.UNVERIFIED)).containsExactly("");
+    }
+
+    @Test
+    void retainsOneUnknownMarker_whenTheEntireEvidenceArrayWasCapped() throws Exception {
+        // given
+        String serial = "urn:uuid:empty-capped-evidence";
+        Cbom observed = cbom(serial, 1);
+        ObjectNode baseline = (ObjectNode) CbomIngestTestFixtures
+                .algorithmSeenAt("AES-256", "filesystem:///fixture/keys.pem");
+        ((ObjectNode) baseline.at("/components/0/evidence/occurrences/0"))
+                .put("symbol", "x".repeat(OccurrenceEvidenceCapper.MAX_EVIDENCE_BYTES));
+        ingest(observed, baseline);
+        UUID asset = assetNamed("aes-256");
+        CryptographicAssetDetailDto beforeSupersession = assetDetail(asset);
+        assertThat(beforeSupersession.getOccurrenceCount()).isEqualTo(1);
+        assertThat(beforeSupersession.getSources())
+                .singleElement()
+                .satisfies(source -> assertThat(source.getEvidence()).isNullOrEmpty());
+        Cbom assessed = cbom(serial, 2);
+
+        // when
+        ingest(assessed, CbomIngestTestFixtures.algorithmSeenAt("AES-256", "filesystem:///fixture/other.pem"));
+
+        // then
+        assertThat(assetDetail(asset).getRevisionEvidence()).singleElement().satisfies(row -> {
+            assertThat(row.observedCbomUuid()).isEqualTo(observed.getUuid());
+            assertThat(row.status()).isEqualTo(CbomRevisionEvidenceStatus.UNVERIFIED);
+            assertThat(row.evidence().getLocation()).isEmpty();
         });
     }
 
