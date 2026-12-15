@@ -2,6 +2,7 @@ package com.otilm.core.integration.attribute;
 
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV2;
@@ -3123,6 +3124,33 @@ class AttributeEngineITest extends BaseSpringBootTest {
                             refusal -> assertThat(extractRefusedCauses(refusal))
                                     .containsExactly(new ProblemCauseDto("unicodeVersion",
                                             "Unicode version must be six digits")));
+        }
+
+        @Test
+        void namesTheAttributeInTheMessage_whenItsContentBreaksAConstraint() {
+            // given
+            DataAttributeV3 definition = aDataAttribute().withName("unicodeVersion").build();
+            definition
+                    .setConstraints(List
+                            .of(new RegexpAttributeConstraint(null, "Unicode version must be six digits",
+                                    "^[0-9]{6}$")));
+            var request = aCustomAttribute()
+                    .withUuid(UUID.fromString(definition.getUuid()))
+                    .withName(definition.getName())
+                    .withStringContent("abc")
+                    .build();
+            publish(null, null, definition);
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(request));
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(refusal.getErrors())
+                                    .extracting(ValidationError::getErrorDescription)
+                                    .containsExactly("unicodeVersion: Unicode version must be six digits"));
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────

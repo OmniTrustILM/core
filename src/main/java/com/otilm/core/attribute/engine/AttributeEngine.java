@@ -44,6 +44,7 @@ import com.otilm.api.model.common.attribute.v3.mapping.MappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.RdnMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.SanMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.ValueSourceType;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.core.auth.AttributeResource;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
@@ -3488,7 +3489,9 @@ public class AttributeEngine {
             try {
                 validateAttributeContent(definition, attribute.getContent());
             } catch (AttributeException e) {
-                errors.add(ValidationErrorWithProblemCause.naming(attribute.getName(), "{}", e.getReason()));
+                errors
+                        .add(new ValidationErrorWithProblemCause(
+                                new ProblemCauseDto(attribute.getName(), e.getReason())));
             }
 
             definitionsMapping.remove(attribute.getName());
