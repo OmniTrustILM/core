@@ -1,5 +1,7 @@
 package com.otilm.core.service.impl;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
@@ -72,6 +74,7 @@ import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.ApprovalProfileExternalService;
 import com.otilm.core.service.CommentInternalService;
 import com.otilm.core.service.ComplianceInternalService;
@@ -120,6 +123,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class RaProfileServiceImpl implements RaProfileExternalService, RaProfileInternalService {
 
     private static final Logger logger = LoggerFactory.getLogger(RaProfileServiceImpl.class);
+
+    private static final ObjectMapper ATTRIBUTE_SERIALIZER = ObjectMapperFactory.attributeContent();
 
     private static final String AUTHORITY_REF_PROPERTY = "authorityInstanceReferenceUuid";
 
@@ -294,6 +299,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                                 .builder(Resource.RA_PROFILE, raProfile.getUuid())
                                 .connector(authorityInstanceRef.getConnectorUuid())
                                 .build(), request.getAttributes()));
+        requireX509WhileServingAProtocol(raProfile);
 
         return raProfileDto;
     }
@@ -537,9 +543,13 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         AcmeProfile acmeProfile = acmeProfileRepository
                 .findByUuid(acmeProfileUuid)
                 .orElseThrow(() -> new NotFoundException(AcmeProfile.class, acmeProfileUuid));
+        UUID connectorUuid = raProfile.getAuthorityInstanceReference().getConnectorUuid();
+        String checkedAttributes = serializedAttributesOf(raProfile.getUuid(), connectorUuid);
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
+        requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
         raProfileProtocolAttribute
@@ -595,8 +605,12 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate SCEP protocol for RA profile without associated authority and its connector"));
         }
+        UUID connectorUuid = raProfile.getAuthorityInstanceReference().getConnectorUuid();
+        String checkedAttributes = serializedAttributesOf(raProfile.getUuid(), connectorUuid);
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
+        requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
         raProfileProtocolAttribute
@@ -661,9 +675,13 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate CMP protocol for RA profile without associated authority and its connector"));
         }
+        UUID connectorUuid = raProfile.getAuthorityInstanceReference().getConnectorUuid();
+        String checkedAttributes = serializedAttributesOf(raProfile.getUuid(), connectorUuid);
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
+        requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
         raProfileProtocolAttribute
@@ -758,6 +776,10 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         transactionTemplate.executeWithoutResult(status -> requireNameFreeAsEstLabel(raProfile.getName()));
         EstProfile estProfile = resolveEstProfile(estProfileUuid);
         UUID connectorUuid = requireConnectorUuid(raProfile);
+        // read before the connector is asked, so that an edit that lands while it answers is noticed under the lock
+        String checkedAttributes = transactionTemplate
+                .execute(status -> serializedAttributesOf(raProfile.getUuid(), connectorUuid));
+        authorityCertificateTypes.requireSupport(CertificateType.X509, raProfile);
 
         List<RequestAttribute> issueAttributes = Objects
                 .requireNonNullElse(request.getIssueCertificateAttributes(), List.of());
@@ -766,8 +788,8 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                 .serializeData(attributeEngine.getDataAttributesByContent(connectorUuid, issueAttributes));
 
         Optional<RaProfile> stored = transactionTemplate
-                .execute(
-                        status -> storeEstActivation(authorityUuid, uuid, connectorUuid, estProfile, storedAttributes));
+                .execute(status -> storeEstActivation(authorityUuid, uuid, connectorUuid, estProfile, storedAttributes,
+                        checkedAttributes));
         RaProfile activated = Objects
                 .requireNonNull(stored)
                 .orElseThrow(() -> new NotFoundException(RaProfile.class, uuid));
@@ -1184,6 +1206,23 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     }
 
     /**
+     * A protocol enrolls X.509 certificates only, so an RA Profile that one of them uses, whether it is activated for
+     * the protocol or is the default of a protocol profile, must keep an authority that issues them. It is checked once
+     * the edited authority and attributes are stored, because the connector answers from them, and the refusal rolls
+     * the edit back. The activation is read after the row lock was taken, so one committed meanwhile counts.
+     */
+    private void requireX509WhileServingAProtocol(RaProfile raProfile) {
+        boolean activated = raProfileRepository.isActivatedForAProtocol(raProfile.getUuid());
+        boolean isDefault = !acmeProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !scepProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !cmpProfileRepository.findByRaProfile(raProfile).isEmpty()
+                || !estProfileRepository.findAllByRaProfileUuid(raProfile.getUuid()).isEmpty();
+        if (activated || isDefault) {
+            authorityCertificateTypes.requireX509ForProtocol(raProfile);
+        }
+    }
+
+    /**
      * An EST Profile serves its own label through its default RA Profile, so the RA Profile stays while one does. The
      * refusal counts them and names none: naming those the caller may list would ask the authorization service inside
      * this transaction, which in a bulk delete already holds the locks of the earlier items.
@@ -1257,12 +1296,13 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
      * by the wrong one. The label is checked again too: an EST Profile may have taken the name meanwhile.
      */
     private Optional<RaProfile> storeEstActivation(SecuredParentUUID authorityUuid, SecuredUUID uuid,
-            UUID connectorUuid, EstProfile estProfile, String issueAttributes) {
+            UUID connectorUuid, EstProfile estProfile, String issueAttributes, String checkedAttributes) {
         return raProfileRepository
                 .findWithLockByUuid(uuid.getValue())
                 .filter(raProfile -> isUnderAuthority(raProfile, authorityUuid))
                 .map(raProfile -> {
                     requireSameConnector(raProfile, connectorUuid);
+                    requireSameAttributes(raProfile, connectorUuid, checkedAttributes);
                     requireNoEstProfileNamed(raProfile.getName());
                     RaProfileProtocolAttribute protocolAttribute = raProfile.getProtocolAttribute();
                     protocolAttribute.setEstIssueCertificateAttributes(issueAttributes);
@@ -1272,6 +1312,34 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                     raProfile.setProtocolAttribute(protocolAttribute);
                     return raProfileRepository.save(raProfile);
                 });
+    }
+
+    /** For an activation that holds no lock while the connector answers: locks the row, then compares. */
+    private void requireSameAttributesUnderLock(RaProfile raProfile, UUID connectorUuid, String checkedAttributes) {
+        raProfileRepository.findWithLockByUuid(raProfile.getUuid());
+        requireSameAttributes(raProfile, connectorUuid, checkedAttributes);
+    }
+
+    private void requireSameAttributes(RaProfile raProfile, UUID connectorUuid, String checkedAttributes) {
+        if (!checkedAttributes.equals(serializedAttributesOf(raProfile.getUuid(), connectorUuid))) {
+            throw new ValidationException(
+                    "The attributes of the RA Profile changed at the same time; repeat the request");
+        }
+    }
+
+    /** The authority of the RA profile and its attributes, as the lookup of the certificate types reads them. */
+    private String serializedAttributesOf(UUID raProfileUuid, UUID connectorUuid) {
+        UUID authorityUuid = raProfileRepository.findAuthorityInstanceReferenceUuidByUuid(raProfileUuid).orElse(null);
+        try {
+            return authorityUuid + ATTRIBUTE_SERIALIZER
+                    .writeValueAsString(attributeEngine
+                            .getObjectDataAttributesContent(ObjectAttributeContentInfo
+                                    .builder(Resource.RA_PROFILE, raProfileUuid)
+                                    .connector(connectorUuid)
+                                    .build()));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("The attributes of the RA Profile cannot be compared", e);
+        }
     }
 
     private static void requireSameConnector(RaProfile raProfile, UUID connectorUuid) {
