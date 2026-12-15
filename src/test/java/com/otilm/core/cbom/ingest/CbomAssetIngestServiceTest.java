@@ -1,6 +1,7 @@
 package com.otilm.core.cbom.ingest;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.cbom.CbomAssetSyncState;
@@ -35,6 +36,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -46,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
@@ -89,15 +92,17 @@ class CbomAssetIngestServiceTest {
     @Test
     void everyAssetIsStoredWithItsSourceAndTheCbomReadsSynced() {
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
-        whenUpsertReturnsAFreshUuid();
+        UUID firstAsset = UUID.randomUUID();
+        UUID secondAsset = UUID.randomUUID();
+        when(assetWriter.upsertIdentity(anyString(), any(), any())).thenReturn(firstAsset, secondAsset);
 
-        CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
+        CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 1);
 
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         verify(assetWriter, times(2)).upsertIdentity(anyString(), any(), any());
         verify(sourceWriter, times(2)).upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), eq(SEEN_AT));
         verify(stateWriter).markInProgress(CBOM);
-        verify(stateWriter).markSynced(CBOM, SEEN_AT);
+        verify(stateWriter).markSynced(CBOM, SEEN_AT, Set.of(firstAsset, secondAsset));
         verify(stateWriter, never()).markFailed(any(), anyString());
         verify(headerCountsWriter).replace(CBOM, new CbomHeaderCounts(2, 0, 0, 0, 2));
     }
@@ -110,7 +115,7 @@ class CbomAssetIngestServiceTest {
 
         assertThat(ingest(oneAlgorithm(), 100)).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
 
-        verify(stateWriter).markSynced(CBOM, SEEN_AT);
+        verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 1));
         verify(stateWriter, never()).markSuperseded(CBOM);
     }
 
@@ -121,7 +126,7 @@ class CbomAssetIngestServiceTest {
         assertThat(ingest(oneAlgorithm(), 100)).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
 
         verify(stateWriter, never()).markInProgress(any());
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
         verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
     }
 
@@ -135,7 +140,7 @@ class CbomAssetIngestServiceTest {
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
         verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
     }
 
@@ -149,7 +154,7 @@ class CbomAssetIngestServiceTest {
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.DELETED);
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
         verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
     }
 
@@ -161,7 +166,7 @@ class CbomAssetIngestServiceTest {
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.LOCKED_ELSEWHERE);
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
         verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
     }
 
@@ -170,11 +175,11 @@ class CbomAssetIngestServiceTest {
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         CbomAssetIngestService service = service(realExtractor());
-        when(stateWriter.markSynced(CBOM, SEEN_AT)).thenReturn(0);
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(0);
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.DELETED);
-        verify(stateWriter).markSynced(CBOM, SEEN_AT);
+        verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 1));
     }
 
     @Test
@@ -185,11 +190,11 @@ class CbomAssetIngestServiceTest {
                 .thenReturn(Optional.of(CbomAssetSyncState.PENDING), Optional.of(CbomAssetSyncState.PENDING),
                         Optional.of(CbomAssetSyncState.FAILED));
         CbomAssetIngestService service = service(realExtractor());
-        when(stateWriter.markSynced(CBOM, SEEN_AT)).thenReturn(0);
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(0);
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
-        verify(stateWriter).markSynced(CBOM, SEEN_AT);
+        verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 1));
     }
 
     @Test
@@ -206,7 +211,78 @@ class CbomAssetIngestServiceTest {
         assertThat(ingest(twoAlgorithms(), 1)).isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
 
         verify(stateWriter).markFailed(eq(CBOM), anyString());
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
+    }
+
+    @Test
+    void marksIngestFailed_whenEvidenceAssessmentThrows() {
+        // given
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+        doThrow(new IllegalStateException("assessment failed"))
+                .when(detachService)
+                .assessRevisionEvidence(CBOM, List.of(), POLICY.assetBatchSize());
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(oneAlgorithm(), POLICY.assetBatchSize());
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
+        verify(stateWriter).markFailed(eq(CBOM), anyString());
+    }
+
+    @Test
+    void withholdsCompleteCoverage_whenExtractionSkipsAnAsset() {
+        // given
+        String location = "tcp://127.0.0.1:50051";
+        ObjectNode document = documentDeclaringCompleteCoverage(location);
+        document.withArray("components").addObject().put("type", "cryptographic-asset").put("name", "unroutable");
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(document, POLICY.assetBatchSize());
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        verify(detachService).assessRevisionEvidence(CBOM, List.of(), POLICY.assetBatchSize());
+    }
+
+    @Test
+    void withholdsCompleteCoverage_whenExtractionReachesItsDepthLimit() {
+        // given
+        String location = "tcp://127.0.0.1:50051";
+        ObjectNode document = documentDeclaringCompleteCoverage(location);
+        ObjectNode parent = document;
+        int nestedComponentCount = 1_100;
+        for (int depth = 0; depth < nestedComponentCount; depth++) {
+            parent = parent.withArray("components").addObject().put("type", "library");
+        }
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(document, POLICY.assetBatchSize());
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        verify(detachService).assessRevisionEvidence(CBOM, List.of(), POLICY.assetBatchSize());
+    }
+
+    @Test
+    void passesCompleteCoverageToAssessment_whenExtractionIsComplete() {
+        // given
+        String location = "tcp://127.0.0.1:50051";
+        ObjectNode document = documentDeclaringCompleteCoverage(location);
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(document, POLICY.assetBatchSize());
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        verify(detachService).assessRevisionEvidence(CBOM, List.of(location), POLICY.assetBatchSize());
     }
 
     @Test
@@ -217,7 +293,7 @@ class CbomAssetIngestServiceTest {
         when(detachService.withdraw(CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(1, 1, 0, true));
         CbomAssetIngestService service = service(realExtractor());
-        when(stateWriter.markSynced(CBOM, SEEN_AT)).thenReturn(0);
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(0);
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.SUPERSEDED);
@@ -283,7 +359,7 @@ class CbomAssetIngestServiceTest {
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
         verify(stateWriter).markFailed(eq(CBOM), contains("recounted CBOM asset counts"));
         verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
     }
 
     /**
@@ -301,7 +377,7 @@ class CbomAssetIngestServiceTest {
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.LOCKED_ELSEWHERE);
         verify(synchronizer, times(2)).tryLock(LOCK_KEY);
         verify(stateWriter).releaseClaim(CBOM, CbomAssetSyncState.PENDING);
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
     }
 
     @Test
@@ -315,7 +391,7 @@ class CbomAssetIngestServiceTest {
 
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.DELETED);
         verify(referenceWriter, never()).replaceReferences(any(), any(), any(), any());
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
     }
 
     @Test
@@ -343,7 +419,7 @@ class CbomAssetIngestServiceTest {
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.LOCKED_ELSEWHERE);
         verify(stateWriter).releaseClaim(CBOM, CbomAssetSyncState.PENDING);
         verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
         verify(stateWriter, never()).markFailed(any(), anyString());
     }
 
@@ -389,7 +465,7 @@ class CbomAssetIngestServiceTest {
         ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
         verify(stateWriter).markFailed(eq(CBOM), reason.capture());
         assertThat(reason.getValue()).doesNotContain("identity_key").doesNotContain("DETAIL");
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
     }
 
     /**
@@ -446,7 +522,7 @@ class CbomAssetIngestServiceTest {
         CbomAssetIngestService.IngestOutcome outcome = ingest(oneAlgorithm(), 100);
 
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
-        verify(stateWriter).markSynced(CBOM, SEEN_AT);
+        verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 1));
         verify(stateWriter, never()).markFailed(any(), anyString());
     }
 
@@ -472,21 +548,24 @@ class CbomAssetIngestServiceTest {
      * written, so that a run dying in between overstates a count rather than losing the asset.
      */
     @Test
-    void theEarlierVersionsOfTheUrnAreWithdrawnAfterTheNewOneIsWritten() {
+    void withdrawsEarlierVersionsAfterWritingSources_whenNewRevisionSupersedesThem() {
+        // given
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
         when(cbomRepository.findSupersededVersionUuids(CBOM)).thenReturn(List.of(earlier));
-        when(detachService.withdraw(earlier, POLICY.assetBatchSize()))
+        when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(2, 1, 0, true));
 
+        // when
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
 
+        // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         InOrder order = inOrder(sourceWriter, detachService, stateWriter);
         order.verify(sourceWriter, atLeastOnce()).upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any());
-        order.verify(detachService).withdraw(earlier, POLICY.assetBatchSize());
-        order.verify(stateWriter).markSynced(CBOM, SEEN_AT);
+        order.verify(detachService).withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize());
+        order.verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 2));
     }
 
     /**
@@ -495,16 +574,19 @@ class CbomAssetIngestServiceTest {
      * report left beside a revision that now sources nothing describes assets it no longer contributes.
      */
     @Test
-    void theSupersededVersionsReportGoesWithTheLinksItDescribed() {
+    void clearsEarlierRevisionReport_whenWithdrawalCompletes() {
+        // given
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
         when(cbomRepository.findSupersededVersionUuids(CBOM)).thenReturn(List.of(earlier));
-        when(detachService.withdraw(earlier, POLICY.assetBatchSize()))
+        when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(2, 1, 0, true));
 
+        // when
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
 
+        // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         verify(findingWriter).clear(earlier);
     }
@@ -514,17 +596,20 @@ class CbomAssetIngestServiceTest {
      * revision's links in place, so its report still describes them.
      */
     @Test
-    void aContendedWithdrawalLeavesTheSupersededVersionsReportAlone() {
+    void keepsEarlierRevisionReport_whenWithdrawalIsContended() {
+        // given
         when(cbomRepository.findAssetSyncState(CBOM)).thenReturn(Optional.of(CbomAssetSyncState.PENDING));
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
         when(cbomRepository.findSupersededVersionUuids(CBOM)).thenReturn(List.of(earlier));
-        when(detachService.withdraw(earlier, POLICY.assetBatchSize()))
+        when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, false));
 
+        // when
         ingest(twoAlgorithms(), 100);
 
+        // then
         verify(findingWriter, never()).clear(earlier);
     }
 
@@ -534,19 +619,22 @@ class CbomAssetIngestServiceTest {
      * revisions of the same document.
      */
     @Test
-    void aContendedWithdrawalLeavesTheCbomOwingTheWholeUnit() {
+    void releasesSyncClaim_whenWithdrawalIsContended() {
+        // given
         when(cbomRepository.findAssetSyncState(CBOM)).thenReturn(Optional.of(CbomAssetSyncState.PENDING));
         when(synchronizer.tryLock(anyString())).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         UUID earlier = UUID.randomUUID();
         when(cbomRepository.findSupersededVersionUuids(CBOM)).thenReturn(List.of(earlier));
-        when(detachService.withdraw(earlier, POLICY.assetBatchSize()))
+        when(detachService.withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, false));
 
+        // when
         CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 100);
 
+        // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.LOCKED_ELSEWHERE);
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
         verify(stateWriter, never()).markFailed(any(), anyString());
         // The claim goes back, as it does when a batch finds the lock taken: the whole unit is owed again.
         verify(stateWriter).releaseClaim(CBOM, CbomAssetSyncState.PENDING);
@@ -668,7 +756,7 @@ class CbomAssetIngestServiceTest {
         verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
         verify(stateWriter, never()).markInProgress(any());
         verify(stateWriter).markSuperseded(CBOM);
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
     }
 
     /**
@@ -712,7 +800,7 @@ class CbomAssetIngestServiceTest {
         // the withdrawal half of supersession only runs from the ingesting version.
         verify(detachService).withdraw(CBOM, 1);
         verify(stateWriter).markSuperseded(CBOM);
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
     }
 
     /** A withdrawal of its own contribution that another node holds the lock for leaves the row owing the unit. */
@@ -752,7 +840,7 @@ class CbomAssetIngestServiceTest {
                 .ingest(CBOM, twoAlgorithms(), SEEN_AT, CbomIngestTestFixtures.policy(1));
 
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.DELETED);
-        verify(stateWriter, never()).markSynced(any(), any());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
     }
 
     /**
@@ -932,7 +1020,7 @@ class CbomAssetIngestServiceTest {
         // can remove it in the gap between two batch commits.
         when(cbomRepository.existsById(CBOM)).thenReturn(true);
         when(stateWriter.markInProgress(CBOM)).thenReturn(1);
-        when(stateWriter.markSynced(CBOM, SEEN_AT)).thenReturn(1);
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(1);
         return new CbomAssetIngestService(extractor, assetWriter, sourceWriter, referenceWriter, detachService,
                 stateWriter, findingWriter, headerCountsWriter, cbomRepository, assetRepository, evaluator,
                 new PqcReferenceReader(mock(CryptoAssetReferenceRepository.class)), synchronizer,
@@ -972,6 +1060,14 @@ class CbomAssetIngestServiceTest {
                 null, null, null, null,
                 "{\"assetType\":\"algorithm\",\"algorithmProperties\":{\"parameterSetIdentifier\":\"2048\"}}", 1L, null,
                 null);
+    }
+
+    private static ObjectNode documentDeclaringCompleteCoverage(String location) {
+        ObjectNode document = (ObjectNode) oneAlgorithm();
+        document.putArray("properties").addObject().put("name", "otilm:cbom:coverage:v1").put("value", """
+                {"scopes":[{"location":"%s","outcome":"complete"}]}
+                """.formatted(location));
+        return document;
     }
 
     private static JsonNode oneAlgorithm() {

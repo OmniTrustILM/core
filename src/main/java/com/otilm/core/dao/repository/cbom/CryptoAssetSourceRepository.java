@@ -29,6 +29,16 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
 
     boolean existsByCbomUuid(UUID cbomUuid);
 
+    /** Checks only the source rows written by this ingest, allowing unrelated rows from earlier attempts. */
+    @Query(value = """
+            SELECT NOT EXISTS (
+                SELECT 1 FROM unnest(CAST(:assetUuids AS uuid[])) AS expected(asset_uuid)
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM {h-schema}crypto_asset_source s
+                    WHERE s.asset_uuid = expected.asset_uuid AND s.cbom_uuid = :cbomUuid))
+            """, nativeQuery = true)
+    boolean containsAllSources(@Param("cbomUuid") UUID cbomUuid, @Param("assetUuids") UUID[] assetUuids);
+
     /**
      * The detail endpoint's source list: every CBOM's contribution with its document header, oldest contribution first,
      * uuid as the deterministic tiebreak. The fetch join loads the read-only {@link CryptoAssetSource#getCbom()}
