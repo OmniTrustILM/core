@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.BeforeAll;
@@ -49,6 +50,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -58,6 +61,7 @@ import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttr
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -1619,16 +1623,15 @@ class CvcCertificateTypeHandlerTest {
             verifyNoInteractions(crypto);
         }
 
-        @Test
-        void refuses_whenTheRequestNamesAnAlternativeKey() {
-            // given
-            var withAlternativeKey = new RequestSigning(UUID.randomUUID(), UUID.randomUUID(), List.of(),
-                    UUID.randomUUID(), UUID.randomUUID(), List.of());
+        @ParameterizedTest
+        @MethodSource("signingsWithAnAlternativeKeyField")
+        void refuses_whenTheRequestNamesAnAlternativeKeyField(RequestSigning withAlternativeField) {
+            // given — a request that names one field of an alternative key
 
             // when
             ThrowingCallable generate = () -> generating
                     .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC,
-                            withAlternativeKey, dvChain());
+                            withAlternativeField, dvChain());
 
             // then
             assertThatThrownBy(generate)
@@ -1675,6 +1678,16 @@ class CvcCertificateTypeHandlerTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static Stream<Arguments> signingsWithAnAlternativeKeyField() {
+            UUID key = UUID.randomUUID();
+            UUID profile = UUID.randomUUID();
+            return Stream
+                    .of(arguments(new RequestSigning(key, profile, List.of(), UUID.randomUUID(), null, null)),
+                            arguments(new RequestSigning(key, profile, List.of(), null, UUID.randomUUID(), null)),
+                            arguments(
+                                    new RequestSigning(key, profile, List.of(), null, null, holderReference(HOLDER))));
+        }
 
         private void givenTheTokenSignsWith(KeyPair keyPair) throws Exception {
             when(crypto.resolveCvcSigningKey(any(), any(), any()))

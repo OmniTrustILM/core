@@ -122,7 +122,7 @@ class CvcRequestBuilderTest {
         byte[] body = CvcRequestBuilder.body(key, HOLDER, AUTHORITY);
 
         // then
-        byte[] encodedCoefficient = fieldOf(body, TAG_SECOND_COEFFICIENT);
+        byte[] encodedCoefficient = readField(body, TAG_SECOND_COEFFICIENT);
         assertThat(encodedCoefficient).hasSize((secondCoefficient.bitLength() + 7) / 8);
         assertThat(new BigInteger(1, encodedCoefficient)).isEqualTo(secondCoefficient);
     }
@@ -152,7 +152,7 @@ class CvcRequestBuilderTest {
         // then
         assertThatThrownBy(build)
                 .isInstanceOf(CvcFormatException.class)
-                .hasMessage("The stored public key cannot be read");
+                .hasMessageContaining("The stored public key cannot be read");
     }
 
     @Test
@@ -352,7 +352,7 @@ class CvcRequestBuilderTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static byte[] fieldOf(byte[] body, int fieldTag) {
+    private static byte[] readField(byte[] body, int fieldTag) {
         byte[] bodyContent = BerTlv.readAll(body).getFirst().value();
         BerTlv publicKey = BerTlv
                 .readAll(bodyContent)

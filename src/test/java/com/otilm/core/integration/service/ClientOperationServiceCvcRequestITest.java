@@ -27,7 +27,6 @@ import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
-import com.otilm.core.messaging.jms.producers.ActionProducer;
 import com.otilm.core.service.CryptographicOperationExternalService;
 import com.otilm.core.service.CryptographicOperationInternalService;
 import com.otilm.core.service.v2.ClientOperationExternalService;
@@ -37,6 +36,7 @@ import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.V3ConnectorStubs;
+import com.otilm.core.util.mockbeans.ProducerMocks;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
 import com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec;
 import java.security.KeyPair;
@@ -51,6 +51,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.filter.annotation.TypeExcludeFilters;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
@@ -59,6 +61,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
+@Import(ProducerMocks.class)
+@TypeExcludeFilters(ProducerMocks.MockedProducersTypeExcludeFilter.class)
 class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
 
     private static final String HOLDER = "SEILMTERM00009";
@@ -91,8 +95,6 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
     private CryptographicOperationInternalService cryptographicOperationService;
     @MockitoBean
     private CryptographicOperationExternalService cryptographicOperationExternalService;
-    @MockitoBean
-    private ActionProducer actionProducer;
 
     private WireMockServer wireMockServer;
     private AuthorityFixtures.Fixture authority;
