@@ -9,8 +9,14 @@ import com.otilm.core.api.ExceptionHandlingAdvice;
 import com.otilm.core.exception.DanglingReferenceException;
 import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.signing.engine.error.ConnectorRefusalClassifier;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +25,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindingResult;
+import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -82,13 +89,24 @@ public class ProblemDtoExceptionHandlingAdvice {
         return handler.hasMethodAnnotation(AnswersProblemDto.class);
     }
 
-    /** Each broken rule becomes a cause named by its field path, such as {@code items[0].identifier}. */
+    /**
+     * Each field that breaks a rule becomes one cause named by its path, such as {@code items[0].identifier}. A field
+     * breaking several rules lists them sorted, because the validator reports them in no fixed order.
+     */
     private static ResponseEntity<ProblemDto> fieldRuleRefusal(MethodArgumentNotValidException ex) {
         BindingResult bindingResult = ex.getBindingResult();
-        List<ProblemCauseDto> causes = bindingResult
+        Map<String, Set<String>> brokenRulesByField = bindingResult
                 .getFieldErrors()
                 .stream()
-                .map(error -> new ProblemCauseDto(error.getField(), error.getDefaultMessage()))
+                .collect(Collectors
+                        .groupingBy(FieldError::getField, LinkedHashMap::new,
+                                Collectors
+                                        .mapping(FieldError::getDefaultMessage, Collectors
+                                                .filtering(Objects::nonNull, Collectors.toCollection(TreeSet::new)))));
+        List<ProblemCauseDto> causes = brokenRulesByField
+                .entrySet()
+                .stream()
+                .map(field -> new ProblemCauseDto(field.getKey(), String.join("; ", field.getValue())))
                 .toList();
         LOG.info("HTTP 422: {}", causes);
         return ProblemDtoResponses.refusal(FIELD_RULE_BROKEN, failedItemIdentifier(bindingResult), causes);

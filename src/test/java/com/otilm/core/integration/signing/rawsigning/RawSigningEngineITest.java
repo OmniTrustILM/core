@@ -19,6 +19,8 @@ import com.otilm.api.model.common.enums.cryptography.KeyFormat;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureInputMode;
+import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.logging.enums.AuditLogOutput;
 import com.otilm.api.model.core.logging.enums.Module;
@@ -445,6 +447,28 @@ class RawSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
+        void answers422WithOnlyTheCodesTitle_whenTheProviderRejectsTheAttributes() throws Exception {
+            // given
+            SigningProfileDto profile = createIlmNativeRawProfile("native-raw-provider-refusal", RSA_PKCS1_SHA256);
+            var providersOwnWords = "1234 is not the token's PIN";
+            v2Token
+                    .connectorMock()
+                    .stubSignRefusal(ErrorCode.ATTRIBUTES_REJECTED, providersOwnWords,
+                            List.of(new ProblemCauseDto("pin", providersOwnWords)));
+
+            // when
+            MockHttpServletResponse response = signRaw(profile.getUuid(), buildSignRawRequest(DigestAlgorithm.SHA_256));
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            assertThat(MediaType.parseMediaType(response.getContentType()))
+                    .isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+            List<Map<String, Object>> causes = read(response, "$.causes");
+            assertThat(causes).containsExactly(Map.of("reason", ErrorCode.ATTRIBUTES_REJECTED.getTitle()));
+            assertThat(response.getContentAsString()).doesNotContain(providersOwnWords);
+        }
+
+        @Test
         void answersTheWholeChainSigningCertificateFirst_whenTheProfileServesIlmNative() throws Exception {
             // given
             var signingCertificateSubject = "CN=native-raw-chain";
@@ -617,7 +641,7 @@ class RawSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
-        void answers422NamingTheItem_whenTwoItemsShareAnIdentifier() throws Exception {
+        void answers422NamingTheDuplicateIdentifier_whenTwoItemsShareAnIdentifier() throws Exception {
             // given
             SigningProfileDto profile = createIlmNativeRawProfile("native-raw-duplicate", RSA_PKCS1_SHA256);
             SignRawRequestDto request = buildSignRawRequest(DigestAlgorithm.SHA_256);

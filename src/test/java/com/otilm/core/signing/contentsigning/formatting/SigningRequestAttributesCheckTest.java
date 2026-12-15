@@ -189,6 +189,24 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
+        void joinsTheReasonsOfAnAttributeInOneCause_whenItHasSeveralProblems() {
+            // given
+            var undeclared = "data_contactInfo";
+            var requested = List.of(value(undeclared, "someone"), value(undeclared, "someone else"));
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(LOCATION), requested);
+
+            // then
+            assertThatThrownBy(check)
+                    .isInstanceOfSatisfying(SigningEngineException.class, refusal -> assertThat(refusal.causes())
+                            .containsExactly(new ProblemCauseDto(undeclared,
+                                    "'%s' is sent 2 times; '%s' is not a signing request attribute the formatter declares"
+                                            .formatted(undeclared, undeclared))));
+        }
+
+        @Test
         void reportsANamelessCause_whenAnAttributeIsSentWithoutAName() {
             // given
             var nameless = aCustomAttribute().withUuid(uuidOf(PAGE)).withStringContent("1").build();

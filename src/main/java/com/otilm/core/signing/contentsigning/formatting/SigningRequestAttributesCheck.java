@@ -42,7 +42,7 @@ public final class SigningRequestAttributesCheck {
      */
     public static void requireAccepted(String profileName, ContentSigningFormattingDefinitions definitions,
             Set<String> allowed, List<RequestAttribute> requested) throws SigningEngineException {
-        Set<ProblemCauseDto> causes = distinctRefusals(definitions, allowed, requested);
+        List<ProblemCauseDto> causes = refusals(definitions, allowed, requested);
         if (!causes.isEmpty()) {
             String refusal = "Signing request attributes refused: "
                     + causes.stream().map(ProblemCauseDto::getReason).collect(Collectors.joining("; "));
@@ -64,25 +64,26 @@ public final class SigningRequestAttributesCheck {
     }
 
     /**
-     * One cause per problem, named by its attribute when the attribute has a name. Copies of an attribute that share a
-     * problem share its cause.
+     * One cause per refused attribute, joining its distinct problems, and one nameless cause for attributes sent
+     * without a name.
      */
-    private static Set<ProblemCauseDto> distinctRefusals(ContentSigningFormattingDefinitions definitions,
-            Set<String> allowed, List<RequestAttribute> requested) {
+    private static List<ProblemCauseDto> refusals(ContentSigningFormattingDefinitions definitions, Set<String> allowed,
+            List<RequestAttribute> requested) {
         Set<String> signingProfileNames = definitions
                 .signingProfileAttributes()
                 .stream()
                 .map(BaseAttribute::getName)
                 .collect(Collectors.toSet());
         Map<String, DataAttribute> declared = requestDefinitionsByName(definitions);
-        Set<ProblemCauseDto> causes = new LinkedHashSet<>();
+        List<ProblemCauseDto> causes = new ArrayList<>();
         for (Map.Entry<String, List<RequestAttribute>> sent : sentByName(requested).entrySet()) {
             String name = sent.getKey();
             if (name == null) {
                 causes.add(new ProblemCauseDto(null, "an attribute is sent without a name"));
                 continue;
             }
-            Consumer<String> refuse = reason -> causes.add(new ProblemCauseDto(name, reason));
+            Set<String> problems = new LinkedHashSet<>();
+            Consumer<String> refuse = problems::add;
             List<RequestAttribute> copies = sent.getValue();
             if (copies.size() > 1) {
                 refuse.accept("'%s' is sent %d times".formatted(name, copies.size()));
@@ -98,6 +99,9 @@ public final class SigningRequestAttributesCheck {
                 refuse.accept(notAllowedReason(definition));
             } else {
                 copies.forEach(copy -> valueProblem(definition, copy).ifPresent(refuse));
+            }
+            if (!problems.isEmpty()) {
+                causes.add(new ProblemCauseDto(name, String.join("; ", problems)));
             }
         }
         return causes;

@@ -26,6 +26,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
+import static com.otilm.core.util.ConnectorFailureFixtures.CONNECTOR_DETAIL;
 import static com.otilm.core.util.ConnectorFailureFixtures.problemRefusal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -157,7 +158,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
         assertThat(read(response, "$.detail")).isEqualTo("The connector refused the request.");
         assertThat(extractCauses(response))
                 .containsExactly(Map.of("name", "signatureText", "reason", blankText.getReason()));
-        assertThat(response.getContentAsString()).doesNotContain("connector's own words");
+        assertThat(response.getContentAsString()).doesNotContain(CONNECTOR_DETAIL);
     }
 
     @Test
@@ -200,7 +201,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
 
         // then
         assertThat(response.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY.value());
-        assertThat(read(response, "$.message")).contains("connector's own words");
+        assertThat(read(response, "$.message")).contains(CONNECTOR_DETAIL);
     }
 
     @Test
@@ -229,7 +230,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
         // then
         assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
         assertThat(MediaType.parseMediaType(response.getContentType())).isEqualTo(MediaType.APPLICATION_JSON);
-        assertThat(read(response, "$.message")).contains("connector's own words");
+        assertThat(read(response, "$.message")).contains(CONNECTOR_DETAIL);
         assertThat(response.getContentAsString()).doesNotContain("causes");
     }
 
