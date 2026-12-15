@@ -39,6 +39,19 @@ class CbomAssetExtractorTest {
 
     // ---------------------------------------------------------------- extraction
 
+    @Test
+    void anApplicationSubjectIsProjectedWithTheAssetSource() {
+        var extraction = EXTRACTOR.extract(read("""
+                {"metadata":{"component":{"type":"application","name":"sample-payment-app"}},
+                 "components":[{"type":"cryptographic-asset","name":"AES-256-GCM",
+                                "cryptoProperties":{"assetType":"algorithm"}}]}
+                """));
+
+        assertThat(extraction.assets()).hasSize(1);
+        var asset = extraction.assets().getFirst();
+        assertThat(asset.application()).isEqualTo("sample-payment-app");
+    }
+
     /** A redaction finding survives to the extraction boundary, where core#2073 can wire it to a report. */
     @Test
     void anIngestFindingReachesTheExtractionBoundary() {
@@ -816,7 +829,7 @@ class CbomAssetExtractorTest {
     /** An asset carrying exactly these refs, as a fold leaves them; nothing else of the record is read. */
     private static CbomAssetExtractor.ExtractedAsset assetWithRefs(List<String> bomRefs) {
         return new CbomAssetExtractor.ExtractedAsset(null, null, null, "AES-256", null, null, 0, null, List.of(),
-                bomRefs, List.of());
+                bomRefs, List.of(), null, List.of());
     }
 
     /**

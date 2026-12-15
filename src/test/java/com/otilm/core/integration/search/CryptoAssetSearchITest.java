@@ -529,8 +529,7 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
                 .describedAs("every crypto-asset field roots at the ratified CRYPTO_ASSET resource, so the inventory "
                         + "gets its own search surface rather than borrowing the CBOM one")
                 .allSatisfy(field -> assertThat(field.getRootResource()).isEqualTo(Resource.CRYPTO_ASSET));
-        // FREE_TEXT has no fieldAttribute and SOURCE_CBOM's declares on Cbom, not CryptoAsset, so neither is in
-        // cryptoAssetFields above; both still root at CRYPTO_ASSET and belong in its declared search surface.
+        // Free text and source observation fields still root at CRYPTO_ASSET even when they read other tables.
         assertThat(FilterField.getEnumsForResource(Resource.CRYPTO_ASSET))
                 .describedAs("CRYPTO_ASSET serves the crypto-asset fields and nothing else")
                 .containsExactly(FilterField.CBOM_ASSET_TYPE, FilterField.CBOM_ASSET_NAME, FilterField.CBOM_ASSET_OID,
@@ -539,7 +538,9 @@ class CryptoAssetSearchITest extends BaseSpringBootTest {
                         FilterField.CBOM_ASSET_PADDING, FilterField.CBOM_ASSET_VARIANT,
                         FilterField.CBOM_ASSET_PQC_VERDICT, FilterField.CBOM_ASSET_RULESET_VERSION,
                         FilterField.CBOM_ASSET_SOURCE_COUNT, FilterField.CBOM_ASSET_FREE_TEXT,
-                        FilterField.CBOM_ASSET_OID_REFUTED, FilterField.CBOM_ASSET_SOURCE_CBOM);
+                        FilterField.CBOM_ASSET_OID_REFUTED, FilterField.CBOM_ASSET_SOURCE_CBOM,
+                        FilterField.CBOM_ASSET_APPLICATION, FilterField.CBOM_ASSET_PRODUCER_HOST,
+                        FilterField.CBOM_ASSET_SERVICE, FilterField.CBOM_ASSET_PORT);
 
         for (Resource resource : Resource.values()) {
             if (resource == Resource.CRYPTO_ASSET) {

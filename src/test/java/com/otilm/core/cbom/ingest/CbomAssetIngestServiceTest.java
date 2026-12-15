@@ -100,7 +100,8 @@ class CbomAssetIngestServiceTest {
 
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         verify(assetWriter, times(2)).upsertIdentity(anyString(), any(), any());
-        verify(sourceWriter, times(2)).upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), eq(SEEN_AT));
+        verify(sourceWriter, times(2))
+                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any(), any(), eq(SEEN_AT));
         verify(stateWriter).markInProgress(CBOM);
         verify(stateWriter).markSynced(CBOM, SEEN_AT, Set.of(firstAsset, secondAsset));
         verify(stateWriter, never()).markFailed(any(), anyString());
@@ -563,7 +564,9 @@ class CbomAssetIngestServiceTest {
         // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         InOrder order = inOrder(sourceWriter, detachService, stateWriter);
-        order.verify(sourceWriter, atLeastOnce()).upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any());
+        order
+                .verify(sourceWriter, atLeastOnce())
+                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any(), any(), any());
         order.verify(detachService).withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize());
         order.verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 2));
     }
@@ -655,7 +658,8 @@ class CbomAssetIngestServiceTest {
         ArgumentCaptor<Integer> occurrences = ArgumentCaptor.forClass(Integer.class);
         ArgumentCaptor<List<Map<String, Object>>> evidence = ArgumentCaptor.forClass(List.class);
         verify(sourceWriter, times(1))
-                .upsertSource(any(), eq(CBOM), any(), evidence.capture(), occurrences.capture(), any(), eq(SEEN_AT));
+                .upsertSource(any(), eq(CBOM), any(), evidence.capture(), occurrences.capture(), any(), any(), any(),
+                        eq(SEEN_AT));
         verify(assetWriter, times(1)).upsertIdentity(anyString(), any(), any());
         assertThat(occurrences.getValue()).isEqualTo(2);
         assertThat(evidence.getValue()).hasSize(2);
@@ -676,7 +680,7 @@ class CbomAssetIngestServiceTest {
 
         ArgumentCaptor<List<String>> refs = ArgumentCaptor.forClass(List.class);
         verify(sourceWriter, times(2))
-                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), eq(SEEN_AT));
+                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), any(), any(), eq(SEEN_AT));
         assertThat(refs.getAllValues())
                 .containsExactlyInAnyOrder(List.of("crypto/aes", "crypto/aes-again"), List.of("crypto/rsa"));
     }
@@ -707,7 +711,7 @@ class CbomAssetIngestServiceTest {
         assertThat(algorithm).isNotNull().isNotEqualTo(certificate);
         ArgumentCaptor<List<String>> refs = ArgumentCaptor.forClass(List.class);
         verify(sourceWriter, times(2))
-                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), eq(SEEN_AT));
+                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), any(), any(), eq(SEEN_AT));
         assertThat(refs.getAllValues()).containsExactlyInAnyOrder(List.of(), List.of("cert"));
         ArgumentCaptor<List<ResolvedAssetReference>> resolved = ArgumentCaptor.forClass(List.class);
         verify(referenceWriter).replaceReferences(eq(certificate), eq(CBOM), eq(SEEN_AT), resolved.capture());

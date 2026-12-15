@@ -115,6 +115,10 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
      * document no longer carries.
      *
      * <p>
+     * Search evidence is replaced for the same accepted observations. The source row's returned timestamp equals the
+     * submitted timestamp on inserts, newer observations and ties. Older observations only widen the window.
+     *
+     * <p>
      * The comparison is {@code >=} rather than {@code >} deliberately. If the ingest path ends up deriving
      * {@code seenAt} from the document rather than from the extraction run, every re-ingest is a tie; under {@code >}
      * the content would then freeze forever and a re-extraction under upgraded code could never refresh the row. Under
@@ -122,12 +126,13 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
      */
     @Modifying
     @Query(value = """
-            INSERT INTO {h-schema}crypto_asset_source (uuid, asset_uuid, cbom_uuid, original_crypto_properties,
-                    properties_leaf_count, properties_hash, evidence, occurrence_count, bom_refs, first_seen_at,
-                    last_seen_at)
-            VALUES (:uuid, :assetUuid, :cbomUuid, CAST(:properties AS jsonb), :leafCount, :propertiesHash,
-                    CAST(:evidence AS jsonb), :occurrenceCount, :bomRefs, :seenAt, :seenAt)
-            ON CONFLICT (asset_uuid, cbom_uuid) DO UPDATE SET
+            WITH written_source AS (
+              INSERT INTO {h-schema}crypto_asset_source (uuid, asset_uuid, cbom_uuid, original_crypto_properties,
+                    properties_leaf_count, properties_hash, evidence, occurrence_count, bom_refs, application,
+                    first_seen_at, last_seen_at)
+              VALUES (:uuid, :assetUuid, :cbomUuid, CAST(:properties AS jsonb), :leafCount, :propertiesHash,
+                    CAST(:evidence AS jsonb), :occurrenceCount, :bomRefs, :application, :seenAt, :seenAt)
+              ON CONFLICT (asset_uuid, cbom_uuid) DO UPDATE SET
                 original_crypto_properties = CASE
                     WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
                         THEN EXCLUDED.original_crypto_properties
@@ -152,13 +157,33 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
                     WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
                         THEN EXCLUDED.bom_refs
                     ELSE crypto_asset_source.bom_refs END,
+                application = CASE
+                    WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
+                        THEN EXCLUDED.application
+                    ELSE crypto_asset_source.application END,
                 first_seen_at = LEAST(crypto_asset_source.first_seen_at, EXCLUDED.first_seen_at),
                 last_seen_at = GREATEST(crypto_asset_source.last_seen_at, EXCLUDED.last_seen_at)
+              RETURNING uuid, last_seen_at
+            ), refreshed_source AS (
+              SELECT uuid FROM written_source WHERE last_seen_at = CAST(:seenAt AS timestamptz)
+            ), deleted_occurrences AS (
+              DELETE FROM {h-schema}crypto_asset_search_occurrence o USING refreshed_source s
+              WHERE o.source_uuid = s.uuid
+            )
+            INSERT INTO {h-schema}crypto_asset_search_occurrence (uuid, source_uuid, evidence_index,
+                component_ref, occurrence_index, location, producer_host, service, port)
+            SELECT gen_random_uuid(), s.uuid, o."evidenceIndex", o."componentRef", o."occurrenceIndex",
+                   o.location, o."producerHost", o.service, o.port
+            FROM refreshed_source s
+            CROSS JOIN LATERAL jsonb_to_recordset(CAST(:searchOccurrences AS jsonb)) AS
+                o("evidenceIndex" int, "componentRef" text, "occurrenceIndex" int, location text,
+                   "producerHost" text, service text, port int)
             """, nativeQuery = true)
     void upsertSource(@Param("uuid") UUID uuid, @Param("assetUuid") UUID assetUuid, @Param("cbomUuid") UUID cbomUuid,
             @Param("properties") String properties, @Param("leafCount") int leafCount,
             @Param("propertiesHash") String propertiesHash, @Param("evidence") String evidence,
             @Param("occurrenceCount") int occurrenceCount, @Param("bomRefs") String[] bomRefs,
+            @Param("application") String application, @Param("searchOccurrences") String searchOccurrences,
             @Param("seenAt") OffsetDateTime seenAt);
 
     @Modifying

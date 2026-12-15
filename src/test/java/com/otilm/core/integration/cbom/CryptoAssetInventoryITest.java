@@ -13,6 +13,7 @@ import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.cbom.asset.AssetRowKeys;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.asset.identity.IdentityRuleset;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
 import com.otilm.core.cbom.ingest.CbomAssetDetachService;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
 import com.otilm.core.cbom.ingest.CbomIngestTestFixtures;
@@ -1598,6 +1599,83 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         sourceWriter.upsertSource(assetUuid, leanCbom.getUuid(), Map.of("name", "RSA"), List.of(), NOW);
 
         assertThat(storedRefs(assetUuid, leanCbom.getUuid())).isEmpty();
+    }
+
+    @Test
+    void reofferedRevisionProjectsTheExactDocumentThroughNormalIngest() {
+        UUID cbomUuid = leanCbom.getUuid();
+        String endpoint = "tcp://observed.test:8443";
+        Map<String, Object> document = Map
+                .of("metadata", Map.of("component", Map.of("type", "application", "name", "observed-app")), "services",
+                        List.of(Map.of("name", "fixture-listener", "endpoints", List.of(endpoint))), "components",
+                        List
+                                .of(Map
+                                        .of("type", "cryptographic-asset", "name", "AES-256", "bom-ref",
+                                                "observed-component", "cryptoProperties",
+                                                Map.of("assetType", "algorithm", "algorithmProperties", Map.of()),
+                                                "evidence",
+                                                Map.of("occurrences", List.of(Map.of("location", endpoint))))));
+        assertThat(ingestService.ingest(cbomUuid, document, NOW, POLICY))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        UUID assetUuid = assetNamed("aes-256");
+        UUID sourceUuid = source(assetUuid, cbomUuid).getUuid();
+        assertThat(projectedServices(sourceUuid)).containsExactly("fixture-listener");
+
+        jdbcTemplate
+                .update("UPDATE %s.cbom SET asset_sync_state = 'PENDING' WHERE uuid = ?".formatted(dbSchema), cbomUuid);
+        assertThat(ingestService.ingest(cbomUuid, document, NOW.plusSeconds(1), POLICY))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(source(assetUuid, cbomUuid).getApplication()).isEqualTo("observed-app");
+        assertThat(projectedServices(sourceUuid)).containsExactly("fixture-listener");
+    }
+
+    @Test
+    void sourceSearchEvidenceIsRefreshedAtomicallyPerRevisionAndWithdrawnWithTheSource() {
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID firstCbom = leanCbom.getUuid();
+        UUID secondCbom = richCbom.getUuid();
+        var original = new OccurrenceSearchProjection.Observation(0, "source-ref", 0, "tcp://observed.test:8443",
+                "producer.test", "front-service", 8443);
+        var replacement = new OccurrenceSearchProjection.Observation(0, "source-ref", 51, "tcp://observed.test:9443",
+                null, "back-service", 9443);
+        OffsetDateTime observed = NOW.plusNanos(987_654_321);
+
+        sourceWriter
+                .upsertSource(assetUuid, firstCbom, null, List.of(Map.of("location", original.location())), 1,
+                        List.of("source-ref"), "first-app", List.of(original), observed);
+        sourceWriter
+                .upsertSource(assetUuid, secondCbom, null, List.of(Map.of("location", replacement.location())), 1,
+                        List.of("source-ref"), "second-app", List.of(replacement), observed);
+        UUID sourceUuid = source(assetUuid, firstCbom).getUuid();
+
+        sourceWriter
+                .upsertSource(assetUuid, firstCbom, null, List.of(), 0, List.of(), "older-app", List.of(),
+                        observed.minusSeconds(1));
+        assertThat(source(assetUuid, firstCbom).getApplication()).isEqualTo("first-app");
+        assertThat(projectedServices(sourceUuid)).containsExactly("front-service");
+
+        sourceWriter
+                .upsertSource(assetUuid, firstCbom, null, List.of(), 52, List.of("source-ref"), "first-app",
+                        List.of(replacement), observed);
+        assertThat(projectedServices(sourceUuid)).containsExactly("back-service");
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT evidence_index, occurrence_index, location
+                FROM %s.crypto_asset_search_occurrence WHERE source_uuid = ?
+                """.formatted(dbSchema), sourceUuid))
+                .containsEntry("evidence_index", null)
+                .containsEntry("occurrence_index", 51)
+                .containsEntry("location", replacement.location());
+
+        assertThat(sourceWriter.detachCbom(assetUuid, firstCbom)).isEqualTo(1);
+        assertThat(projectedServices(sourceUuid)).isEmpty();
+        assertThat(source(assetUuid, secondCbom).getApplication()).isEqualTo("second-app");
+        assertThat(projectedServices(source(assetUuid, secondCbom).getUuid())).containsExactly("back-service");
+    }
+
+    private List<String> projectedServices(UUID sourceUuid) {
+        return jdbcTemplate.queryForList("""
+                SELECT service FROM %s.crypto_asset_search_occurrence WHERE source_uuid = ?
+                """.formatted(dbSchema), String.class, sourceUuid);
     }
 
     // ---- helpers ----
