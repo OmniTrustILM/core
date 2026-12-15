@@ -59,14 +59,16 @@ public final class OccurrenceSearchProjection {
     }
 
     private final String application;
-    private final String lensSourceId;
+    private final boolean lensProducer;
+    private final Map<String, String> lensSourceIds;
     private final Map<URI, Set<Service>> servicesByEndpoint;
 
     OccurrenceSearchProjection(JsonNode document) {
         JsonNode metadata = document.path("metadata");
         JsonNode subject = metadata.path("component");
         application = "application".equals(subject.path("type").textValue()) ? text(subject.path("name"), 256) : null;
-        lensSourceId = lensSourceId(metadata);
+        lensProducer = isLensProducer(metadata);
+        lensSourceIds = lensProducer ? lensSourceIds(metadata.path("properties")) : Map.of();
         servicesByEndpoint = indexServices(document.path("services"));
     }
 
@@ -134,13 +136,14 @@ public final class OccurrenceSearchProjection {
         String kind = origin.path("kind").asText();
         String source = text(origin.path("source"), 253);
         // The Lens document and its occurrence must agree on the source. Scope and endpoint hosts describe the target.
-        return ("file".equals(kind) || "network".equals(kind)) && lensSourceId != null
-                && lensSourceId.equalsIgnoreCase(source) ? lensSourceId : null;
+        return ("file".equals(kind) || "network".equals(kind)) && source != null
+                ? lensSourceIds.get(source.toLowerCase(Locale.ROOT))
+                : null;
     }
 
     private JsonNode lensContext(JsonNode context) {
         String raw = context.textValue();
-        if (lensSourceId != null && raw != null && raw.length() <= MAX_CONTEXT_LENGTH) {
+        if (lensProducer && raw != null && raw.length() <= MAX_CONTEXT_LENGTH) {
             try {
                 JsonNode parsed = CONTEXT_READER.readTree(raw);
                 if (parsed != null && parsed.isObject()) {
@@ -153,29 +156,27 @@ public final class OccurrenceSearchProjection {
         return MissingNode.getInstance();
     }
 
-    private static String lensSourceId(JsonNode metadata) {
+    private static boolean isLensProducer(JsonNode metadata) {
         JsonNode tools = metadata.path("tools");
         JsonNode toolList = tools.isArray() ? tools : tools.path("components");
-        if (!toolList.isArray()
-                || toolList.valueStream().noneMatch(tool -> LENS_TOOL.equals(tool.path("name").textValue()))) {
-            return null;
-        }
-        JsonNode properties = metadata.path("properties");
+        return toolList.isArray()
+                && toolList.valueStream().anyMatch(tool -> LENS_TOOL.equals(tool.path("name").textValue()));
+    }
+
+    private static Map<String, String> lensSourceIds(JsonNode properties) {
         if (!properties.isArray()) {
-            return null;
+            return Map.of();
         }
-        String id = null;
+        Map<String, String> ids = new HashMap<>();
         for (JsonNode property : properties) {
-            if (!LENS_SOURCE_ID.equals(property.path("name").textValue())) {
-                continue;
+            if (LENS_SOURCE_ID.equals(property.path("name").textValue())) {
+                String value = text(property.path("value"), 253);
+                if (value != null && isHost(value)) {
+                    ids.putIfAbsent(value.toLowerCase(Locale.ROOT), value);
+                }
             }
-            String value = text(property.path("value"), 253);
-            if (value == null || !isHost(value) || (id != null && !id.equalsIgnoreCase(value))) {
-                return null;
-            }
-            id = value;
         }
-        return id;
+        return ids;
     }
 
     private static boolean isHost(String host) {

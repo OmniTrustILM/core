@@ -3,6 +3,7 @@ package com.otilm.core.cbom.asset.identity;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.stream.IntStream;
@@ -84,6 +85,47 @@ class OccurrenceSearchProjectionTest {
                                 null, 9443),
                         new OccurrenceSearchProjection.Observation(3, "asset", 3, "tcp://endpoint.test:8443", null,
                                 null, 8443));
+    }
+
+    @Test
+    void projectsReferencedService_whenLensDeclaresNoSourceIds() throws Exception {
+        // given
+        ObjectNode document = lensDocument("build-host.test", true);
+        ((ObjectNode) document.path("metadata")).remove("properties");
+
+        // when
+        CbomAssetExtractor.ExtractedAsset extracted = EXTRACTOR.extract(document).assets().getFirst();
+
+        // then
+        assertThat(extracted.searchOccurrences())
+                .containsExactly(
+                        new OccurrenceSearchProjection.Observation(0, "asset", 0, "tcp://endpoint.test:8443", null,
+                                "listener-tls", 8443),
+                        new OccurrenceSearchProjection.Observation(2, "asset", 2, "tcp://endpoint.test:9443", null,
+                                null, 9443),
+                        new OccurrenceSearchProjection.Observation(3, "asset", 3, "tcp://endpoint.test:8443", null,
+                                null, 8443));
+    }
+
+    @Test
+    void projectsMatchingHosts_whenLensDeclaresMultipleSourceIds() throws Exception {
+        // given
+        ObjectNode document = lensDocument("Build-Host.test", true);
+        var properties = (ArrayNode) document.path("metadata").path("properties");
+        properties.addObject().put("name", "cbom-lens:source:id").put("value", "BUILD-HOST.TEST");
+        properties.addObject().put("name", "cbom-lens:source:id").put("value", "worker-b.test");
+        var occurrences = (ArrayNode) document.path("components").get(0).path("evidence").path("occurrences");
+        ((ObjectNode) occurrences.get(1)).put("additionalContext", """
+                {"origin":{"kind":"file","source":"WORKER-B.test"}}
+                """);
+
+        // when
+        CbomAssetExtractor.ExtractedAsset extracted = EXTRACTOR.extract(document).assets().getFirst();
+
+        // then
+        assertThat(extracted.searchOccurrences())
+                .extracting(OccurrenceSearchProjection.Observation::producerHost)
+                .containsExactly("Build-Host.test", "worker-b.test", null, null);
     }
 
     @Test
@@ -207,6 +249,8 @@ class OccurrenceSearchProjectionTest {
         assertThat(search.getLast().occurrenceIndex()).isEqualTo(limit - firstCount);
     }
 
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
     private static void appendAlgorithm(ObjectNode component, String ref, int occurrences) {
         component.put("type", "cryptographic-asset").put("name", "AES-256-GCM").put("bom-ref", ref);
         component.putObject("cryptoProperties").put("assetType", "algorithm");
@@ -216,7 +260,7 @@ class OccurrenceSearchProjectionTest {
                 .forEach(index -> locations.addObject().put("location", "tcp://endpoint.test:8443/" + index));
     }
 
-    private static JsonNode lensDocument(String sourceId, boolean lensTool) throws JsonProcessingException {
+    private static ObjectNode lensDocument(String sourceId, boolean lensTool) throws JsonProcessingException {
         var document = (ObjectNode) MAPPER.readTree("""
                 {
                     "metadata":{"component":{"type":"library","name":"library-subject"},

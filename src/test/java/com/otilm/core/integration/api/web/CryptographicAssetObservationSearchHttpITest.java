@@ -615,6 +615,8 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
                         jsonPath("$.revisionEvidence").isEmpty());
     }
 
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
     private static Stream<List<String>> matchingFilters() {
         return Stream
                 .of(List.of(eq("APPLICATION", "\"payments\"")), List.of(eq("PRODUCER_HOST", "\"scanner-one.test\"")),

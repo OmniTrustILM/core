@@ -14,6 +14,7 @@ import com.otilm.core.cbom.asset.AssetRowKeys;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.asset.identity.IdentityRuleset;
 import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection.Observation;
 import com.otilm.core.cbom.ingest.CbomAssetDetachService;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
 import com.otilm.core.cbom.ingest.CbomIngestTestFixtures;
@@ -1636,37 +1637,44 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     }
 
     @Test
-    void maintainsRevisionEvidence_whenSourceIsRefreshedAndDetached() {
+    void preservesSearchEvidence_whenSourceObservationIsStale() {
         // given
         UUID assetUuid = upsert(rsa2048(), null);
-        UUID firstCbom = leanCbom.getUuid();
-        UUID secondCbom = richCbom.getUuid();
-        var original = new OccurrenceSearchProjection.Observation(0, "source-ref", 0, "tcp://observed.test:8443",
-                "producer.test", "front-service", 8443);
-        var replacement = new OccurrenceSearchProjection.Observation(0, "source-ref", 51, "tcp://observed.test:9443",
-                null, "back-service", 9443);
+        UUID cbomUuid = leanCbom.getUuid();
+        var original = new Observation(0, "source-ref", 0, "tcp://observed.test:8443", "producer.test", "front-service",
+                8443);
         OffsetDateTime observed = NOW.plusNanos(987_654_321);
-
-        sourceWriter
-                .upsertSource(assetUuid, firstCbom, null, List.of(Map.of("location", original.location())), 1,
-                        List.of("source-ref"), "first-app", List.of(original), observed);
-        sourceWriter
-                .upsertSource(assetUuid, secondCbom, null, List.of(Map.of("location", replacement.location())), 1,
-                        List.of("source-ref"), "second-app", List.of(replacement), observed);
-        UUID sourceUuid = source(assetUuid, firstCbom).getUuid();
+        seedSearchObservation(assetUuid, cbomUuid, "first-app", original, observed);
+        UUID sourceUuid = source(assetUuid, cbomUuid).getUuid();
 
         // when
         sourceWriter
-                .upsertSource(assetUuid, firstCbom, null, List.of(), 0, List.of(), "older-app", List.of(),
+                .upsertSource(assetUuid, cbomUuid, null, List.of(), 0, List.of(), "older-app", List.of(),
                         observed.minusSeconds(1));
 
         // then
-        assertThat(source(assetUuid, firstCbom).getApplication()).isEqualTo("first-app");
+        assertThat(source(assetUuid, cbomUuid).getApplication()).isEqualTo("first-app");
         assertThat(projectedServices(sourceUuid)).containsExactly("front-service");
+    }
 
+    @Test
+    void replacesSearchEvidence_whenSourceObservationHasTheSameTimestamp() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID cbomUuid = leanCbom.getUuid();
+        var original = new Observation(0, "source-ref", 0, "tcp://observed.test:8443", "producer.test", "front-service",
+                8443);
+        var replacement = new Observation(0, "source-ref", 51, "tcp://observed.test:9443", null, "back-service", 9443);
+        OffsetDateTime observed = NOW.plusNanos(987_654_321);
+        seedSearchObservation(assetUuid, cbomUuid, "first-app", original, observed);
+        UUID sourceUuid = source(assetUuid, cbomUuid).getUuid();
+
+        // when
         sourceWriter
-                .upsertSource(assetUuid, firstCbom, null, List.of(), 52, List.of("source-ref"), "first-app",
+                .upsertSource(assetUuid, cbomUuid, null, List.of(), 52, List.of("source-ref"), "first-app",
                         List.of(replacement), observed);
+
+        // then
         assertThat(projectedServices(sourceUuid)).containsExactly("back-service");
         assertThat(jdbcTemplate.queryForMap("""
                 SELECT evidence_index, occurrence_index, location
@@ -1675,8 +1683,26 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                 .containsEntry("evidence_index", null)
                 .containsEntry("occurrence_index", 51)
                 .containsEntry("location", replacement.location());
+    }
 
-        assertThat(sourceWriter.detachCbom(assetUuid, firstCbom)).isEqualTo(1);
+    @Test
+    void removesOnlyDetachedSearchEvidence_whenASecondSourceRemains() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID firstCbom = leanCbom.getUuid();
+        UUID secondCbom = richCbom.getUuid();
+        var first = new Observation(0, "source-ref", 0, "tcp://observed.test:8443", "producer.test", "front-service",
+                8443);
+        var second = new Observation(0, "source-ref", 51, "tcp://observed.test:9443", null, "back-service", 9443);
+        seedSearchObservation(assetUuid, firstCbom, "first-app", first, NOW);
+        seedSearchObservation(assetUuid, secondCbom, "second-app", second, NOW);
+        UUID sourceUuid = source(assetUuid, firstCbom).getUuid();
+
+        // when
+        int detached = sourceWriter.detachCbom(assetUuid, firstCbom);
+
+        // then
+        assertThat(detached).isEqualTo(1);
         assertThat(projectedServices(sourceUuid)).isEmpty();
         assertThat(source(assetUuid, secondCbom).getApplication()).isEqualTo("second-app");
         assertThat(projectedServices(source(assetUuid, secondCbom).getUuid())).containsExactly("back-service");
@@ -1710,13 +1736,20 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                 .containsExactlyElementsOf(IntStream.range(0, limit).boxed().toList());
     }
 
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void seedSearchObservation(UUID assetUuid, UUID cbomUuid, String application, Observation observation,
+            OffsetDateTime observed) {
+        sourceWriter
+                .upsertSource(assetUuid, cbomUuid, null, List.of(Map.of("location", observation.location())), 1,
+                        List.of("source-ref"), application, List.of(observation), observed);
+    }
+
     private List<String> projectedServices(UUID sourceUuid) {
         return jdbcTemplate.queryForList("""
                 SELECT service FROM %s.crypto_asset_search_occurrence WHERE source_uuid = ?
                 """.formatted(dbSchema), String.class, sourceUuid);
     }
-
-    // ---- helpers ----
 
     private void assertKeysUnchanged(Map<UUID, String> keysBefore) {
         keysBefore
