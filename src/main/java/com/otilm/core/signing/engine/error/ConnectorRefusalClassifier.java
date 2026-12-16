@@ -108,7 +108,10 @@ public final class ConnectorRefusalClassifier {
                 : new Classification(failure, errorCode.getTitle(), forwardedCauses(problem));
     }
 
-    /** Counts the attributes the causes name, as one attribute may break several rules; {@code fallback} names none. */
+    /**
+     * Returns "The connector refuses N attributes.", counting each named attribute once since one may break several
+     * rules, or {@code fallback} when no cause names one.
+     */
     public static String summaryOf(List<ProblemCauseDto> causes, String fallback) {
         long refused = causes.stream().map(ProblemCauseDto::getName).filter(Objects::nonNull).distinct().count();
         return refused == 0

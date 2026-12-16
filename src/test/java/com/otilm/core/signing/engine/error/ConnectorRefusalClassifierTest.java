@@ -137,66 +137,6 @@ class ConnectorRefusalClassifierTest {
         }
 
         @Test
-        void dropsANullCause_whenTheConnectorListsOneBesideAValidCause() {
-            // given
-            var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
-            var causesWithANull = new ArrayList<ProblemCauseDto>();
-            causesWithANull.add(null);
-            causesWithANull.add(blankText);
-            var problem = ProblemDetailExtended.fromErrorCode(ErrorCode.ATTRIBUTES_REJECTED, null, null, null);
-            problem.setCauses(causesWithANull);
-
-            // when
-            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(problem);
-
-            // then
-            assertThat(causes).containsExactly(blankText);
-        }
-
-        @Test
-        void givesACauseCoresFallbackReason_whenTheProblemCarriesNoCode() {
-            // given
-            var problem = new ProblemDetailExtended();
-            problem.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
-            problem.setTitle("connector's own title");
-            problem.setCauses(List.of(new ProblemCauseDto("signatureText", " ")));
-
-            // when
-            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(problem);
-
-            // then
-            assertThat(causes).containsExactly(new ProblemCauseDto("signatureText", "The connector gave no reason."));
-        }
-
-        @Test
-        void forwardsOneNamelessCauseWithTheCodesTitle_whenTheConnectorNamesNoCause() {
-            // given
-            var withoutCauses = problemRefusal(ErrorCode.PARAMETER_UNSUPPORTED,
-                    HttpStatus.UNPROCESSABLE_CONTENT.value());
-
-            // when
-            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(withoutCauses.getProblemDetail());
-
-            // then
-            assertThat(causes).containsExactly(new ProblemCauseDto(null, ErrorCode.PARAMETER_UNSUPPORTED.getTitle()));
-        }
-
-        @Test
-        void forwardsOneNamelessCoreCause_whenTheConnectorRefusesCoresOwnRequest() {
-            // given
-            var refusedRequest = problemRefusal(ErrorCode.VALIDATION_FAILED,
-                    List.of(new ProblemCauseDto("/formattingAttributes/0/content", "must be provided")));
-
-            // when
-            List<ProblemCauseDto> causes = ConnectorRefusalClassifier
-                    .forwardedCauses(refusedRequest.getProblemDetail());
-
-            // then
-            assertThat(causes)
-                    .containsExactly(new ProblemCauseDto(null, "The connector refused the request Core built for it."));
-        }
-
-        @Test
         void forwardsNoCauses_whenTheConnectorFailedOnItsOwnSide() {
             // given
             var connectorSideFailure = problemRefusal(ErrorCode.VALIDATION_FAILED,
@@ -262,33 +202,6 @@ class ConnectorRefusalClassifierTest {
         }
 
         @Test
-        void countsEachRefusedAttributeOnce_whenOneBreaksTwoRules() {
-            // given
-            var noText = new ProblemCauseDto("visibleSignature", "neither text nor image is set");
-            var noPlacement = new ProblemCauseDto("visibleSignature", "no placement mode is set");
-            var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
-
-            // when
-            String summary = ConnectorRefusalClassifier.summaryOf(List.of(noText, noPlacement, blankText), "unused");
-
-            // then
-            assertThat(summary).isEqualTo("The connector refuses 2 attributes.");
-        }
-
-        @Test
-        void keepsTheFallback_whenNoCauseNamesAnAttribute() {
-            // given
-            var nameless = new ProblemCauseDto(null, ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
-
-            // when
-            String summary = ConnectorRefusalClassifier
-                    .summaryOf(List.of(nameless), ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
-
-            // then
-            assertThat(summary).isEqualTo(ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
-        }
-
-        @Test
         void summarisesByCount_whenTheCallerCanFixTheRefusal() {
             // given
             var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
@@ -339,6 +252,105 @@ class ConnectorRefusalClassifierTest {
                             named("400 without a body",
                                     new ConnectorClientException("Bad request", HttpStatus.BAD_REQUEST)),
                             named("body-less 2xx", new IllegalStateException("No response received from connector")));
+        }
+    }
+
+    // ── ForwardedCauses ──────────────────────────────────────────────────────
+
+    @Nested
+    class ForwardedCauses {
+
+        @Test
+        void dropsANullCause_whenTheConnectorListsOneBesideAValidCause() {
+            // given
+            var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
+            var causesWithANull = new ArrayList<ProblemCauseDto>();
+            causesWithANull.add(null);
+            causesWithANull.add(blankText);
+            var problem = ProblemDetailExtended.fromErrorCode(ErrorCode.ATTRIBUTES_REJECTED, null, null, null);
+            problem.setCauses(causesWithANull);
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(problem);
+
+            // then
+            assertThat(causes).containsExactly(blankText);
+        }
+
+        @Test
+        void givesACauseCoresFallbackReason_whenTheProblemCarriesNoCode() {
+            // given
+            var problem = new ProblemDetailExtended();
+            problem.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            problem.setTitle("connector's own title");
+            problem.setCauses(List.of(new ProblemCauseDto("signatureText", " ")));
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(problem);
+
+            // then
+            assertThat(causes).containsExactly(new ProblemCauseDto("signatureText", "The connector gave no reason."));
+        }
+
+        @Test
+        void forwardsOneNamelessCauseWithTheCodesTitle_whenTheConnectorNamesNoCause() {
+            // given
+            var withoutCauses = problemRefusal(ErrorCode.PARAMETER_UNSUPPORTED,
+                    HttpStatus.UNPROCESSABLE_CONTENT.value());
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(withoutCauses.getProblemDetail());
+
+            // then
+            assertThat(causes).containsExactly(new ProblemCauseDto(null, ErrorCode.PARAMETER_UNSUPPORTED.getTitle()));
+        }
+
+        @Test
+        void forwardsOneNamelessCoreCause_whenTheConnectorRefusesCoresOwnRequest() {
+            // given
+            var refusedRequest = problemRefusal(ErrorCode.VALIDATION_FAILED,
+                    List.of(new ProblemCauseDto("/formattingAttributes/0/content", "must be provided")));
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier
+                    .forwardedCauses(refusedRequest.getProblemDetail());
+
+            // then
+            assertThat(causes)
+                    .containsExactly(new ProblemCauseDto(null, "The connector refused the request Core built for it."));
+        }
+    }
+
+    // ── SummaryOf ────────────────────────────────────────────────────────────
+
+    @Nested
+    class SummaryOf {
+
+        @Test
+        void countsEachRefusedAttributeOnce_whenOneBreaksTwoRules() {
+            // given
+            var noText = new ProblemCauseDto("visibleSignature", "neither text nor image is set");
+            var noPlacement = new ProblemCauseDto("visibleSignature", "no placement mode is set");
+            var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
+
+            // when
+            String summary = ConnectorRefusalClassifier.summaryOf(List.of(noText, noPlacement, blankText), "unused");
+
+            // then
+            assertThat(summary).isEqualTo("The connector refuses 2 attributes.");
+        }
+
+        @Test
+        void keepsTheFallback_whenNoCauseNamesAnAttribute() {
+            // given
+            var nameless = new ProblemCauseDto(null, ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
+
+            // when
+            String summary = ConnectorRefusalClassifier
+                    .summaryOf(List.of(nameless), ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
+
+            // then
+            assertThat(summary).isEqualTo(ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
         }
     }
 

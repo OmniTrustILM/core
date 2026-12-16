@@ -25,7 +25,8 @@ public class ValidationErrorWithProblemCause extends ValidationError {
     }
 
     /**
-     * An error about the attribute {@code name} whose message already names it, so the cause's reason is that message.
+     * An error about {@code name}, an attribute or a field path, whose message already says what is refused, so the
+     * cause's reason is that message.
      */
     public static ValidationErrorWithProblemCause naming(String name, String template, Object... arguments) {
         String description = ValidationError.create(template, arguments).getErrorDescription();

@@ -260,7 +260,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
     @ParameterizedTest
     @MethodSource("endpointsAnsweringAProblemDocument")
     void carriesTheMark_whenTheEndpointAnswersAProblemDocument(Method endpoint) {
-        // given — the controller method behind a 2.21.0 problem-document endpoint
+        // given — the controller method behind an endpoint documented to answer a problem document
 
         // when
         boolean marked = endpoint.isAnnotationPresent(AnswersProblemDto.class);

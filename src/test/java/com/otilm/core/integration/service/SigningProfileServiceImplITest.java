@@ -1947,11 +1947,11 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // given
             var location = "location";
             var locationUuid = UUID.randomUUID();
+            var definitionsMessage = "Location must hold letters only";
             DataAttributeV3 lettersOnly = signingRequestAttributeDefinition(locationUuid, location, null);
             lettersOnly
-                    .setConstraints(List
-                            .of(new RegexpAttributeConstraint("Letters only", "Location must hold letters only",
-                                    "^[A-Za-z ]+$")));
+                    .setConstraints(
+                            List.of(new RegexpAttributeConstraint("Letters only", definitionsMessage, "^[A-Za-z ]+$")));
             contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinitions(List.of(lettersOnly));
             var notLettersOnly = "Prague 1";
 
@@ -1968,7 +1968,34 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(create)
                     .isInstanceOfSatisfying(ValidationException.class, refusal -> assertThat(extractCauses(refusal))
-                            .containsExactly(new ProblemCauseDto(location, "Location must hold letters only")));
+                            .containsExactly(new ProblemCauseDto(location, definitionsMessage)));
+        }
+
+        @Test
+        void namesTheAttributeInItsCause_whenTheProfileSendsAValueWithoutItsUuid() {
+            // given
+            var location = "location";
+            contentSigningFormattingMock
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(
+                            List.of(signingRequestAttributeDefinition(UUID.randomUUID(), location, null)));
+            UUID noUuid = null;
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService
+                    .createSigningProfile(aManagedContentSigningProfile("ct-signing-request-attribute-without-uuid")
+                            .withContentSigning(aManagedContentSigningWorkflow()
+                                    .withAllowedSigningRequestAttributes(location)
+                                    .withSignatureFormattingConnectorAttributes(
+                                            List.of(aStringAttribute(noUuid, location, "Prague")))
+                                    .build())
+                            .build());
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractCauses(refusal))
+                                    .extracting(ProblemCauseDto::getName)
+                                    .containsExactly(location));
         }
 
         @ParameterizedTest(name = "{0}")

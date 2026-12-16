@@ -1186,20 +1186,21 @@ public class AttributeEngine {
 
     /** Why a data attribute identifies no definition, naming the attribute. */
     private ValidationError dataAttributeMatchError(UUID connectorUuid, RequestAttribute requestAttribute) {
+        String name = requestAttribute.getName();
         if (requestAttribute.getUuid() == null) {
-            return ValidationError
-                    .create("Attribute {} has no uuid; provide the uuid of the attribute", requestAttribute.getName());
+            return ValidationErrorWithProblemCause
+                    .naming(name, "Attribute {} has no uuid; provide the uuid of the attribute", name);
         }
         boolean nameKnown = !attributeDefinitionRepository
-                .findAllByTypeAndConnectorUuidAndName(AttributeType.DATA, connectorUuid, requestAttribute.getName())
+                .findAllByTypeAndConnectorUuidAndName(AttributeType.DATA, connectorUuid, name)
                 .isEmpty();
         if (nameKnown) {
-            return ValidationError
-                    .create("Attribute {} is sent with uuid {}, which is not the uuid of its definition",
-                            requestAttribute.getName(), requestAttribute.getUuid());
+            return ValidationErrorWithProblemCause
+                    .naming(name, "Attribute {} is sent with uuid {}, which is not the uuid of its definition", name,
+                            requestAttribute.getUuid());
         }
-        return ValidationError
-                .create("Content for attribute {} is provided but definition is not found", requestAttribute.getName());
+        return ValidationErrorWithProblemCause
+                .naming(name, "Content for attribute {} is provided but definition is not found", name);
     }
 
     private AttributeDefinition requireDataAttributeDefinition(UUID connectorUuid, RequestAttribute requestAttribute) {
