@@ -258,11 +258,12 @@ public class PqcEvaluator {
             return new PqcRuleOrder.Candidate(entry, position, null, "The key algorithm could not be resolved",
                     projectEvidence(table.readsFields(), input, level, entry.id()));
         }
-        PqcDecision decision = table == null
-                ? decide(entry.id(), reading, level)
-                : matchesTableRule(table, input, references)
-                        ? decision(table.verdict(), entry.id(), table.reason(), table.readsFields(), input, level)
-                        : null;
+        PqcDecision decision = null;
+        if (table == null) {
+            decision = decide(entry.id(), reading, level);
+        } else if (matchesTableRule(table, input, references)) {
+            decision = decision(table.verdict(), entry.id(), table.reason(), table.readsFields(), input, level);
+        }
         if (decision != null) {
             return new PqcRuleOrder.Candidate(entry, position, decision, null, null);
         }

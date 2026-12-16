@@ -275,22 +275,26 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
 
     @Test
     void reportsNotReady_whenGenericKeyIsUndersizedForReadyCipher() {
+        // given
         String key = KEY
                 .replace("RSA-2048 public key", "opaque key")
                 .replace("public-key", "key")
                 .replace("2048", "64")
                 .replace("alg-sig", "alg-aes");
-        ingest(key, AES);
 
-        assertThat(namedAsset("aes-256-gcm").getPqcVerdict()).isEqualTo(PqcVerdict.READY);
+        // when
+        ingest(key, AES);
         CryptoAsset keyRow = namedAsset("opaque key");
+        PqcDecision recomputed = explainer.explain(keyRow.getUuid()).orElseThrow().explanation().decision();
+
+        // then
+        assertThat(namedAsset("aes-256-gcm").getPqcVerdict()).isEqualTo(PqcVerdict.READY);
         assertThat(keyRow.getPqcVerdict()).isEqualTo(PqcVerdict.NOT_READY);
         assertThat(keyRow.getPqcRuleId()).isEqualTo("MATERIAL-SYMMETRIC-WEAK");
         assertThat(keyRow.getPqcEvaluatedFields())
                 .containsEntry("materialType", "key")
                 .containsEntry("materialSize", 64);
 
-        var recomputed = explainer.explain(keyRow.getUuid()).orElseThrow().explanation().decision();
         assertThat(recomputed.verdict()).isEqualTo(keyRow.getPqcVerdict());
         assertThat(recomputed.evaluatedFields()).isEqualTo(keyRow.getPqcEvaluatedFields());
     }

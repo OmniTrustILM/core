@@ -134,7 +134,7 @@ public final class AssetReferences {
         if (array.isArray()) {
             for (JsonNode node : array) {
                 JsonNode reference = kind == CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE && node.isObject()
-                        ? node.get("algorithm")
+                        ? node.get(ALGORITHM)
                         : node;
                 textOf(reference).ifPresent(ref -> references.add(new Reference(kind, ref, null)));
             }
@@ -143,8 +143,8 @@ public final class AssetReferences {
 
     /** One reference per distinct algorithm, attributed to the first suite that names it. */
     private static List<Reference> cipherSuiteRefs(JsonNode protocol) {
-        JsonNode suites = protocol == null ? null : protocol.get("cipherSuites");
-        if (suites == null || !suites.isArray()) {
+        JsonNode suites = protocol.path("cipherSuites");
+        if (!suites.isArray()) {
             return List.of();
         }
         List<Reference> references = new ArrayList<>();
