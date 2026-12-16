@@ -2644,15 +2644,15 @@ class KeyProviderV2AdapterTest {
                             .fromErrorCode(ErrorCode.ATTRIBUTES_REJECTED, "refused for " + TOKEN_SECRET, null, null)));
 
             // when
-            ConnectorProblemException refused = catchThrowableOfType(ConnectorProblemException.class,
-                    () -> adapter
-                            .signData(v2KeyItem(metadata("handle")),
-                                    signRequest(List.of(stringAttribute("digest", "SHA256")))));
+            ThrowingCallable signing = () -> adapter
+                    .signData(v2KeyItem(metadata("handle")), signRequest(List.of(stringAttribute("digest", "SHA256"))));
 
             // then
-            assertThat(refused).isNotNull();
-            assertThat(refused.getProblemDetail().getErrorCode()).isEqualTo(ErrorCode.ATTRIBUTES_REJECTED);
-            assertThat(refused).hasMessageNotContaining(TOKEN_SECRET);
+            assertThatThrownBy(signing)
+                    .isInstanceOfSatisfying(ConnectorProblemException.class,
+                            refused -> assertThat(refused.getProblemDetail().getErrorCode())
+                                    .isEqualTo(ErrorCode.ATTRIBUTES_REJECTED))
+                    .hasMessageNotContaining(TOKEN_SECRET);
         }
 
         @Test
@@ -2663,15 +2663,15 @@ class KeyProviderV2AdapterTest {
                             .fromErrorCode(ErrorCode.VALIDATION_FAILED, "refused for " + TOKEN_SECRET, null, null)));
 
             // when
-            ConnectorProblemException refused = catchThrowableOfType(ConnectorProblemException.class,
-                    () -> adapter
-                            .signData(v2KeyItem(metadata("handle")),
-                                    signRequest(List.of(stringAttribute("digest", "SHA256")))));
+            ThrowingCallable signing = () -> adapter
+                    .signData(v2KeyItem(metadata("handle")), signRequest(List.of(stringAttribute("digest", "SHA256"))));
 
             // then
-            assertThat(refused).isNotNull();
-            assertThat(refused.getProblemDetail().getErrorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
-            assertThat(refused).hasMessageNotContaining(TOKEN_SECRET);
+            assertThatThrownBy(signing)
+                    .isInstanceOfSatisfying(ConnectorProblemException.class,
+                            refused -> assertThat(refused.getProblemDetail().getErrorCode())
+                                    .isEqualTo(ErrorCode.VALIDATION_FAILED))
+                    .hasMessageNotContaining(TOKEN_SECRET);
             verify(operationsClient, never()).signData(any(), any());
         }
 
