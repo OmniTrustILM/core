@@ -1199,9 +1199,10 @@ public class CertificateServiceImpl
                 .findAllByCertificateUuidIn(permittedUuids)
                 .stream()
                 .collect(Collectors.toMap(TrustedCertificate::getCertificateUuid, this::trustRefusalOf));
+        List<Certificate> fetched = certificateRepository.findAllWithAssociationsByUuidIn(permittedUuids);
         Map<UUID, SigningProfileCertificateUse> uses = signingProfileUsesOf(permittedUuids);
         List<Certificate> deletable = new ArrayList<>();
-        for (Certificate certificate : certificateRepository.findAllWithAssociationsByUuidIn(permittedUuids)) {
+        for (Certificate certificate : fetched) {
             UUID uuid = certificate.getUuid();
             String name = CertificateUtil.formatCommonName(certificate.getCommonName());
             String trustRefusal = trustRefusals.get(uuid);
