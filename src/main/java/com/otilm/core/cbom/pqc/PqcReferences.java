@@ -8,9 +8,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * What a certificate's or a protocol's references resolved to, as the rules read them: the target's stored verdict, not
- * a re-evaluation of it. One hop: a target that is itself a certificate or a protocol is read as unresolved, so no
- * chain of referrers can re-offer itself.
+ * What the elected payload references, with each target's stored verdict and the names of TLS offers. Reference roles
+ * allow algorithms to inform keys, and keys to inform certificates.
  *
  * @param cipherSuites every suite the protocol records, labelled as {@code AssetReferences#suiteLabel} labels them
  * @param basis every target, with the verdict and the primitive it held when read -- everything the rules read of it --
@@ -18,15 +17,22 @@ import java.util.stream.Collectors;
  * target restamped since reads as a change
  */
 public record PqcReferences(List<Reference> subjectKeys, List<Reference> signatureAlgorithms,
-        List<Reference> suiteAlgorithms, List<String> cipherSuites, String basis) {
+        List<Reference> suiteAlgorithms, List<Reference> keyAlgorithms, List<Reference> protocolAlgorithms,
+        List<String> cipherSuites, List<TlsOffer> tlsOffers, String basis) {
 
-    public static final PqcReferences NONE = new PqcReferences(List.of(), List.of(), List.of(), List.of(), null);
+    public static final PqcReferences NONE = PqcReferences.of(List.of(), List.of());
 
     public PqcReferences {
         subjectKeys = List.copyOf(subjectKeys);
         signatureAlgorithms = List.copyOf(signatureAlgorithms);
         suiteAlgorithms = List.copyOf(suiteAlgorithms);
+        keyAlgorithms = List.copyOf(keyAlgorithms);
+        protocolAlgorithms = List.copyOf(protocolAlgorithms);
         cipherSuites = List.copyOf(cipherSuites);
+        tlsOffers = List.copyOf(tlsOffers);
+    }
+
+    public record TlsOffer(String name, String suite, boolean group) {
     }
 
     /**
@@ -43,19 +49,31 @@ public record PqcReferences(List<Reference> subjectKeys, List<Reference> signatu
             this(kind, ref, suite, target, targetType, targetVerdict, targetRuleId, null);
         }
 
-        /** A target that was evaluated to something the question applies to, and is not itself a referrer. */
+        /** The expected target type has an applicable verdict. */
         public boolean resolved() {
             return target != null && targetVerdict != null && targetVerdict != PqcVerdict.NOT_APPLICABLE
-                    && targetType != CryptographicAssetType.CERTIFICATE
-                    && targetType != CryptographicAssetType.PROTOCOL;
+                    && (targetType == CryptographicAssetType.ALGORITHM
+                            || (kind == CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY
+                                    && targetType == CryptographicAssetType.RELATED_CRYPTO_MATERIAL));
         }
     }
 
     /** @param references in the order {@code CryptoAssetReferenceRepository#findElectedReferences} returns them */
     public static PqcReferences of(List<Reference> references, List<String> cipherSuites) {
+        return of(references, cipherSuites, List.of());
+    }
+
+    static PqcReferences of(List<Reference> references, List<String> cipherSuites, List<TlsOffer> offers) {
         return new PqcReferences(ofKind(references, CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY),
                 ofKind(references, CryptoAssetReferenceKind.SIGNATURE_ALGORITHM),
-                ofKind(references, CryptoAssetReferenceKind.CIPHER_SUITE_ALGORITHM), cipherSuites, basisOf(references));
+                ofKind(references, CryptoAssetReferenceKind.CIPHER_SUITE_ALGORITHM),
+                ofKind(references, CryptoAssetReferenceKind.KEY_ALGORITHM),
+                references
+                        .stream()
+                        .filter(reference -> reference.kind() == CryptoAssetReferenceKind.PROTOCOL_ALGORITHM
+                                || reference.kind() == CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE)
+                        .toList(),
+                cipherSuites, offers, basisOf(references));
     }
 
     /**

@@ -47,6 +47,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -691,12 +692,13 @@ public class CbomAssetIngestService {
                         .anyMatch(facts -> extractor.contradictsRetainedCertificate(claim, facts));
     }
 
-    /** The kinds a certificate names one of; two of a kind are ambiguous and resolve to nothing. */
+    /** The kinds a certificate or key names one of; two of a kind are ambiguous and resolve to nothing. */
     private static final Set<CryptoAssetReferenceKind> SINGULAR_REFERENCES = Set
-            .of(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, CryptoAssetReferenceKind.SIGNATURE_ALGORITHM);
+            .of(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, CryptoAssetReferenceKind.SIGNATURE_ALGORITHM,
+                    CryptoAssetReferenceKind.KEY_ALGORITHM);
 
     /**
-     * Records every certificate's and protocol's references, resolved to the assets their targets became.
+     * Records every certificate's, key's and protocol's references, resolved to the assets their targets became.
      *
      * <p>
      * After every batch rather than inside one: a certificate's key may sit in a later batch, and until its row exists
@@ -709,23 +711,34 @@ public class CbomAssetIngestService {
         for (CbomAssetExtractor.ExtractedAsset asset : assets) {
             asset.bomRefs().forEach(ref -> assetByRef.put(ref, asset.identityKey()));
         }
-        final List<CbomAssetExtractor.ExtractedAsset> referrers = assets
+        final Map<Boolean, List<CbomAssetExtractor.ExtractedAsset>> referrers = assets
                 .stream()
                 .filter(CbomAssetIngestService::makesReferences)
-                .toList();
-        for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(referrers, batchSize)) {
-            final BatchOutcome outcome = transactionHandler
-                    .runInNewTransaction(() -> writeReferencesUnderClusterLock(cbomUuid, batch, seenAt, assetByRef));
-            if (outcome != BatchOutcome.WRITTEN) {
-                return outcome;
+                .collect(Collectors
+                        .partitioningBy(asset -> assetType(asset) == CryptographicAssetType.RELATED_CRYPTO_MATERIAL));
+        // Complete key references before stamping the certificates that read those keys.
+        for (List<CbomAssetExtractor.ExtractedAsset> stage : List.of(referrers.get(true), referrers.get(false))) {
+            for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(stage, batchSize)) {
+                final BatchOutcome outcome = transactionHandler
+                        .runInNewTransaction(
+                                () -> writeReferencesUnderClusterLock(cbomUuid, batch, seenAt, assetByRef));
+                if (outcome != BatchOutcome.WRITTEN) {
+                    return outcome;
+                }
             }
         }
         return BatchOutcome.WRITTEN;
     }
 
     private static boolean makesReferences(CbomAssetExtractor.ExtractedAsset asset) {
-        final CryptographicAssetType type = PqcEvaluator.assetTypeOf(asset.normalized().assetType());
-        return type == CryptographicAssetType.CERTIFICATE || type == CryptographicAssetType.PROTOCOL;
+        return switch (assetType(asset)) {
+            case CERTIFICATE, PROTOCOL, RELATED_CRYPTO_MATERIAL -> true;
+            default -> false;
+        };
+    }
+
+    private static CryptographicAssetType assetType(CbomAssetExtractor.ExtractedAsset asset) {
+        return PqcEvaluator.assetTypeOf(asset.normalized().assetType());
     }
 
     /** In uuid order, the order every other inventory writer takes {@code crypto_asset} row locks in. */

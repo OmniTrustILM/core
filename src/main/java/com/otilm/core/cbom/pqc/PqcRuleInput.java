@@ -17,8 +17,7 @@ import java.util.List;
  *
  * @param hybridComponents folded, and possibly sized ({@code ml-kem-768}) -- not a bare family spelling
  * @param materialSize {@code null} for most rows, which is why an unsized symmetric key cannot be called ready
- * @param primitive the stored CycloneDX primitive of an algorithm row; on a material row the one its own name spells,
- * because its column holds the referenced algorithm's and is a filter slot
+ * @param primitive the stored CycloneDX primitive of an algorithm row
  */
 public record PqcRuleInput(CryptographicAssetType assetType, String algorithmFamily, Integer parameterSet, String curve,
         String mode, String padding, String variant, String name, List<String> hybridComponents, String materialType,
@@ -35,16 +34,6 @@ public record PqcRuleInput(CryptographicAssetType assetType, String algorithmFam
     public PqcRuleInput withAlgorithmFamily(String family) {
         return new PqcRuleInput(assetType, family, parameterSet, curve, mode, padding, variant, name, hybridComponents,
                 materialType, materialSize, primitive);
-    }
-
-    /**
-     * The same asset with its declared size dropped, which is how the name alone is asked what it carries. A size is
-     * not part of a name, and leaving it in made an undersized {@code AES} key answer under the algorithm rule id
-     * rather than the material one an operator queries.
-     */
-    public PqcRuleInput withoutMaterialSize() {
-        return new PqcRuleInput(assetType, algorithmFamily, parameterSet, curve, mode, padding, variant, name,
-                hybridComponents, materialType, null, primitive);
     }
 
     public PqcRuleInput withHybridComponents(List<String> components) {
