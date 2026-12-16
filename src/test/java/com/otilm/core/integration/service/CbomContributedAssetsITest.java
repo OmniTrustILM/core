@@ -49,6 +49,7 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.cbom.CertificateFactFields;
+import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
@@ -468,6 +469,58 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
                 });
         assertThat(assetSourceRepository.findByAssetUuidAndCbomUuid(fallback, retry.getUuid())).isEmpty();
         assertThat(assetRepository.findById(fallback)).isEmpty();
+    }
+
+    @Test
+    void removesPartialDigestSource_whenTheRetriedDocumentRefutesEveryFingerprintClaim() throws Exception {
+        // given
+        ObjectNode firstBatch = loadCertificateSpecimen("1.7");
+        ObjectNode completeDocument = firstBatch.deepCopy();
+        ObjectNode original = findCertificateComponent(completeDocument);
+        String originalRef = original.path("bom-ref").asText();
+        String conflictingRef = "conflicting-certificate";
+        ObjectNode conflicting = original.deepCopy().put("bom-ref", conflictingRef);
+        ObjectNode certificate = (ObjectNode) conflicting.at("/cryptoProperties/certificateProperties");
+        certificate.remove("fingerprint");
+        certificate.put("subjectName", "CN=other-certificate.test").put("serialNumber", "263");
+        completeDocument.withArray("components").add(conflicting);
+        Cbom retry = createCbom(firstBatch);
+        // Only the standard-fingerprint certificate's source was committed before the upgrade.
+        ingest(retry, firstBatch);
+        UUID obsoleteDigestAsset = findCertificateContribution(retry).getUuid();
+        CryptoAsset previousAsset = assetRepository.findById(obsoleteDigestAsset).orElseThrow();
+        previousAsset.setRulesetVersion(3);
+        assetRepository.saveAndFlush(previousAsset);
+        Cbom partial = cbomRepository.findById(retry.getUuid()).orElseThrow();
+        partial.setAssetSyncState(CbomAssetSyncState.FAILED);
+        partial.setAssetsSyncedAt(null);
+        cbomRepository.saveAndFlush(partial);
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingestService
+                .ingest(retry.getUuid(), completeDocument, NOW, POLICY);
+        List<CbomContributedAssetDto> contributions = list(retry.getUuid())
+                .getItems()
+                .stream()
+                .filter(row -> row.getType() == CryptographicAssetType.CERTIFICATE)
+                .toList();
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(cbomRepository.findById(retry.getUuid()).orElseThrow().getAssetSyncState())
+                .isEqualTo(CbomAssetSyncState.SYNCED);
+        assertThat(contributions)
+                .extracting(CbomContributedAssetDto::getBomRefs)
+                .containsExactlyInAnyOrder(List.of(originalRef), List.of(conflictingRef));
+        for (CbomContributedAssetDto contribution : contributions) {
+            UUID fallback = contribution.getUuid();
+            assertThat(assetRepository.findById(fallback).orElseThrow().getIdentityGuard())
+                    .isEqualTo(CryptoAssetIdentityGuard.REFUTED_CERTIFICATE_DIGEST);
+            assertThat(sourceLocations(assetDetail(fallback), retry)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+            assertCertificateReferences(fallback, retry);
+        }
+        assertThat(assetSourceRepository.findByAssetUuidAndCbomUuid(obsoleteDigestAsset, retry.getUuid())).isEmpty();
+        assertThat(assetRepository.findById(obsoleteDigestAsset)).isEmpty();
     }
 
     @ParameterizedTest

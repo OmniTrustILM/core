@@ -20,6 +20,7 @@ import com.otilm.core.dao.CryptoAssetConstraintTranslator;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
+import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
 import com.otilm.core.model.cbom.ResolvedAssetReference;
@@ -394,7 +395,11 @@ public class CbomAssetIngestService {
             transitioned = transactionHandler.runInNewTransaction(() -> {
                 int updated = stateWriter.markSynced(cbomUuid, seenAt, assetWrite.written());
                 if (updated != 0) {
-                    if (extraction.assets().stream().anyMatch(asset -> asset.certificateClaim() != null)) {
+                    if (extraction
+                            .assets()
+                            .stream()
+                            .anyMatch(asset -> asset.certificateClaim() != null
+                                    || asset.guard() == CryptoAssetIdentityGuard.REFUTED_CERTIFICATE_DIGEST)) {
                         detachService
                                 .assessCertificateRevisionEvidence(cbomUuid, completeLocations, assetWrite.written(),
                                         policy.assetBatchSize());
