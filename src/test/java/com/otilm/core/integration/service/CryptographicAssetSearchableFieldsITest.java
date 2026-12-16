@@ -37,7 +37,8 @@ class CryptographicAssetSearchableFieldsITest extends BaseSpringBootTest {
                     FilterField.CBOM_ASSET_PADDING, FilterField.CBOM_ASSET_VARIANT, FilterField.CBOM_ASSET_PQC_VERDICT,
                     FilterField.CBOM_ASSET_RULESET_VERSION, FilterField.CBOM_ASSET_SOURCE_COUNT,
                     FilterField.CBOM_ASSET_FREE_TEXT, FilterField.CBOM_ASSET_OID_REFUTED,
-                    FilterField.CBOM_ASSET_SOURCE_CBOM);
+                    FilterField.CBOM_ASSET_SOURCE_CBOM, FilterField.CBOM_ASSET_APPLICATION,
+                    FilterField.CBOM_ASSET_PRODUCER_HOST, FilterField.CBOM_ASSET_SERVICE, FilterField.CBOM_ASSET_PORT);
 
     private static final String SEEDED_SERIAL = "urn:uuid:searchable-fields";
 
@@ -93,8 +94,8 @@ class CryptographicAssetSearchableFieldsITest extends BaseSpringBootTest {
     }
 
     /**
-     * The wire-level "the identity key is not offered" criterion, pinned by exact enumeration: nothing besides the 17
-     * ratified crypto-asset fields is present.
+     * The wire-level "the identity key is not offered" criterion, pinned by exact enumeration: only the supported
+     * crypto-asset fields are present.
      */
     @Test
     void oneGroupOffersExactlyTheCryptoAssetFields() {

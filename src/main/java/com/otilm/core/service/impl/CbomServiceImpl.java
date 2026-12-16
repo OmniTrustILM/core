@@ -37,6 +37,8 @@ import com.otilm.core.cbom.client.BomSearchPage;
 import com.otilm.core.cbom.client.CbomRepositoryClient;
 import com.otilm.core.cbom.ingest.CbomAssetDetachService;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
+import com.otilm.core.cbom.ingest.CbomRevisionEvidenceReader;
+import com.otilm.core.cbom.ingest.CbomScanCoverage;
 import com.otilm.core.cbom.sync.CbomSyncPolicy;
 import com.otilm.core.cbom.sync.CbomSyncPolicyProvider;
 import com.otilm.core.cbom.sync.CbomSyncSkipSearch;
@@ -201,6 +203,8 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
 
     private CbomAssetDetachService assetDetachService;
 
+    private CbomRevisionEvidenceReader revisionEvidenceReader;
+
     private CbomTombstoneWriter tombstoneWriter;
 
     private CbomTombstoneRepository tombstoneRepository;
@@ -212,6 +216,11 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
     private AuditorAware<String> auditorAware;
 
     private CryptographicAssetExternalService cryptographicAssetService;
+
+    @Autowired
+    public void setRevisionEvidenceReader(CbomRevisionEvidenceReader revisionEvidenceReader) {
+        this.revisionEvidenceReader = revisionEvidenceReader;
+    }
 
     @Autowired
     public void setCbomRepository(CbomRepository cbomRepository) {
@@ -361,6 +370,10 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
         CbomDto cbomDto = cbom.mapToDto();
         CbomDetailDto detailDto = new CbomDetailDto();
         detailDto.setContent(response);
+        detailDto.setScanCoverage(CbomScanCoverage.read(response).scopes());
+        CbomRevisionEvidenceReader.EvidencePage retained = revisionEvidenceReader.forCbom(cbom.getUuid());
+        detailDto.setRevisionEvidence(retained.items());
+        detailDto.setRevisionEvidenceTruncated(retained.truncated());
         // cbom dto
         detailDto.setUuid(cbomDto.getUuid());
         detailDto.setCreatedAt(cbomDto.getCreatedAt());
@@ -739,6 +752,7 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
             return;
         }
         attributeEngine.deleteObjectAttributeContent(Resource.CBOM, uuid);
+        assetDetachService.removeRevisionEvidence(uuid, syncPolicyProvider.current().assetBatchSize());
         cbomRepository.delete(cbom);
         cbomRepository.flush();
         tombstoneWriter

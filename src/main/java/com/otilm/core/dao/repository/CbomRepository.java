@@ -301,7 +301,7 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
      * which clears the error, so the re-ingest that follows records its success normally.
      *
      * @param notOverError the error text this write refuses to displace
-     * @return 1 if the row transitioned to the requested state, 0 if already there, superseded, or carrying that error
+     * @return 1 if the row transitioned, 0 if a guard made it ineligible
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

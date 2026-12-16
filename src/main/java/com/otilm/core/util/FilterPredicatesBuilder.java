@@ -459,6 +459,9 @@ public class FilterPredicatesBuilder {
             Map<String, From> joinedAssociations, boolean refutedOidsOptedIn) {
         final FilterField filterField = resolvePropertyFilterField(filterDto.getFieldIdentifier());
         requireFieldOfListing(root, filterField);
+        if (filterField.isObservationSearch()) {
+            throw new ValidationException("Field " + filterField + " requires a source-scoped inventory search.");
+        }
         requireAdvertisedCondition(filterField, filterDto.getCondition());
         if (filterField == FilterField.CBOM_HAS_CONTRIBUTED_ASSETS) {
             if (!Cbom.class.equals(root.getJavaType())) {

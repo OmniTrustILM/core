@@ -2,6 +2,7 @@ package com.otilm.core.integration.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.gson.Gson;
@@ -17,8 +18,10 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.cbom.CbomAssetSyncState;
 import com.otilm.api.model.core.cbom.CbomDetailDto;
 import com.otilm.api.model.core.cbom.CbomDto;
+import com.otilm.api.model.core.cbom.CbomRevisionEvidenceStatus;
 import com.otilm.api.model.core.cbom.CbomUploadRequestDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
+import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldType;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
@@ -32,6 +35,8 @@ import com.otilm.core.cbom.asset.AssetRowKeys;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.ingest.CbomAssetDetachService;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
+import com.otilm.core.cbom.ingest.CbomIngestTestFixtures;
+import com.otilm.core.cbom.ingest.CbomRevisionEvidenceReader;
 import com.otilm.core.cbom.sync.CbomSyncPolicy;
 import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.ScheduledJob;
@@ -44,6 +49,7 @@ import com.otilm.core.dao.repository.cbom.CbomTombstoneRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.enums.FilterField;
+import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.model.cbom.BomEntryDto;
 import com.otilm.core.model.cbom.BomVersionDto;
 import com.otilm.core.model.cbom.CryptoAssetCountDto;
@@ -59,6 +65,7 @@ import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.tasks.CbomSyncTask;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.CommittedEventCapture;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.SearchHelper;
 import java.sql.SQLException;
@@ -70,25 +77,33 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
@@ -154,6 +169,15 @@ class CbomServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private CbomAssetSyncStateWriter syncStateWriter;
+
+    @Autowired
+    private CbomAssetIngestService assetIngestService;
+
+    @Autowired
+    private CbomRevisionEvidenceReader revisionEvidenceReader;
+
+    @Autowired
+    private ConfigurableApplicationContext applicationContext;
 
     @Autowired
     private ScheduledJobHistoryRepository scheduledJobHistoryRepository;
@@ -266,7 +290,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         assertNull(beforeSync.getItems().getFirst().getAssetSyncedAt());
 
         // When
-        syncStateWriter.markSynced(cbom.getUuid(), syncedAt);
+        syncStateWriter.markSynced(cbom.getUuid(), syncedAt, Set.of());
 
         // Then
         PaginationResponseDto<CbomDto> afterSync = cbomService.listCboms(filter, search);
@@ -376,7 +400,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         assertNull(beforeSync.getAssetSyncedAt());
 
         // When
-        syncStateWriter.markSynced(uuid.getValue(), syncedAt);
+        syncStateWriter.markSynced(uuid.getValue(), syncedAt, Set.of());
 
         // Then
         CbomDetailDto afterSync = cbomService.getCbomDetail(uuid);
@@ -2256,7 +2280,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(1, syncStateWriter.markWithdrawnButNotDeleted(savedUuid));
 
         Assertions
-                .assertEquals(0, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now()),
+                .assertEquals(0, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), Set.of()),
                         "the ingest's claim is stale: the inventory it synced has since been withdrawn");
 
         Cbom stillOwing = cbomRepository.findById(savedUuid).orElseThrow();
@@ -2266,7 +2290,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         // And it is not a trap: the next backlog pass claims the row, which clears the error, and its ingest records
         // success normally.
         syncStateWriter.markInProgress(savedUuid);
-        Assertions.assertEquals(1, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now()));
+        Assertions.assertEquals(1, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), Set.of()));
         Assertions
                 .assertEquals(CbomAssetSyncState.SYNCED,
                         cbomRepository.findById(savedUuid).orElseThrow().getAssetSyncState());
@@ -2468,7 +2492,7 @@ class CbomServiceITest extends BaseSpringBootTest {
     @Test
     void aFailureDoesNotOverwriteACbomAnotherRunHasAlreadySynced() {
         Cbom cbom = savePendingHeader("serial-raced");
-        syncStateWriter.markSynced(cbom.getUuid(), OffsetDateTime.now());
+        syncStateWriter.markSynced(cbom.getUuid(), OffsetDateTime.now(), Set.of());
 
         int written = syncStateWriter.markFailed(cbom.getUuid(), "a stale claim's verdict");
 
@@ -2494,7 +2518,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         newer.setVersion(2);
         newer.setSpecVersion("1.6");
         newer = cbomRepository.save(newer);
-        syncStateWriter.markSynced(newer.getUuid(), OffsetDateTime.now());
+        syncStateWriter.markSynced(newer.getUuid(), OffsetDateTime.now(), Set.of());
 
         mockSearchResponse(List.of());
 
@@ -2507,10 +2531,88 @@ class CbomServiceITest extends BaseSpringBootTest {
                 "it owes no ingest, but it never performed one either -- and the dashboard reads this column");
     }
 
+    @Test
+    void keepsEarlierEvidenceUnverified_whenConcurrentWithdrawalBeatsFinalization() throws Exception {
+        // given
+        String serial = "urn:uuid:concurrent-revision-finalization";
+        String listener = "tcp://127.0.0.1:50051";
+        Cbom observed = savePendingHeader(serial);
+        Cbom older = savePendingHeader(serial, 2);
+        Cbom newer = savePendingHeader(serial, 3);
+        OffsetDateTime seenAt = OffsetDateTime.now();
+        assertThat(assetIngestService
+                .ingest(observed.getUuid(), CbomIngestTestFixtures.algorithmSeenAt("AES-256", listener), seenAt,
+                        CbomSyncPolicy.DEFAULTS))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        ObjectNode olderDocument = (ObjectNode) CbomIngestTestFixtures.algorithmSeenAt("AES-256", listener);
+        olderDocument.putArray("properties").addObject().put("name", "otilm:cbom:coverage:v1").put("value", """
+                {"scopes":[{"location":"tcp://127.0.0.1:50051","outcome":"complete"}]}
+                """);
+        CountDownLatch olderFinalizing = new CountDownLatch(1);
+        CountDownLatch resumeOlder = new CountDownLatch(1);
+        CountDownLatch newerFinalizing = new CountDownLatch(1);
+        CountDownLatch resumeNewer = new CountDownLatch(1);
+        pauseFinalization(older.getUuid(), olderFinalizing, resumeOlder);
+        pauseFinalization(newer.getUuid(), newerFinalizing, resumeNewer);
+
+        try (var workers = Executors.newFixedThreadPool(2);
+                var events = new CommittedEventCapture(applicationContext)) {
+            try {
+                // when
+                var olderRun = workers
+                        .submit(() -> assetIngestService
+                                .ingest(older.getUuid(), olderDocument, seenAt, CbomSyncPolicy.DEFAULTS));
+                assertThat(olderFinalizing.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(cryptoAssetSourceRepository.existsByCbomUuid(older.getUuid())).isTrue();
+                var newerRun = workers
+                        .submit(() -> assetIngestService
+                                .ingest(newer.getUuid(), CbomIngestTestFixtures.documentOf(), seenAt,
+                                        CbomSyncPolicy.DEFAULTS));
+                assertThat(newerFinalizing.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(cryptoAssetSourceRepository.existsByCbomUuid(older.getUuid())).isFalse();
+                resumeOlder.countDown();
+                CbomAssetIngestService.IngestOutcome olderOutcome = olderRun.get(10, TimeUnit.SECONDS);
+
+                // then
+                assertThat(olderOutcome).isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
+                Cbom stillOwing = cbomRepository.findById(older.getUuid()).orElseThrow();
+                assertThat(stillOwing.getAssetSyncState()).isEqualTo(CbomAssetSyncState.IN_PROGRESS);
+                assertThat(stillOwing.getAssetsSyncedAt()).isNull();
+                assertThat(revisionEvidenceReader.forCbom(observed.getUuid()).items())
+                        .singleElement()
+                        .satisfies(row -> assertThat(row.status()).isEqualTo(CbomRevisionEvidenceStatus.UNVERIFIED));
+                assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
+
+                resumeNewer.countDown();
+                assertThat(newerRun.get(10, TimeUnit.SECONDS)).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+                assertThat(cbomRepository.findById(newer.getUuid()).orElseThrow().getAssetSyncState())
+                        .isEqualTo(CbomAssetSyncState.SYNCED);
+                assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
+                        .extracting(EventMessage::getObjectUuid)
+                        .containsExactly(newer.getUuid());
+            } finally {
+                resumeOlder.countDown();
+                resumeNewer.countDown();
+            }
+        }
+    }
+
+    private void pauseFinalization(UUID cbom, CountDownLatch reached, CountDownLatch resume) {
+        doAnswer(invocation -> {
+            reached.countDown();
+            assertThat(resume.await(10, TimeUnit.SECONDS)).isTrue();
+            return invocation.callRealMethod();
+        }).when(syncStateWriterSpy).markSynced(eq(cbom), any(), any());
+    }
+
     private Cbom savePendingHeader(String serialNumber) {
+        return savePendingHeader(serialNumber, 1);
+    }
+
+    private Cbom savePendingHeader(String serialNumber, int version) {
         Cbom header = new Cbom();
         header.setSerialNumber(serialNumber);
-        header.setVersion(1);
+        header.setVersion(version);
         header.setSpecVersion("1.6");
         return cbomRepository.save(header);
     }
