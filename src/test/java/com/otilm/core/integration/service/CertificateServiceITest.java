@@ -1257,6 +1257,53 @@ class CertificateServiceITest extends BaseSpringBootTest {
                             .isInstanceOf(NotFoundException.class));
         }
 
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void skipsUserBoundCertificate_whenBulkDeletingMixedCertificates(boolean alsoTrusted) {
+            // given
+            var boundUserUuid = UUID.randomUUID();
+            var requesterUuid = UUID.fromString(AuthHelper.getUserIdentification().getUuid());
+            var commonName = "User certificate";
+            certificate.setCommonName(commonName);
+            certificate.setUserUuid(boundUserUuid);
+            certificateRepository.save(certificate);
+            if (alsoTrusted) {
+                trustedCertificateWriter.insert(certificate, true, false, null);
+            }
+            var unbound = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+            var request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString(), unbound.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid()))
+                    .map(Certificate::getUserUuid)
+                    .contains(boundUserUuid);
+            assertThat(certificateRepository.existsById(unbound.getUuid())).isFalse();
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is currently used by some user");
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer).onNotificationMessage(published.capture());
+            NotificationMessage message = published.getValue();
+            assertThat(message.getResource()).isEqualTo(Resource.CERTIFICATE);
+            assertThat(message.getObjectUuid()).isEqualTo(certificate.getUuid());
+            assertThat(message.getRecipients())
+                    .extracting(NotificationRecipient::getRecipientType, NotificationRecipient::getRecipientUuid)
+                    .containsExactly(tuple(RecipientType.USER, requesterUuid));
+            assertThat(((InternalNotificationEventData) message.getData()).getDetail())
+                    .isEqualTo("Could not delete certificate %s with UUID %s: Certificate is used by some user."
+                            .formatted(commonName, certificate.getUuid()));
+        }
+
         @Test
         void notifiesAndContinues_whenBulkRemoveHasMissingUuid() {
             // given
