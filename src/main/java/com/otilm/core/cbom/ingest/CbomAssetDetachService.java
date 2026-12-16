@@ -1,6 +1,7 @@
 package com.otilm.core.cbom.ingest;
 
 import com.otilm.api.exception.PlatformException;
+import com.otilm.core.cbom.asset.identity.CbomAssetExtractor.ExtractedAsset;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository;
@@ -11,6 +12,7 @@ import com.otilm.core.service.writer.cbom.CryptoAssetRevisionEvidenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -182,7 +184,7 @@ public class CbomAssetDetachService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void assessRevisionEvidence(UUID cbomUuid, List<String> completeLocations, int batchSize) {
         clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
-        assessRevisionEvidence(cbomUuid, completeLocations, batchSize, List.of());
+        assessRevisionEvidence(cbomUuid, completeLocations, batchSize, List.of(), true);
     }
 
     /**
@@ -197,12 +199,43 @@ public class CbomAssetDetachService {
                 .stream()
                 .filter(assetUuid -> !writtenSources.contains(assetUuid))
                 .toList();
-        assessRevisionEvidence(cbomUuid, completeLocations, batchSize, stale);
+        assessRevisionEvidence(cbomUuid, completeLocations, batchSize, stale, true);
     }
 
-    private void assessRevisionEvidence(UUID cbomUuid, List<String> completeLocations, int batchSize,
-            List<UUID> stale) {
-        List<UUID> candidates = revisionEvidence.unverifiedAssetsBefore(cbomUuid);
+    /**
+     * Reconciles an exact revision after its corrected sources and references have been written. The successful sync
+     * holds the document and alias decision locks in this transaction.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reconcileRekeyedSources(UUID cbomUuid, Set<UUID> writtenSources, List<String> completeLocations,
+            boolean assessEarlierRevisions, Optional<Set<String>> extractedRefsWhenPartial, int batchSize) {
+        List<UUID> stale = sourceRepository
+                .findAssetUuidsByCbomUuid(cbomUuid)
+                .stream()
+                .filter(assetUuid -> !writtenSources.contains(assetUuid))
+                .toList();
+        if (!stale.isEmpty() && extractedRefsWhenPartial.isPresent()) {
+            Set<String> extractedRefs = extractedRefsWhenPartial.get();
+            // The retained projection can identify the old source only while its full ref list is available.
+            boolean missingEvidence = sourceRepository
+                    .findBomRefsByCbomUuidAndAssetUuids(cbomUuid, stale)
+                    .stream()
+                    .anyMatch(source -> source.bomRefs().isEmpty()
+                            || source.bomRefs().size() == ExtractedAsset.MAX_BOM_REFS
+                            || !extractedRefs.containsAll(source.bomRefs()));
+            if (missingEvidence) {
+                log
+                        .warn("CBOM asset ingest: a partial extraction could not account for all prior sources of CBOM {}",
+                                cbomUuid);
+                throw new IllegalStateException("A partial extraction could not account for all prior sources");
+            }
+        }
+        assessRevisionEvidence(cbomUuid, completeLocations, batchSize, stale, assessEarlierRevisions);
+    }
+
+    private void assessRevisionEvidence(UUID cbomUuid, List<String> completeLocations, int batchSize, List<UUID> stale,
+            boolean assessEarlierRevisions) {
+        List<UUID> candidates = assessEarlierRevisions ? revisionEvidence.unverifiedAssetsBefore(cbomUuid) : List.of();
         List<UUID> affected = candidates;
         if (!stale.isEmpty()) {
             // The sweep can lock assets used by both reconciliation and evidence collection.

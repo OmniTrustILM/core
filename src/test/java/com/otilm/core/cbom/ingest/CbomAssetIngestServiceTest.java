@@ -392,6 +392,23 @@ class CbomAssetIngestServiceTest {
         assertThat(LOCK_KEY).contains(CBOM.toString());
     }
 
+    @Test
+    void doesNotWriteSourcesIfANewerRevisionCommitsWhileTheBatchWaitsForTheAliasLock() {
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+        doAnswer(invocation -> {
+            when(cbomRepository.hasIngestedLaterVersion(CBOM)).thenReturn(true);
+            return null;
+        }).when(synchronizer).lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        when(detachService.withdraw(CBOM, POLICY.assetBatchSize()))
+                .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, true));
+
+        assertThat(ingest(oneAlgorithm(), POLICY.assetBatchSize()))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.SUPERSEDED);
+
+        verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
+    }
+
     /**
      * The ordering the writers document and no single-threaded run can violate visibly: the advisory lock outranks
      * every {@code crypto_asset} row lock, so an ingest that took a row lock first could deadlock against a concurrent

@@ -299,6 +299,16 @@ public final class CbomAssetExtractor {
         }
     }
 
+    /** Whether every crypto component could be represented in a retained source's ref list before its size cap. */
+    public static boolean hasStorableAssetRefs(JsonNode document) {
+        CbomComponentWalk walk = CbomComponentWalk.read(document);
+        return !walk.depthLimitReached() && walk
+                .components()
+                .stream()
+                .filter(CbomAssetExtractor::isCryptographicAsset)
+                .allMatch(component -> bomRefOf(component).stream().anyMatch(ExtractedAsset::isStorable));
+    }
+
     /** Extracts with document scope only. Equivalent to passing no batch-scoped refutations. */
     public Extraction extract(JsonNode document) {
         return extract(document, Set.of());

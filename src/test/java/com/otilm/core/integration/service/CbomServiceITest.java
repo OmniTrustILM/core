@@ -22,7 +22,10 @@ import com.otilm.api.model.core.cbom.CbomDto;
 import com.otilm.api.model.core.cbom.CbomRevisionEvidenceStatus;
 import com.otilm.api.model.core.cbom.CbomScanCoverageOccurrenceLinkDto;
 import com.otilm.api.model.core.cbom.CbomUploadRequestDto;
+import com.otilm.api.model.core.cryptoasset.CryptographicAssetEvidenceDto;
+import com.otilm.api.model.core.cryptoasset.CryptographicAssetSourceDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
+import com.otilm.api.model.core.cryptoasset.PqcVerdict;
 import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldType;
@@ -35,33 +38,43 @@ import com.otilm.api.model.scheduler.SchedulerJobExecutionStatus;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.cbom.asset.AssetRowKeys;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
+import com.otilm.core.cbom.asset.identity.IdentityDigests;
 import com.otilm.core.cbom.ingest.CbomAssetDetachService;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
 import com.otilm.core.cbom.ingest.CbomIngestTestFixtures;
 import com.otilm.core.cbom.ingest.CbomRevisionEvidenceReader;
+import com.otilm.core.cbom.pqc.PqcVerdictSweeper;
 import com.otilm.core.cbom.sync.CbomSyncPolicy;
 import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.ScheduledJob;
 import com.otilm.core.dao.entity.ScheduledJobHistory;
+import com.otilm.core.dao.entity.cbom.CryptoAsset;
+import com.otilm.core.dao.entity.cbom.CryptoAssetReference;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.ScheduledJobHistoryRepository;
 import com.otilm.core.dao.repository.ScheduledJobsRepository;
 import com.otilm.core.dao.repository.cbom.CbomSyncSkipRepository;
 import com.otilm.core.dao.repository.cbom.CbomTombstoneRepository;
+import com.otilm.core.dao.repository.cbom.CryptoAssetAliasRepository;
+import com.otilm.core.dao.repository.cbom.CryptoAssetReferenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.messaging.model.EventMessage;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.cbom.BomEntryDto;
 import com.otilm.core.model.cbom.BomVersionDto;
 import com.otilm.core.model.cbom.CryptoAssetCountDto;
+import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.model.cbom.CryptoAssetsDto;
 import com.otilm.core.model.cbom.CryptoStatsDto;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.CbomExternalService;
 import com.otilm.core.service.CbomInternalService;
+import com.otilm.core.service.CryptographicAssetExternalService;
 import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.settings.SettingsCache;
@@ -70,6 +83,8 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CommittedEventCapture;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.SearchHelper;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
@@ -84,27 +99,33 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doAnswer;
@@ -172,6 +193,18 @@ class CbomServiceITest extends BaseSpringBootTest {
     private CryptoAssetSourceRepository cryptoAssetSourceRepository;
 
     @Autowired
+    private CryptoAssetReferenceRepository cryptoAssetReferenceRepository;
+
+    @Autowired
+    private CryptoAssetAliasRepository cryptoAssetAliasRepository;
+
+    @Autowired
+    private CryptoAssetAliasWriter cryptoAssetAliasWriter;
+
+    @Autowired
+    private CryptographicAssetExternalService cryptographicAssetService;
+
+    @Autowired
     private CbomAssetSyncStateWriter syncStateWriter;
 
     @Autowired
@@ -217,6 +250,12 @@ class CbomServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Autowired
+    private PqcVerdictSweeper verdictSweeper;
 
     private PlatformSettingsDto originalSettings;
 
@@ -2376,6 +2415,661 @@ class CbomServiceITest extends BaseSpringBootTest {
     }
 
     // ---------------------------------------------------------------- cryptographic-asset ingest
+
+    @ParameterizedTest
+    @CsvSource({"1.6,1.7", "1.7,1.6"})
+    void repairsSplitCertificatesFromTheirOriginalRevisions(String firstFormat, String secondFormat) throws Exception {
+        mockSearchResponse(List.of());
+        Cbom first = seedGenerationThreeCertificate(firstFormat);
+        Cbom second = seedGenerationThreeCertificate(secondFormat);
+        CryptoAsset firstLegacyCertificate = certificateContribution(first);
+        assertThat(firstLegacyCertificate.getUuid()).isNotEqualTo(certificateContribution(second).getUuid());
+        // Restamping a shared asset leaves this document's old assignment in place.
+        firstLegacyCertificate.setRulesetVersion(4);
+        cryptoAssetRepository.save(firstLegacyCertificate);
+        markAlreadyQueued(second);
+        applyIdentityRepairMigration();
+
+        cbomInternalService.sync();
+
+        CryptoAsset certificate = certificateContribution(first);
+        assertThat(certificateContribution(second).getUuid()).isEqualTo(certificate.getUuid());
+        assertThat(certificate.getSourceCount()).isEqualTo(2);
+        assertThat(certificate.getPqcVerdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(certificate.getPqcEvaluatedRevision()).isEqualTo(certificate.getInputRevision());
+        var assetUuid = SecuredUUID.fromUUID(certificate.getUuid());
+        var detail = cryptographicAssetService.getCryptographicAsset(assetUuid);
+        assertThat(detail.getOccurrenceCount()).isEqualTo(4);
+        assertThat(detail.getSources())
+                .extracting(CryptographicAssetSourceDto::getCbomUuid)
+                .containsExactlyInAnyOrder(first.getUuid(), second.getUuid());
+        for (Cbom source : List.of(first, second)) {
+            assertThat(cbomRepository.hasPendingAssetIdentityRepair(source.getUuid())).isFalse();
+            assertThat(cryptoAssetSourceRepository.findByAssetUuidAndCbomUuid(certificate.getUuid(), source.getUuid()))
+                    .hasValueSatisfying(contribution -> assertCertificateReferences(source, contribution.getUuid()));
+            assertThat(detail.getSources())
+                    .filteredOn(stored -> stored.getCbomUuid().equals(source.getUuid()))
+                    .singleElement()
+                    .satisfies(stored -> {
+                        assertThat(stored.getSerialNumber()).isEqualTo(source.getSerialNumber());
+                        assertThat(stored.getVersion()).isEqualTo(1);
+                        assertThat(stored.getOccurrenceCount()).isEqualTo(2);
+                        assertThat(stored.getEvidence())
+                                .extracting(CryptographicAssetEvidenceDto::getLocation)
+                                .satisfiesExactly(location -> assertThat(location).endsWith("/backup/leaf.crt"),
+                                        location -> assertThat(location).endsWith("/tls/leaf.crt"));
+                    });
+            assertThat(revisionEvidenceReader.forCbom(source.getUuid()).items()).isEmpty();
+            assertThat(cbomService.getCbomVersions(source.getSecuredUuid())).singleElement().satisfies(version -> {
+                assertThat(version.getSerialNumber()).isEqualTo(source.getSerialNumber());
+                assertThat(version.getVersion()).isEqualTo(1);
+            });
+            mockServer
+                    .verify(1,
+                            WireMock
+                                    .getRequestedFor(WireMock.urlPathEqualTo("/api/v1/bom/" + source.getSerialNumber()))
+                                    .withQueryParam("version", WireMock.equalTo("1")));
+            CbomDetailDto exact = cbomService.getCbomDetail(source.getSecuredUuid());
+            assertThat(objectMapper.<JsonNode>valueToTree(exact.getContent()))
+                    .isEqualTo(objectMapper.readTree(loadCertificateBytes(source.getSpecVersion())));
+        }
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(first.getUuid()));
+        assertThat(cryptographicAssetService.getCryptographicAsset(assetUuid).getSources())
+                .extracting(CryptographicAssetSourceDto::getCbomUuid)
+                .containsExactly(first.getUuid());
+    }
+
+    private void assertCertificateReferences(Cbom source, UUID assetSourceUuid) {
+        List<CryptoAssetReference> references = cryptoAssetReferenceRepository
+                .findAll()
+                .stream()
+                .filter(reference -> assetSourceUuid.equals(reference.getSourceUuid()))
+                .toList();
+        assertThat(references)
+                .extracting(CryptoAssetReference::getKind)
+                .containsExactlyInAnyOrder(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY,
+                        CryptoAssetReferenceKind.SIGNATURE_ALGORITHM);
+        for (CryptoAssetReference reference : references) {
+            assertThat(reference.getTargetAssetUuid()).isNotNull();
+            assertThat(cryptoAssetSourceRepository
+                    .findByAssetUuidAndCbomUuid(reference.getTargetAssetUuid(), source.getUuid()))
+                    .hasValueSatisfying(target -> assertThat(target.getBomRefs()).contains(reference.getRef()));
+        }
+    }
+
+    @Test
+    void repairsACertificateOnlyContributionAfterAnotherDocumentRestampsTheSharedAsset() throws Exception {
+        byte[] fixture = new ClassPathResource("cbom/certificate-identity/cdxgen-1.6.cdx.json").getContentAsByteArray();
+        ObjectNode exact = (ObjectNode) objectMapper.readTree(fixture);
+        ObjectNode certificate = null;
+        for (JsonNode component : exact.path("components")) {
+            if ("certificate".equals(component.at("/cryptoProperties/assetType").asText())) {
+                certificate = (ObjectNode) component;
+                break;
+            }
+        }
+        assertThat(certificate).isNotNull();
+        exact.putArray("components").add(certificate);
+        ObjectNode legacyExtraction = exact.deepCopy();
+        ((ObjectNode) legacyExtraction.at("/components/0")).remove("properties");
+
+        Cbom stale = savePendingHeader(exact.path("serialNumber").asText());
+        assertThat(assetIngestService
+                .ingest(stale.getUuid(), legacyExtraction, OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        CryptoAsset shared = certificateContribution(stale);
+        shared.setRulesetVersion(3);
+        cryptoAssetRepository.save(shared);
+
+        Cbom restamped = savePendingHeader("urn:uuid:63aed803-84b0-4b96-aaf6-7f6a8f3c3051");
+        legacyExtraction.put("serialNumber", restamped.getSerialNumber());
+        assertThat(assetIngestService
+                .ingest(restamped.getUuid(), legacyExtraction, OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(certificateContribution(restamped).getUuid()).isEqualTo(shared.getUuid());
+        assertThat(certificateContribution(stale).getRulesetVersion()).isEqualTo(4);
+
+        mockSearchResponse(List.of());
+        mockExactAssetDocument(stale.getSerialNumber(), objectMapper.writeValueAsBytes(exact));
+        mockExactAssetDocument(restamped.getSerialNumber(), objectMapper.writeValueAsBytes(legacyExtraction));
+        applyIdentityRepairMigration();
+
+        cbomInternalService.sync();
+
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(stale.getUuid()))
+                .singleElement()
+                .isNotEqualTo(shared.getUuid());
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(restamped.getUuid()))
+                .containsExactly(shared.getUuid());
+        assertThat(cryptoAssetRepository.findById(shared.getUuid()))
+                .hasValueSatisfying(row -> assertThat(row.getSourceCount()).isEqualTo(1));
+    }
+
+    private Cbom seedGenerationThreeCertificate(String format) throws Exception {
+        byte[] original = loadCertificateBytes(format);
+        JsonNode legacyExtraction = objectMapper.readTree(original);
+        Cbom cbom = savePendingHeader(legacyExtraction.path("serialNumber").asText(),
+                legacyExtraction.path("version").asInt());
+        cbom.setSpecVersion(format);
+        cbomRepository.save(cbom);
+        // Generation 3 ignored the namespaced property, which was the 1.6 document's only digest.
+        if ("1.6".equals(format)) {
+            for (JsonNode component : legacyExtraction.path("components")) {
+                if ("certificate".equals(component.at("/cryptoProperties/assetType").asText())) {
+                    ((ObjectNode) component).remove("properties");
+                }
+            }
+        }
+        assertThat(assetIngestService
+                .ingest(cbom.getUuid(), legacyExtraction, OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        CryptoAsset legacyCertificate = certificateContribution(cbom);
+        legacyCertificate.setRulesetVersion(3);
+        cryptoAssetRepository.save(legacyCertificate);
+        mockExactAssetDocument(cbom.getSerialNumber(), original);
+        return cbom;
+    }
+
+    private static byte[] loadCertificateBytes(String format) throws IOException {
+        return new ClassPathResource("cbom/certificate-identity/cdxgen-" + format + ".cdx.json")
+                .getContentAsByteArray();
+    }
+
+    private CryptoAsset certificateContribution(Cbom cbom) {
+        List<CryptoAsset> certificates = cryptoAssetRepository
+                .findAllById(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()))
+                .stream()
+                .filter(row -> row.getAssetType() == CryptographicAssetType.CERTIFICATE)
+                .toList();
+        assertThat(certificates).singleElement();
+        return certificates.getFirst();
+    }
+
+    @Test
+    void repairsAnAlgorithmOnlyDocumentFromItsOriginalRevision() throws Exception {
+        Cbom cbom = seedLegacyKemDocument("");
+        UUID legacy = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()).getFirst();
+        applyIdentityRepairMigration();
+
+        cbomInternalService.sync();
+
+        List<UUID> current = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid());
+        assertThat(current).singleElement().satisfies(uuid -> {
+            assertThat(uuid).isNotEqualTo(legacy);
+            CryptoAsset repaired = cryptoAssetRepository.findById(uuid).orElseThrow();
+            assertThat(repaired.getParameterSet()).isEqualTo("512");
+            assertThat(repaired.getIdentityKey()).isEqualTo(IdentityDigests.sha256Hex("ALG|ML-KEM|512||||"));
+            assertThat(repaired.getPqcVerdict()).isEqualTo(PqcVerdict.READY);
+            assertThat(repaired.getPqcRuleId()).isEqualTo("PQC-STANDARDIZED");
+        });
+        assertThat(cryptoAssetRepository.findById(legacy)).isEmpty();
+    }
+
+    @Test
+    void preservesAnOperatorAliasThatProtectsAnObsoleteIdentity() throws Exception {
+        Cbom cbom = seedLegacyKemDocument("");
+        CryptoAsset obsolete = cryptoAssetRepository.findAll().getFirst();
+        UUID absorbed = cryptoAssetWriter.upsertIdentity(AssetRowKeys.forFields(anAlgorithm()), anAlgorithm(), null);
+        String absorbedKey = cryptoAssetRepository.findById(absorbed).orElseThrow().getIdentityKey();
+        cryptoAssetAliasWriter.record(absorbedKey, obsolete.getIdentityKey(), "operator decision", "operator");
+        applyIdentityRepairMigration();
+
+        cbomInternalService.sync();
+
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()))
+                .singleElement()
+                .isNotEqualTo(obsolete.getUuid());
+        assertThat(cryptoAssetRepository.findById(obsolete.getUuid()))
+                .hasValueSatisfying(retained -> assertThat(retained.getSourceCount()).isZero());
+        assertThat(cryptoAssetAliasRepository.resolveCanonicalKey(absorbedKey)).contains(obsolete.getIdentityKey());
+    }
+
+    @Test
+    void preservesAnObsoleteIdentityAndItsUnverifiedHistoricalObservation() throws Exception {
+        Cbom cbom = seedLegacyKemDocument("");
+        UUID obsolete = cryptoAssetRepository.findAll().getFirst().getUuid();
+        String historicalSerial = "urn:uuid:historical-kem";
+        String location = "filesystem:///fixture/retired-kem.pem";
+        Cbom historical = savePendingHeader(historicalSerial);
+        OffsetDateTime then = OffsetDateTime.now().minusDays(1);
+        cryptoAssetSourceWriter
+                .upsertSource(obsolete, historical.getUuid(), Map.of("assetType", "algorithm"),
+                        List.of(Map.of("location", location)), then);
+        assertThat(syncStateWriter.markSynced(historical.getUuid(), then, Set.of(obsolete))).isEqualTo(1);
+        Cbom successor = savePendingHeader(historicalSerial, 2);
+        assertThat(assetIngestService
+                .ingest(successor.getUuid(), CbomIngestTestFixtures.documentOf(), OffsetDateTime.now(),
+                        CbomSyncPolicy.DEFAULTS))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        var retained = revisionEvidenceReader.forCbom(historical.getUuid()).items();
+        assertThat(retained).singleElement().satisfies(row -> {
+            assertThat(row.status()).isEqualTo(CbomRevisionEvidenceStatus.UNVERIFIED);
+            assertThat(row.observedCbomUuid()).isEqualTo(historical.getUuid());
+            assertThat(row.assessedCbomUuid()).isEqualTo(successor.getUuid());
+            assertThat(row.evidence().getLocation()).isEqualTo(location);
+        });
+        applyIdentityRepairMigration();
+
+        cbomInternalService.sync();
+
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()))
+                .singleElement()
+                .isNotEqualTo(obsolete);
+        assertThat(cryptoAssetRepository.findById(obsolete))
+                .hasValueSatisfying(row -> assertThat(row.getSourceCount()).isZero());
+        assertThat(revisionEvidenceReader.forCbom(historical.getUuid()).items()).containsExactlyElementsOf(retained);
+        assertThat(cbomService.getCbomVersions(historical.getSecuredUuid()))
+                .extracting(CbomDto::getVersion)
+                .containsExactlyInAnyOrder(1, 2);
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(historical.getUuid())).isEmpty();
+        mockServer.verify(0, WireMock.getRequestedFor(WireMock.urlPathEqualTo("/api/v1/bom/" + historicalSerial)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void partialRepairPreservesPriorEvidenceIfItCannotAccountForTheOldSource(boolean identifiableSkip)
+            throws Exception {
+        String skipped = identifiableSkip
+                ? ",{\"type\":\"cryptographic-asset\",\"name\":\"unroutable\",\"bom-ref\":\"skipped\"}"
+                : ",{\"type\":\"cryptographic-asset\",\"name\":\"unroutable\"}";
+        Cbom cbom = seedLegacyKemDocument(skipped);
+        UUID legacy = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()).getFirst();
+        applyIdentityRepairMigration();
+
+        cbomInternalService.sync();
+
+        List<UUID> current = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid());
+        if (identifiableSkip) {
+            assertThat(current).hasSize(1).doesNotContain(legacy);
+            assertThat(cbomRepository.findAssetSyncState(cbom.getUuid())).contains(CbomAssetSyncState.SYNCED);
+        } else {
+            assertThat(current).contains(legacy);
+            assertThat(cbomRepository.findAssetSyncState(cbom.getUuid())).contains(CbomAssetSyncState.FAILED);
+        }
+        assertThat(cbomRepository.hasPendingAssetIdentityRepair(cbom.getUuid())).isEqualTo(!identifiableSkip);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {404, 503, 200})
+    void keepsCurrentEvidenceUntilTheRepositoryReturnsTheExactRevision(int status) throws Exception {
+        Cbom cbom = seedLegacyKemDocument("");
+        UUID oldAsset = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()).getFirst();
+        applyIdentityRepairMigration();
+        var unavailable = mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathEqualTo("/api/v1/bom/" + cbom.getSerialNumber()))
+                        .withQueryParam("version", WireMock.equalTo("1"))
+                        .atPriority(1)
+                        .willReturn(WireMock
+                                .aResponse()
+                                .withStatus(status)
+                                .withHeader("Content-Type", CONTENT_TYPE)
+                                .withBody("""
+                                        {"serialNumber":"%s","version":2,"specVersion":"1.6","components":[]}
+                                        """.formatted(cbom.getSerialNumber()))));
+
+        cbomInternalService.sync();
+
+        assertThat(cbomRepository.findAssetSyncState(cbom.getUuid())).contains(CbomAssetSyncState.FAILED);
+        assertThat(cbomRepository.hasPendingAssetIdentityRepair(cbom.getUuid())).isTrue();
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid())).containsExactly(oldAsset);
+        assertThat(cryptoAssetSourceRepository.findByAssetUuidAndCbomUuid(oldAsset, cbom.getUuid()))
+                .hasValueSatisfying(source -> assertThat(source.getOccurrenceCount()).isEqualTo(2));
+
+        mockServer.removeStubMapping(unavailable);
+        expireAssetIngestAttempt(cbom);
+        cbomInternalService.sync();
+
+        assertSingleRepairedKemContribution(cbom, oldAsset);
+        cbomInternalService.sync();
+        verifyExactRevisionReads(cbom, 2);
+    }
+
+    @Test
+    void retriesAnIdentityRepairAfterFinalizationRollsBack() throws Exception {
+        Cbom cbom = seedLegacyKemDocument("");
+        UUID oldAsset = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()).getFirst();
+        applyIdentityRepairMigration();
+        CbomAssetDetachService detachTarget = AopTestUtils.getUltimateTargetObject(detachServiceSpy);
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            assertThat(cryptoAssetRepository.findById(oldAsset)).isEmpty();
+            throw new AssertionError("interrupted finalization transaction");
+        })
+                .doCallRealMethod()
+                .when(detachTarget)
+                .reconcileRekeyedSources(eq(cbom.getUuid()), any(), any(), eq(false), any(), anyInt());
+
+        AssertionError interruption = assertThrows(AssertionError.class, cbomInternalService::sync);
+
+        assertThat(interruption).hasMessage("interrupted finalization transaction");
+        assertThat(cbomRepository.findAssetSyncState(cbom.getUuid())).contains(CbomAssetSyncState.IN_PROGRESS);
+        assertThat(cbomRepository.hasPendingAssetIdentityRepair(cbom.getUuid())).isTrue();
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid())).hasSize(2).contains(oldAsset);
+        assertThat(cryptoAssetSourceRepository.findByAssetUuidAndCbomUuid(oldAsset, cbom.getUuid()))
+                .hasValueSatisfying(source -> assertThat(source.getOccurrenceCount()).isEqualTo(2));
+        assertThat(revisionEvidenceReader.forCbom(cbom.getUuid()).items()).isEmpty();
+
+        expireAssetIngestAttempt(cbom);
+        cbomInternalService.sync();
+
+        assertSingleRepairedKemContribution(cbom, oldAsset);
+        cbomInternalService.sync();
+        verifyExactRevisionReads(cbom, 2);
+    }
+
+    @Test
+    void concurrentIdentityReplaysFinalizeOnce() throws Exception {
+        Cbom cbom = seedLegacyKemDocument("");
+        UUID oldAsset = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()).getFirst();
+        applyIdentityRepairMigration();
+        CountDownLatch finalizing = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            finalizing.countDown();
+            assertThat(resume.await(10, TimeUnit.SECONDS)).isTrue();
+            return invocation.callRealMethod();
+        }).doCallRealMethod().when(syncStateWriterSpy).markSynced(eq(cbom.getUuid()), any(), any());
+
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            try {
+                var backlog = worker.submit(cbomInternalService::sync);
+                assertThat(finalizing.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(assetIngestService
+                        .ingest(cbom.getUuid(), objectMapper.readTree(legacyKemDocument("")), OffsetDateTime.now(),
+                                CbomSyncPolicy.DEFAULTS))
+                        .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+                resume.countDown();
+                backlog.get(10, TimeUnit.SECONDS);
+            } finally {
+                resume.countDown();
+            }
+        }
+
+        assertSingleRepairedKemContribution(cbom, oldAsset);
+        verify(detachServiceSpy).reconcileRekeyedSources(eq(cbom.getUuid()), any(), any(), eq(false), any(), anyInt());
+        cbomInternalService.sync();
+        verifyExactRevisionReads(cbom, 1);
+    }
+
+    @Test
+    void retriesNewerIngestWhenTheOlderIdentityRepairReattachesAfterWithdrawal() throws Exception {
+        Cbom older = seedLegacyKemDocument("");
+        Cbom newer = savePendingHeader(older.getSerialNumber(), 2);
+        JsonNode newerDocument = CbomIngestTestFixtures.algorithmDocument("AES-256");
+        applyIdentityRepairMigration();
+        CountDownLatch withdrawn = new CountDownLatch(1);
+        CountDownLatch resumeNewer = new CountDownLatch(1);
+        pauseFinalization(newer.getUuid(), withdrawn, resumeNewer);
+
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            try {
+                var newerIngest = worker
+                        .submit(() -> assetIngestService
+                                .ingest(newer.getUuid(), newerDocument, OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS));
+                assertThat(withdrawn.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(cryptoAssetSourceRepository.existsByCbomUuid(older.getUuid())).isFalse();
+
+                cbomInternalService.sync();
+
+                assertThat(cbomRepository.findAssetSyncState(older.getUuid())).contains(CbomAssetSyncState.SYNCED);
+                assertThat(cryptoAssetSourceRepository.existsByCbomUuid(older.getUuid())).isTrue();
+                resumeNewer.countDown();
+                assertThat(newerIngest.get(10, TimeUnit.SECONDS))
+                        .isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
+            } finally {
+                resumeNewer.countDown();
+            }
+        }
+
+        assertThat(cbomRepository.hasCompletedAssetSync(newer.getUuid())).isFalse();
+        expireAssetIngestAttempt(newer);
+        mockDocumentWithAssets(entry(newer.getSerialNumber(), "2", OffsetDateTime.now()), """
+                [{"type":"cryptographic-asset","name":"AES-256",
+                  "cryptoProperties":{"assetType":"algorithm","algorithmProperties":{}}}]
+                """);
+        cbomInternalService.sync();
+
+        assertThat(cbomRepository.findAssetSyncState(newer.getUuid())).contains(CbomAssetSyncState.SYNCED);
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(newer.getUuid())).hasSize(1);
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(older.getUuid())).isEmpty();
+    }
+
+    private void assertSingleRepairedKemContribution(Cbom cbom, UUID oldAsset) {
+        assertThat(cbomRepository.findAssetSyncState(cbom.getUuid())).contains(CbomAssetSyncState.SYNCED);
+        assertThat(cbomRepository.hasPendingAssetIdentityRepair(cbom.getUuid())).isFalse();
+        assertThat(cryptoAssetRepository.findById(oldAsset)).isEmpty();
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()))
+                .singleElement()
+                .satisfies(uuid -> {
+                    assertThat(cryptoAssetRepository.findById(uuid)).hasValueSatisfying(asset -> {
+                        assertThat(asset.getParameterSet()).isEqualTo("512");
+                        assertThat(asset.getSourceCount()).isEqualTo(1);
+                    });
+                    assertThat(cryptoAssetSourceRepository.findByAssetUuidAndCbomUuid(uuid, cbom.getUuid()))
+                            .hasValueSatisfying(source -> assertThat(source.getOccurrenceCount()).isEqualTo(2));
+                });
+        assertThat(revisionEvidenceReader.forCbom(cbom.getUuid()).items()).isEmpty();
+    }
+
+    private void expireAssetIngestAttempt(Cbom cbom) {
+        Cbom stored = cbomRepository.findById(cbom.getUuid()).orElseThrow();
+        stored.setAssetSyncAttemptedAt(OffsetDateTime.now().minusHours(2));
+        cbomRepository.save(stored);
+    }
+
+    private void verifyExactRevisionReads(Cbom cbom, int requests) {
+        mockServer
+                .verify(requests,
+                        WireMock
+                                .getRequestedFor(WireMock.urlPathEqualTo("/api/v1/bom/" + cbom.getSerialNumber()))
+                                .withQueryParam("version", WireMock.equalTo("1")));
+    }
+
+    @Test
+    void referenceBackfillAndIdentityRepairReplayTheSameDocumentOnce() throws Exception {
+        Cbom cbom = seedLegacyKemDocument("""
+                ,{"type":"cryptographic-asset","bom-ref":"kem-key","name":"opaque public key",
+                  "cryptoProperties":{"assetType":"related-crypto-material",
+                    "relatedCryptoMaterialProperties":{"type":"public-key","algorithmRef":"legacy-kem"}}},
+                 {"type":"cryptographic-asset","bom-ref":"signature","name":"ML-DSA-65",
+                  "cryptoProperties":{"assetType":"algorithm","algorithmProperties":{"primitive":"signature"}}},
+                 {"type":"cryptographic-asset","bom-ref":"certificate","name":"overlap certificate",
+                  "cryptoProperties":{"assetType":"certificate","certificateProperties":{"subjectName":"CN=overlap",
+                    "issuerName":"CN=overlap","serialNumber":"1","subjectPublicKeyRef":"kem-key",
+                    "signatureAlgorithmRef":"signature"}}},
+                 {"type":"cryptographic-asset","bom-ref":"protocol","name":"overlap protocol",
+                  "cryptoProperties":{"assetType":"protocol","protocolProperties":{"type":"ssh","version":"2",
+                    "relatedCryptographicAssets":[{"type":"algorithm","ref":"legacy-kem"}]}}}
+                """);
+        for (CryptoAsset asset : cryptoAssetRepository.findAll()) {
+            asset.setRulesetVersion(3);
+            cryptoAssetRepository.save(asset);
+        }
+        UUID oldKem = assetNamed("ml-kem-512").getUuid();
+
+        applyReferenceBackfillMigration();
+        assertThat(cbomRepository.findAssetSyncState(cbom.getUuid())).contains(CbomAssetSyncState.PENDING);
+        applyIdentityRepairMigration();
+        assertThat(cbomRepository.hasPendingAssetIdentityRepair(cbom.getUuid())).isTrue();
+        assertThat(verdictSweeper.sweep().written()).isGreaterThanOrEqualTo(3);
+
+        cbomInternalService.sync();
+        var sweep = verdictSweeper.sweep();
+        assertThat(sweep.ran()).isTrue();
+        assertThat(sweep.aborted()).isFalse();
+
+        CryptoAsset kem = assetNamed("ml-kem-512");
+        CryptoAsset key = assetNamed("opaque public key");
+        CryptoAsset certificate = assetNamed("overlap certificate");
+        CryptoAsset protocol = assetNamed("overlap protocol");
+        assertThat(kem.getUuid()).isNotEqualTo(oldKem);
+        assertThat(kem.getParameterSet()).isEqualTo("512");
+        assertThat(cryptoAssetRepository.findById(oldKem)).isEmpty();
+        assertThat(List.of(kem, key, certificate, protocol))
+                .extracting(CryptoAsset::getPqcVerdict)
+                .containsOnly(PqcVerdict.READY);
+        assertThat(key.getPqcReferencedAssetUuid()).isEqualTo(kem.getUuid());
+        assertThat(protocol.getPqcReferencedAssetUuid()).isEqualTo(kem.getUuid());
+        UUID signatureId = assetNamed("ml-dsa-65").getUuid();
+        List<CryptoAssetReference> references = cryptoAssetReferenceRepository.findAll();
+        assertThat(references)
+                .extracting(CryptoAssetReference::getSourceUuid, CryptoAssetReference::getKind,
+                        CryptoAssetReference::getTargetAssetUuid)
+                .containsExactlyInAnyOrder(
+                        tuple(sourceUuid(key, cbom), CryptoAssetReferenceKind.KEY_ALGORITHM, kem.getUuid()),
+                        tuple(sourceUuid(protocol, cbom), CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, kem.getUuid()),
+                        tuple(sourceUuid(certificate, cbom), CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY,
+                                key.getUuid()),
+                        tuple(sourceUuid(certificate, cbom), CryptoAssetReferenceKind.SIGNATURE_ALGORITHM,
+                                signatureId));
+
+        List<CryptoAsset> repaired = cryptoAssetRepository.findAll();
+        assertThat(repaired).hasSize(5).extracting(CryptoAsset::getSourceCount).containsOnly(1);
+        assertThat(cbomRepository.hasPendingAssetIdentityRepair(cbom.getUuid())).isFalse();
+        cbomInternalService.sync();
+        assertThat(verdictSweeper.sweep().read()).isZero();
+
+        assertThat(cryptoAssetRepository.findAll())
+                .extracting(CryptoAsset::getUuid, CryptoAsset::getInputRevision)
+                .containsExactlyInAnyOrderElementsOf(
+                        repaired.stream().map(asset -> tuple(asset.getUuid(), asset.getInputRevision())).toList());
+        assertThat(cryptoAssetReferenceRepository.findAll())
+                .extracting(CryptoAssetReference::getUuid)
+                .containsExactlyInAnyOrderElementsOf(references.stream().map(CryptoAssetReference::getUuid).toList());
+        verifyExactRevisionReads(cbom, 1);
+    }
+
+    private CryptoAsset assetNamed(String name) {
+        return cryptoAssetRepository
+                .findAll()
+                .stream()
+                .filter(asset -> name.equals(asset.getName()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private UUID sourceUuid(CryptoAsset asset, Cbom cbom) {
+        return cryptoAssetSourceRepository
+                .findByAssetUuidAndCbomUuid(asset.getUuid(), cbom.getUuid())
+                .orElseThrow()
+                .getUuid();
+    }
+
+    private void applyReferenceBackfillMigration() throws Exception {
+        String migration = new ClassPathResource(
+                "db/migration/V202612161240__crypto_asset_pqc_algorithm_references.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        try (var connection = dataSource.getConnection(); var sql = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            try {
+                // Remove reference kinds that the pre-upgrade schema could not yet store.
+                sql.execute("""
+                        DELETE FROM crypto_asset_reference
+                        WHERE kind IN ('KEY_ALGORITHM', 'PROTOCOL_ALGORITHM', 'IKEV2_KEY_EXCHANGE');
+                        ALTER TABLE crypto_asset_reference DROP CONSTRAINT ck_crypto_asset_reference_kind,
+                        ADD CONSTRAINT ck_crypto_asset_reference_kind CHECK (kind IN
+                          ('SUBJECT_PUBLIC_KEY', 'SIGNATURE_ALGORITHM', 'CIPHER_SUITE_ALGORITHM'));
+                        """);
+                sql.execute(migration);
+                connection.commit();
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+
+    private Cbom seedLegacyKemDocument(String extraComponents) throws Exception {
+        byte[] original = legacyKemDocument(extraComponents);
+        JsonNode document = objectMapper.readTree(original);
+        String serial = document.path("serialNumber").asText();
+        Cbom cbom = savePendingHeader(serial);
+        assertThat(assetIngestService.ingest(cbom.getUuid(), document, OffsetDateTime.now(), CbomSyncPolicy.DEFAULTS))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        CryptoAsset legacy = cryptoAssetRepository
+                .findByIdentityKey(IdentityDigests.sha256Hex("ALG|ML-KEM|512||||"))
+                .orElseThrow();
+        legacy.setParameterSet("800");
+        legacy.setIdentityKey(IdentityDigests.sha256Hex("ALG|ML-KEM|800||||"));
+        legacy.setRulesetVersion(3);
+        legacy.setPqcVerdict(PqcVerdict.UNKNOWN);
+        cryptoAssetRepository.save(legacy);
+        mockSearchResponse(List.of());
+        mockExactAssetDocument(serial, original);
+        return cbom;
+    }
+
+    private static byte[] legacyKemDocument(String extraComponents) {
+        return """
+                {
+                  "bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:53618c53-74fd-45ce-8587-43ce20dbcd01",
+                  "version":1,"components":[
+                    {"type":"cryptographic-asset","name":"ML-KEM-512","bom-ref":"legacy-kem",
+                     "cryptoProperties":{"assetType":"algorithm","algorithmProperties":{"primitive":"kem","parameterSetIdentifier":"800"}},
+                     "evidence":{"occurrences":[{"location":"filesystem:///kem-first"},{"location":"filesystem:///kem-second"}]}}
+                    %s
+                  ]
+                }
+                """
+                .formatted(extraComponents)
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void doesNotReadASupersededRevisionWhileItsSuccessorOwesIdentityRepair() throws Exception {
+        mockSearchResponse(List.of());
+        Cbom older = savePendingHeader("serial-rekey-current");
+        Cbom newer = savePendingHeader(older.getSerialNumber(), 2);
+        newer.setAssetsSyncedAt(OffsetDateTime.now().minusDays(1));
+        newer.setAssetIdentityRepairPending(true);
+        cbomRepository.save(newer);
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathEqualTo("/api/v1/bom/" + newer.getSerialNumber()))
+                        .withQueryParam("version", WireMock.equalTo("2"))
+                        .willReturn(WireMock.aResponse().withStatus(404)));
+
+        cbomInternalService.sync();
+
+        assertThat(cbomRepository.findAssetSyncState(older.getUuid())).contains(CbomAssetSyncState.SYNCED);
+        assertThat(cbomRepository.hasCompletedAssetSync(older.getUuid())).isFalse();
+        assertThat(cbomRepository.hasPendingAssetIdentityRepair(newer.getUuid())).isTrue();
+        mockServer
+                .verify(0,
+                        WireMock
+                                .getRequestedFor(WireMock.urlPathEqualTo("/api/v1/bom/" + older.getSerialNumber()))
+                                .withQueryParam("version", WireMock.equalTo("1")));
+    }
+
+    private void markAlreadyQueued(Cbom cbom) {
+        Cbom stored = cbomRepository.findById(cbom.getUuid()).orElseThrow();
+        stored.setAssetSyncState(CbomAssetSyncState.PENDING);
+        cbomRepository.save(stored);
+    }
+
+    private void applyIdentityRepairMigration() throws Exception {
+        String migration = new ClassPathResource("db/migration/V202612161300__cbom_asset_identity_repair.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        try (var connection = dataSource.getConnection(); var sql = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            try {
+                // The integration schema comes from Hibernate. Recreate the pre-upgrade column layout before replay.
+                sql.execute("ALTER TABLE cbom DROP COLUMN asset_identity_repair_pending");
+                sql.execute(migration);
+                connection.commit();
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+
+    private void mockExactAssetDocument(String serial, byte[] document) {
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathEqualTo("/api/v1/bom/" + serial))
+                        .withQueryParam("version", WireMock.equalTo("1"))
+                        .willReturn(WireMock.aResponse().withHeader("Content-Type", CONTENT_TYPE).withBody(document)));
+    }
 
     /**
      * A document the feed offers is ingested in the same run that stores its header, from the document already read.
