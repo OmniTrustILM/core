@@ -1,6 +1,7 @@
 package com.otilm.core.integration.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -303,7 +304,8 @@ class CbomServiceITest extends BaseSpringBootTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"1.6", "1.7"})
-    void detailServesExactRevisionCoverageAndLinksAfterIngestReplay(String specVersion) throws Exception {
+    void servesExactRevisionCoverage_whenIngestWasReplayed(String specVersion) throws Exception {
+        // given
         String serialNumber = "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79";
         int version = 1;
         OffsetDateTime seenAt = OffsetDateTime.parse("2026-12-14T19:29:36Z");
@@ -362,8 +364,10 @@ class CbomServiceITest extends BaseSpringBootTest {
                                 .withHeader("Content-Type", "application/json")
                                 .withBody(responseBody)));
 
+        // when
         CbomDetailDto result = cbomService.getCbomDetail(SecuredUUID.fromString(uuid.toString()));
 
+        // then
         assertThat(result.getUuid()).isEqualTo(uuid);
         assertThat(result.getSerialNumber()).isEqualTo(serialNumber);
         assertThat(result.getVersion()).isEqualTo(version);
@@ -372,7 +376,8 @@ class CbomServiceITest extends BaseSpringBootTest {
         assertThat(result.getScanCoverage().getFirst().reasons()).containsExactly("read_error");
         assertThat(result.getScanCoverageOccurrenceLinks())
                 .containsExactly(new CbomScanCoverageOccurrenceLinkDto("aes-ref", 0, 0, 0));
-        assertThat(objectMapper.valueToTree(result.getContent()).equals(document)).isTrue();
+        JsonNode content = objectMapper.valueToTree(result.getContent());
+        assertThat(content).isEqualTo(document);
         mockServer
                 .verify(WireMock
                         .getRequestedFor(WireMock.urlPathEqualTo("/api/v1/bom/" + serialNumber))

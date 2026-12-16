@@ -10,7 +10,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -43,8 +43,9 @@ public record CbomScanCoverageDetail(List<CbomScanCoverageDto> scopes, List<Cbom
         }
 
         Incoming incoming = incoming(properties);
+        boolean needsDirectSource = !direct.scopes().isEmpty() || !incoming.scans().isEmpty();
         boolean safe = incoming.attributionSafe() && declarations.attributionSafe()
-                && (direct.scopes().isEmpty() || direct.sourceId() != null);
+                && (!needsDirectSource || direct.sourceId() != null);
         for (JsonNode source : incoming.scans()) {
             List<JsonNode> nativeProperties = List.of(source.path("properties"));
             Declarations nativeDeclarations = CbomScanCoverage.declarations(nativeProperties);
@@ -66,37 +67,36 @@ public record CbomScanCoverageDetail(List<CbomScanCoverageDto> scopes, List<Cbom
 
     private static Incoming incoming(List<JsonNode> propertyLists) {
         Set<JsonNode> uniqueScans = new LinkedHashSet<>();
-        Map<Revision, JsonNode> byRevision = new LinkedHashMap<>();
+        Set<Revision> revisions = new HashSet<>();
         Set<Revision> conflicts = new HashSet<>();
         boolean safe = true;
         int count = 0;
         int length = 0;
-        for (JsonNode properties : propertyLists) {
-            if (!properties.isArray()) {
-                continue;
+        Iterator<JsonNode> values = propertyLists
+                .stream()
+                .filter(JsonNode::isArray)
+                .flatMap(JsonNode::valueStream)
+                .filter(property -> NATIVE_EVIDENCE.equals(property.path("name").textValue()))
+                .map(property -> property.path("value"))
+                .limit(MAX_INCOMING_SCANS + 1L)
+                .iterator();
+        while (values.hasNext()) {
+            JsonNode field = values.next();
+            count++;
+            int fieldLength = field.isTextual() ? field.textValue().length() : 0;
+            if (fieldLength <= CbomScanCoverage.MAX_PROPERTY_LENGTH) {
+                length += fieldLength;
             }
-            for (JsonNode property : properties) {
-                if (!NATIVE_EVIDENCE.equals(property.path("name").textValue())) {
-                    continue;
-                }
-                JsonNode field = property.path("value");
-                count++;
-                if (field.isTextual() && field.textValue().length() <= CbomScanCoverage.MAX_PROPERTY_LENGTH) {
-                    length += field.textValue().length();
-                }
-                if (count > MAX_INCOMING_SCANS || length > MAX_EVIDENCE_LENGTH) {
-                    return accepted(uniqueScans, conflicts, false);
-                }
-                JsonNode source = CbomScanCoverage.parseObject(field);
-                if (!source.path("properties").isArray()) {
-                    safe = false;
-                    continue;
-                }
-                if (uniqueScans.add(source)) {
-                    Revision revision = revision(source);
-                    if (revision != null && byRevision.putIfAbsent(revision, source) != null) {
-                        conflicts.add(revision);
-                    }
+            if (count > MAX_INCOMING_SCANS || length > MAX_EVIDENCE_LENGTH) {
+                return accepted(uniqueScans, conflicts, false);
+            }
+            JsonNode source = CbomScanCoverage.parseObject(field);
+            if (!source.path("properties").isArray()) {
+                safe = false;
+            } else if (uniqueScans.add(source)) {
+                Revision revision = revision(source);
+                if (revision != null && !revisions.add(revision)) {
+                    conflicts.add(revision);
                 }
             }
         }

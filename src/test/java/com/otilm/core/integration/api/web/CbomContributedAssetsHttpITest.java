@@ -1,5 +1,6 @@
 package com.otilm.core.integration.api.web;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
 import com.otilm.core.cbom.ingest.CbomIngestTestFixtures;
@@ -10,6 +11,7 @@ import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.opa.dto.OpaObjectAccessResult;
 import com.otilm.core.security.authz.opa.dto.OpaRequestedResource;
 import com.otilm.core.security.authz.opa.dto.OpaResourceAccessResult;
+import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
@@ -22,6 +24,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -88,14 +92,19 @@ class CbomContributedAssetsHttpITest extends BaseSpringBootTest {
     }
 
     @Test
-    void deniesCbomDetailBeforeServingCoverageAndOccurrenceLinks() throws Exception {
+    void withholdsCoverageAndOccurrenceLinks_whenDetailAccessIsDenied() throws Exception {
+        // given
         denyResourceAccess(Resource.CBOM, ResourceAction.DETAIL);
 
-        mockMvc
-                .perform(get("/v1/cboms/" + cbomUuid))
-                .andExpectAll(status().isForbidden(), jsonPath("$.code").value("ACCESS_DENIED"),
-                        jsonPath("$.scanCoverageGroups").doesNotExist(),
-                        jsonPath("$.scanCoverageOccurrenceLinks").doesNotExist());
+        // when
+        MockHttpServletResponse response = mockMvc.perform(get("/v1/cboms/" + cbomUuid)).andReturn().getResponse();
+
+        // then
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.FORBIDDEN.value());
+        JsonNode body = ObjectMapperFactory.storage().readTree(response.getContentAsString());
+        assertThat(body.path("code").textValue()).isEqualTo("ACCESS_DENIED");
+        assertThat(body.get("scanCoverageGroups")).isNull();
+        assertThat(body.get("scanCoverageOccurrenceLinks")).isNull();
     }
 
     @Test

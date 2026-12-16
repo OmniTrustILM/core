@@ -7,7 +7,6 @@ import com.otilm.core.service.acme.identifier.AcmeIdentifierPolicy;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -15,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Correlates Lens occurrences with coverage only when their evidence identifies a single compatible source. */
 public final class OccurrenceCoverageProjection {
@@ -22,6 +22,7 @@ public final class OccurrenceCoverageProjection {
     private static final String FILESYSTEM = "filesystem";
     private static final String NETWORK = "network";
     private static final String BOM_REF = "bom-ref";
+    private static final Pattern DRIVE_ROOT = Pattern.compile("[A-Za-z]:/");
     private static final int MAX_LINKS = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
     private static final Target AMBIGUOUS = new Target(-1, -1, false);
 
@@ -112,7 +113,11 @@ public final class OccurrenceCoverageProjection {
     }
 
     private static Target target(JsonNode occurrence, Map<Source, Target> targets) {
-        JsonNode origin = OccurrenceSearchProjection.lensContext(occurrence.path("additionalContext")).path("origin");
+        JsonNode context = OccurrenceSearchProjection.lensContext(occurrence.path("additionalContext"));
+        if (context.hasNonNull("externalClaim")) {
+            return null;
+        }
+        JsonNode origin = context.path("origin");
         String producer = OccurrenceSearchProjection.text(origin.path("source"), 253);
         String kind = switch (origin.path("kind").asText()) {
             case "file", "keystore" -> FILESYSTEM;
@@ -138,11 +143,52 @@ public final class OccurrenceCoverageProjection {
                 return "tcp".equals(uri.getScheme()) && uri.getPort() > 0 && uri.getPort() <= 65535
                         && uri.getRawUserInfo() == null && isLoopback(scope) && isLoopback(uri.getHost());
             }
-            return location.startsWith("filesystem:///") && scope.startsWith("/")
-                    && Path.of(uri.getPath()).normalize().startsWith(Path.of(scope).normalize());
+            return location.startsWith("filesystem:///") && withinFilesystemScope(scope, uri.getPath());
         } catch (IllegalArgumentException ex) {
             return false;
         }
+    }
+
+    private static boolean withinFilesystemScope(String scope, String location) {
+        boolean drivePath = DRIVE_ROOT.matcher(scope).lookingAt();
+        if (drivePath) {
+            // Lens uses a forward-slash scope and prefixes the same drive with a slash in its URI.
+            if (scope.indexOf('\\') >= 0 || location.indexOf('\\') >= 0) {
+                return false;
+            }
+            String drive = scope.substring(0, 2);
+            if (!location.startsWith("/" + drive.toUpperCase(Locale.ROOT) + "/")
+                    && !location.startsWith("/" + drive.toLowerCase(Locale.ROOT) + "/")) {
+                return false;
+            }
+            scope = scope.substring(drive.length());
+            location = location.substring(drive.length() + 1);
+        }
+        if (!scope.startsWith("/") || location.indexOf('\0') >= 0) {
+            return false;
+        }
+        List<String> root = normalizedSegments(scope, drivePath);
+        List<String> path = normalizedSegments(location, drivePath);
+        return root != null && path != null && path.size() >= root.size() && path.subList(0, root.size()).equals(root);
+    }
+
+    private static List<String> normalizedSegments(String absolutePath, boolean drivePath) {
+        List<String> segments = new ArrayList<>();
+        for (String segment : absolutePath.split("/")) {
+            switch (segment) {
+                case "", "." -> {
+                }
+                case ".." -> {
+                    if (!segments.isEmpty()) {
+                        segments.removeLast();
+                    } else if (drivePath) {
+                        return null;
+                    }
+                }
+                default -> segments.add(segment);
+            }
+        }
+        return segments;
     }
 
     private static boolean isLoopback(String value) {

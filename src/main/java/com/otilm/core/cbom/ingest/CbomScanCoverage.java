@@ -27,6 +27,9 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
 
     private static final String EXACT = "otilm:cbom:coverage:v1";
     private static final String LENS = "cbom-lens:scan:coverage:v1";
+    private static final String SOURCES_FIELD = "sources";
+    private static final String SCOPE_FIELD = "scope";
+    private static final String TRUNCATED_FIELD = "truncated";
     private static final String OUTCOME_FIELD = "outcome";
     private static final String COMPLETE = "complete";
     private static final String UNKNOWN = "unknown";
@@ -67,14 +70,14 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
 
     private static List<Scope> lensScopes(JsonNode lens) {
         List<Scope> scopes = new ArrayList<>();
-        for (JsonNode source : lens.path("sources")) {
+        for (JsonNode source : lens.path(SOURCES_FIELD)) {
             if (scopes.size() >= MAX_SCOPE_COUNT) {
                 break;
             }
             String kind = source.path("kind").asText();
             String outcome = source.path(OUTCOME_FIELD).asText();
             if (LENS_KINDS.contains(kind) && OUTCOMES.contains(outcome)) {
-                String scope = source.path("scope").asText();
+                String scope = source.path(SCOPE_FIELD).asText();
                 List<String> reasons = StreamSupport
                         .stream(source.path("reasons").spliterator(), false)
                         .map(JsonNode::asText)
@@ -93,7 +96,7 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
         if (lens.isMissingNode()) {
             return true;
         }
-        JsonNode sources = lens.path("sources");
+        JsonNode sources = lens.path(SOURCES_FIELD);
         JsonNode omitted = lens.path("omittedSources");
         if (!sources.isArray() || sources.size() > MAX_SCOPE_COUNT || !untruncated(lens) || (!omitted.isMissingNode()
                 && !(omitted.isIntegralNumber() && omitted.bigIntegerValue().signum() == 0))) {
@@ -102,7 +105,7 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
         Set<String> ids = new HashSet<>();
         for (JsonNode source : sources) {
             String kind = source.path("kind").textValue();
-            String scope = source.path("scope").textValue();
+            String scope = source.path(SCOPE_FIELD).textValue();
             String expectedScope = NETWORK.equals(kind) ? LOOPBACK : "filesystem_root";
             String id = identifier(source.path("id"));
             if (!LENS_KINDS.contains(source.path("kind").asText()) || !expectedScope.equals(scope) || id == null
@@ -115,7 +118,7 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
     }
 
     private static boolean untruncated(JsonNode source) {
-        JsonNode truncated = source.path("truncated");
+        JsonNode truncated = source.path(TRUNCATED_FIELD);
         return truncated.isMissingNode() || (truncated.isBoolean() && !truncated.booleanValue());
     }
 
@@ -167,15 +170,15 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
         if (lens.isMissingNode()) {
             return Set.of();
         }
-        JsonNode sources = lens.path("sources");
+        JsonNode sources = lens.path(SOURCES_FIELD);
         if (!sources.isArray() || lens.path("omittedSources").asInt() > 0) {
             return LENS_KINDS;
         }
-        boolean incomplete = lens.path("truncated").asBoolean();
+        boolean incomplete = lens.path(TRUNCATED_FIELD).asBoolean();
         return StreamSupport
                 .stream(sources.spliterator(), false)
                 .filter(source -> LENS_KINDS.contains(source.path("kind").asText()))
-                .filter(source -> incomplete || source.path("truncated").asBoolean()
+                .filter(source -> incomplete || source.path(TRUNCATED_FIELD).asBoolean()
                         || !COMPLETE.equals(source.path(OUTCOME_FIELD).asText()))
                 .map(CbomScanCoverage::lensScopeKind)
                 .collect(Collectors.toUnmodifiableSet());
@@ -183,7 +186,7 @@ public record CbomScanCoverage(List<CbomScanCoverageDto> scopes, List<String> co
 
     private static String lensScopeKind(JsonNode source) {
         String kind = source.path("kind").asText();
-        return NETWORK.equals(kind) && LOOPBACK.equals(source.path("scope").asText()) ? LOOPBACK : kind;
+        return NETWORK.equals(kind) && LOOPBACK.equals(source.path(SCOPE_FIELD).asText()) ? LOOPBACK : kind;
     }
 
     private static boolean overlapsIncompleteLensScope(String location, Set<String> incompleteScopes) {
