@@ -23,11 +23,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 @Transactional
@@ -40,6 +43,7 @@ public class CertificateEventHistoryServiceImpl
 
     private CertificateRepository certificateRepository;
     private CertificateEventHistoryRepository certificateEventHistoryRepository;
+    private TransactionTemplate newTransaction;
 
     @Autowired
     public void setCertificateRepository(CertificateRepository certificateRepository) {
@@ -50,6 +54,12 @@ public class CertificateEventHistoryServiceImpl
     public void setCertificateEventHistoryRepository(
             CertificateEventHistoryRepository certificateEventHistoryRepository) {
         this.certificateEventHistoryRepository = certificateEventHistoryRepository;
+    }
+
+    @Autowired
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        newTransaction = new TransactionTemplate(transactionManager);
+        newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Override
@@ -71,10 +81,20 @@ public class CertificateEventHistoryServiceImpl
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void addEventHistorySurvivingRollback(UUID certificateUuid, CertificateEvent event,
             CertificateEventStatus status, String message, String additionalInformation) {
-        addEventHistory(certificateUuid, event, status, message, additionalInformation);
+        boolean recorded = Boolean.TRUE.equals(newTransaction.execute(transaction -> {
+            if (!certificateRepository.existsById(certificateUuid)) {
+                return false;
+            }
+            addEventHistory(certificateUuid, event, status, message, additionalInformation);
+            return true;
+        }));
+        if (!recorded) {
+            // The caller's transaction created the certificate and has not committed it, so a separate transaction
+            // cannot reference it.
+            addEventHistory(certificateUuid, event, status, message, additionalInformation);
+        }
     }
 
     @Override
