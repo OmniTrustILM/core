@@ -520,25 +520,30 @@ class DiscoveryStatusTickWorkerITest extends BaseSpringBootTest {
     }
 
     @Test
-    void incompleteCoverageAlone_filesOneCoverageWarningAfterCompletion() throws Exception {
+    void filesOneCoverageWarning_whenConnectorCompletesAfterReportingIncompleteCoverage() throws Exception {
+        // given
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
         armStatusRow(run, 0);
         DiscoveryProgressDto progress = new DiscoveryProgressDto();
         progress.setCoverageIncomplete(true);
         DiscoveryStatusResponseDto running = statusResponse(DiscoveryRunState.RUNNING);
         running.setProgress(progress);
+        DiscoveryStatusResponseDto completed = statusResponse(DiscoveryRunState.COMPLETED);
         answers(running);
 
+        // when
+        worker.tick(admitTick(run, 0));
+        Boolean incompleteCoverageWhileRunning = reload(run).getProgress().getCoverageIncomplete();
+        List<DiscoveryMessage> messagesWhileRunning = messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid());
+
+        // The completed response omits progress and the run retains the report captured while running.
+        answers(completed);
+        worker.tick(admitTick(run, 0));
         worker.tick(admitTick(run, 0));
 
-        assertThat(reload(run).getProgress().getCoverageIncomplete()).isTrue();
-        assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid())).isEmpty();
-
-        // Status progress is optional, so the last report supplies the coverage after the connector completes.
-        answers(statusResponse(DiscoveryRunState.COMPLETED));
-        worker.tick(admitTick(run, 0));
-        worker.tick(admitTick(run, 0));
-
+        // then
+        assertThat(incompleteCoverageWhileRunning).isTrue();
+        assertThat(messagesWhileRunning).isEmpty();
         assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid()))
                 .singleElement()
                 .satisfies(message -> {
@@ -551,24 +556,29 @@ class DiscoveryStatusTickWorkerITest extends BaseSpringBootTest {
     }
 
     @Test
-    void incompleteCoverageAndFailedTargets_fileSeparateWarningsEvenWhenTheLogIsFull() throws Exception {
+    void filesSeparateWarnings_whenFullLogRunReportsIncompleteCoverageWithUnreadableTargets() throws Exception {
+        // given
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
         armStatusRow(run, 0);
-        for (int i = 1; i <= 50; i++) {
+        int messageLogCapacity = 50;
+        for (int i = 1; i <= messageLogCapacity; i++) {
             messageWriter
                     .append(run.getUuid(),
                             new DiscoveryMessageDraft(DiscoveryMessageSeverity.INFO, "code" + i, "a problem", 1));
         }
-        DiscoveryStatusResponseDto response = completedWithTargets(10, 5, 3);
+        long unreadableTargets = 3L;
+        DiscoveryStatusResponseDto response = completedWithTargets(10, 5, unreadableTargets);
         response.getProgress().setCoverageIncomplete(true);
         answers(response);
 
+        // when
         worker.tick(admitTick(run, 0));
 
+        // then
         assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid()))
                 .filteredOn(message -> message.getSeverity() == DiscoveryMessageSeverity.WARNING)
                 .extracting(DiscoveryMessage::getCode, DiscoveryMessage::getOccurrences)
-                .containsExactly(tuple(DiscoveryMessageCode.TARGETS_FAILED.code(), 3L),
+                .containsExactly(tuple(DiscoveryMessageCode.TARGETS_FAILED.code(), unreadableTargets),
                         tuple(DiscoveryMessageCode.COVERAGE_INCOMPLETE.code(), 1L));
     }
 
@@ -633,19 +643,23 @@ class DiscoveryStatusTickWorkerITest extends BaseSpringBootTest {
     }
 
     @Test
-    void completedAnswerWhoseTargetsWereOnlyEmpty_filesNothing() throws Exception {
+    void filesNoMessages_whenCompletionReportsOnlyEmptyTargetsWithoutACoverageGap() throws Exception {
+        // given
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
         armStatusRow(run, 0);
-        DiscoveryStatusResponseDto response = completedWithTargets(10, 10, 0);
+        long emptyTargets = 10L;
+        DiscoveryStatusResponseDto response = completedWithTargets(emptyTargets, emptyTargets, 0);
         response.getProgress().setCoverageIncomplete(false);
         answers(response);
 
+        // when
         worker.tick(admitTick(run, 0));
 
+        // then
         assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid()))
                 .as("a target with nothing on it is a normal outcome")
                 .isEmpty();
-        assertThat(reload(run).getProgress().getTargetsEmpty()).isEqualTo(10L);
+        assertThat(reload(run).getProgress().getTargetsEmpty()).isEqualTo(emptyTargets);
     }
 
     @Test

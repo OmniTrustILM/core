@@ -719,12 +719,15 @@ class DiscoveryProcessTickWorkerITest extends BaseSpringBootTest {
     }
 
     @Test
-    void incompleteCoverageEndsAnOtherwiseCompleteRunWithAWarning() {
+    void endsWithWarning_whenAnOtherwiseCompleteRunHasIncompleteCoverage() {
+        // given
         Discovery run = processingRun();
         messageWriter.appendCoverageIncomplete(run.getUuid());
 
+        // when
         worker.tick(admitTick(run, 0));
 
+        // then
         assertThat(reload(run).getStatus()).isEqualTo(DiscoveryStatus.WARNING);
         assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid()))
                 .extracting(DiscoveryMessage::getCode)
