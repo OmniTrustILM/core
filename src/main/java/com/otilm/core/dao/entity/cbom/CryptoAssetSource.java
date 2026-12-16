@@ -15,6 +15,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.Check;
@@ -77,6 +78,14 @@ public class CryptoAssetSource extends UniquelyIdentified {
     @Column(name = "original_crypto_properties", columnDefinition = "jsonb")
     @JdbcTypeCode(SqlTypes.JSON)
     private Map<String, Object> originalCryptoProperties;
+
+    // Internal comparison facts can come from components other than the one whose payload was retained.
+    @SuppressWarnings("java:S1948")
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    @Column(name = "certificate_identity_facts", columnDefinition = "jsonb")
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, String> certificateIdentityFacts;
 
     @Column(name = "properties_leaf_count", nullable = false)
     private int propertiesLeafCount;

@@ -834,7 +834,7 @@ class CbomAssetExtractorTest {
     /** An asset carrying exactly these refs, as a fold leaves them; nothing else of the record is read. */
     private static CbomAssetExtractor.ExtractedAsset assetWithRefs(List<String> bomRefs) {
         return new CbomAssetExtractor.ExtractedAsset(null, null, null, "AES-256", null, null, 0, null, List.of(),
-                bomRefs, List.of(), null, List.of());
+                bomRefs, List.of(), null, List.of(), null);
     }
 
     /**
