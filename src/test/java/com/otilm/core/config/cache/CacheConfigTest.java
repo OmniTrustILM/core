@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,25 +19,33 @@ class CacheConfigTest {
     private static final String LOADED = "loaded";
 
     @Test
-    void certificateCacheUsesConfiguredExpireAfterWriteTtlAndCapacity() {
-        var manager = new CacheConfig()
-                .cacheManager(AUTHENTICATION_TTL_5, new AuthorizationCacheProperties(true, 5, 10, 10),
+    void usesConfiguredTtlAndCapacity_whenCertificateCacheIsCreated() {
+        // given
+        int configuredTtlMinutes = 5;
+        int configuredCapacity = 500;
+        AuthCacheProperties authentication = new AuthCacheProperties(configuredTtlMinutes, configuredCapacity);
+
+        // when
+        CacheManager manager = new CacheConfig()
+                .cacheManager(authentication, new AuthorizationCacheProperties(true, 5, 10, 10),
                         new CertificateChainCacheProperties(5, 10), new ConnectorApiClientCacheProperties(5, 10),
                         new CryptographicKeyItemCacheProperties(5, 10), new SigningCertificateCacheProperties(5, 10),
                         new SigningProfileCacheProperties(5, 10), new TimeQualityConfigurationCacheProperties(5, 10),
                         new com.otilm.core.security.authn.client.TokenJtiIndex(), new TspProfileCacheProperties(5, 10),
                         new com.otilm.core.security.authn.client.UserCertificateIndex(),
                         new AttributeSearchFieldsCacheProperties(5, 10));
-        var certificateCache = ReadThroughCache
+        com.github.benmanes.caffeine.cache.Cache<Object, Object> certificateCache = ReadThroughCache
                 .from(manager, CacheConfig.CERTIFICATE_AUTH_CACHE)
                 .getNativeCache()
                 .synchronous();
+
+        // then
         assertThat(certificateCache
                 .policy()
                 .expireAfterWrite()
                 .orElseThrow()
-                .getExpiresAfter(java.util.concurrent.TimeUnit.MINUTES)).isEqualTo(5);
-        assertThat(certificateCache.policy().eviction().orElseThrow().getMaximum()).isEqualTo(500);
+                .getExpiresAfter(java.util.concurrent.TimeUnit.MINUTES)).isEqualTo(configuredTtlMinutes);
+        assertThat(certificateCache.policy().eviction().orElseThrow().getMaximum()).isEqualTo(configuredCapacity);
         assertThat(certificateCache.policy().expireAfterAccess()).isEmpty();
     }
 

@@ -373,6 +373,7 @@ public class DiscoveryStatusTickWorker {
                     workWriter.schedule(run.getUuid(), DiscoveryWorkType.DRAIN, OffsetDateTime.now(ZoneOffset.UTC));
                 }
                 recordFailedTargets(run);
+                recordIncompleteCoverage(run);
             }
             default -> throw new IllegalStateException("Unhandled live discovery run state " + state);
         }
@@ -394,6 +395,14 @@ public class DiscoveryStatusTickWorker {
         messageWriter
                 .appendTargetsFailed(run.getUuid(),
                         "A target the Discovery Provider was asked to examine could not be read.", failed);
+    }
+
+    private void recordIncompleteCoverage(Discovery run) {
+        if (run.getProgress() != null && Boolean.TRUE.equals(run.getProgress().getCoverageIncomplete())
+                && !messageRepository
+                        .existsByDiscoveryUuidAndCode(run.getUuid(), DiscoveryMessageCode.COVERAGE_INCOMPLETE.code())) {
+            messageWriter.appendCoverageIncomplete(run.getUuid());
+        }
     }
 
     /**

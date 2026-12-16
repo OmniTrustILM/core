@@ -102,7 +102,7 @@ public final class OccurrenceSearchProjection {
     private Observation observation(JsonNode occurrence, String componentRef, int index, Integer evidenceIndex) {
         String location = storable(Occurrences.sanitizeLocation(occurrence.path("location")), 1024);
         URI endpoint = endpoint(location);
-        JsonNode context = lensContext(occurrence.path("additionalContext"));
+        JsonNode context = lensProducer ? lensContext(occurrence.path("additionalContext")) : MissingNode.getInstance();
         String producerHost = producerHost(context);
         String service = observedService(endpoint, context);
         Integer port = endpoint != null && endpoint.getPort() > 0 && endpoint.getPort() <= 65535
@@ -141,9 +141,9 @@ public final class OccurrenceSearchProjection {
                 : null;
     }
 
-    private JsonNode lensContext(JsonNode context) {
+    static JsonNode lensContext(JsonNode context) {
         String raw = context.textValue();
-        if (lensProducer && raw != null && raw.length() <= MAX_CONTEXT_LENGTH) {
+        if (raw != null && raw.length() <= MAX_CONTEXT_LENGTH) {
             try {
                 JsonNode parsed = CONTEXT_READER.readTree(raw);
                 if (parsed != null && parsed.isObject()) {
@@ -156,7 +156,7 @@ public final class OccurrenceSearchProjection {
         return MissingNode.getInstance();
     }
 
-    private static boolean isLensProducer(JsonNode metadata) {
+    static boolean isLensProducer(JsonNode metadata) {
         JsonNode tools = metadata.path("tools");
         JsonNode toolList = tools.isArray() ? tools : tools.path("components");
         return toolList.isArray()
@@ -229,7 +229,7 @@ public final class OccurrenceSearchProjection {
         return null;
     }
 
-    private static String text(JsonNode value, int limit) {
+    static String text(JsonNode value, int limit) {
         return storable(value.textValue(), limit);
     }
 

@@ -24,6 +24,7 @@ import com.otilm.api.model.client.cryptography.operations.VerifyDataResponseDto;
 import com.otilm.api.model.client.cryptography.tokenprofile.EditTokenProfileRequestDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
+import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.content.data.ProtectionLevel;
 import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
@@ -51,6 +52,13 @@ import com.otilm.core.attribute.RsaSignatureAttributes;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContent;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.type.cvc.CvcCodec;
+import com.otilm.core.certificate.type.cvc.CvcCrypto;
+import com.otilm.core.certificate.type.cvc.CvcPublicKey;
+import com.otilm.core.certificate.type.cvc.CvcRequest;
+import com.otilm.core.certificate.type.cvc.CvcRequestBuilder;
+import com.otilm.core.certificate.type.cvc.CvcSignatureAlgorithm;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.entity.CryptographicKey;
@@ -74,10 +82,13 @@ import com.otilm.core.service.v2.ConnectorExternalService;
 import com.otilm.core.service.writer.TokenInstanceReferenceWriter;
 import com.otilm.core.service.writer.TokenProfileWriter;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.builders.DataAttributeV3Builder;
 import com.otilm.core.util.mocks.ConnectorMockFactory;
 import com.otilm.core.util.mocks.CryptographyProviderV2ConnectorMock;
+import com.otilm.core.util.seeders.CryptographicKeySeeder;
+import com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
@@ -146,6 +157,8 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
     private ConnectorExternalService connectorService;
     @Autowired
     private KeyOperationCache keyOperationCache;
+    @Autowired
+    private CryptographicKeySeeder cryptographicKeySeeder;
 
     private CryptographyProviderV2ConnectorMock connectorMock;
     private Connector connector;
@@ -914,6 +927,86 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         }
     }
 
+    // ── CvcRequestSigning ─────────────────────────────────────────────────────
+
+    @Nested
+    class CvcRequestSigning {
+
+        @Test
+        void returnsHashOfSelectedAlgorithm_whenEcdsaWithSha384IsSelected() throws Exception {
+            // given
+            KeyPair keyPair = PkiFixtures.keyPair("secp384r1");
+            CryptographicKey ecdsaKey = seedEcdsaKey(keyPair.getPublic());
+            var sha384 = SignatureAlgorithm.SHA384_WITH_ECDSA;
+            connectorMock.stubSignatureAlgorithmAttribute(sha384);
+
+            // when
+            CvcSigningKey signingKey = internalOperationService
+                    .resolveCvcSigningKey(ecdsaKey.getUuid(), profile.getUuid(),
+                            List.of(SignatureAlgorithmAttribute.request(sha384)));
+
+            // then
+            assertThat(signingKey.algorithm())
+                    .isEqualTo(new CvcSignatureAlgorithm("SHA-384", CvcSignatureAlgorithm.Scheme.ECDSA));
+            assertThat(signingKey.publicKeyInfo()).isEqualTo(keyPair.getPublic().getEncoded());
+            connectorMock.verifyNoOperationRequest("sign");
+        }
+
+        @Test
+        void returnsRsaAlgorithm_whenRsaWithSha256IsSelected() throws Exception {
+            // given
+            persistPublicKeyItem(rsaKeyPair().getPublic());
+            connectorMock.stubOperationAttributes("sign", signSchema());
+            List<RequestAttribute> rsaAttributes = sha256WithRsa();
+
+            // when
+            CvcSigningKey signingKey = internalOperationService
+                    .resolveCvcSigningKey(key.getUuid(), profile.getUuid(), rsaAttributes);
+
+            // then
+            assertThat(signingKey.algorithm())
+                    .isEqualTo(new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.RSA_PKCS1_V1_5));
+            connectorMock.verifyNoOperationRequest("sign");
+        }
+
+        @Test
+        void returnsPlainSignatureTheRequestVerifiesWith_whenEcdsaKeySigns() throws Exception {
+            // given
+            KeyPair keyPair = PkiFixtures.keyPair("secp256r1");
+            CryptographicKey ecdsaKey = seedEcdsaKey(keyPair.getPublic());
+            var sha256 = SignatureAlgorithm.SHA256_WITH_ECDSA;
+            connectorMock.stubSignatureAlgorithmAttribute(sha256).stubRealSigning(keyPair.getPrivate(), sha256);
+            List<RequestAttribute> attributes = List.of(SignatureAlgorithmAttribute.request(sha256));
+            CvcPublicKey cvcKey = CvcRequestBuilder
+                    .keyOf(keyPair.getPublic().getEncoded(),
+                            new CvcSignatureAlgorithm("SHA-256", CvcSignatureAlgorithm.Scheme.ECDSA));
+            byte[] body = CvcRequestBuilder.body(cvcKey, "SEILMTERM00005", "SEILMDV00001");
+
+            // when
+            byte[] signature = internalOperationService
+                    .signCvcRequestBody(ecdsaKey.getUuid(), profile.getUuid(), attributes, body);
+
+            // then
+            CvcRequest request = CvcCodec.parseRequest(CvcRequestBuilder.request(body, signature));
+            assertThat(signature).hasSize(64);
+            assertThat(CvcCrypto.verifyInner(request)).isTrue();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private CryptographicKey seedEcdsaKey(PublicKey publicKey) {
+            return cryptographicKeySeeder
+                    .seedKey("v2-ecdsa-key", profile, token,
+                            KeyItemSpec
+                                    .signingPrivateKey(KeyAlgorithm.ECDSA)
+                                    .withKeyMeta(buildProviderHandle("hsm-key-17")),
+                            KeyItemSpec
+                                    .verifyingPublicKey(KeyAlgorithm.ECDSA)
+                                    .withMaterial(KeyFormat.SPKI,
+                                            Base64.getEncoder().encodeToString(publicKey.getEncoded())));
+        }
+    }
+
     // ---- fixtures ----
 
     private Connector persistV2Connector(String url) {
@@ -972,7 +1065,7 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         key = cryptographicKeyRepository.save(key);
     }
 
-    private CryptographicKeyItem persistKeyItem(KeyType type, String opaqueHandle) {
+    private static List<MetadataAttribute> buildProviderHandle(String opaqueHandle) {
         MetadataAttributeV3 handle = new MetadataAttributeV3();
         handle.setUuid(UUID.randomUUID().toString());
         handle.setName("provider-handle");
@@ -980,6 +1073,10 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         handle.setContentType(AttributeContentType.STRING);
         handle.setProperties(new MetadataAttributeProperties());
         handle.setContent(List.of(new StringAttributeContentV3(opaqueHandle)));
+        return List.of(handle);
+    }
+
+    private CryptographicKeyItem persistKeyItem(KeyType type, String opaqueHandle) {
         CryptographicKeyItem value = new CryptographicKeyItem();
         value.setKey(key);
         value.setKeyUuid(key.getUuid());
@@ -990,7 +1087,7 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         value.setState(KeyState.ACTIVE);
         value.setEnabled(true);
         value.setUsage(List.of(KeyUsage.SIGN, KeyUsage.VERIFY, KeyUsage.ENCRYPT, KeyUsage.DECRYPT));
-        value.setKeyMeta(List.of(handle));
+        value.setKeyMeta(buildProviderHandle(opaqueHandle));
         return cryptographicKeyItemRepository.save(value);
     }
 
