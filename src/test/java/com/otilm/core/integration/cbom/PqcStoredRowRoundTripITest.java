@@ -3,6 +3,7 @@ package com.otilm.core.integration.cbom;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
 import com.otilm.core.cbom.asset.CompositeCurve;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
@@ -11,11 +12,13 @@ import com.otilm.core.cbom.asset.identity.CryptoAssetIdentity;
 import com.otilm.core.cbom.asset.identity.NormalizedAsset;
 import com.otilm.core.cbom.pqc.PqcDecision;
 import com.otilm.core.cbom.pqc.PqcEvaluator;
+import com.otilm.core.cbom.pqc.PqcReferences;
 import com.otilm.core.cbom.pqc.PqcRules;
 import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.cbom.CryptoAsset;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -91,7 +94,7 @@ class PqcStoredRowRoundTripITest extends BaseSpringBootTest {
                         Arguments.of(algorithm("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"), "NAME-CIPHER-SUITE"),
                         Arguments
                                 .of(material("vault-key-2024", "\"id\":\"vault-key-2024\",\"size\":256"),
-                                        "MATERIAL-SYMMETRIC-READY"));
+                                        "KEY-NO-ALGORITHM"));
     }
 
     /**
@@ -139,8 +142,11 @@ class PqcStoredRowRoundTripITest extends BaseSpringBootTest {
     @Test
     void producersDisagreeingAboutASizeDecideFromTheElectedPayload() {
         UUID rich = ingest(material("vault-key-2024",
-                "\"id\":\"vault-key-2024\",\"size\":64,\"state\":\"active\",\"format\":\"raw\""), firstCbom);
-        UUID thin = ingest(material("vault-key-2024", "\"id\":\"vault-key-2024\",\"size\":256"), secondCbom);
+                "\"id\":\"vault-key-2024\",\"size\":64,\"state\":\"active\",\"format\":\"raw\",\"algorithmRef\":\"aes\""),
+                firstCbom);
+        UUID thin = ingest(
+                material("vault-key-2024", "\"id\":\"vault-key-2024\",\"size\":256,\"algorithmRef\":\"aes\""),
+                secondCbom);
         assertThat(thin).describedAs("size is not part of the material identity").isEqualTo(rich);
 
         CryptoAsset row = asset(thin);
@@ -179,9 +185,18 @@ class PqcStoredRowRoundTripITest extends BaseSpringBootTest {
         JsonNode merged = row.getMergedCryptoProperties() == null
                 ? null
                 : MAPPER.valueToTree(row.getMergedCryptoProperties());
+        PqcReferences references = PqcReferences.NONE;
+        if (merged != null && merged.path("relatedCryptoMaterialProperties").has("algorithmRef")) {
+            references = PqcReferences
+                    .of(List
+                            .of(new PqcReferences.Reference(CryptoAssetReferenceKind.KEY_ALGORITHM, "aes", null,
+                                    new UUID(0, 1), CryptographicAssetType.ALGORITHM, PqcVerdict.READY,
+                                    "SYMMETRIC-READY")),
+                            List.of());
+        }
         return evaluator
                 .evaluate(evaluator.fromStoredRow(storedFields(row), merged),
-                        PqcEvaluator.nistQuantumSecurityLevel(merged));
+                        PqcEvaluator.nistQuantumSecurityLevel(merged), references);
     }
 
     /** The stored columns and payload still decide what was recorded from them; a lost column would move one side. */

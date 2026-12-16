@@ -2,11 +2,16 @@ package com.otilm.core.cbom.asset.identity;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.pqc.PqcDecision;
 import com.otilm.core.cbom.pqc.PqcEvaluator;
+import com.otilm.core.cbom.pqc.PqcReferences;
+import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -22,6 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * public key as its own component, and the algorithm the key names.
  */
 class ReferencedSlotProjectionTest {
+
+    private static final UUID ALGORITHM_UUID = new UUID(0, 1);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -288,7 +295,7 @@ class ReferencedSlotProjectionTest {
     }
 
     @Test
-    void theProjectedFamilyIsAFilterSlotAndMovesNoVerdict() throws Exception {
+    void theProjectedFamilyCannotStandInForAnAlgorithmVerdict() throws Exception {
         PqcEvaluator evaluator = new PqcEvaluator(normalizer);
         NormalizedAsset key = keyed("crypto/key/api", PUBLIC_KEY, ALGORITHM);
 
@@ -296,24 +303,21 @@ class ReferencedSlotProjectionTest {
 
         assertThat(key.family()).isEqualTo("ECDSA");
         assertThat(decision.verdict()).isEqualTo(PqcVerdict.UNKNOWN);
-        assertThat(decision.ruleId()).isEqualTo("FAMILY-UNRESOLVED");
+        assertThat(decision.ruleId()).isEqualTo("KEY-NO-ALGORITHM");
         assertThat(decision.evaluatedFields()).doesNotContainKey("algorithmFamily");
     }
 
-    /**
-     * Half an algorithm's identity must not decide a key: a hybrid's elected family, a construction without its hash.
-     */
     @ParameterizedTest(name = "{0} {1} under {3}")
     @CsvSource({
-            "session,     shared-secret, 256, X25519-Kyber768,   READY,     MATERIAL-SYMMETRIC-READY",
-            "session,     shared-secret, 256, X25519-ML-KEM-768, READY,     MATERIAL-SYMMETRIC-READY",
-            "k,           secret-key,    256, HMAC-SHA256,       READY,     MATERIAL-SYMMETRIC-READY",
-            "AES-128,     secret-key,    256, AES-256-GCM,       NOT_READY, SYMMETRIC-UNDERSIZED",
-            "AES-64,      secret-key,    256, AES-256-GCM,       UNKNOWN,   PARAMETER-SET-UNREGISTERED",
-            "HMAC-RIPEMD, secret-key,    256, AES-256-GCM,       UNKNOWN,   FAMILY-AMBIGUOUS-COMPONENT",
-            "HMAC-RIPEMD, secret-key,    256, HMAC-SHA256,       UNKNOWN,   FAMILY-AMBIGUOUS-COMPONENT",
+            "session,     shared-secret, 256, X25519-Kyber768,   NOT_READY, KEY-ALGORITHM",
+            "session,     shared-secret, 256, X25519-ML-KEM-768, READY,     KEY-ALGORITHM",
+            "k,           secret-key,    256, HMAC-SHA256,       READY,     KEY-ALGORITHM",
+            "AES-128,     secret-key,    256, AES-256-GCM,       READY,     KEY-ALGORITHM",
+            "AES-64,      secret-key,    256, AES-256-GCM,       READY,     KEY-ALGORITHM",
+            "HMAC-RIPEMD, secret-key,    256, AES-256-GCM,       READY,     KEY-ALGORITHM",
+            "HMAC-RIPEMD, secret-key,    256, HMAC-SHA256,       READY,     KEY-ALGORITHM",
             "session,     secret-key,     64, AES-256-GCM,       NOT_READY, MATERIAL-SYMMETRIC-WEAK"})
-    void aKeyIsJudgedByItsOwnNameAndSizeWhateverAlgorithmItReferences(String keyName, String type, int size,
+    void aKeyTakesItsReferencedAlgorithmVerdictWithItsOwnSizeGuard(String keyName, String type, int size,
             String algorithmName, PqcVerdict verdict, String ruleId) throws Exception {
         String key = """
                 {
@@ -338,18 +342,24 @@ class ReferencedSlotProjectionTest {
         JsonNode properties = MAPPER.readTree(key).get("cryptoProperties");
 
         NormalizedAsset referencing = keyed("crypto/key/k", key, algorithm);
-        PqcDecision decision = evaluator.evaluate(evaluator.fromStoredRow(fieldsOf(referencing), properties), null);
-        PqcDecision unreferenced = evaluator
-                .evaluate(evaluator.fromStoredRow(fieldsOf(keyed("crypto/key/k", key)), properties), null);
+        var input = evaluator.fromStoredRow(fieldsOf(referencing), properties);
+        PqcReferences references = evaluatedAlgorithm(evaluator, algorithm);
+        PqcDecision decision = evaluator.evaluate(input, null, references);
+        PqcDecision withoutVerdictReference = evaluator.evaluate(input, null);
 
-        assertThat(referencing.family()).describedAs("the reference resolved and filled the slot").isNotNull();
-        assertThat(decision.verdict()).isEqualTo(verdict).isEqualTo(unreferenced.verdict());
-        assertThat(decision.ruleId()).isEqualTo(ruleId).isEqualTo(unreferenced.ruleId());
+        assertThat(referencing.family()).describedAs("the reference resolved and filled the filter slot").isNotNull();
+        assertThat(decision.verdict()).isEqualTo(verdict);
+        assertThat(decision.ruleId()).isEqualTo(ruleId);
+        if ("KEY-ALGORITHM".equals(ruleId)) {
+            assertThat(decision.referencedAssetUuid()).isEqualTo(ALGORITHM_UUID);
+            assertThat(decision.evaluatedFields()).containsEntry("keyAlgorithmRef", "crypto/algorithm/a");
+        }
+        assertThat(withoutVerdictReference.verdict()).isEqualTo(PqcVerdict.UNKNOWN);
+        assertThat(withoutVerdictReference.ruleId()).isEqualTo("KEY-NO-ALGORITHM");
     }
 
-    /** A certificate is decided by what it references, before any family arm, so its verdict cannot move. */
     @Test
-    void aCertificatesVerdictDoesNotMoveWhenItsKeyResolves() throws Exception {
+    void aCertificatesProjectedSlotsCannotStandInForItsVerdictReferences() throws Exception {
         PqcEvaluator evaluator = new PqcEvaluator(normalizer);
 
         PqcDecision bare = evaluator
@@ -362,6 +372,19 @@ class ReferencedSlotProjectionTest {
 
         assertThat(projected.verdict()).isEqualTo(bare.verdict());
         assertThat(projected.ruleId()).isEqualTo(bare.ruleId()).isEqualTo("CERT-NO-KEY-RECORDED");
+    }
+
+    private PqcReferences evaluatedAlgorithm(PqcEvaluator evaluator, String algorithm) throws Exception {
+        JsonNode component = MAPPER.readTree(algorithm);
+        JsonNode properties = component.path("cryptoProperties");
+        String ref = component.path("bom-ref").asText();
+        PqcDecision target = evaluator
+                .evaluate(evaluator.fromStoredRow(fieldsOf(keyed(ref, algorithm)), properties), null);
+        return PqcReferences
+                .of(List
+                        .of(new PqcReferences.Reference(CryptoAssetReferenceKind.KEY_ALGORITHM, ref, null,
+                                ALGORITHM_UUID, CryptographicAssetType.ALGORITHM, target.verdict(), target.ruleId())),
+                        List.of());
     }
 
     private static CryptoAssetIdentityFields fieldsOf(NormalizedAsset asset) {
@@ -417,7 +440,7 @@ class ReferencedSlotProjectionTest {
         NormalizedAsset key = keyed("crypto/key/session", secretKey, aes256);
         PqcDecision decision = evaluator
                 .evaluate(evaluator.fromStoredRow(fieldsOf(key), MAPPER.readTree(secretKey).get("cryptoProperties")),
-                        null);
+                        null, evaluatedAlgorithm(evaluator, aes256));
 
         assertThat(key.family()).isEqualTo("AES");
         assertThat(key.parameterSet()).isEqualTo(64);

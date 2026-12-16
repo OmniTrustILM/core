@@ -360,7 +360,8 @@ public final class CbomAssetExtractor {
                 ExtractedAsset asset = new ExtractedAsset(extracted.key(), extracted.step(), extracted.asset(),
                         nameOf(component), extracted.redaction().storedPayload(), evidence,
                         occurrences == null ? 0 : occurrences.size(), extracted.guard(), extracted.findings(),
-                        bomRefOf(component), AssetReferences.of(component), searchProjection.application(),
+                        bomRefOf(component), AssetReferences.of(component, extracted.asset().assetType()),
+                        searchProjection.application(),
                         searchProjection.observations(component, evidence == null ? 0 : evidence.size()),
                         certificateClaim(extracted, component));
                 requireEncodable(asset);

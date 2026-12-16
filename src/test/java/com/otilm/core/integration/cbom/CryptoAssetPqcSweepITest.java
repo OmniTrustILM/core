@@ -273,8 +273,8 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
 
         sweeper.sweep();
 
-        assertThat(asset(uuid).getPqcRuleId()).isEqualTo("MATERIAL-SYMMETRIC-WEAK");
-        assertThat(asset(uuid).getPqcEvaluatedFields()).containsEntry("materialSize", 64);
+        assertThat(asset(uuid).getPqcRuleId()).isEqualTo("KEY-NO-ALGORITHM");
+        assertThat(workList()).isEmpty();
     }
 
     /**
@@ -331,8 +331,8 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
 
         sweeper.sweep();
 
-        assertThat(asset(uuid).getPqcRuleId()).isEqualTo("MATERIAL-SYMMETRIC-WEAK");
-        assertThat(asset(uuid).getPqcEvaluatedFields()).containsEntry("materialSize", 64);
+        assertThat(asset(uuid).getPqcRuleId()).isEqualTo("KEY-NO-ALGORITHM");
+        assertThat(workList()).isEmpty();
     }
 
     /**

@@ -2,6 +2,7 @@ package com.otilm.core.cbom.pqc;
 
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
+import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,8 +12,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * Certificates and protocols, which carry no algorithm of their own: a certificate is as ready as the weaker of the key
- * it certifies and the algorithm it is signed with, a protocol as the weakest algorithm its cipher suites name.
+ * Rules for keys, certificates and protocols whose readiness depends on other assets or named TLS offers.
  *
  * <p>
  * Each rule answers for itself and {@link PqcRuleOrder} picks the weakest: {@code notReady}, then {@code unknown}, then
@@ -33,6 +33,14 @@ final class PqcReferenceRules {
     static final String CERT_NO_SIGNATURE_RECORDED = "CERT-NO-SIGNATURE-RECORDED";
 
     static final String CERT_NO_KEY_RECORDED = "CERT-NO-KEY-RECORDED";
+
+    static final String KEY_ALGORITHM = "KEY-ALGORITHM";
+
+    static final String KEY_NO_ALGORITHM = "KEY-NO-ALGORITHM";
+
+    static final String PROTOCOL_ALGORITHM = "PROTOCOL-ALGORITHM";
+
+    static final String PROTOCOL_TLS_OFFER = "PROTOCOL-TLS-OFFER";
 
     static final String PROTOCOL_CIPHER_SUITE = "PROTOCOL-CIPHER-SUITE";
 
@@ -57,33 +65,89 @@ final class PqcReferenceRules {
             .of(PqcRules.ASSET_TYPE, PqcRules.CIPHER_SUITES, PqcRules.CIPHER_SUITE_ALGORITHM_REFS,
                     PqcRules.CIPHER_SUITE, PqcRules.CIPHER_SUITE_ALGORITHM_REF, PqcRules.REFERENCED_RULE_ID);
 
+    private static final List<String> PROTOCOL_REFERENCE_FIELDS = List
+            .of(PqcRules.ASSET_TYPE, PqcRules.PROTOCOL_ALGORITHM_REFS, PqcRules.IKEV2_KEY_EXCHANGE_REFS,
+                    PqcRules.PROTOCOL_ALGORITHM_REF, PqcRules.REFERENCED_RULE_ID);
+
+    private static final List<String> PROTOCOL_TLS_FIELDS = List
+            .of(PqcRules.ASSET_TYPE, PqcRules.CIPHER_SUITES, PqcRules.CIPHER_SUITE, PqcRules.TLS_GROUPS,
+                    PqcRules.TLS_SIGNATURE_SCHEMES, PqcRules.TLS_GROUP, PqcRules.TLS_SIGNATURE_SCHEME,
+                    PqcRules.REFERENCED_RULE_ID);
+
     private static final List<String> PROTOCOL_UNRESOLVED_FIELDS = List
             .of(PqcRules.ASSET_TYPE, PqcRules.CIPHER_SUITES, PqcRules.CIPHER_SUITE_ALGORITHM_REFS,
-                    PqcRules.UNRESOLVED_REFS);
+                    PqcRules.PROTOCOL_ALGORITHM_REFS, PqcRules.IKEV2_KEY_EXCHANGE_REFS, PqcRules.UNRESOLVED_REFS);
+
+    private static final List<String> KEY_RESOLVED_FIELDS = List
+            .of(PqcRules.ASSET_TYPE, PqcRules.KEY_ALGORITHM_REF, PqcRules.REFERENCED_RULE_ID);
+
+    private static final List<String> KEY_UNRESOLVED_FIELDS = List
+            .of(PqcRules.ASSET_TYPE, PqcRules.KEY_ALGORITHM_REF, PqcRules.UNRESOLVED_REFS);
+
+    record OfferDecision(PqcReferences.TlsOffer offer, PqcVerdict verdict, String ruleId) {
+    }
 
     /** The fields each rule reads, which a not-matched step shows. */
     static final Map<String, List<String>> READS_FIELDS = Map
-            .of(CERT_SUBJECT_KEY, CERTIFICATE_RESOLVED_FIELDS, CERT_SIGNATURE_ALGORITHM, CERTIFICATE_RESOLVED_FIELDS,
-                    CERT_REFERENCE_UNRESOLVED, CERTIFICATE_UNRESOLVED_FIELDS, CERT_NO_SIGNATURE_RECORDED,
-                    List.of(PqcRules.ASSET_TYPE, PqcRules.SUBJECT_PUBLIC_KEY_REF), CERT_NO_KEY_RECORDED,
-                    List.of(PqcRules.ASSET_TYPE, PqcRules.SIGNATURE_ALGORITHM_REF), PROTOCOL_CIPHER_SUITE,
-                    PROTOCOL_RESOLVED_FIELDS, PROTOCOL_SUITE_UNRESOLVED, PROTOCOL_UNRESOLVED_FIELDS,
-                    PROTOCOL_NO_KEY_EXCHANGE,
-                    List.of(PqcRules.ASSET_TYPE, PqcRules.CIPHER_SUITES, PqcRules.CIPHER_SUITE_ALGORITHM_REFS),
-                    PROTOCOL_NO_SUITES, List.of(PqcRules.ASSET_TYPE));
+            .ofEntries(Map.entry(CERT_SUBJECT_KEY, CERTIFICATE_RESOLVED_FIELDS),
+                    Map.entry(CERT_SIGNATURE_ALGORITHM, CERTIFICATE_RESOLVED_FIELDS),
+                    Map.entry(CERT_REFERENCE_UNRESOLVED, CERTIFICATE_UNRESOLVED_FIELDS),
+                    Map
+                            .entry(CERT_NO_SIGNATURE_RECORDED,
+                                    List.of(PqcRules.ASSET_TYPE, PqcRules.SUBJECT_PUBLIC_KEY_REF)),
+                    Map.entry(CERT_NO_KEY_RECORDED, List.of(PqcRules.ASSET_TYPE, PqcRules.SIGNATURE_ALGORITHM_REF)),
+                    Map.entry(KEY_ALGORITHM, KEY_RESOLVED_FIELDS), Map.entry(KEY_NO_ALGORITHM, KEY_UNRESOLVED_FIELDS),
+                    Map.entry(PROTOCOL_CIPHER_SUITE, PROTOCOL_RESOLVED_FIELDS),
+                    Map.entry(PROTOCOL_ALGORITHM, PROTOCOL_REFERENCE_FIELDS),
+                    Map.entry(PROTOCOL_TLS_OFFER, PROTOCOL_TLS_FIELDS),
+                    Map.entry(PROTOCOL_SUITE_UNRESOLVED, PROTOCOL_UNRESOLVED_FIELDS),
+                    Map
+                            .entry(PROTOCOL_NO_KEY_EXCHANGE,
+                                    List
+                                            .of(PqcRules.ASSET_TYPE, PqcRules.CIPHER_SUITES,
+                                                    PqcRules.CIPHER_SUITE_ALGORITHM_REFS,
+                                                    PqcRules.PROTOCOL_ALGORITHM_REFS, PqcRules.IKEV2_KEY_EXCHANGE_REFS,
+                                                    PqcRules.TLS_GROUPS, PqcRules.TLS_SIGNATURE_SCHEMES)),
+                    Map.entry(PROTOCOL_NO_SUITES, List.of(PqcRules.ASSET_TYPE)));
 
     private PqcReferenceRules() {
     }
 
     static boolean decides(CryptographicAssetType assetType) {
-        return assetType == CryptographicAssetType.CERTIFICATE || assetType == CryptographicAssetType.PROTOCOL;
+        return switch (assetType) {
+            case CERTIFICATE, PROTOCOL, RELATED_CRYPTO_MATERIAL -> true;
+            default -> false;
+        };
+    }
+
+    static boolean hasKeyAlgorithm(PqcReferences references) {
+        return Contribution.of(references.keyAlgorithms()).resolved != null;
     }
 
     /** What one rule says about the asset's references, or {@code null} when its condition does not hold. */
-    static PqcDecision candidate(String ruleId, PqcRuleInput input, Integer level, PqcReferences references) {
-        return input.assetType() == CryptographicAssetType.CERTIFICATE
-                ? certificate(ruleId, input, level, references)
-                : protocol(ruleId, input, level, references);
+    static PqcDecision candidate(String ruleId, PqcRuleInput input, Integer level, PqcReferences references,
+            OfferDecision weakestOffer) {
+        return switch (input.assetType()) {
+            case CERTIFICATE -> certificate(ruleId, input, level, references);
+            case RELATED_CRYPTO_MATERIAL -> key(ruleId, input, level, references);
+            case PROTOCOL -> protocol(ruleId, input, level, references, weakestOffer);
+            default -> throw new IllegalStateException("Rule " + ruleId + " does not evaluate references");
+        };
+    }
+
+    private static PqcDecision key(String ruleId, PqcRuleInput input, Integer level, PqcReferences references) {
+        Contribution algorithm = Contribution.of(references.keyAlgorithms());
+        return switch (ruleId) {
+            case KEY_ALGORITHM -> algorithm.resolved == null
+                    ? null
+                    : resolved(KEY_ALGORITHM, "The key takes the readiness of the algorithm recorded for it",
+                            algorithm.resolved, KEY_RESOLVED_FIELDS, input, level, references);
+            case KEY_NO_ALGORITHM -> algorithm.resolved != null
+                    ? null
+                    : deferred(KEY_NO_ALGORITHM, "The CBOM does not record a resolvable algorithm for this key",
+                            KEY_UNRESOLVED_FIELDS, input, level, references);
+            default -> throw new IllegalStateException("Rule " + ruleId + " is not a key reference rule");
+        };
     }
 
     private static PqcDecision certificate(String ruleId, PqcRuleInput input, Integer level, PqcReferences references) {
@@ -120,55 +184,76 @@ final class PqcReferenceRules {
         };
     }
 
-    private static PqcDecision protocol(String ruleId, PqcRuleInput input, Integer level, PqcReferences references) {
-        List<PqcReferences.Reference> algorithms = references.suiteAlgorithms();
+    private static PqcDecision protocol(String ruleId, PqcRuleInput input, Integer level, PqcReferences references,
+            OfferDecision weakestOffer) {
+        List<PqcReferences.Reference> algorithms = protocolAlgorithms(references).toList();
         Optional<PqcReferences.Reference> weakest = weakestResolved(algorithms);
         boolean unresolved = algorithms.stream().anyMatch(reference -> !reference.resolved());
         return switch (ruleId) {
-            case PROTOCOL_CIPHER_SUITE -> weakest
+            case PROTOCOL_CIPHER_SUITE -> weakestResolved(references.suiteAlgorithms())
                     .map(deciding -> resolved(PROTOCOL_CIPHER_SUITE,
                             "A protocol is as ready as the weakest algorithm its cipher suites name", deciding,
                             PROTOCOL_RESOLVED_FIELDS, input, level, references))
                     .orElse(null);
+            case PROTOCOL_ALGORITHM -> weakestResolved(references.protocolAlgorithms())
+                    .map(deciding -> resolved(PROTOCOL_ALGORITHM,
+                            "A protocol is as ready as the weakest algorithm it references", deciding,
+                            PROTOCOL_REFERENCE_FIELDS, input, level, references))
+                    .orElse(null);
+            case PROTOCOL_TLS_OFFER -> weakestOffer == null ? null : tlsOffer(input, level, references, weakestOffer);
             case PROTOCOL_SUITE_UNRESOLVED -> !unresolved
                     ? null
                     : deferred(PROTOCOL_SUITE_UNRESOLVED,
-                            "A cipher suite names an algorithm that resolved to no evaluated inventory asset, so the "
-                                    + "protocol's readiness cannot be affirmed",
+                            "The protocol references an algorithm that resolved to no evaluated inventory asset, so "
+                                    + "the protocol's readiness cannot be affirmed",
                             PROTOCOL_UNRESOLVED_FIELDS, input, level, references);
-            case PROTOCOL_NO_KEY_EXCHANGE -> !everyResolvedIsReady(weakest, unresolved) || establishesAKey(algorithms)
-                    ? null
-                    : deferred(PROTOCOL_NO_KEY_EXCHANGE,
-                            "Every algorithm the cipher suites name is ready, but none of them establishes a key, "
-                                    + "which the protocol negotiates separately and may be vulnerable",
-                            READS_FIELDS.get(PROTOCOL_NO_KEY_EXCHANGE), input, level, references);
-            case PROTOCOL_NO_SUITES ->
-                !algorithms.isEmpty()
+            case PROTOCOL_NO_KEY_EXCHANGE ->
+                !everyOfferIsReady(weakest, unresolved, weakestOffer) || establishesAKey(algorithms, references)
                         ? null
-                        : deferred(PROTOCOL_NO_SUITES,
-                                "The protocol records no cipher suite that names an algorithm, so its readiness cannot "
-                                        + "be affirmed",
-                                READS_FIELDS.get(PROTOCOL_NO_SUITES), input, level, references);
+                        : deferred(PROTOCOL_NO_KEY_EXCHANGE,
+                                "Every recorded algorithm is ready. The CBOM records no key establishment for the "
+                                        + "protocol",
+                                READS_FIELDS.get(PROTOCOL_NO_KEY_EXCHANGE), input, level, references);
+            case PROTOCOL_NO_SUITES -> !algorithms.isEmpty() || weakestOffer != null
+                    ? null
+                    : deferred(PROTOCOL_NO_SUITES,
+                            "The protocol records no algorithms, TLS groups or signature schemes, so its "
+                                    + "readiness cannot be affirmed",
+                            READS_FIELDS.get(PROTOCOL_NO_SUITES), input, level, references);
             default -> throw new IllegalStateException("Rule " + ruleId + " is not a protocol rule");
         };
     }
 
-    /** Whether the suites' algorithms all resolved and the weakest of them is ready. */
-    private static boolean everyResolvedIsReady(Optional<PqcReferences.Reference> weakest, boolean unresolved) {
-        return weakest.isPresent() && !unresolved && weakest.get().targetVerdict() == PqcVerdict.READY;
+    private static Stream<PqcReferences.Reference> protocolAlgorithms(PqcReferences references) {
+        return Stream.concat(references.suiteAlgorithms().stream(), references.protocolAlgorithms().stream());
     }
 
-    /**
-     * Whether a resolved algorithm is a key agreement or a KEM. A TLS 1.3 suite names only its AEAD cipher and hash --
-     * the key exchange is negotiated apart from it -- so a protocol whose suites are all ready says nothing yet about
-     * the harvest-now-decrypt-later risk the verdict exists for.
-     */
-    private static boolean establishesAKey(List<PqcReferences.Reference> algorithms) {
-        return algorithms
+    private static boolean everyOfferIsReady(Optional<PqcReferences.Reference> weakest, boolean unresolved,
+            OfferDecision offer) {
+        return !unresolved && (weakest.isPresent() || offer != null)
+                && weakest.map(PqcReferences.Reference::targetVerdict).orElse(PqcVerdict.READY) == PqcVerdict.READY
+                && (offer == null || offer.verdict() == PqcVerdict.READY);
+    }
+
+    private static boolean establishesAKey(List<PqcReferences.Reference> algorithms, PqcReferences references) {
+        return references.tlsOffers().stream().anyMatch(PqcReferences.TlsOffer::group) || algorithms
                 .stream()
                 .filter(PqcReferences.Reference::resolved)
-                .anyMatch(reference -> reference.targetPrimitive() != null
-                        && KEY_ESTABLISHMENT.contains(reference.targetPrimitive()));
+                .anyMatch(reference -> reference.kind() == CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE
+                        || (reference.targetPrimitive() != null
+                                && KEY_ESTABLISHMENT.contains(reference.targetPrimitive())));
+    }
+
+    private static PqcDecision tlsOffer(PqcRuleInput input, Integer level, PqcReferences references,
+            OfferDecision deciding) {
+        Map<String, Object> values = evidence(PROTOCOL_TLS_FIELDS, input, level, references, null);
+        values.put(PqcRules.CIPHER_SUITE, deciding.offer().suite());
+        values
+                .put(deciding.offer().group() ? PqcRules.TLS_GROUP : PqcRules.TLS_SIGNATURE_SCHEME,
+                        deciding.offer().name());
+        values.put(PqcRules.REFERENCED_RULE_ID, deciding.ruleId());
+        return new PqcDecision(deciding.verdict(), PROTOCOL_TLS_OFFER,
+                "A protocol is as ready as the weakest TLS group or signature scheme it offers", values);
     }
 
     /** The first reference, in suite order, that attains the weakest resolved verdict. */
@@ -180,10 +265,10 @@ final class PqcReferenceRules {
     }
 
     /** Why a rule's condition did not hold, in terms of this asset's references. */
-    static String notMatched(String ruleId, PqcReferences references) {
+    static String notMatched(String ruleId, PqcReferences references, OfferDecision offer) {
         Contribution key = Contribution.of(references.subjectKeys());
         Contribution signature = Contribution.of(references.signatureAlgorithms());
-        List<PqcReferences.Reference> algorithms = references.suiteAlgorithms();
+        List<PqcReferences.Reference> algorithms = protocolAlgorithms(references).toList();
         return switch (ruleId) {
             case CERT_SUBJECT_KEY -> key.recorded()
                     ? "The certified key resolved to no evaluated inventory asset"
@@ -195,25 +280,26 @@ final class PqcReferenceRules {
             case CERT_NO_SIGNATURE_RECORDED ->
                 signature.recorded() ? "A signature algorithm is recorded" : "No certified key is recorded";
             case CERT_NO_KEY_RECORDED -> "A certified key is recorded";
+            case KEY_ALGORITHM -> "No key algorithm resolved to an evaluated inventory asset";
+            case KEY_NO_ALGORITHM -> "The key algorithm resolved";
             case PROTOCOL_CIPHER_SUITE -> "No cipher suite algorithm resolved to an evaluated inventory asset";
-            case PROTOCOL_SUITE_UNRESOLVED -> "Every cipher suite algorithm resolved";
-            case PROTOCOL_NO_KEY_EXCHANGE -> keyExchangeNotMatched(algorithms);
-            case PROTOCOL_NO_SUITES -> "A cipher suite names an algorithm";
+            case PROTOCOL_ALGORITHM -> "No protocol algorithm reference resolved to an evaluated inventory asset";
+            case PROTOCOL_TLS_OFFER -> "No TLS group or signature scheme is recorded";
+            case PROTOCOL_SUITE_UNRESOLVED -> "Every recorded algorithm reference resolved";
+            case PROTOCOL_NO_KEY_EXCHANGE -> keyExchangeNotMatched(algorithms, references, offer);
+            case PROTOCOL_NO_SUITES -> "The protocol records an algorithm, TLS group or signature scheme";
             default -> throw new IllegalStateException("Rule " + ruleId + " is not a reference rule");
         };
     }
 
-    private static String keyExchangeNotMatched(List<PqcReferences.Reference> algorithms) {
-        Optional<PqcReferences.Reference> weakest = weakestResolved(algorithms);
-        if (weakest.isEmpty()) {
-            return "No cipher suite names an algorithm that resolved";
+    private static String keyExchangeNotMatched(List<PqcReferences.Reference> algorithms, PqcReferences references,
+            OfferDecision offer) {
+        if (establishesAKey(algorithms, references)) {
+            return "The protocol records key establishment";
         }
-        if (algorithms.stream().anyMatch(reference -> !reference.resolved())) {
-            return "A cipher suite algorithm resolved to nothing, so not every algorithm is known to be ready";
-        }
-        return weakest.get().targetVerdict() == PqcVerdict.READY
-                ? "A resolved algorithm establishes a key"
-                : "An algorithm the cipher suites name is not ready";
+        return algorithms.isEmpty() && offer == null
+                ? "The protocol records no algorithm, TLS group or signature scheme"
+                : "The readiness of every recorded offer could not be affirmed";
     }
 
     /** The reference-side inputs, in {@link PqcRules#INPUT_FIELDS} order; absent ones omitted. */
@@ -221,7 +307,9 @@ final class PqcReferenceRules {
         Map<String, Object> inputs = new LinkedHashMap<>();
         for (String field : List
                 .of(PqcRules.SUBJECT_PUBLIC_KEY_REF, PqcRules.SIGNATURE_ALGORITHM_REF, PqcRules.CIPHER_SUITES,
-                        PqcRules.CIPHER_SUITE_ALGORITHM_REFS, PqcRules.UNRESOLVED_REFS)) {
+                        PqcRules.CIPHER_SUITE_ALGORITHM_REFS, PqcRules.KEY_ALGORITHM_REF,
+                        PqcRules.PROTOCOL_ALGORITHM_REFS, PqcRules.IKEV2_KEY_EXCHANGE_REFS, PqcRules.TLS_GROUPS,
+                        PqcRules.TLS_SIGNATURE_SCHEMES, PqcRules.UNRESOLVED_REFS)) {
             putIfPresent(inputs, field, valueOf(field, references, null));
         }
         return inputs;
@@ -252,8 +340,22 @@ final class PqcReferenceRules {
             case PqcRules.SIGNATURE_ALGORITHM_REF -> oneOrMany(refs(references.signatureAlgorithms()));
             case PqcRules.CIPHER_SUITES -> references.cipherSuites();
             case PqcRules.CIPHER_SUITE_ALGORITHM_REFS -> refs(references.suiteAlgorithms());
+            case PqcRules.KEY_ALGORITHM_REF -> oneOrMany(refs(references.keyAlgorithms()));
+            case PqcRules.PROTOCOL_ALGORITHM_REFS -> refs(references
+                    .protocolAlgorithms()
+                    .stream()
+                    .filter(reference -> reference.kind() == CryptoAssetReferenceKind.PROTOCOL_ALGORITHM)
+                    .toList());
+            case PqcRules.IKEV2_KEY_EXCHANGE_REFS -> refs(references
+                    .protocolAlgorithms()
+                    .stream()
+                    .filter(reference -> reference.kind() == CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE)
+                    .toList());
+            case PqcRules.TLS_GROUPS -> tlsNames(references, true);
+            case PqcRules.TLS_SIGNATURE_SCHEMES -> tlsNames(references, false);
             case PqcRules.UNRESOLVED_REFS -> Stream
-                    .of(references.subjectKeys(), references.signatureAlgorithms(), references.suiteAlgorithms())
+                    .of(references.subjectKeys(), references.signatureAlgorithms(), references.suiteAlgorithms(),
+                            references.keyAlgorithms(), references.protocolAlgorithms())
                     .flatMap(List::stream)
                     .filter(reference -> !reference.resolved())
                     .map(PqcReferences.Reference::ref)
@@ -261,6 +363,8 @@ final class PqcReferenceRules {
             case PqcRules.CIPHER_SUITE -> deciding == null ? null : deciding.suite();
             case PqcRules.CIPHER_SUITE_ALGORITHM_REF ->
                 deciding == null || deciding.suite() == null ? null : deciding.ref();
+            case PqcRules.PROTOCOL_ALGORITHM_REF -> deciding == null ? null : deciding.ref();
+            case PqcRules.TLS_GROUP, PqcRules.TLS_SIGNATURE_SCHEME -> null;
             case PqcRules.REFERENCED_RULE_ID -> deciding == null ? null : deciding.targetRuleId();
             default -> throw new IllegalStateException("Unhandled reference field: " + field);
         };
@@ -275,6 +379,16 @@ final class PqcReferenceRules {
     private static PqcDecision deferred(String ruleId, String reason, List<String> fields, PqcRuleInput input,
             Integer level, PqcReferences references) {
         return new PqcDecision(PqcVerdict.UNKNOWN, ruleId, reason, evidence(fields, input, level, references, null));
+    }
+
+    private static List<String> tlsNames(PqcReferences references, boolean group) {
+        return references
+                .tlsOffers()
+                .stream()
+                .filter(offer -> offer.group() == group)
+                .map(PqcReferences.TlsOffer::name)
+                .distinct()
+                .toList();
     }
 
     private static List<String> refs(List<PqcReferences.Reference> references) {

@@ -1,6 +1,8 @@
 package com.otilm.core.cbom.pqc;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.PqcExplanationStepOutcome;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
@@ -8,6 +10,7 @@ import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.asset.identity.AsciiText;
 import com.otilm.core.cbom.asset.identity.AssetNormalizer;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,6 +81,9 @@ public class PqcEvaluator {
 
     private static final String NOT_MATCHED = "The rule's condition did not hold for this asset";
 
+    private static final Set<String> FFDHE_GROUPS = Set
+            .of("ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192");
+
     /** The leading {@link PqcRules#INPUT_FIELDS} the asset's own row answers; the rest are its references. */
     private static final int OWN_INPUT_FIELDS = PqcRules.INPUT_FIELDS.indexOf(PqcRules.SUBJECT_PUBLIC_KEY_REF);
 
@@ -105,9 +111,7 @@ public class PqcEvaluator {
     public PqcEvaluator(AssetNormalizer normalizer) {
         this.normalizer = normalizer;
         Map<String, PqcRule> table = new LinkedHashMap<>();
-        PqcRules
-                .rulesFor(normalizer, this::nameCarriesNoFinding, this::nameLeavesStrengthToSize)
-                .forEach(rule -> table.put(rule.id(), rule));
+        PqcRules.rulesFor(normalizer).forEach(rule -> table.put(rule.id(), rule));
         this.tableRules = Map.copyOf(table);
         this.codedRules = codedRules();
     }
@@ -193,46 +197,78 @@ public class PqcEvaluator {
             throw new IllegalStateException("No rule applies to an asset of type " + input.assetType());
         }
         List<PqcRuleOrder.Candidate> candidates = new ArrayList<>(served.size());
-        if (PqcReferenceRules.decides(input.assetType())) {
-            for (int position = 0; position < served.size(); position++) {
-                candidates.add(referenceCandidate(served.get(position), position, input, level, references));
-            }
-            return candidates;
-        }
-        Reading reading = new Reading(input);
+        Reading reading = input.assetType() == CryptographicAssetType.ALGORITHM ? new Reading(input) : null;
+        PqcReferenceRules.OfferDecision weakestOffer = references
+                .tlsOffers()
+                .stream()
+                .map(this::classifyTlsOffer)
+                .min(Comparator.comparingInt(offer -> PqcRuleOrder.rank(offer.verdict())))
+                .orElse(null);
         for (int position = 0; position < served.size(); position++) {
-            candidates.add(candidate(served.get(position), position, reading, level));
+            PqcRuleCatalog.Entry entry = served.get(position);
+            if (PqcReferenceRules.READS_FIELDS.containsKey(entry.id())) {
+                candidates.add(referenceCandidate(entry, position, input, level, references, weakestOffer));
+            } else {
+                candidates.add(candidate(entry, position, input, reading, level, references));
+            }
         }
         return candidates;
     }
 
+    private PqcReferenceRules.OfferDecision classifyTlsOffer(PqcReferences.TlsOffer offer) {
+        String name = offer.name().replace('_', '-');
+        if (offer.group() && normalizer.canonicalCurve(name) != null) {
+            name = "ECDH-" + name;
+        } else if (offer.group() && FFDHE_GROUPS.contains(AsciiText.lookupKey(name))) {
+            name = "DH-" + AsciiText.lookupKey(name).substring(5);
+        }
+        ObjectNode component = JsonNodeFactory.instance.objectNode().put("name", name);
+        component.putObject("cryptoProperties").put("assetType", "algorithm");
+        AssetNormalizer.Result normalized;
+        try {
+            normalized = normalizer.normalize(component);
+        } catch (IllegalArgumentException e) {
+            return new PqcReferenceRules.OfferDecision(offer, PqcVerdict.UNKNOWN, PqcRules.FAMILY_UNRESOLVED);
+        }
+        PqcRuleInput input = fromStoredRow(
+                CryptoAssetIdentityFields.of(CryptographicAssetType.ALGORITHM, normalized.asset()).normalized(), null);
+        PqcDecision decision = evaluate(input, null);
+        PqcVerdict verdict = decision.verdict() == PqcVerdict.NOT_APPLICABLE ? PqcVerdict.UNKNOWN : decision.verdict();
+        return new PqcReferenceRules.OfferDecision(offer, verdict, decision.ruleId());
+    }
+
     private static PqcRuleOrder.Candidate referenceCandidate(PqcRuleCatalog.Entry entry, int position,
-            PqcRuleInput input, Integer level, PqcReferences references) {
-        PqcDecision decision = PqcReferenceRules.candidate(entry.id(), input, level, references);
+            PqcRuleInput input, Integer level, PqcReferences references, PqcReferenceRules.OfferDecision weakestOffer) {
+        PqcDecision decision = PqcReferenceRules.candidate(entry.id(), input, level, references, weakestOffer);
         if (decision != null) {
             return new PqcRuleOrder.Candidate(entry, position, decision, null, null);
         }
-        return new PqcRuleOrder.Candidate(entry, position, null, PqcReferenceRules.notMatched(entry.id(), references),
-                PqcReferenceRules
+        return new PqcRuleOrder.Candidate(entry, position, null,
+                PqcReferenceRules.notMatched(entry.id(), references, weakestOffer), PqcReferenceRules
                         .evidence(PqcReferenceRules.READS_FIELDS.get(entry.id()), input, level, references, null));
     }
 
-    private PqcRuleOrder.Candidate candidate(PqcRuleCatalog.Entry entry, int position, Reading reading, Integer level) {
-        PqcDecision decision = decide(entry.id(), reading, level);
+    private PqcRuleOrder.Candidate candidate(PqcRuleCatalog.Entry entry, int position, PqcRuleInput input,
+            Reading reading, Integer level, PqcReferences references) {
+        PqcRule table = tableRules.get(entry.id());
+        if (table != null && PqcRules.isMaterial(PqcRules.SYMMETRIC_MATERIAL, input)
+                && entry.tier() != PqcRuleCatalog.Tier.EXCLUSION && !PqcReferenceRules.hasKeyAlgorithm(references)) {
+            return new PqcRuleOrder.Candidate(entry, position, null, "The key algorithm could not be resolved",
+                    projectEvidence(table.readsFields(), input, level, entry.id()));
+        }
+        PqcDecision decision = table == null
+                ? decide(entry.id(), reading, level)
+                : table.matches().test(input)
+                        ? decision(table.verdict(), entry.id(), table.reason(), table.readsFields(), input, level)
+                        : null;
         if (decision != null) {
             return new PqcRuleOrder.Candidate(entry, position, decision, null, null);
         }
         return new PqcRuleOrder.Candidate(entry, position, null, NOT_MATCHED,
-                projectEvidence(readsFieldsOf(entry), reading.input, level, entry.id()));
+                projectEvidence(readsFieldsOf(entry), input, level, entry.id()));
     }
 
     private PqcDecision decide(String ruleId, Reading reading, Integer level) {
-        PqcRule table = tableRules.get(ruleId);
-        if (table != null) {
-            return table.matches().test(reading.input)
-                    ? decision(table.verdict(), ruleId, table.reason(), table.readsFields(), reading.input, level)
-                    : null;
-        }
         CodedRule coded = codedRules.get(ruleId);
         if (coded == null) {
             throw new IllegalStateException("Catalogue entry " + ruleId + " has no rule");
@@ -258,49 +294,6 @@ public class PqcEvaluator {
             throw new IllegalStateException("Catalogue entry " + entry.id() + " is not in the table");
         }
         return table.readsFields();
-    }
-
-    // ---- The name's own decision, which the material size arms consult -----------------------------------------
-
-    /**
-     * What the asset's own name decides, with its declared size dropped: the coded rules alone, under the same order.
-     * The size arms consult it before claiming a row, so a key and the algorithm of the same name cannot be served
-     * opposite findings.
-     */
-    private PqcDecision nameDecision(PqcRuleInput input) {
-        Reading reading = new Reading(input.withoutMaterialSize());
-        List<PqcRuleCatalog.Entry> served = PqcRuleCatalog.servedFor(input.assetType());
-        List<PqcRuleOrder.Candidate> candidates = new ArrayList<>(served.size());
-        for (int position = 0; position < served.size(); position++) {
-            PqcRuleCatalog.Entry entry = served.get(position);
-            CodedRule coded = codedRules.get(entry.id());
-            if (coded != null) {
-                candidates.add(new PqcRuleOrder.Candidate(entry, position, coded.apply(reading, null), null, null));
-            }
-        }
-        return PqcRuleOrder.select(candidates).decision();
-    }
-
-    /**
-     * Whether the asset's own name is free of a weak-crypto finding, which gates only the weak size arm: a key under
-     * the floor is weak whatever an {@code unknown} name leaves open, while a {@code notReady} name is the finding
-     * itself, and a finding must reach the row whatever tier it was keyed on.
-     */
-    private boolean nameCarriesNoFinding(PqcRuleInput input) {
-        return nameDecision(input).verdict() != PqcVerdict.NOT_READY;
-    }
-
-    /**
-     * Whether the name leaves the key's strength to its size, which gates the ready and unsized arms: the name clears
-     * as ready, or names no family at all. The carve-out is the common case -- nearly every secret key in the corpus
-     * names no family and resolves to {@code FAMILY-UNRESOLVED}, so without it the arms would be empty. An ambiguous,
-     * uninstantiated or unresolved-hybrid name is a question no key length answers, so the name decides it. A name that
-     * would clear once a size is known -- an unsized {@code AES} -- leaves it to the size too.
-     */
-    private boolean nameLeavesStrengthToSize(PqcRuleInput input) {
-        PqcDecision byName = nameDecision(input);
-        return byName.verdict() == PqcVerdict.READY || PqcRules.FAMILY_UNRESOLVED.equals(byName.ruleId())
-                || PqcRules.SYMMETRIC_UNSIZED.equals(byName.ruleId());
     }
 
     // ---- What the coded rules read ------------------------------------------------------------------------------
@@ -371,8 +364,7 @@ public class PqcEvaluator {
             Integer ownSize = construction || nonKeyPrimitive || parameterSetUnregistered
                     ? null
                     : truncated(input, withinRatifiedSizeBand(input.parameterSet()));
-            this.recordedSize = recordedSizeBits(input,
-                    construction ? cipherKeySize(input, namedPrimitiveFamily) : ownSize);
+            this.recordedSize = construction ? cipherKeySize(input, namedPrimitiveFamily) : ownSize;
             PqcRuleInput withFamily = nameIsTheSoleWeakToken ? input.withAlgorithmFamily(family) : input;
             this.evidence = withFamily.withHybridComponents(genuineHybrid ? hybridComponents : List.of());
         }
@@ -603,7 +595,7 @@ public class PqcEvaluator {
                 "A symmetric or hash-based primitive whose recorded size is below the "
                         + PqcRules.MIN_SYMMETRIC_KEY_BITS
                         + "-bit floor this rule set holds symmetric and hash sizes to",
-                sizeEvidence(reading.input, reading.construction), reading.evidence, level);
+                sizeEvidence(reading.construction), reading.evidence, level);
     }
 
     private PqcDecision symmetricUnsized(Reading reading, Integer level) {
@@ -615,7 +607,7 @@ public class PqcEvaluator {
                 "A symmetric or hash-based primitive recorded without a size, in a family that also defines sizes "
                         + "below the " + PqcRules.MIN_SYMMETRIC_KEY_BITS + "-bit floor, so its strength cannot be "
                         + "affirmed",
-                sizeEvidence(reading.input, reading.construction), reading.evidence, level);
+                sizeEvidence(reading.construction), reading.evidence, level);
     }
 
     /**
@@ -632,8 +624,8 @@ public class PqcEvaluator {
         }
         FamilyClass ready = FamilyClass.QUANTUM_RESISTANT_SYMMETRIC;
         if (reading.recordedSize != null) {
-            return decision(ready.verdict(), ready.ruleId(), ready.reason(),
-                    sizeEvidence(reading.input, reading.construction), reading.evidence, level);
+            return decision(ready.verdict(), ready.ruleId(), ready.reason(), sizeEvidence(reading.construction),
+                    reading.evidence, level);
         }
         if (reading.nonKeyPrimitive) {
             return decision(ready.verdict(), ready.ruleId(),
@@ -794,26 +786,6 @@ public class PqcEvaluator {
     }
 
     /**
-     * The size the row records, from whichever slot carries it, and only inside the ratified size band.
-     *
-     * <p>
-     * {@code materialSize} counts only on a material row. A producer bug stamps the material block onto algorithms too,
-     * and there the row's own size is its parameter set -- a strayed size would otherwise decide {@code AES-64} ready
-     * and {@code AES-256} undersized. When a key's name spells a size too, the smaller decides: a declared size must
-     * not clear a key its own algorithm name fails.
-     *
-     * @param named the size the name records: a primitive's parameter set, cut to its truncation for a truncated
-     * digest, or a construction's cipher key length; {@code null} for a non-key primitive's output length or a number
-     * the family does not define
-     */
-    private static Integer recordedSizeBits(PqcRuleInput input, Integer named) {
-        if (input.assetType() == CryptographicAssetType.RELATED_CRYPTO_MATERIAL && input.materialSize() != null) {
-            return named == null ? input.materialSize() : Math.min(input.materialSize(), named);
-        }
-        return named;
-    }
-
-    /**
      * A truncated digest is as long as its truncation: {@code SHA-512/224} records 512 as its parameter set and 224 as
      * a marker, and its output is 224 bits.
      */
@@ -831,17 +803,10 @@ public class PqcEvaluator {
         return shortest;
     }
 
-    /** The slots {@link #recordedSizeBits} reads for this row, so the evidence names only the size that decided. */
-    private static List<String> sizeEvidence(PqcRuleInput input, boolean construction) {
-        List<String> fields = new ArrayList<>(List.of(PqcRules.ALGORITHM_FAMILY));
-        if (!construction) {
-            fields.add(PqcRules.PARAMETER_SET);
-        }
-        if (input.assetType() == CryptographicAssetType.RELATED_CRYPTO_MATERIAL) {
-            fields.add(PqcRules.MATERIAL_SIZE);
-        }
-        fields.add(PqcRules.VARIANT);
-        return List.copyOf(fields);
+    private static List<String> sizeEvidence(boolean construction) {
+        return construction
+                ? FAMILY_FIELDS
+                : List.of(PqcRules.ALGORITHM_FAMILY, PqcRules.PARAMETER_SET, PqcRules.VARIANT);
     }
 
     /**
@@ -885,31 +850,21 @@ public class PqcEvaluator {
     // ---- The input shape ------------------------------------------------------------------------------------------
 
     /**
-     * {@code hybridComponents} is re-derived, not read: it is out-of-key by construction and has no column.
-     *
-     * <p>
-     * A material row is judged by its own name and its stored properties, never by its family, size, curve or primitive
-     * columns. Those hold what {@code CryptoAssetIdentity} copied from the algorithm the row references and the key's
-     * own declared {@code size}: filter slots, not evidence. Read here, half an algorithm decided the key -- the family
-     * of {@code X25519-Kyber768} is {@code ECDH} and its hybrid components have no column, so a shared secret under it
-     * read {@code CLASSICAL-SHOR} on the classical half alone -- and a referenced size outranked the one the key's own
-     * name spells. So the family, the size and the primitive come from the name: a key named {@code SHAKE128} is an
-     * XOF's, and its 128 is an output strength rather than its length. Confined to material: on an algorithm row a null
-     * family is the normalizer's decision, a cipher suite above all, and stands.
+     * A material row's family and related identity columns are inventory filters. The key verdict uses the referenced
+     * algorithm's stored decision, with the size and type declared in the material payload.
      */
     public PqcRuleInput fromStoredRow(CryptoAssetIdentityFields fields, JsonNode mergedCryptoProperties) {
-        boolean material = fields.assetType() == CryptographicAssetType.RELATED_CRYPTO_MATERIAL;
-        String family = material
-                ? ratifiedFamily(normalizer.familyFromName(fields.name()))
-                : ratifiedFamily(fields.algorithmFamily());
-        Integer parameterSet = material ? sizeFromName(fields.name(), family) : parameterSet(fields.parameterSet());
-        String curve = material ? null : fields.curve();
-        String primitive = material ? primitiveTheNameSpells(fields.name(), family) : storedPrimitive(fields, family);
+        if (fields.assetType() == CryptographicAssetType.RELATED_CRYPTO_MATERIAL) {
+            return new PqcRuleInput(fields.assetType(), null, null, null, null, null, null, fields.name(), List.of(),
+                    materialType(mergedCryptoProperties), materialSize(mergedCryptoProperties), null);
+        }
+        String family = ratifiedFamily(fields.algorithmFamily());
         String secondary = normalizer.secondaryTokens(fields.name(), family);
         List<String> hybrid = normalizer.hybridComponents(fields.name(), family, secondary);
-        return new PqcRuleInput(fields.assetType(), family, parameterSet, curve, fields.mode(), fields.padding(),
-                variantOf(fields, secondary), fields.name(), hybrid, materialType(mergedCryptoProperties),
-                materialSize(mergedCryptoProperties), primitive);
+        return new PqcRuleInput(fields.assetType(), family, parameterSet(fields.parameterSet()), fields.curve(),
+                fields.mode(), fields.padding(), fields.variant(), fields.name(), hybrid,
+                materialType(mergedCryptoProperties), materialSize(mergedCryptoProperties),
+                storedPrimitive(fields, family));
     }
 
     /**
@@ -948,22 +903,6 @@ public class PqcEvaluator {
             return fromVariant;
         }
         return family == null ? null : normalizer.tables().primitiveDefaults().get(family);
-    }
-
-    /**
-     * Related material takes its variant from the secondary tokens of its name, because the weak-component doctrine
-     * reads that field and the material tier derives none of its own.
-     */
-    private static String variantOf(CryptoAssetIdentityFields fields, String secondaryTokens) {
-        if (fields.variant() != null || fields.assetType() != CryptographicAssetType.RELATED_CRYPTO_MATERIAL) {
-            return fields.variant();
-        }
-        return secondaryTokens == null || secondaryTokens.isEmpty() ? null : secondaryTokens;
-    }
-
-    private Integer sizeFromName(String name, String family) {
-        Integer spelled = normalizer.sizeTheFamilySpells(name, family);
-        return spelled != null ? spelled : normalizer.intrinsicParameterSet(name);
     }
 
     /**

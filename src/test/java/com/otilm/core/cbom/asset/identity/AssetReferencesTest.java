@@ -15,7 +15,7 @@ class AssetReferencesTest {
 
     @Test
     void aCertificateNamesItsKeyAndSignatureAlgorithmByTheDeprecatedFields() {
-        assertThat(AssetReferences.of(certificate("\"subjectPublicKeyRef\":\"k\",\"signatureAlgorithmRef\":\"s\"")))
+        assertThat(referencesOf(certificate("\"subjectPublicKeyRef\":\"k\",\"signatureAlgorithmRef\":\"s\"")))
                 .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
                 .containsExactly(tuple(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, "k"),
                         tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "s"));
@@ -26,15 +26,13 @@ class AssetReferencesTest {
      */
     @Test
     void aRelatedEntryReplacesTheDeprecatedFieldOfItsOwnKind() {
-        assertThat(AssetReferences
-                .of(certificate("\"subjectPublicKeyRef\":\"old\",\"signatureAlgorithmRef\":\"s\","
-                        + "\"relatedCryptographicAssets\":[{\"type\":\"PublicKey\",\"ref\":\"new\"}]")))
+        assertThat(referencesOf(certificate("\"subjectPublicKeyRef\":\"old\",\"signatureAlgorithmRef\":\"s\","
+                + "\"relatedCryptographicAssets\":[{\"type\":\"PublicKey\",\"ref\":\"new\"}]")))
                 .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
                 .containsExactly(tuple(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, "new"),
                         tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "s"));
-        assertThat(AssetReferences
-                .of(certificate(
-                        "\"relatedCryptographicAssets\":[{\"type\":\"signature-algorithm\",\"ref\":\"sig\"},{\"type\":\"algorithm\",\"ref\":\"x\"}]")))
+        assertThat(referencesOf(certificate(
+                "\"relatedCryptographicAssets\":[{\"type\":\"signature-algorithm\",\"ref\":\"sig\"},{\"type\":\"algorithm\",\"ref\":\"x\"}]")))
                 .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
                 .containsExactly(tuple(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "sig"));
     }
@@ -51,7 +49,7 @@ class AssetReferencesTest {
                 ]""".formatted(signatureRef, publicKeyRef));
 
         // when
-        List<AssetReferences.Reference> references = AssetReferences.of(certificate);
+        List<AssetReferences.Reference> references = referencesOf(certificate);
 
         // then
         assertThat(references)
@@ -71,7 +69,7 @@ class AssetReferencesTest {
                 .formatted(legacySignatureRef, genericAlgorithmRef));
 
         // when
-        List<AssetReferences.Reference> references = AssetReferences.of(certificate);
+        List<AssetReferences.Reference> references = referencesOf(certificate);
 
         // then
         assertThat(references)
@@ -90,7 +88,7 @@ class AssetReferencesTest {
                 ]""".formatted(signatureRef));
 
         // when
-        List<AssetReferences.Reference> references = AssetReferences.of(certificate);
+        List<AssetReferences.Reference> references = referencesOf(certificate);
 
         // then
         assertThat(references)
@@ -105,14 +103,12 @@ class AssetReferencesTest {
      */
     @Test
     void everyTypedEntryCountsWhateverItsRefLooksLike() {
-        assertThat(AssetReferences
-                .of(certificate(
-                        "\"relatedCryptographicAssets\":[{\"type\":\"publicKey\",\"ref\":\"k1\"},{\"type\":\"publicKey\",\"ref\":\"\"}]")))
+        assertThat(referencesOf(certificate(
+                "\"relatedCryptographicAssets\":[{\"type\":\"publicKey\",\"ref\":\"k1\"},{\"type\":\"publicKey\",\"ref\":\"\"}]")))
                 .extracting(AssetReferences.Reference::ref)
                 .containsExactly("k1", AssetReferences.UNUSABLE_REF);
-        assertThat(AssetReferences
-                .of(certificate(
-                        "\"subjectPublicKeyRef\":\"legacy\",\"relatedCryptographicAssets\":[{\"type\":\"publicKey\"}]")))
+        assertThat(referencesOf(certificate(
+                "\"subjectPublicKeyRef\":\"legacy\",\"relatedCryptographicAssets\":[{\"type\":\"publicKey\"}]")))
                 .describedAs("the array stated the key, so the legacy field does not stand in for it")
                 .isEmpty();
     }
@@ -123,7 +119,7 @@ class AssetReferencesTest {
                 + "{\"identifiers\":[\"0x13\",\"0x01\"],\"algorithms\":[\"aes\",\"sha\"]},"
                 + "{\"name\":\"LEGACY\",\"algorithms\":[\"sha\",\"rsa\"]},{\"algorithms\":[\"des\"]},{\"name\":\"EMPTY\"}]}}");
 
-        assertThat(AssetReferences.of(protocol))
+        assertThat(referencesOf(protocol))
                 .extracting(AssetReferences.Reference::ref, AssetReferences.Reference::suite)
                 .containsExactly(tuple("aes", "0x1301"), tuple("sha", "0x1301"), tuple("rsa", "LEGACY"),
                         tuple("des", "#3"));
@@ -131,13 +127,42 @@ class AssetReferencesTest {
 
     @Test
     void aReferenceThatCannotBeStoredIsDroppedAndAnAlgorithmMakesNone() {
-        assertThat(AssetReferences
-                .of(certificate("\"subjectPublicKeyRef\":\"bad\\uD800\",\"signatureAlgorithmRef\":\" \""))).isEmpty();
-        assertThat(AssetReferences.of(component("{\"assetType\":\"algorithm\",\"algorithmProperties\":{}}"))).isEmpty();
+        assertThat(referencesOf(certificate("\"subjectPublicKeyRef\":\"bad\\uD800\",\"signatureAlgorithmRef\":\" \"")))
+                .isEmpty();
+        assertThat(referencesOf(component("{\"assetType\":\"algorithm\",\"algorithmProperties\":{}}"))).isEmpty();
     }
 
     private static JsonNode certificate(String members) {
         return component("{\"assetType\":\"certificate\",\"certificateProperties\":{" + members + "}}");
+    }
+
+    @Test
+    void protocolAlgorithmReferencesMergeBothFormsAndIncludeIkev2KeyExchange() {
+        JsonNode legacy = component("""
+                {"assetType":"protocol","protocolProperties":{"cryptoRefArray":["legacy","legacy"]}}
+                """);
+        JsonNode current = component(
+                """
+                        {"assetType":"protocol","relatedCryptoMaterialProperties":{"algorithmRef":"stray"},"protocolProperties":{"cryptoRefArray":["legacy","typed","legacy"],
+                         "relatedCryptographicAssets":[{"type":"algorithm","ref":"typed"},{"type":"signatureAlgorithm","ref":"signature"},
+                           {"type":"public-key","ref":"key"}],
+                         "ikev2TransformTypes":{"ke":["kex","legacy"]}}}
+                        """);
+
+        assertThat(referencesOf(legacy))
+                .containsExactly(
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "legacy", null));
+        assertThat(referencesOf(current))
+                .containsExactly(
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "typed", null),
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "signature", null),
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "legacy", null),
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE, "kex", null),
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE, "legacy", null));
+    }
+
+    private static List<AssetReferences.Reference> referencesOf(JsonNode component) {
+        return AssetReferences.of(component, component.path("cryptoProperties").path("assetType").asText());
     }
 
     private static JsonNode component(String cryptoProperties) {
