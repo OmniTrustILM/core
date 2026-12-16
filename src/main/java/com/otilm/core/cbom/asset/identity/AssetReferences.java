@@ -133,7 +133,10 @@ public final class AssetReferences {
     private static void appendRefs(List<Reference> references, JsonNode array, CryptoAssetReferenceKind kind) {
         if (array.isArray()) {
             for (JsonNode node : array) {
-                textOf(node).ifPresent(ref -> references.add(new Reference(kind, ref, null)));
+                JsonNode reference = kind == CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE && node.isObject()
+                        ? node.get("algorithm")
+                        : node;
+                textOf(reference).ifPresent(ref -> references.add(new Reference(kind, ref, null)));
             }
         }
     }

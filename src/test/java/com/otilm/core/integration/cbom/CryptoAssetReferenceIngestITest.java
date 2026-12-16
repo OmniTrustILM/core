@@ -29,6 +29,8 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -275,8 +277,9 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
         assertThat(workList()).isEmpty();
     }
 
-    @Test
-    void storedTlsOffersAndIkev2ReferencesDecideTheirProtocols() {
+    @ParameterizedTest
+    @ValueSource(strings = {"[\"group-pq\"]", "[{\"algorithm\":\"group-pq\"}]"})
+    void storedTlsOffersAndIkev2ReferencesDecideTheirProtocols(String keyExchanges) {
         String group = SIGNATURE
                 .replace("alg-sig", "group-pq")
                 .replace("SHA256withRSA", "ML-KEM-768")
@@ -287,8 +290,8 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
                         "\"algorithms\":[\"alg-aes\"],\"tlsGroups\":[\"X25519MLKEM768\",\"x25519\"]");
         String ike = """
                 {"type":"cryptographic-asset","bom-ref":"ike","name":"IKEv2",
-                 "cryptoProperties":{"assetType":"protocol","protocolProperties":{"type":"ikev2","version":"2",
-                  "ikev2TransformTypes":{"ke":["group-pq"]}}}}""";
+                 "cryptoProperties":{"assetType":"protocol","protocolProperties":{"type":"ike","version":"2",
+                  "ikev2TransformTypes":{"ke":%s}}}}""".formatted(keyExchanges);
         ingest(AES, tls, ike, group);
         CryptoAsset tlsRow = namedAsset("tlsv1.3");
         assertThat(tlsRow.getPqcVerdict()).isEqualTo(PqcVerdict.NOT_READY);
@@ -300,6 +303,10 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
         assertThat(ikeRow.getPqcVerdict()).isEqualTo(PqcVerdict.READY);
         assertThat(ikeRow.getPqcReferencedAssetUuid()).isEqualTo(named("ml-kem-768"));
         assertThat(ikeRow.getPqcEvaluatedFields()).containsEntry("ikev2KeyExchangeRefs", List.of("group-pq"));
+        var recomputed = explainer.explain(ikeRow.getUuid()).orElseThrow().explanation().decision();
+        assertThat(recomputed.verdict()).isEqualTo(PqcVerdict.READY);
+        assertThat(recomputed.referencedAssetUuid()).isEqualTo(ikeRow.getPqcReferencedAssetUuid());
+        assertThat(recomputed.evaluatedFields()).isEqualTo(ikeRow.getPqcEvaluatedFields());
     }
 
     @Test

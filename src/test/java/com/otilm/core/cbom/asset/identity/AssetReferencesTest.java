@@ -161,6 +161,20 @@ class AssetReferencesTest {
                         new AssetReferences.Reference(CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE, "legacy", null));
     }
 
+    @Test
+    void structuredAlgorithmReferencesAreReadOnlyForIkev2KeyExchange() {
+        JsonNode protocol = component("""
+                {"assetType":"protocol","protocolProperties":{"type":"ike","version":"2",
+                 "cryptoRefArray":["legacy",{"algorithm":"ignored"}],
+                 "ikev2TransformTypes":{"ke":[{"algorithm":"kex"},{"group":31},{"algorithm":"kex"}]}}}
+                """);
+
+        assertThat(referencesOf(protocol))
+                .containsExactly(
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "legacy", null),
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE, "kex", null));
+    }
+
     private static List<AssetReferences.Reference> referencesOf(JsonNode component) {
         return AssetReferences.of(component, component.path("cryptoProperties").path("assetType").asText());
     }
