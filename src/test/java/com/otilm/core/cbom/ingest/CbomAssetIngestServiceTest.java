@@ -20,6 +20,7 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetReferenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.model.cbom.CbomHeaderCounts;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
 import com.otilm.core.model.cbom.ResolvedAssetReference;
@@ -32,6 +33,7 @@ import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,15 +49,18 @@ import org.springframework.dao.DataIntegrityViolationException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -215,6 +220,72 @@ class CbomAssetIngestServiceTest {
         assertThat(ingest(twoAlgorithms(), 1)).isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
 
         verify(stateWriter).markFailed(eq(CBOM), anyString());
+        verify(stateWriter, never()).markSynced(any(), any(), any());
+    }
+
+    @Test
+    void reextractsOnceWithAllKnownRefutations_whenCertificateConflictsSpanBatches() {
+        // given
+        String firstDigest = "ab".repeat(32);
+        String secondDigest = "cd".repeat(32);
+        String beforeConflict = "AES-256";
+        String betweenConflicts = "RSA-2048";
+        JsonNode document = CbomIngestTestFixtures
+                .documentOf(CbomIngestTestFixtures.algorithmWithRef(beforeConflict, "before"),
+                        certificateWithDigest("first", firstDigest),
+                        CbomIngestTestFixtures.algorithmWithRef(betweenConflicts, "between"),
+                        certificateWithDigest("second", secondDigest));
+        stubRetainedCertificateConflict(document, "first");
+        stubRetainedCertificateConflict(document, "second");
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        List<String> written = new ArrayList<>();
+        when(assetWriter.upsertIdentity(anyString(), any(), any())).thenAnswer(call -> {
+            written.add(call.getArgument(0));
+            return UUID.randomUUID();
+        });
+        List<Set<String>> retries = new ArrayList<>();
+        List<List<String>> writesBeforeRetry = new ArrayList<>();
+        CbomAssetExtractor extractor = spy(realExtractor());
+        doAnswer(call -> {
+            Set<String> refuted = call.getArgument(1);
+            if (!refuted.isEmpty()) {
+                retries.add(Set.copyOf(refuted));
+                writesBeforeRetry.add(List.copyOf(written));
+            }
+            return call.callRealMethod();
+        }).when(extractor).extract(eq(document), anySet());
+        String beforeKey = keyOfComponentNamed(document, beforeConflict);
+        String betweenKey = keyOfComponentNamed(document, betweenConflicts);
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = service(extractor)
+                .ingest(CBOM, document, SEEN_AT, CbomIngestTestFixtures.policy(1));
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(retries).containsExactly(Set.of("sha-256:" + firstDigest, "sha-256:" + secondDigest));
+        assertThat(writesBeforeRetry).containsExactly(List.of(beforeKey));
+        verify(assetRepository).findUuidByIdentityKey(betweenKey);
+    }
+
+    @Test
+    void stopsWithoutReextracting_whenALaterValidationBatchCannotTakeTheCbomLock() {
+        // given
+        JsonNode document = CbomIngestTestFixtures
+                .documentOf(certificateWithDigest("first", "ab".repeat(32)),
+                        certificateWithDigest("second", "cd".repeat(32)));
+        stubRetainedCertificateConflict(document, "first");
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true, false);
+        CbomAssetExtractor extractor = spy(realExtractor());
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = service(extractor)
+                .ingest(CBOM, document, SEEN_AT, CbomIngestTestFixtures.policy(1));
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.LOCKED_ELSEWHERE);
+        verify(extractor, never()).extract(eq(document), argThat(refuted -> !refuted.isEmpty()));
+        verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
         verify(stateWriter, never()).markSynced(any(), any(), any());
     }
 
@@ -1068,6 +1139,23 @@ class CbomAssetIngestServiceTest {
 
     private void whenUpsertReturnsAFreshUuid() {
         when(assetWriter.upsertIdentity(anyString(), any(), any())).thenAnswer(call -> UUID.randomUUID());
+    }
+
+    private void stubRetainedCertificateConflict(JsonNode document, String componentName) {
+        UUID incumbent = UUID.randomUUID();
+        when(assetRepository.findUuidByIdentityKey(keyOfComponentNamed(document, componentName)))
+                .thenReturn(Optional.of(incumbent));
+        when(sourceWriter.retainedCertificateFacts(incumbent))
+                .thenReturn(List.of(new CertificateFactFields("CN=incumbent.example", null, null, null, null, false)));
+    }
+
+    private static String certificateWithDigest(String name, String digest) {
+        return """
+                {"type":"cryptographic-asset","name":"%s",
+                 "cryptoProperties":{"assetType":"certificate",
+                                     "certificateProperties":{"subjectName":"CN=%s","issuerName":"CN=issuer"}},
+                 "properties":[{"name":"cdx:crypto:fingerprint","value":"%s"}]}
+                """.formatted(name, name, digest);
     }
 
     /** A row as the database holds it after the merge, with a payload the document being ingested does not carry. */

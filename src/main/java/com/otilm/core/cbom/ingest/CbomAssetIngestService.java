@@ -458,13 +458,27 @@ public class CbomAssetIngestService {
     private AssetWriteResult writeAssetBatches(UUID cbomUuid, List<CbomAssetExtractor.ExtractedAsset> assets,
             OffsetDateTime seenAt, int batchSize) {
         Set<UUID> written = new LinkedHashSet<>();
+        Set<String> refuted = new LinkedHashSet<>();
         for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(assets, batchSize)) {
-            AssetBatchResult result = transactionHandler
-                    .runInNewTransaction(() -> writeBatchUnderClusterLock(cbomUuid, batch, seenAt));
-            if (!result.refuted().isEmpty() || result.outcome() != BatchOutcome.WRITTEN) {
-                return new AssetWriteResult(result.outcome(), Set.of(), List.of(), result.refuted());
+            // After a conflict, collect the remaining known refutations before re-extracting the document.
+            boolean checkOnly = !refuted.isEmpty();
+            List<CbomAssetExtractor.ExtractedAsset> candidates = checkOnly ? batch.stream().filter(asset -> {
+                CbomAssetExtractor.CertificateClaim claim = asset.certificateClaim();
+                return claim != null && !claim.facts().isEmpty() && !refuted.contains(claim.digest());
+            }).toList() : batch;
+            if (candidates.isEmpty()) {
+                continue;
             }
+            AssetBatchResult result = transactionHandler
+                    .runInNewTransaction(() -> writeBatchUnderClusterLock(cbomUuid, candidates, seenAt, checkOnly));
+            if (result.outcome() != BatchOutcome.WRITTEN) {
+                return new AssetWriteResult(result.outcome(), Set.of(), List.of(), Set.of());
+            }
+            refuted.addAll(result.refuted());
             written.addAll(result.written());
+        }
+        if (!refuted.isEmpty()) {
+            return new AssetWriteResult(BatchOutcome.WRITTEN, Set.of(), List.of(), refuted);
         }
         long truncatedSources = assets
                 .stream()
@@ -550,6 +564,7 @@ public class CbomAssetIngestService {
 
     /** What one batch of asset writes did, for the loop that drives them. */
     private enum BatchOutcome {
+        /** The batch completed without a change in document state. */
         WRITTEN,
         /** Another node is ingesting the same CBOM: a skip, not a failure. The CBOM keeps owing an ingest. */
         LOCKED_ELSEWHERE,
@@ -599,10 +614,10 @@ public class CbomAssetIngestService {
     }
 
     /**
-     * One batch, inside the transaction that holds the cluster lock.
+     * Checks one batch under the cluster lock. Writes only when the pass still accepts sources and all claims hold.
      */
     private AssetBatchResult writeBatchUnderClusterLock(UUID cbomUuid, List<CbomAssetExtractor.ExtractedAsset> batch,
-            OffsetDateTime seenAt) {
+            OffsetDateTime seenAt, boolean checkOnly) {
         final BatchOutcome refused = claimBatch(cbomUuid);
         if (refused != null) {
             return new AssetBatchResult(refused, Set.of(), Set.of());
@@ -632,7 +647,7 @@ public class CbomAssetIngestService {
                 }
             });
         }
-        if (!refuted.isEmpty()) {
+        if (checkOnly || !refuted.isEmpty()) {
             return new AssetBatchResult(BatchOutcome.WRITTEN, Set.of(), refuted);
         }
         final List<CbomAssetExtractor.ExtractedAsset> ordered = batch
