@@ -31,6 +31,7 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.SupportedCertificateTypeDto;
+import com.otilm.api.model.core.raprofile.AttributeSetMergeMode;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileCertificateValidationSettingsUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileDto;
@@ -41,6 +42,7 @@ import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
 import com.otilm.core.dao.entity.ApprovalProfileRelation;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
@@ -101,6 +103,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -353,15 +356,74 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.UPDATE,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    // NOT_SUPPORTED opens no transaction, so the rollback rule S8989 asks for never applies.
+    @SuppressWarnings("java:S8989")
+    @OutsideTransaction
     public RaProfileDto updateRaProfileRequestAttributesConfiguration(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid, RaProfileCertificateRequestAttributesUpdateDto request)
             throws NotFoundException {
-        RaProfile raProfile = getRaProfileEntity(raProfileUuid);
+        // Each database step in a transaction of its own, so that no connection stays bound while the connector is
+        // asked which certificate types the authority issues.
+        // The row is locked while the profile and the attributes the lookup of the certificate types uses are read, so
+        // that a move between the two cannot pass the comparison under the lock.
+        record Checked(RaProfile raProfile, UUID connectorUuid, String attributes) {
+        }
+        Optional<Checked> read = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            raProfileRepository.findWithLockByUuid(raProfileUuid.getValue());
+            return raProfileRepository.findWithAuthorityByUuid(raProfileUuid.getValue()).map(found -> {
+                UUID connector = found.getAuthorityInstanceReference() != null
+                        ? found.getAuthorityInstanceReference().getConnectorUuid()
+                        : null;
+                return new Checked(found, connector, serializedAttributesOf(found.getUuid(), connector));
+            });
+        }));
+        Checked checked = read.orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+        RaProfile raProfile = checked.raProfile();
+        UUID connectorUuid = checked.connectorUuid();
+        String checkedAttributes = checked.attributes();
         requireUnderAuthority(raProfile, authorityUuid, raProfileUuid);
-        requestAttributeService.updateConfiguration(raProfile, request);
-        RaProfileDto dto = toDto(raProfile);
-        dto.setCertificateRequestAttributes(requestAttributeService.getConfiguration(raProfile));
-        return dto;
+        boolean configuresRequestAttributes = configuresRequestAttributes(request);
+        if (configuresRequestAttributes && issuesOnlyCvc(raProfile)) {
+            throw new ValidationException(
+                    "The RA profile issues only CVC certificates, whose request attributes are fixed, so it takes no "
+                            + "request attribute configuration of its own");
+        }
+        Optional<RaProfileDto> updated = transactionTemplate.execute(status -> {
+            requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
+            return raProfileRepository.findByUuid(raProfileUuid).map(entity -> {
+                requestAttributeService.updateConfiguration(entity, request);
+                RaProfileDto dto = toDto(entity);
+                dto.setCertificateRequestAttributes(requestAttributeService.getConfiguration(entity));
+                return dto;
+            });
+        });
+        return Objects.requireNonNull(updated).orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+    }
+
+    /** Whether the request sets anything about request attributes, as opposed to clearing it. */
+    private static boolean configuresRequestAttributes(RaProfileCertificateRequestAttributesUpdateDto request) {
+        return !Objects.requireNonNullElse(request.getRequestAttributes(), List.of()).isEmpty()
+                || request.getMergeMode() != null && request.getMergeMode() != AttributeSetMergeMode.STATIC_ONLY
+                || !Objects.requireNonNullElse(request.getValueSourceBindings(), List.of()).isEmpty()
+                || request.getExternalCsrValidationStrict() != null;
+    }
+
+    /**
+     * Whether the authority of the RA profile issues only CVC certificates. An authority without a connector issues
+     * none. A connector that cannot say is not taken for one that issues X.509, which would let a write through that
+     * the answer might forbid, so the failure reaches the caller.
+     *
+     * @throws CertificateTypesUnavailableException when the connector fails or its answer cannot be used
+     */
+    private boolean issuesOnlyCvc(RaProfile raProfile) {
+        if (raProfile.getAuthorityInstanceReference() == null) {
+            return false;
+        }
+        try {
+            return authorityCertificateTypes.supportedTypes(raProfile.getUuid()).equals(Set.of(CertificateType.CVC));
+        } catch (NotFoundException e) {
+            return false;
+        }
     }
 
     @Override
@@ -1284,16 +1346,27 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         }
     }
 
-    /** The authority of the RA profile and its attributes, as the lookup of the certificate types reads them. */
+    /**
+     * The authority of the RA profile and the attributes of both, as the lookup of the certificate types reads them.
+     */
     private String serializedAttributesOf(UUID raProfileUuid, UUID connectorUuid) {
         UUID authorityUuid = raProfileRepository.findAuthorityInstanceReferenceUuidByUuid(raProfileUuid).orElse(null);
         try {
-            return authorityUuid + ATTRIBUTE_SERIALIZER
-                    .writeValueAsString(attributeEngine
-                            .getObjectDataAttributesContent(ObjectAttributeContentInfo
-                                    .builder(Resource.RA_PROFILE, raProfileUuid)
-                                    .connector(connectorUuid)
-                                    .build()));
+            String authorityAttributes = authorityUuid == null
+                    ? ""
+                    : ATTRIBUTE_SERIALIZER
+                            .writeValueAsString(attributeEngine
+                                    .getObjectDataAttributesContent(ObjectAttributeContentInfo
+                                            .builder(Resource.AUTHORITY, authorityUuid)
+                                            .connector(connectorUuid)
+                                            .build()));
+            return authorityUuid + authorityAttributes
+                    + ATTRIBUTE_SERIALIZER
+                            .writeValueAsString(attributeEngine
+                                    .getObjectDataAttributesContent(ObjectAttributeContentInfo
+                                            .builder(Resource.RA_PROFILE, raProfileUuid)
+                                            .connector(connectorUuid)
+                                            .build()));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("The attributes of the RA Profile cannot be compared", e);
         }
