@@ -38,7 +38,7 @@ class CvcRequestAttributesTest {
         // given — a reference of country, mnemonic and sequence number
 
         // when
-        boolean accepted = pattern().matcher(reference).matches();
+        boolean accepted = compileHolderReferencePattern().matcher(reference).matches();
 
         // then
         assertThat(accepted).isTrue();
@@ -52,7 +52,7 @@ class CvcRequestAttributesTest {
         // mnemonic longer than 9 characters, or a mnemonic with a character beyond ASCII
 
         // when
-        boolean accepted = pattern().matcher(reference).matches();
+        boolean accepted = compileHolderReferencePattern().matcher(reference).matches();
 
         // then
         assertThat(accepted).isFalse();
@@ -60,7 +60,7 @@ class CvcRequestAttributesTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static Pattern pattern() {
+    private static Pattern compileHolderReferencePattern() {
         var constraint = (RegexpAttributeConstraint) CvcRequestAttributes
                 .holderReferenceAttribute()
                 .getConstraints()

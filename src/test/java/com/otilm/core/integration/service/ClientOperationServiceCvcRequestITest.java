@@ -139,7 +139,7 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
         request.setKeyUuid(key.getUuid());
         request.setTokenProfileUuid(key.getTokenProfile().getUuid());
         request.setSignatureAttributes(List.of());
-        request.setCsrAttributes(holderReference(HOLDER));
+        request.setCsrAttributes(buildHolderReferenceAttributes(HOLDER));
         request.setAttributes(List.of());
 
         // when
@@ -183,6 +183,31 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
         assertThatThrownBy(issuing).hasMessageContaining("required Data attribute holderReference is not provided");
     }
 
+    @Test
+    void refusesTheRequest_andStoresNone_whenTheKeyUsesAnotherCurveThanTheCvca() throws Exception {
+        // given
+        KeyPair otherCurve = PkiFixtures.keyPair("secp384r1");
+        CryptographicKey key = storeKey();
+        givenTheTokenSignsWith(otherCurve);
+        ClientCertificateIssueRequestDto request = new ClientCertificateIssueRequestDto();
+        request.setCertificateType(CertificateType.CVC);
+        request.setKeyUuid(key.getUuid());
+        request.setTokenProfileUuid(key.getTokenProfile().getUuid());
+        request.setSignatureAttributes(List.of());
+        request.setCsrAttributes(buildHolderReferenceAttributes(HOLDER));
+        request.setAttributes(List.of());
+        long requestsBefore = certificateRequestRepository.count();
+
+        // when
+        ThrowingCallable issuing = () -> clientOperationService
+                .issueCertificate(authority.authority().getSecuredParentUuid(), authority.raProfile().getSecuredUuid(),
+                        request, null);
+
+        // then
+        assertThatThrownBy(issuing).hasMessageContaining("domain parameters of the issuing CVCA");
+        assertThat(certificateRequestRepository.count()).isEqualTo(requestsBefore);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private void givenTheTokenSignsWith(KeyPair keyPair) throws Exception {
@@ -197,7 +222,7 @@ class ClientOperationServiceCvcRequestITest extends BaseSpringBootTest {
         });
     }
 
-    private static List<RequestAttribute> holderReference(String value) {
+    private static List<RequestAttribute> buildHolderReferenceAttributes(String value) {
         return List
                 .of(aCustomAttribute()
                         .withUuid(CvcRequestAttributes.HOLDER_REFERENCE_UUID)

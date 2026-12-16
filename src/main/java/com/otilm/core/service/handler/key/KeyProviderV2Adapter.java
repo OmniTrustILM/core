@@ -414,10 +414,6 @@ public class KeyProviderV2Adapter implements KeyProviderAdapter {
     }
 
     /**
-     * The request carries the token's and the profile's secrets, so the connector's words are dropped when the call
-     * does not succeed: a refusal is named by its error code, anything else is a failure.
-     */
-    /**
      * The request carries the token's and the profile's secrets, so the connector's words are replaced when the call
      * does not succeed, while the verdict callers classify the failure by (type, status, error code) is kept.
      */
@@ -432,6 +428,10 @@ public class KeyProviderV2Adapter implements KeyProviderAdapter {
         }
     }
 
+    /**
+     * The request carries the token's and the profile's secrets, so the connector's words are dropped when the call
+     * does not succeed: a refusal is named by its error code, anything else is a failure.
+     */
     private <S, T> T sendWithTokenSecrets(ConnectorCall<S, T> call, S request, String refusedFormat,
             String failedMessage) throws ConnectorServerException {
         try {

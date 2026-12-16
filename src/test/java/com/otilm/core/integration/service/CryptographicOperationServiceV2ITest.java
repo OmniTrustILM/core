@@ -997,7 +997,9 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         private CryptographicKey seedEcdsaKey(PublicKey publicKey) {
             return cryptographicKeySeeder
                     .seedKey("v2-ecdsa-key", profile, token,
-                            KeyItemSpec.signingPrivateKey(KeyAlgorithm.ECDSA).withKeyMeta(providerHandle("hsm-key-17")),
+                            KeyItemSpec
+                                    .signingPrivateKey(KeyAlgorithm.ECDSA)
+                                    .withKeyMeta(buildProviderHandle("hsm-key-17")),
                             KeyItemSpec
                                     .verifyingPublicKey(KeyAlgorithm.ECDSA)
                                     .withMaterial(KeyFormat.SPKI,
@@ -1063,7 +1065,7 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         key = cryptographicKeyRepository.save(key);
     }
 
-    private static List<MetadataAttribute> providerHandle(String opaqueHandle) {
+    private static List<MetadataAttribute> buildProviderHandle(String opaqueHandle) {
         MetadataAttributeV3 handle = new MetadataAttributeV3();
         handle.setUuid(UUID.randomUUID().toString());
         handle.setName("provider-handle");
@@ -1085,7 +1087,7 @@ class CryptographicOperationServiceV2ITest extends BaseSpringBootTest {
         value.setState(KeyState.ACTIVE);
         value.setEnabled(true);
         value.setUsage(List.of(KeyUsage.SIGN, KeyUsage.VERIFY, KeyUsage.ENCRYPT, KeyUsage.DECRYPT));
-        value.setKeyMeta(providerHandle(opaqueHandle));
+        value.setKeyMeta(buildProviderHandle(opaqueHandle));
         return cryptographicKeyItemRepository.save(value);
     }
 

@@ -2635,6 +2635,47 @@ class KeyProviderV2AdapterTest {
         }
 
         @Test
+        void keepsTheErrorCodeOfARefusal_andDropsItsWords_whenTheConnectorRefusesToSign() throws Exception {
+            // given
+            when(operationsClient.listSignAttributes(any(), any()))
+                    .thenReturn(List.of(dataAttributeDefinition("digest", true)));
+            when(operationsClient.signData(any(), any()))
+                    .thenThrow(new ConnectorProblemException(ProblemDetailExtended
+                            .fromErrorCode(ErrorCode.ATTRIBUTES_REJECTED, "refused for " + TOKEN_SECRET, null, null)));
+
+            // when
+            ConnectorProblemException refused = catchThrowableOfType(ConnectorProblemException.class,
+                    () -> adapter
+                            .signData(v2KeyItem(metadata("handle")),
+                                    signRequest(List.of(stringAttribute("digest", "SHA256")))));
+
+            // then
+            assertThat(refused).isNotNull();
+            assertThat(refused.getProblemDetail().getErrorCode()).isEqualTo(ErrorCode.ATTRIBUTES_REJECTED);
+            assertThat(refused).hasMessageNotContaining(TOKEN_SECRET);
+        }
+
+        @Test
+        void keepsTheErrorCodeOfARefusal_andDropsItsWords_whenTheConnectorRefusesTheSignatureSchema() throws Exception {
+            // given
+            when(operationsClient.listSignAttributes(any(), any()))
+                    .thenThrow(new ConnectorProblemException(ProblemDetailExtended
+                            .fromErrorCode(ErrorCode.VALIDATION_FAILED, "refused for " + TOKEN_SECRET, null, null)));
+
+            // when
+            ConnectorProblemException refused = catchThrowableOfType(ConnectorProblemException.class,
+                    () -> adapter
+                            .signData(v2KeyItem(metadata("handle")),
+                                    signRequest(List.of(stringAttribute("digest", "SHA256")))));
+
+            // then
+            assertThat(refused).isNotNull();
+            assertThat(refused.getProblemDetail().getErrorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+            assertThat(refused).hasMessageNotContaining(TOKEN_SECRET);
+            verify(operationsClient, never()).signData(any(), any());
+        }
+
+        @Test
         void readsStoredAttributesOnce_andResolvesThemForEachSignature() throws Exception {
             // given
             List<ObjectAttributeContent> tokenRows = List.of(storedRow("stored-token"));

@@ -43,7 +43,6 @@ import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
-import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.dao.entity.ApprovalProfileRelation;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
@@ -365,20 +364,20 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throws NotFoundException {
         // Each database step in a transaction of its own, so that no connection stays bound while the connector is
         // asked which certificate types the authority issues.
-        // Read together with the attributes the lookup of the certificate types uses, so that a move between the two
-        // cannot pass the comparison under the lock.
+        // The row is locked while the profile and the attributes the lookup of the certificate types uses are read, so
+        // that a move between the two cannot pass the comparison under the lock.
         record Checked(RaProfile raProfile, UUID connectorUuid, String attributes) {
         }
-        Checked checked = transactionTemplate
-                .execute(status -> raProfileRepository.findWithAuthorityByUuid(raProfileUuid.getValue()).map(found -> {
-                    UUID connector = found.getAuthorityInstanceReference() != null
-                            ? found.getAuthorityInstanceReference().getConnectorUuid()
-                            : null;
-                    return new Checked(found, connector, serializedAttributesOf(found.getUuid(), connector));
-                }).orElse(null));
-        if (checked == null) {
-            throw new NotFoundException(RaProfile.class, raProfileUuid);
-        }
+        Optional<Checked> read = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            raProfileRepository.findWithLockByUuid(raProfileUuid.getValue());
+            return raProfileRepository.findWithAuthorityByUuid(raProfileUuid.getValue()).map(found -> {
+                UUID connector = found.getAuthorityInstanceReference() != null
+                        ? found.getAuthorityInstanceReference().getConnectorUuid()
+                        : null;
+                return new Checked(found, connector, serializedAttributesOf(found.getUuid(), connector));
+            });
+        }));
+        Checked checked = read.orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
         RaProfile raProfile = checked.raProfile();
         UUID connectorUuid = checked.connectorUuid();
         String checkedAttributes = checked.attributes();
@@ -1413,12 +1412,6 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     private ConnectorCapabilityService connectorCapabilityService;
     private RenewalWindowWriter renewalWindowWriter;
     private RenewalInfoEnrolment renewalInfoEnrolment;
-    private CacheEvictor cacheEvictor;
-
-    @Autowired
-    public void setCacheEvictor(CacheEvictor cacheEvictor) {
-        this.cacheEvictor = cacheEvictor;
-    }
 
     @Autowired
     public void setRenewalInfoEnrolment(RenewalInfoEnrolment renewalInfoEnrolment) {

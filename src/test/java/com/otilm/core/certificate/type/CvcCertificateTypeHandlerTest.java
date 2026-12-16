@@ -1536,8 +1536,8 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             String request = generating
-                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC, signing,
-                            dvChain());
+                    .generateRequest(List.of(), buildHolderReferenceAttributes(HOLDER), CertificateRequestFormat.CVC,
+                            signing, readDvChain());
 
             // then
             CvcRequest parsed = CvcCodec.parseRequest(Base64.getDecoder().decode(request));
@@ -1554,8 +1554,8 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC, signing,
-                            List.of());
+                    .generateRequest(List.of(), buildHolderReferenceAttributes(HOLDER), CertificateRequestFormat.CVC,
+                            signing, List.of());
 
             // then
             assertThatThrownBy(generate)
@@ -1571,8 +1571,8 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC, signing,
-                            List.of(notCvc));
+                    .generateRequest(List.of(), buildHolderReferenceAttributes(HOLDER), CertificateRequestFormat.CVC,
+                            signing, List.of(notCvc));
 
             // then
             assertThatThrownBy(generate).isInstanceOf(ValidationException.class).hasMessageContaining("not a CVC");
@@ -1585,7 +1585,7 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), List.of(), CertificateRequestFormat.CVC, signing, dvChain());
+                    .generateRequest(List.of(), List.of(), CertificateRequestFormat.CVC, signing, readDvChain());
 
             // then
             assertThatThrownBy(generate).isInstanceOf(ValidationException.class).hasMessageContaining("missing");
@@ -1599,8 +1599,8 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), holderReference(lowerCaseCountry), CertificateRequestFormat.CVC,
-                            signing, dvChain());
+                    .generateRequest(List.of(), buildHolderReferenceAttributes(lowerCaseCountry),
+                            CertificateRequestFormat.CVC, signing, readDvChain());
 
             // then
             assertThatThrownBy(generate).isInstanceOf(ValidationException.class).hasMessageContaining(lowerCaseCountry);
@@ -1614,7 +1614,8 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), holderReference(HOLDER), x509Format, signing, dvChain());
+                    .generateRequest(List.of(), buildHolderReferenceAttributes(HOLDER), x509Format, signing,
+                            readDvChain());
 
             // then
             assertThatThrownBy(generate)
@@ -1630,8 +1631,8 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC,
-                            withAlternativeField, dvChain());
+                    .generateRequest(List.of(), buildHolderReferenceAttributes(HOLDER), CertificateRequestFormat.CVC,
+                            withAlternativeField, readDvChain());
 
             // then
             assertThatThrownBy(generate)
@@ -1643,12 +1644,13 @@ class CvcCertificateTypeHandlerTest {
         @Test
         void refuses_whenTheRequestNamesTwoHolderReferences() {
             // given
-            List<RequestAttribute> twoHolderReferences = new ArrayList<>(holderReference(HOLDER));
-            twoHolderReferences.addAll(holderReference("SEILMTERM00010"));
+            List<RequestAttribute> twoHolderReferences = new ArrayList<>(buildHolderReferenceAttributes(HOLDER));
+            twoHolderReferences.addAll(buildHolderReferenceAttributes("SEILMTERM00010"));
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), twoHolderReferences, CertificateRequestFormat.CVC, signing, dvChain());
+                    .generateRequest(List.of(), twoHolderReferences, CertificateRequestFormat.CVC, signing,
+                            readDvChain());
 
             // then
             assertThatThrownBy(generate)
@@ -1668,8 +1670,8 @@ class CvcCertificateTypeHandlerTest {
 
             // when
             ThrowingCallable generate = () -> generating
-                    .generateRequest(List.of(), holderReference(HOLDER), CertificateRequestFormat.CVC, signing,
-                            dvChain());
+                    .generateRequest(List.of(), buildHolderReferenceAttributes(HOLDER), CertificateRequestFormat.CVC,
+                            signing, readDvChain());
 
             // then
             assertThatThrownBy(generate)
@@ -1685,8 +1687,8 @@ class CvcCertificateTypeHandlerTest {
             return Stream
                     .of(arguments(new RequestSigning(key, profile, List.of(), UUID.randomUUID(), null, null)),
                             arguments(new RequestSigning(key, profile, List.of(), null, UUID.randomUUID(), null)),
-                            arguments(
-                                    new RequestSigning(key, profile, List.of(), null, null, holderReference(HOLDER))));
+                            arguments(new RequestSigning(key, profile, List.of(), null, null,
+                                    buildHolderReferenceAttributes(HOLDER))));
         }
 
         private void givenTheTokenSignsWith(KeyPair keyPair) throws Exception {
@@ -1701,7 +1703,7 @@ class CvcCertificateTypeHandlerTest {
             });
         }
 
-        private static List<RequestAttribute> holderReference(String value) {
+        private static List<RequestAttribute> buildHolderReferenceAttributes(String value) {
             return List
                     .of(aCustomAttribute()
                             .withUuid(CvcRequestAttributes.HOLDER_REFERENCE_UUID)
@@ -1710,7 +1712,7 @@ class CvcCertificateTypeHandlerTest {
                             .build());
         }
 
-        private List<ParsedCertificate> dvChain() {
+        private List<ParsedCertificate> readDvChain() {
             return List.of(generating.parseCertificate(read("dv.cvc-der")).orElseThrow());
         }
     }

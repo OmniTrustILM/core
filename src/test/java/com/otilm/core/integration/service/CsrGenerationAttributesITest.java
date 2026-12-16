@@ -278,14 +278,14 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // when
         ThrowingCallable saving = () -> raProfileService
-                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
                         x509Attributes);
 
         // then
         assertThatThrownBy(saving)
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("issues only CVC certificates");
-        assertThat(writerStoredSet(raProfile)).isEmpty();
+        assertThat(readStoredSet(raProfile)).isEmpty();
     }
 
     @Test
@@ -303,7 +303,7 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // when
         RaProfileDto updated = raProfileService
-                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
                         x509Attributes);
 
         // then
@@ -322,7 +322,7 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // when
         ThrowingCallable saving = () -> raProfileService
-                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
                         merging);
 
         // then
@@ -340,7 +340,7 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // when
         ThrowingCallable saving = () -> raProfileService
-                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
                         strict);
 
         // then
@@ -360,7 +360,7 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // when
         ThrowingCallable saving = () -> raProfileService
-                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
                         withBinding);
 
         // then
@@ -380,12 +380,12 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // when
         RaProfileDto updated = raProfileService
-                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
                         noAttributes);
 
         // then
         assertThat(updated.getCertificateRequestAttributes().getRequestAttributes()).isEmpty();
-        assertThat(writerStoredSet(raProfile)).isEmpty();
+        assertThat(readStoredSet(raProfile)).isEmpty();
     }
 
     @Test
@@ -405,12 +405,12 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // when
         ThrowingCallable saving = () -> raProfileService
-                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
                         x509Attributes);
 
         // then
         assertThatThrownBy(saving).isInstanceOf(CertificateTypesUnavailableException.class);
-        assertThat(writerStoredSet(raProfile)).isEmpty();
+        assertThat(readStoredSet(raProfile)).isEmpty();
     }
 
     @Test
@@ -433,14 +433,14 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // when
         ThrowingCallable saving = () -> raProfileService
-                .updateRaProfileRequestAttributesConfiguration(authorityOf(raProfile), securedUuidOf(raProfile),
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
                         x509Attributes);
 
         // then
         assertThatThrownBy(saving)
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("changed at the same time");
-        assertThat(writerStoredSet(raProfile)).isEmpty();
+        assertThat(readStoredSet(raProfile)).isEmpty();
     }
 
     @Test
@@ -519,15 +519,15 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
         return update;
     }
 
-    private static SecuredParentUUID authorityOf(RaProfile raProfile) {
+    private static SecuredParentUUID readAuthorityUuid(RaProfile raProfile) {
         return raProfile.getAuthorityInstanceReference().getSecuredParentUuid();
     }
 
-    private static SecuredUUID securedUuidOf(RaProfile raProfile) {
+    private static SecuredUUID readProfileUuid(RaProfile raProfile) {
         return raProfile.getSecuredUuid();
     }
 
-    private List<BaseAttribute> writerStoredSet(RaProfile raProfile) {
+    private List<BaseAttribute> readStoredSet(RaProfile raProfile) {
         return requestAttributeService.getStaticSet(raProfile);
     }
 }

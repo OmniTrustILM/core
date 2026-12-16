@@ -13,8 +13,8 @@ public record CvcSigningKey(byte[] publicKeyInfo, CvcSignatureAlgorithm algorith
 
     @Override
     public boolean equals(Object other) {
-        return other instanceof CvcSigningKey key && Arrays.equals(publicKeyInfo, key.publicKeyInfo)
-                && Objects.equals(algorithm, key.algorithm);
+        return other instanceof CvcSigningKey(byte[] otherPublicKeyInfo, CvcSignatureAlgorithm otherAlgorithm)
+                && Arrays.equals(publicKeyInfo, otherPublicKeyInfo) && Objects.equals(algorithm, otherAlgorithm);
     }
 
     @Override
