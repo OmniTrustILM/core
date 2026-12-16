@@ -405,19 +405,15 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
         // Each claimed digest is tried in turn. A refuted one must not suppress a sound one: a producer stamping the
         // same placeholder fingerprint on two certificates may still compute correct, distinct component hashes for
         // both, and falling straight through to the composite would strand them.
-        List<String> claimed = CertificateDigests.claimed(component, certificate);
         // Recorded rather than discarded: a row whose digest was refuted must be distinguishable from one that never
         // carried a digest at all, or the alias-repair refusal the guard column exists for cannot be implemented.
         boolean digestRefuted = false;
-        for (int index = 0; index < claimed.size(); index++) {
-            String digest = claimed.get(index);
-            if (refuted.contains(digest)) {
+        for (CertificateDigests.Claim claimed : CertificateDigests.claims(component, certificate)) {
+            if (refuted.contains(claimed.digest())) {
                 digestRefuted = true;
                 continue;
             }
-            boolean fromFingerprint = digest.equals(CertificateDigests.fingerprintDigest(certificate));
-            return new Tier("CRT|H|" + SPEC_ID + "|" + PreImageSlot.of(digest),
-                    fromFingerprint ? ChainStep.CRT_FINGERPRINT : ChainStep.CRT_COMPONENT_HASH, digestRefuted,
+            return new Tier("CRT|H|" + SPEC_ID + "|" + PreImageSlot.of(claimed.digest()), claimed.step(), digestRefuted,
                     List.of());
         }
 
