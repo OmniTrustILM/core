@@ -221,6 +221,8 @@ public class PqcEvaluator {
             name = "ECDH-" + name;
         } else if (offer.group() && FFDHE_GROUPS.contains(AsciiText.lookupKey(name))) {
             name = "DH-" + AsciiText.lookupKey(name).substring(5);
+        } else if (!offer.group() && "sm2sig-sm3".equals(AsciiText.fold(name))) {
+            name = "SM2-SM3";
         }
         ObjectNode component = JsonNodeFactory.instance.objectNode().put("name", name);
         component.putObject("cryptoProperties").put("assetType", "algorithm");
@@ -258,7 +260,7 @@ public class PqcEvaluator {
         }
         PqcDecision decision = table == null
                 ? decide(entry.id(), reading, level)
-                : table.matches().test(input)
+                : matchesTableRule(table, input, references)
                         ? decision(table.verdict(), entry.id(), table.reason(), table.readsFields(), input, level)
                         : null;
         if (decision != null) {
@@ -266,6 +268,12 @@ public class PqcEvaluator {
         }
         return new PqcRuleOrder.Candidate(entry, position, null, NOT_MATCHED,
                 projectEvidence(readsFieldsOf(entry), input, level, entry.id()));
+    }
+
+    private static boolean matchesTableRule(PqcRule rule, PqcRuleInput input, PqcReferences references) {
+        return rule.matches().test(input) && (!PqcRules.MATERIAL_SYMMETRIC_WEAK.equals(rule.id())
+                || PqcRules.isMaterial(PqcRules.SYMMETRIC_MATERIAL, input)
+                || ("key".equals(input.materialType()) && PqcReferenceRules.keyUsesSymmetricCipher(references)));
     }
 
     private PqcDecision decide(String ruleId, Reading reading, Integer level) {

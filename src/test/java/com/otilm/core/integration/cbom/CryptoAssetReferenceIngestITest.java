@@ -6,6 +6,7 @@ import com.otilm.api.model.core.cryptoasset.PqcVerdict;
 import com.otilm.core.cbom.ingest.CbomAssetDetachService;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
 import com.otilm.core.cbom.ingest.CbomIngestTestFixtures;
+import com.otilm.core.cbom.pqc.PqcDecision;
 import com.otilm.core.cbom.pqc.PqcVerdictExplainer;
 import com.otilm.core.cbom.pqc.PqcVerdictSweeper;
 import com.otilm.core.cbom.sync.CbomSyncPolicy;
@@ -153,7 +154,7 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
 
     /** A referrer's verdict is its target's, so a target evaluated after it puts it back on the sweep's work list. */
     @Test
-    void aTargetEvaluatedAfterItsReferrerPutsTheReferrerBackOnTheWorkList() {
+    void reoffersReferrer_whenTargetIsEvaluatedLater() {
         ingest(certificate("\"subjectPublicKeyRef\":\"key-rsa\""), KEY, SIGNATURE);
         UUID certificate = only(CryptographicAssetType.CERTIFICATE).getUuid();
         UUID key = named("rsa-2048 public key");
@@ -170,7 +171,7 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
      * {@code CURRENT_TIMESTAMP}. The certificate must come back once the key has moved, however the two stamps compare.
      */
     @Test
-    void aCertificateDecidedFromItsKeysSupersededVerdictComesBackAfterTheSameSweepRestampsTheKey() {
+    void reoffersCertificate_whenSameSweepRestampsItsKey() {
         ingest(certificate("\"subjectPublicKeyRef\":\"key-rsa\""), KEY, SIGNATURE);
         UUID certificate = only(CryptographicAssetType.CERTIFICATE).getUuid();
         UUID key = named("rsa-2048 public key");
@@ -196,7 +197,7 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
 
     /** A target that leaves the inventory changes what the referrer's verdict rests on, so the referrer comes back. */
     @Test
-    void aTargetThatLeavesTheInventoryPutsTheReferrerBackOnTheWorkList() {
+    void reoffersReferrer_whenReferenceTargetLeavesInventory() {
         ingest(certificate("\"subjectPublicKeyRef\":\"key-rsa\""), KEY, SIGNATURE);
         UUID certificate = only(CryptographicAssetType.CERTIFICATE).getUuid();
         UUID key = named("rsa-2048 public key");
@@ -212,7 +213,7 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
 
     /** An older observation of the same document keeps neither its payload nor its references. */
     @Test
-    void anOlderReplayLeavesTheReferencesOfTheNewerObservation() {
+    void preservesNewerReferences_whenOlderDocumentIsReplayed() {
         ingest(certificate("\"subjectPublicKeyRef\":\"key-rsa\""), KEY, SIGNATURE);
 
         JsonNode older = CbomIngestTestFixtures
@@ -227,7 +228,7 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
     }
 
     @Test
-    void aLegacyKeyReferencesItsAlgorithmEvenWhenItsNameClaimsPqcReadiness() {
+    void usesReferencedVerdict_whenLegacyKeyNameClaimsReadiness() {
         cbom.setSpecVersion("1.6");
         cbomRepository.save(cbom);
         String namedKey = KEY.replace("RSA-2048 public key", "slh-dsa-sha2-128s");
@@ -250,7 +251,29 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
     }
 
     @Test
-    void theSweepPropagatesAnAlgorithmChangeThroughTheTypedKeyReferenceToTheCertificate() {
+    void reportsNotReady_whenGenericKeyIsUndersizedForReadyCipher() {
+        String key = KEY
+                .replace("RSA-2048 public key", "opaque key")
+                .replace("public-key", "key")
+                .replace("2048", "64")
+                .replace("alg-sig", "alg-aes");
+        ingest(key, AES);
+
+        assertThat(namedAsset("aes-256-gcm").getPqcVerdict()).isEqualTo(PqcVerdict.READY);
+        CryptoAsset keyRow = namedAsset("opaque key");
+        assertThat(keyRow.getPqcVerdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(keyRow.getPqcRuleId()).isEqualTo("MATERIAL-SYMMETRIC-WEAK");
+        assertThat(keyRow.getPqcEvaluatedFields())
+                .containsEntry("materialType", "key")
+                .containsEntry("materialSize", 64);
+
+        var recomputed = explainer.explain(keyRow.getUuid()).orElseThrow().explanation().decision();
+        assertThat(recomputed.verdict()).isEqualTo(keyRow.getPqcVerdict());
+        assertThat(recomputed.evaluatedFields()).isEqualTo(keyRow.getPqcEvaluatedFields());
+    }
+
+    @Test
+    void propagatesVerdictToCertificate_whenTypedKeyAlgorithmChanges() {
         String pqSignature = SIGNATURE.replace("alg-sig", "pq-sig").replace("SHA256withRSA", "ML-DSA-87");
         String typedKey = KEY
                 .replace("RSA-2048 public key", "opaque public key")
@@ -277,40 +300,54 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
         assertThat(workList()).isEmpty();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"[\"group-pq\"]", "[{\"algorithm\":\"group-pq\"}]"})
-    void storedTlsOffersAndIkev2ReferencesDecideTheirProtocols(String keyExchanges) {
-        String group = SIGNATURE
-                .replace("alg-sig", "group-pq")
-                .replace("SHA256withRSA", "ML-KEM-768")
-                .replace("signature", "kem");
+    @Test
+    void selectsWeakestTlsGroup_whenProtocolOffersClassicalAndPostQuantumGroups() {
+        // given
         String tls = PROTOCOL
                 .replace(",\"not-in-this-document\"", "")
                 .replace("\"algorithms\":[\"alg-aes\"]",
                         "\"algorithms\":[\"alg-aes\"],\"tlsGroups\":[\"X25519MLKEM768\",\"x25519\"]");
+
+        // when
+        ingest(AES, tls);
+        CryptoAsset tlsRow = namedAsset("tlsv1.3");
+        PqcDecision recomputed = explainer.explain(tlsRow.getUuid()).orElseThrow().explanation().decision();
+
+        // then
+        assertThat(tlsRow.getPqcVerdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(tlsRow.getPqcEvaluatedFields()).containsEntry("tlsGroup", "x25519");
+        assertThat(recomputed.evaluatedFields()).isEqualTo(tlsRow.getPqcEvaluatedFields());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[\"group-pq\"]", "[{\"algorithm\":\"group-pq\"}]"})
+    void usesIkev2AlgorithmReference_whenKeyExchangeIsRecorded(String keyExchanges) {
+        // given
+        String group = SIGNATURE
+                .replace("alg-sig", "group-pq")
+                .replace("SHA256withRSA", "ML-KEM-768")
+                .replace("signature", "kem");
         String ike = """
                 {"type":"cryptographic-asset","bom-ref":"ike","name":"IKEv2",
                  "cryptoProperties":{"assetType":"protocol","protocolProperties":{"type":"ike","version":"2",
                   "ikev2TransformTypes":{"ke":%s}}}}""".formatted(keyExchanges);
-        ingest(AES, tls, ike, group);
-        CryptoAsset tlsRow = namedAsset("tlsv1.3");
-        assertThat(tlsRow.getPqcVerdict()).isEqualTo(PqcVerdict.NOT_READY);
-        assertThat(tlsRow.getPqcEvaluatedFields()).containsEntry("tlsGroup", "x25519");
-        assertThat(explainer.explain(tlsRow.getUuid()).orElseThrow().explanation().decision().evaluatedFields())
-                .isEqualTo(tlsRow.getPqcEvaluatedFields());
 
+        // when
+        ingest(ike, group);
         CryptoAsset ikeRow = namedAsset("ikev2");
+        PqcDecision recomputed = explainer.explain(ikeRow.getUuid()).orElseThrow().explanation().decision();
+
+        // then
         assertThat(ikeRow.getPqcVerdict()).isEqualTo(PqcVerdict.READY);
         assertThat(ikeRow.getPqcReferencedAssetUuid()).isEqualTo(named("ml-kem-768"));
         assertThat(ikeRow.getPqcEvaluatedFields()).containsEntry("ikev2KeyExchangeRefs", List.of("group-pq"));
-        var recomputed = explainer.explain(ikeRow.getUuid()).orElseThrow().explanation().decision();
         assertThat(recomputed.verdict()).isEqualTo(PqcVerdict.READY);
         assertThat(recomputed.referencedAssetUuid()).isEqualTo(ikeRow.getPqcReferencedAssetUuid());
         assertThat(recomputed.evaluatedFields()).isEqualTo(ikeRow.getPqcEvaluatedFields());
     }
 
     @Test
-    void aLegacyClassicalOfferCanDecideAlongsideTypedPostQuantumOffers() {
+    void selectsClassicalOffer_whenLegacyAndTypedReferencesCoexist() {
         String pq = SIGNATURE
                 .replace("alg-sig", "pq-ke")
                 .replace("SHA256withRSA", "ML-KEM-768")
@@ -335,7 +372,7 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
     }
 
     @Test
-    void cyclicKeyReferencesSettleAsUnresolved() {
+    void returnsUnknown_whenKeyReferencesCycle() {
         String first = KEY
                 .replace("key-rsa", "first")
                 .replace("alg-sig", "second")
@@ -472,7 +509,7 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
     }
 
     @Test
-    void withdrawingTheDocumentTakesItsReferencesWithIt() {
+    void removesSourceReferences_whenDocumentIsWithdrawn() {
         ingest(certificate("\"subjectPublicKeyRef\":\"key-rsa\""), KEY, SIGNATURE);
         assertThat(referenceRepository.count()).isEqualTo(2);
 

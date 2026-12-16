@@ -106,14 +106,14 @@ class PqcExplanationTest {
 
     /** A table rule missing from the catalogue would make every asset it decides unexplainable. */
     @Test
-    void everyTableRuleHasACatalogueEntry() {
+    void listsEveryTableRule_whenReadingCatalogue() {
         List<String> tableIds = PqcRules.rulesFor(null).stream().map(PqcRule::id).toList();
         assertThat(PqcRuleCatalog.entries().stream().map(PqcRuleCatalog.Entry::id)).containsAll(tableIds);
     }
 
     /** The exclusions are the rules that answer {@code notApplicable}, and nothing else is one. */
     @Test
-    void theExclusionsAreExactlyTheNotApplicableRules() {
+    void matchesExclusionsToNotApplicableRules_whenReadingCatalogue() {
         List<String> notApplicable = PqcRules
                 .rulesFor(null)
                 .stream()
@@ -133,7 +133,7 @@ class PqcExplanationTest {
     }
 
     @Test
-    void anAssetIsShownOnlyTheRulesItsTypeIsTestedAgainst() {
+    void listsOnlyApplicableRules_whenExplainingAnAsset() {
         assertThat(PqcRuleCatalog.servedFor(CryptographicAssetType.CERTIFICATE)).hasSize(5);
         assertThat(PqcRuleCatalog.servedFor(CryptographicAssetType.PROTOCOL)).hasSize(6);
         assertThat(PqcRuleCatalog.servedFor(CryptographicAssetType.UNROUTABLE)).isEmpty();
@@ -158,7 +158,7 @@ class PqcExplanationTest {
      * dispositions, their component variants, and the hybrid composed from any family.
      */
     @Test
-    void everyIdTheCodedPathsEmitHasAnAlgorithmEntry() {
+    void listsEveryEmittedRule_whenReadingAlgorithmCatalogue() {
         List<String> emitted = new ArrayList<>();
         for (FamilyClass family : FamilyClass.values()) {
             emitted.add(family.ruleId());

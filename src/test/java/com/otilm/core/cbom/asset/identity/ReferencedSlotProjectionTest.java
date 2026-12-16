@@ -295,7 +295,7 @@ class ReferencedSlotProjectionTest {
     }
 
     @Test
-    void theProjectedFamilyCannotStandInForAnAlgorithmVerdict() throws Exception {
+    void returnsUnknown_whenOnlyProjectedFamilyIsAvailable() throws Exception {
         PqcEvaluator evaluator = new PqcEvaluator(normalizer);
         NormalizedAsset key = keyed("crypto/key/api", PUBLIC_KEY, ALGORITHM);
 
@@ -317,8 +317,8 @@ class ReferencedSlotProjectionTest {
             "HMAC-RIPEMD, secret-key,    256, AES-256-GCM,       READY,     KEY-ALGORITHM",
             "HMAC-RIPEMD, secret-key,    256, HMAC-SHA256,       READY,     KEY-ALGORITHM",
             "session,     secret-key,     64, AES-256-GCM,       NOT_READY, MATERIAL-SYMMETRIC-WEAK"})
-    void aKeyTakesItsReferencedAlgorithmVerdictWithItsOwnSizeGuard(String keyName, String type, int size,
-            String algorithmName, PqcVerdict verdict, String ruleId) throws Exception {
+    void appliesKeySizeGuard_whenAlgorithmReferenceResolves(String keyName, String type, int size, String algorithmName,
+            PqcVerdict verdict, String ruleId) throws Exception {
         String key = """
                 {
                   "bom-ref": "crypto/key/k",
@@ -359,7 +359,7 @@ class ReferencedSlotProjectionTest {
     }
 
     @Test
-    void aCertificatesProjectedSlotsCannotStandInForItsVerdictReferences() throws Exception {
+    void keepsCertificateUnresolved_whenOnlyIdentitySlotsAreProjected() throws Exception {
         PqcEvaluator evaluator = new PqcEvaluator(normalizer);
 
         PqcDecision bare = evaluator
@@ -408,7 +408,7 @@ class ReferencedSlotProjectionTest {
 
     /** The key's own undersized declaration decides, in its slot and in its verdict. */
     @Test
-    void anUndersizedSecretKeyStaysWeakUnderAnAdequateAlgorithm() throws Exception {
+    void rejectsUndersizedSecret_whenReferencedAlgorithmIsAdequate() throws Exception {
         String secretKey = """
                 {
                   "bom-ref": "crypto/key/session",

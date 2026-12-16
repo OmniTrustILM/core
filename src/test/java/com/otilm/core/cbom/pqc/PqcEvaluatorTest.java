@@ -157,7 +157,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void aKeySizeDoesNotClearAnUnsizedReferencedAlgorithm() {
+    void returnsUnknown_whenReferencedAlgorithmIsUnsized() {
         PqcDecision key = keyVerdict(material("opaque key", "secret-key", 256), "AES/GCM/NoPadding");
         assertThat(key.verdict()).isEqualTo(PqcVerdict.UNKNOWN);
         assertThat(key.ruleId()).isEqualTo("KEY-ALGORITHM");
@@ -345,7 +345,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void aKeyUnderTheFloorIsWeakEvenIfItsReferencedAlgorithmIsIndeterminate() {
+    void appliesSizeFloor_whenReferencedAlgorithmIsIndeterminate() {
         PqcDecision undersized = keyVerdict(material("opaque key", "secret-key", 128), "AES-64");
         assertThat(undersized.verdict()).isEqualTo(PqcVerdict.NOT_READY);
         assertThat(undersized.ruleId()).isEqualTo("MATERIAL-SYMMETRIC-WEAK");
@@ -382,7 +382,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void aKeyReferencingAnXofStillReadsItsDeclaredLength() {
+    void checksDeclaredKeySize_whenKeyReferencesXof() {
         assertThat(keyVerdict(material("opaque key", "secret-key", 256), "SHAKE128").verdict())
                 .isEqualTo(PqcVerdict.READY);
         assertThat(keyVerdict(material("opaque key", "secret-key", 64), "SHAKE128").ruleId())
@@ -454,7 +454,7 @@ class PqcEvaluatorTest {
      * reads it, and the reason names the construction.
      */
     @Test
-    void aNonKeyPrimitiveNeverTakesAKeySizeRule() {
+    void ignoresLengthForKeyStrength_whenPrimitiveIsNotAKey() {
         for (String[] construction : new String[][]{
                 {"scrypt", "256"},
                 {"scrypt", "64"},
@@ -502,7 +502,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void anExclusionOutranksAReferencedAlgorithmVerdict() {
+    void excludesMaterial_whenTypeIsNotAKey() {
         PqcDecision decision = keyVerdict(material("DES-salt", "salt", 128), "DES");
         assertThat(decision.verdict()).isEqualTo(PqcVerdict.NOT_APPLICABLE);
         assertThat(decision.ruleId()).isEqualTo("MATERIAL-NOT-KEY");
@@ -529,11 +529,17 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void aGenericKeyDoesNotClaimSymmetricStrengthFromItsSize() {
-        assertThat(keyVerdict(material("opaque key", "key", 64), "RSA-2048").evaluatedFields())
+    void usesDeclaredKeySize_whenGenericKeyReferencesSymmetricCipher() {
+        JsonNode undersized = material("opaque key", "key", 64);
+        assertThat(keyVerdict(undersized, "AES-256").ruleId()).isEqualTo("MATERIAL-SYMMETRIC-WEAK");
+        assertThat(keyVerdict(undersized, "RSA-2048").evaluatedFields())
                 .containsEntry("referencedRuleId", "CLASSICAL-SHOR");
-        assertThat(keyVerdict(material("opaque key", "secret-key", 64), "AES-256").ruleId())
-                .isEqualTo("MATERIAL-SYMMETRIC-WEAK");
+        assertThat(keyVerdict(undersized, "ML-DSA-87").verdict()).isEqualTo(PqcVerdict.READY);
+        assertThat(keyVerdict(undersized, "SHA3-384").verdict()).isEqualTo(PqcVerdict.READY);
+        assertThat(verdictOf(undersized).verdict()).isEqualTo(PqcVerdict.UNKNOWN);
+
+        assertThat(keyVerdict(material("opaque key", "key", 256), "AES-256").ruleId()).isEqualTo("KEY-ALGORITHM");
+        assertThat(keyVerdict(material("opaque key", "key", null), "AES-256").ruleId()).isEqualTo("KEY-ALGORITHM");
     }
 
     /**
@@ -586,7 +592,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void aDeclaredKeySizeDoesNotClearAnUndersizedReferencedAlgorithm() {
+    void returnsNotReady_whenReferencedAlgorithmIsUndersized() {
         for (String undersized : new String[]{
                 "AES-128",
                 "AES128",
@@ -601,7 +607,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void anAdequateAlgorithmSizeIsEvidenceForTheReadyVerdict() {
+    void recordsSizeEvidence_whenAlgorithmMeetsSymmetricFloor() {
         PqcDecision algorithm = verdictOf(algorithm("AES-256"));
         assertThat(algorithm.ruleId()).isEqualTo("SYMMETRIC-READY");
         assertThat(algorithm.evaluatedFields()).containsEntry(PqcRules.PARAMETER_SET, 256);
@@ -635,7 +641,7 @@ class PqcEvaluatorTest {
      * over AES-128.
      */
     @Test
-    void aConstructionTagLengthIsNotItsKeySize() {
+    void ignoresTagLength_whenConstructionDeclaresTruncation() {
         for (String tagged : new String[]{"HMAC-SHA256-96", "HMAC-SHA-512/256"}) {
             assertThat(verdictOf(algorithm(tagged)).ruleId())
                     .describedAs("algorithm %s", tagged)
@@ -848,7 +854,7 @@ class PqcEvaluatorTest {
     // ---- related cryptographic material ----------------------------------------------------------------------------
 
     @Test
-    void aNameCannotDecideAnUnreferencedKeysReadiness() {
+    void returnsUnknown_whenKeyHasNoAlgorithmReference() {
         for (String name : List.of("RSA-2048", "ML-KEM-768", "slh-dsa-sha2-128s", "opaque key")) {
             PqcDecision key = verdictOf(material(name, "private-key", 2048));
             assertThat(key.verdict()).describedAs(name).isEqualTo(PqcVerdict.UNKNOWN);
@@ -858,7 +864,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void aSessionKeyTakesItsReferencedHybridVerdict() {
+    void inheritsHybridVerdict_whenSessionKeyReferencesAlgorithm() {
         PqcDecision ready = keyVerdict(material("opaque secret", "shared-secret", 256), "X25519-ML-KEM-768");
         assertThat(ready.verdict()).isEqualTo(PqcVerdict.READY);
         assertThat(ready.ruleId()).isEqualTo("KEY-ALGORITHM");
@@ -899,7 +905,7 @@ class PqcEvaluatorTest {
      * ({@code 32} is AES-256 in bytes), so such a size reads as absent rather than as a strength.
      */
     @Test
-    void anUndersizedSymmetricKeyIsNotReadyRatherThanUnknown() {
+    void appliesDeclaredSizeFloor_whenEvaluatingSymmetricKey() {
         PqcDecision weak = keyVerdict(material("k", "secret-key", 64), "AES-256");
         assertThat(weak.verdict()).isEqualTo(PqcVerdict.NOT_READY);
         assertThat(weak.ruleId()).isEqualTo("MATERIAL-SYMMETRIC-WEAK");
@@ -921,7 +927,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void aBrokenAlgorithmOutranksASecretKeysSize() {
+    void returnsNotReady_whenSecretKeyReferencesBrokenAlgorithm() {
         for (Integer statedSize : new Integer[]{56, 40, null, 256}) {
             PqcDecision key = keyVerdict(material("opaque key", "secret-key", statedSize), "DES");
             assertThat(key.verdict()).describedAs("DES at %s", statedSize).isEqualTo(PqcVerdict.NOT_READY);
@@ -941,7 +947,7 @@ class PqcEvaluatorTest {
      * stays unknown.
      */
     @Test
-    void aGenericKeyIsNotDeclaredOutsideTheQuestion() {
+    void returnsUnknown_whenGenericKeyHasNoAlgorithmReference() {
         assertThat(verdictOf(material("RSA-2048 Private Key", "key", 2048)).verdict())
                 .isNotEqualTo(PqcVerdict.NOT_APPLICABLE);
         assertThat(verdictOf(material("truststore.p12", "key", null)).ruleId()).isEqualTo("KEY-NO-ALGORITHM");
@@ -1046,7 +1052,7 @@ class PqcEvaluatorTest {
      * vocabulary's second reader and takes it as "the producer said nothing".
      */
     @Test
-    void aMaterialTypeOfUnknownReadsAsNoTypeStated() {
+    void readsNoType_whenMaterialTypeIsUnknown() {
         PqcDecision decision = keyVerdict(material("secret-key@4", "unknown", 128), "AES-256");
         assertThat(decision.ruleId()).isEqualTo("KEY-ALGORITHM");
         assertThat(decision.verdict()).isEqualTo(PqcVerdict.READY);
@@ -1326,7 +1332,7 @@ class PqcEvaluatorTest {
     }
 
     @Test
-    void aCamelCasedMaterialTypeReachesTheSameArm() {
+    void appliesSameSizeRule_whenMaterialTypeUsesCamelCase() {
         assertThat(keyVerdict(material("k", "secretKey", 128), "AES-256").ruleId())
                 .isEqualTo("MATERIAL-SYMMETRIC-WEAK");
         assertThat(keyVerdict(material("k", "SECRET_KEY", 128), "AES-256").ruleId())
@@ -1335,7 +1341,7 @@ class PqcEvaluatorTest {
 
     /** A size that overflows an int truncated to 128 and read as an adequate key. */
     @Test
-    void anOutOfRangeMaterialSizeIsAbsentRatherThanTruncated() {
+    void ignoresSize_whenDeclaredValueIsOutOfRange() {
         JsonNode huge = component("related-crypto-material", "k",
                 "{\"relatedCryptoMaterialProperties\":{\"type\":\"secret-key\",\"size\":4294967424}}");
         assertThat(keyVerdict(huge, "AES-256").ruleId()).isEqualTo("MATERIAL-SYMMETRIC-UNSIZED");
@@ -1362,11 +1368,14 @@ class PqcEvaluatorTest {
     }
 
     private PqcDecision keyVerdict(JsonNode key, String algorithm) {
-        PqcDecision target = verdictOf(algorithm(algorithm));
+        JsonNode component = algorithm(algorithm);
+        PqcDecision target = verdictOf(component);
+        String primitive = storedRow(normalizer.normalize(component).asset()).primitive();
         PqcReferences references = PqcReferences
                 .of(List
                         .of(new PqcReferences.Reference(CryptoAssetReferenceKind.KEY_ALGORITHM, "algorithm", null,
-                                new UUID(0, 1), CryptographicAssetType.ALGORITHM, target.verdict(), target.ruleId())),
+                                new UUID(0, 1), CryptographicAssetType.ALGORITHM, target.verdict(), target.ruleId(),
+                                primitive)),
                         List.of());
         return verdictOf(key, references);
     }

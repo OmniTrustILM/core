@@ -153,7 +153,7 @@ class PqcReferenceRulesTest {
      * whose condition did not hold says what kept it from holding, in terms of this asset's references.
      */
     @Test
-    void everyStepSaysWhatItFoundForTheReferencesTheAssetHas() {
+    void reportsReferenceSteps_whenExplainingCertificate() {
         PqcExplanation.Step readyKey = step(CryptographicAssetType.CERTIFICATE, "CERT-SUBJECT-KEY",
                 key(PqcVerdict.READY), dangling(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "gone"));
         assertThat(readyKey.outcome()).isEqualTo(PqcExplanationStepOutcome.MATCHED);
@@ -219,7 +219,7 @@ class PqcReferenceRulesTest {
     }
 
     @Test
-    void theWeakestTlsOfferDecidesWithItsGroupOrSignatureSchemeAsEvidence() {
+    void selectsWeakestTlsOffer_whenProtocolRecordsNegotiationOptions() {
         var hybrid = new PqcReferences.TlsOffer("X25519MLKEM768", "0x1302", true);
         var pqSignature = new PqcReferences.TlsOffer("ml_dsa_87", "0x1302", false);
         var classicalSignature = new PqcReferences.TlsOffer("rsa_pss_rsae_sha256", "0x1302", false);
@@ -243,6 +243,16 @@ class PqcReferenceRulesTest {
                 .isEqualTo(PqcVerdict.UNKNOWN);
     }
 
+    @Test
+    void reportsNotReady_whenTlsOffersSm2Signature() {
+        var hybrid = new PqcReferences.TlsOffer("X25519MLKEM768", "0x1302", true);
+        var signature = new PqcReferences.TlsOffer("sm2sig_sm3", "0x1302", false);
+
+        PqcDecision decision = withOffers(hybrid, signature);
+        assertThat(decision.verdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(decision.evaluatedFields()).containsEntry("tlsSignatureScheme", signature.name());
+    }
+
     private PqcDecision withOffers(PqcReferences.TlsOffer... offers) {
         PqcRuleInput input = input(CryptographicAssetType.PROTOCOL);
         PqcReferences references = PqcReferences.of(List.of(), List.of("0x1302"), List.of(offers));
@@ -252,7 +262,7 @@ class PqcReferenceRulesTest {
     }
 
     @Test
-    void aKeyAlgorithmCannotResolveToAnotherKeyOrItself() {
+    void returnsUnknown_whenAlgorithmReferenceTargetsKey() {
         PqcDecision decision = decide(CryptographicAssetType.RELATED_CRYPTO_MATERIAL,
                 new PqcReferences.Reference(CryptoAssetReferenceKind.KEY_ALGORITHM, "other-key", null, KEY,
                         CryptographicAssetType.RELATED_CRYPTO_MATERIAL, PqcVerdict.READY, "TARGET-RULE"));
@@ -263,7 +273,7 @@ class PqcReferenceRulesTest {
     }
 
     @Test
-    void aProtocolLevelAlgorithmCanEstablishAKeyAndAWeakAlternativeCanDecide() {
+    void selectsWeakestProtocolAlgorithm_whenAlternativesAreOffered() {
         var pq = new PqcReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "pq-kex", null, KEY,
                 CryptographicAssetType.ALGORITHM, PqcVerdict.READY, "TARGET-RULE", "kem");
         var classical = new PqcReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "ecdh", null, RSA,

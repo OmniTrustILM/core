@@ -53,6 +53,8 @@ final class PqcReferenceRules {
     /** The CycloneDX primitives that establish a key, as the primitive column stores them. */
     private static final Set<String> KEY_ESTABLISHMENT = Set.of("key-agree", "kem");
 
+    private static final Set<String> SYMMETRIC_CIPHERS = Set.of("block-cipher", "stream-cipher", "ae");
+
     private static final List<String> CERTIFICATE_RESOLVED_FIELDS = List
             .of(PqcRules.ASSET_TYPE, PqcRules.SUBJECT_PUBLIC_KEY_REF, PqcRules.SIGNATURE_ALGORITHM_REF,
                     PqcRules.REFERENCED_RULE_ID);
@@ -122,6 +124,12 @@ final class PqcReferenceRules {
 
     static boolean hasKeyAlgorithm(PqcReferences references) {
         return Contribution.of(references.keyAlgorithms()).resolved != null;
+    }
+
+    static boolean keyUsesSymmetricCipher(PqcReferences references) {
+        PqcReferences.Reference algorithm = Contribution.of(references.keyAlgorithms()).resolved;
+        return algorithm != null && FamilyClass.QUANTUM_RESISTANT_SYMMETRIC.ruleId().equals(algorithm.targetRuleId())
+                && algorithm.targetPrimitive() != null && SYMMETRIC_CIPHERS.contains(algorithm.targetPrimitive());
     }
 
     /** What one rule says about the asset's references, or {@code null} when its condition does not hold. */

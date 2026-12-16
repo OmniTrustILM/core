@@ -227,8 +227,7 @@ public final class PqcRules {
                                         + " bits; Grover's algorithm halves its strength but does not break it",
                                 SYMMETRIC_MATERIAL_FIELDS),
                         new PqcRule(MATERIAL_SYMMETRIC_WEAK,
-                                input -> isMaterial(SYMMETRIC_MATERIAL, input) && input.materialSize() != null
-                                        && input.materialSize() < MIN_SYMMETRIC_KEY_BITS,
+                                input -> input.materialSize() != null && input.materialSize() < MIN_SYMMETRIC_KEY_BITS,
                                 PqcVerdict.NOT_READY,
                                 "A symmetric key whose declared size is below the " + MIN_SYMMETRIC_KEY_BITS
                                         + "-bit floor this rule set holds symmetric keys to",

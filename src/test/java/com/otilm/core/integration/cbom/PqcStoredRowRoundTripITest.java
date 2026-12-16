@@ -140,7 +140,7 @@ class PqcStoredRowRoundTripITest extends BaseSpringBootTest {
      * merge elects the richest payload. The verdict is read off the elected payload, whichever producer sent it.
      */
     @Test
-    void producersDisagreeingAboutASizeDecideFromTheElectedPayload() {
+    void usesElectedSize_whenProducersDisagree() {
         UUID rich = ingest(material("vault-key-2024",
                 "\"id\":\"vault-key-2024\",\"size\":64,\"state\":\"active\",\"format\":\"raw\",\"algorithmRef\":\"aes\""),
                 firstCbom);

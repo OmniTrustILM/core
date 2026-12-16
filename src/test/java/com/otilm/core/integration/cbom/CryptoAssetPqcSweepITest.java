@@ -256,7 +256,7 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
      * evaluated alone would write the verdict computed without it and stamp the row current.
      */
     @Test
-    void aPayloadLandingBetweenReadAndWriteKeepsTheRowOnTheWorkList() {
+    void keepsAssetStale_whenPayloadChangesBeforeStamp() {
         UUID uuid = upsertMaterial("vault-key-2024");
         PqcStaleVerdictRow read = staleRow(uuid);
         assertThat(read.mergedCryptoPropertiesJson()).describedAs("read before any payload landed").isNull();
@@ -317,7 +317,7 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
      * no longer has, and a work list of never-evaluated rows alone would never offer it again.
      */
     @Test
-    void aPayloadLandingAfterTheStampPutsTheRowBackOnTheWorkList() {
+    void reoffersAsset_whenPayloadChangesAfterStamp() {
         UUID uuid = upsertMaterial("vault-key-2024");
         sweeper.sweep();
         assertThat(asset(uuid).getPqcEvaluatedAt()).isNotNull();

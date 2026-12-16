@@ -14,7 +14,7 @@ class AssetReferencesTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
-    void aCertificateNamesItsKeyAndSignatureAlgorithmByTheDeprecatedFields() {
+    void readsLegacyReferences_whenCertificateUsesDeprecatedFields() {
         assertThat(referencesOf(certificate("\"subjectPublicKeyRef\":\"k\",\"signatureAlgorithmRef\":\"s\"")))
                 .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
                 .containsExactly(tuple(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, "k"),
@@ -25,7 +25,7 @@ class AssetReferencesTest {
      * One kind at a time: the 1.7 key entry replaces the 1.6 key field, and leaves the 1.6 signature field standing.
      */
     @Test
-    void aRelatedEntryReplacesTheDeprecatedFieldOfItsOwnKind() {
+    void prefersTypedReferences_whenCertificateFieldsOverlap() {
         assertThat(referencesOf(certificate("\"subjectPublicKeyRef\":\"old\",\"signatureAlgorithmRef\":\"s\","
                 + "\"relatedCryptographicAssets\":[{\"type\":\"PublicKey\",\"ref\":\"new\"}]")))
                 .extracting(AssetReferences.Reference::kind, AssetReferences.Reference::ref)
@@ -102,7 +102,7 @@ class AssetReferencesTest {
      * like, so the deprecated field is not consulted, and two entries stay ambiguous even when one ref is unusable.
      */
     @Test
-    void everyTypedEntryCountsWhateverItsRefLooksLike() {
+    void honorsTypedKeySlots_whenReferencesAreUnusable() {
         assertThat(referencesOf(certificate(
                 "\"relatedCryptographicAssets\":[{\"type\":\"publicKey\",\"ref\":\"k1\"},{\"type\":\"publicKey\",\"ref\":\"\"}]")))
                 .extracting(AssetReferences.Reference::ref)
@@ -114,7 +114,7 @@ class AssetReferencesTest {
     }
 
     @Test
-    void aProtocolNamesEachDistinctSuiteAlgorithmOnceUnderTheFirstSuiteThatNamesIt() {
+    void attributesAlgorithmsToFirstSuite_whenSuitesRepeatThem() {
         JsonNode protocol = component("{\"assetType\":\"protocol\",\"protocolProperties\":{\"cipherSuites\":["
                 + "{\"identifiers\":[\"0x13\",\"0x01\"],\"algorithms\":[\"aes\",\"sha\"]},"
                 + "{\"name\":\"LEGACY\",\"algorithms\":[\"sha\",\"rsa\"]},{\"algorithms\":[\"des\"]},{\"name\":\"EMPTY\"}]}}");
@@ -126,7 +126,7 @@ class AssetReferencesTest {
     }
 
     @Test
-    void aReferenceThatCannotBeStoredIsDroppedAndAnAlgorithmMakesNone() {
+    void returnsNoReferences_whenComponentHasNoUsableReference() {
         assertThat(referencesOf(certificate("\"subjectPublicKeyRef\":\"bad\\uD800\",\"signatureAlgorithmRef\":\" \"")))
                 .isEmpty();
         assertThat(referencesOf(component("{\"assetType\":\"algorithm\",\"algorithmProperties\":{}}"))).isEmpty();
@@ -137,7 +137,7 @@ class AssetReferencesTest {
     }
 
     @Test
-    void protocolAlgorithmReferencesMergeBothFormsAndIncludeIkev2KeyExchange() {
+    void mergesProtocolReferences_whenBothFormatsArePresent() {
         JsonNode legacy = component("""
                 {"assetType":"protocol","protocolProperties":{"cryptoRefArray":["legacy","legacy"]}}
                 """);

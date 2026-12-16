@@ -55,7 +55,7 @@ class CryptoAssetPqcReferencesMigrationTest {
     }
 
     @Test
-    void aFreshInventoryAcceptsTheNewReferenceKinds() throws SQLException {
+    void acceptsNewReferenceKinds_whenInventoryIsFresh() throws SQLException {
         String schema = "fresh_inventory";
         Flyway flyway = flyway(schema, ALGORITHM_REFERENCES);
 
@@ -65,7 +65,7 @@ class CryptoAssetPqcReferencesMigrationTest {
     }
 
     @Test
-    void anUpgradeReoffersCurrentKeyAndProtocolContributionsOnlyOnce() throws SQLException {
+    void requeuesCurrentContributionsOnce_whenInventoryIsUpgraded() throws SQLException {
         String schema = "upgraded_inventory";
         flyway(schema, ORIGINAL_REFERENCES).migrate();
         execute(schema,

@@ -38,7 +38,7 @@ class PqcEvidenceAllowlistTest {
     private final PqcEvaluator evaluator = new PqcEvaluator(normalizer);
 
     @Test
-    void everyRuleDeclaresOnlyAllowlistedFields() {
+    void usesOnlyAllowlistedFields_whenEvaluatingRules() {
         assertThat(PqcRules.rulesFor(normalizer))
                 .allSatisfy(rule -> assertThat(PqcRules.EVIDENCE_FIELDS)
                         .describedAs("rule %s declares %s", rule.id(), rule.readsFields())
