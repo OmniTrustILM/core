@@ -9,6 +9,7 @@ import com.otilm.core.api.ExceptionHandlingAdvice;
 import com.otilm.core.exception.DanglingReferenceException;
 import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.signing.engine.error.ConnectorRefusalClassifier;
+import com.otilm.core.util.BeautificationUtil;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,8 @@ public class ProblemDtoExceptionHandlingAdvice {
     private static final String CONNECTOR_REFUSED = "The connector refused the request.";
     private static final String IDENTIFIER = "identifier";
     private static final String SET_ELEMENT = "[]";
+    private static final String SIGNING_PROFILE = "The Signing Profile";
+    private static final String SIGNING_REQUEST = "The signing request";
 
     /** A field path inside one item of a signing request, such as {@code items[1].data}. */
     private static final Pattern ITEM_FIELD = Pattern.compile("(items\\[\\d+])\\.(.+)");
@@ -67,7 +70,7 @@ public class ProblemDtoExceptionHandlingAdvice {
     @ExceptionHandler(ValidationException.class)
     public ResponseEntity<?> handleValidationException(ValidationException ex, HandlerMethod handler) {
         return answersProblemDto(handler)
-                ? validationRefusal(ex)
+                ? validationRefusal(ex, refusedSubjectOf(handler))
                 : ResponseEntity.unprocessableContent().body(globalAdvice.handleValidationException(ex));
     }
 
@@ -88,6 +91,13 @@ public class ProblemDtoExceptionHandlingAdvice {
 
     private static boolean answersProblemDto(HandlerMethod handler) {
         return handler.hasMethodAnnotation(AnswersProblemDto.class);
+    }
+
+    /** A profile save refuses the Signing Profile, while native signing refuses the caller's request. */
+    private static String refusedSubjectOf(HandlerMethod handler) {
+        return SigningProfileControllerImpl.class.isAssignableFrom(handler.getBeanType())
+                ? SIGNING_PROFILE
+                : SIGNING_REQUEST;
     }
 
     /**
@@ -142,11 +152,11 @@ public class ProblemDtoExceptionHandlingAdvice {
         return identifier instanceof String text && !text.isBlank() ? text : null;
     }
 
-    private static ResponseEntity<ProblemDto> validationRefusal(ValidationException ex) {
+    private static ResponseEntity<ProblemDto> validationRefusal(ValidationException ex, String subject) {
         LOG.info("HTTP 422: {}", ex.getMessage());
         List<ProblemCauseDto> causes = ex.getErrors().stream().map(ProblemDtoExceptionHandlingAdvice::causeOf).toList();
         return ProblemDtoResponses
-                .refusal("The Signing Profile has %s.".formatted(counted(causes.size(), "problem")), causes);
+                .refusal("%s has %s.".formatted(subject, BeautificationUtil.counted(causes.size(), "problem")), causes);
     }
 
     private static ProblemCauseDto causeOf(ValidationError error) {
@@ -166,9 +176,5 @@ public class ProblemDtoExceptionHandlingAdvice {
         LOG.warn("HTTP 422: {} {}", ex.getFullMessage(false), ex.getProblemDetail());
         List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(ex.getProblemDetail());
         return ProblemDtoResponses.refusal(ConnectorRefusalClassifier.summaryOf(causes, CONNECTOR_REFUSED), causes);
-    }
-
-    private static String counted(long count, String noun) {
-        return count == 1 ? "1 " + noun : count + " " + noun + "s";
     }
 }

@@ -3121,8 +3121,8 @@ class AttributeEngineITest extends BaseSpringBootTest {
         void namesTheAttributeWithItsDefinitionsMessage_whenItsContentBreaksAConstraint() {
             // given
             var definitionsMessage = "Unicode version must be six digits";
-            DataAttributeV3 definition = aDefinitionRequiringSixDigits(definitionsMessage);
-            var notSixDigits = requestWithContent(definition, "abc");
+            DataAttributeV3 definition = buildDefinitionRequiringSixDigits(definitionsMessage);
+            var notSixDigits = buildRequestWithContent(definition, "abc");
             publish(null, null, definition);
 
             // when
@@ -3140,8 +3140,8 @@ class AttributeEngineITest extends BaseSpringBootTest {
         void namesTheAttributeInTheMessage_whenItsContentBreaksAConstraint() {
             // given
             var definitionsMessage = "Unicode version must be six digits";
-            DataAttributeV3 definition = aDefinitionRequiringSixDigits(definitionsMessage);
-            var notSixDigits = requestWithContent(definition, "abc");
+            DataAttributeV3 definition = buildDefinitionRequiringSixDigits(definitionsMessage);
+            var notSixDigits = buildRequestWithContent(definition, "abc");
             publish(null, null, definition);
 
             // when
@@ -3167,13 +3167,13 @@ class AttributeEngineITest extends BaseSpringBootTest {
                     .toList();
         }
 
-        private static DataAttributeV3 aDefinitionRequiringSixDigits(String errorMessage) {
+        private static DataAttributeV3 buildDefinitionRequiringSixDigits(String errorMessage) {
             DataAttributeV3 definition = aDataAttribute().withName("unicodeVersion").build();
             definition.setConstraints(List.of(new RegexpAttributeConstraint(null, errorMessage, "^[0-9]{6}$")));
             return definition;
         }
 
-        private static RequestAttribute requestWithContent(DataAttributeV3 definition, String content) {
+        private static RequestAttribute buildRequestWithContent(DataAttributeV3 definition, String content) {
             return aCustomAttribute()
                     .withUuid(UUID.fromString(definition.getUuid()))
                     .withName(definition.getName())

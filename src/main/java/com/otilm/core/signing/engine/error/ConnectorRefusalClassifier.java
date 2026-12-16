@@ -6,6 +6,7 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.common.error.ErrorCode;
 import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.error.ProblemDetailExtended;
+import com.otilm.core.util.BeautificationUtil;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +53,14 @@ public final class ConnectorRefusalClassifier {
 
         public Classification(SigningEngineFailure failure, String clientMessage) {
             this(failure, clientMessage, List.of());
+        }
+
+        /**
+         * The text the caller reads. A refusal the caller can fix counts the attributes its causes name, as the caller
+         * receives those causes beside it.
+         */
+        public String summary() {
+            return failure.isCallerFault() ? summaryOf(causes, clientMessage) : clientMessage;
         }
     }
 
@@ -104,7 +113,7 @@ public final class ConnectorRefusalClassifier {
         long refused = causes.stream().map(ProblemCauseDto::getName).filter(Objects::nonNull).distinct().count();
         return refused == 0
                 ? fallback
-                : "The connector refuses %d %s.".formatted(refused, refused == 1 ? "attribute" : "attributes");
+                : "The connector refuses %s.".formatted(BeautificationUtil.counted(refused, "attribute"));
     }
 
     /**

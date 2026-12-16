@@ -288,6 +288,32 @@ class ConnectorRefusalClassifierTest {
             assertThat(summary).isEqualTo(ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
         }
 
+        @Test
+        void summarisesByCount_whenTheCallerCanFixTheRefusal() {
+            // given
+            var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
+            var rejectedAttributes = problemRefusal(ErrorCode.ATTRIBUTES_REJECTED, List.of(blankText));
+
+            // when
+            String summary = ConnectorRefusalClassifier.classify(rejectedAttributes, UNCLASSIFIED).summary();
+
+            // then
+            assertThat(summary).isEqualTo("The connector refuses 1 attribute.");
+        }
+
+        @Test
+        void keepsTheCodesTitle_whenAMisconfigurationNamesAnAttribute() {
+            // given
+            var unsupportedLevel = new ProblemCauseDto("signatureLevel", "PAdES-B-LTA is not supported");
+            var unsupportedParameter = problemRefusal(ErrorCode.PARAMETER_UNSUPPORTED, List.of(unsupportedLevel));
+
+            // when
+            String summary = ConnectorRefusalClassifier.classify(unsupportedParameter, UNCLASSIFIED).summary();
+
+            // then
+            assertThat(summary).isEqualTo(ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
 
         private static Classification buildRefusalWithItsTitle(SigningEngineFailure failure, ErrorCode errorCode) {

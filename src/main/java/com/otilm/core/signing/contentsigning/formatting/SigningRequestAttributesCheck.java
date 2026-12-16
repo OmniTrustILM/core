@@ -13,6 +13,7 @@ import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.core.signing.engine.error.SigningEngineException;
 import com.otilm.core.signing.engine.error.SigningEngineFailure;
 import com.otilm.core.util.AttributeDefinitionUtils;
+import com.otilm.core.util.BeautificationUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -43,8 +44,8 @@ public final class SigningRequestAttributesCheck {
             Set<String> allowed, List<RequestAttribute> requested) throws SigningEngineException {
         List<ProblemCauseDto> causes = refusals(definitions, allowed, requested);
         if (!causes.isEmpty()) {
-            String summary = "Signing Profile '%s' refuses %d request %s."
-                    .formatted(profileName, causes.size(), causes.size() == 1 ? "attribute" : "attributes");
+            String summary = "Signing Profile '%s' refuses %s."
+                    .formatted(profileName, BeautificationUtil.counted(causes.size(), "request attribute"));
             String reasons = causes.stream().map(ProblemCauseDto::getReason).collect(Collectors.joining("; "));
             throw new SigningEngineException(SigningEngineFailure.INVALID_INPUT, summary + " " + reasons, null, summary,
                     causes);

@@ -293,13 +293,13 @@ class ProblemDtoExceptionHandlingAdviceTest {
                         .contains(method.getName()));
     }
 
+    record Entries(Set<@NotBlank(message = NO_BLANK_ENTRIES) String> entries) {
+    }
+
     /**
      * Signing Profile endpoints served by this test's standalone MockMvc. A subclass keeps the profile controller's
      * advice scope, and its mappings produce JSON as the contract's do.
      */
-    record Entries(Set<@NotBlank(message = NO_BLANK_ENTRIES) String> entries) {
-    }
-
     static class FailingSigningProfileController extends SigningProfileControllerImpl {
 
         private Exception failure;

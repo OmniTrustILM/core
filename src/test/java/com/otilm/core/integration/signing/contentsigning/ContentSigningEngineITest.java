@@ -492,6 +492,25 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
+        void reportsTheCodesTitle_whenAMisconfigurationNamesAnAttribute() throws Exception {
+            // given
+            SigningProfileDto contentProfile = createContentSigningProfile("unsupported-parameter-pades",
+                    SignatureFamilyFixtures.PADES, SignatureLevel.SIGNED, null);
+            var unsupportedLevel = new ProblemCauseDto("signatureLevel", "PAdES-B-LTA is not supported");
+            contentSigningFormattingMock
+                    .stubComputeDtbsRefusal(ErrorCode.PARAMETER_UNSUPPORTED, List.of(unsupportedLevel));
+
+            // when
+            ThrowingCallable sign = () -> signDocument(contentProfile);
+
+            // then
+            assertThatThrownBy(sign).isInstanceOfSatisfying(SigningEngineException.class, failure -> {
+                assertThat(failure.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED);
+                assertThat(failure.clientMessage()).isEqualTo(ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
+            });
+        }
+
+        @Test
         void reportsMisconfigured_whenTheSignerAnswersALegacy422() throws Exception {
             // given
             SigningProfileDto contentProfile = createContentSigningProfile("legacy-refusal-pades",

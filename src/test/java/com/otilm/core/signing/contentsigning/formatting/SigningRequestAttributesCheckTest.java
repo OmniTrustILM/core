@@ -153,8 +153,8 @@ class SigningRequestAttributesCheckTest {
 
             // then
             assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
-                assertThat(reasonsOf(refusal)).contains("an attribute is sent without a name");
-                assertThat(reasonsOf(refusal)).doesNotContain("null", "sent 2 times");
+                assertThat(joinReasons(refusal)).contains("an attribute is sent without a name");
+                assertThat(joinReasons(refusal)).doesNotContain("null", "sent 2 times");
             });
         }
 
@@ -276,10 +276,10 @@ class SigningRequestAttributesCheckTest {
 
             // then
             assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
-                assertThat(reasonsOf(refusal))
+                assertThat(joinReasons(refusal))
                         .contains("'%s' is not allowed by the Signing Profile, nor is its group '%s'"
                                 .formatted(TEXT, VISIBLE_SIGNATURE));
-                assertThat(reasonsOf(refusal)).doesNotContain("'" + PAGE + "'");
+                assertThat(joinReasons(refusal)).doesNotContain("'" + PAGE + "'");
             });
         }
 
@@ -526,7 +526,7 @@ class SigningRequestAttributesCheckTest {
 
             // then
             assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
-                assertThat(reasonsOf(refusal)).doesNotContain(notLettersOnly);
+                assertThat(joinReasons(refusal)).doesNotContain(notLettersOnly);
                 assertThat(refusal.operatorMessage()).doesNotContain(notLettersOnly);
             });
         }
@@ -632,14 +632,14 @@ class SigningRequestAttributesCheckTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static String reasonsOf(SigningEngineException refusal) {
+    private static String joinReasons(SigningEngineException refusal) {
         return refusal.causes().stream().map(ProblemCauseDto::getReason).collect(Collectors.joining("; "));
     }
 
     private static void assertRefusalSays(ThrowingCallable check, String... fragments) {
         assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
             assertThat(refusal.failure()).isEqualTo(SigningEngineFailure.INVALID_INPUT);
-            assertThat(reasonsOf(refusal)).contains(fragments);
+            assertThat(joinReasons(refusal)).contains(fragments);
         });
     }
 

@@ -517,6 +517,8 @@ class RawSigningEngineITest extends BaseSpringBootTest {
 
             // then
             assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            String detail = read(response, "$.detail");
+            assertThat(detail).isEqualTo("The signing request has 1 problem.");
             List<String> reasons = read(response, "$.causes[*].reason");
             assertThat(reasons)
                     .containsExactly("The signing certificate of Signing Profile '%s' is not the one the request names"
