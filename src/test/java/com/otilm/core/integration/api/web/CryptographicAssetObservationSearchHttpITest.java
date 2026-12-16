@@ -20,6 +20,7 @@ import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -481,8 +482,9 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
         UUID secondAsset = assetWriter.upsertIdentity(AssetRowKeys.forFields(identity), identity, null);
         Observation another = observation("scanner-one.test", "frontdoor", 443);
         sourceWriter
-                .upsertSource(secondAsset, visible.getUuid(), Map.of(), List.of(), 1, List.of("certificate-component"),
-                        "payments", List.of(another), OffsetDateTime.now());
+                .upsertSource(secondAsset, visible.getUuid(), Map.of(),
+                        new SourceObservation(List.of(), 1, "payments", List.of(another)),
+                        List.of("certificate-component"), OffsetDateTime.now());
         String filter = eq("PRODUCER_HOST", "\"SCANNER-ONE.TEST\"");
 
         // when
@@ -507,9 +509,9 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
                         "tls://endpoint.test:" + (41000 + index), null, "isolated-tls", 41000 + index))
                 .toList();
         sourceWriter
-                .upsertSource(assetUuid, visible.getUuid(), Map.of(), List.of(), observations.size(),
-                        List.of("certificate-component"), "payments", observations,
-                        OffsetDateTime.now().plusMinutes(1));
+                .upsertSource(assetUuid, visible.getUuid(), Map.of(),
+                        new SourceObservation(List.of(), observations.size(), "payments", observations),
+                        List.of("certificate-component"), OffsetDateTime.now().plusMinutes(1));
 
         mockMvc
                 .perform(get(INVENTORY + "/" + assetUuid))
@@ -753,8 +755,9 @@ class CryptographicAssetObservationSearchHttpITest extends BaseSpringBootTest {
 
     private void observe(Cbom cbom, String application, OffsetDateTime seenAt, Observation... observations) {
         sourceWriter
-                .upsertSource(assetUuid, cbom.getUuid(), Map.of(), List.of(), observations.length,
-                        List.of("certificate-component"), application, List.of(observations), seenAt);
+                .upsertSource(assetUuid, cbom.getUuid(), Map.of(),
+                        new SourceObservation(List.of(), observations.length, application, List.of(observations)),
+                        List.of("certificate-component"), seenAt);
     }
 
     private static Observation observation(String host, String service, int port) {

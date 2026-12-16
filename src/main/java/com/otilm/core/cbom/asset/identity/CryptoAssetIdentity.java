@@ -105,7 +105,7 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
      * key is fenced from every client-facing surface.
      */
     public record Identity(String key, String preImage, String step, NormalizedAsset asset, MaterialRedaction redaction,
-            CryptoAssetIdentityGuard guard, List<String> findings) {
+            CryptoAssetIdentityGuard guard, List<String> findings, String certificateSha256) {
 
         @Override
         public String toString() {
@@ -166,7 +166,8 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
 
         recordCaseRisk(tier.caseRiskInputs(), asset);
         return new Identity(IdentityDigests.sha256Hex(preImage), preImage, tier.step().label(), asset,
-                normalized.redaction(), guardFor(tier.digestRefuted(), tier.step(), asset), List.copyOf(findings));
+                normalized.redaction(), guardFor(tier.digestRefuted(), tier.step(), asset), List.copyOf(findings),
+                tier.certificateSha256());
     }
 
     /**
@@ -215,7 +216,12 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
      * {@code digestRefuted} is set only by the certificate tier, so the refutation stays visible outside the method
      * that saw it.
      */
-    private record Tier(String preImage, ChainStep step, boolean digestRefuted, List<String> caseRiskInputs) {
+    private record Tier(String preImage, ChainStep step, boolean digestRefuted, List<String> caseRiskInputs,
+            String certificateSha256) {
+
+        Tier(String preImage, ChainStep step, boolean digestRefuted, List<String> caseRiskInputs) {
+            this(preImage, step, digestRefuted, caseRiskInputs, null);
+        }
 
         Tier(String preImage, ChainStep step) {
             this(preImage, step, false, List.of(preImage));
@@ -405,20 +411,16 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
         // Each claimed digest is tried in turn. A refuted one must not suppress a sound one: a producer stamping the
         // same placeholder fingerprint on two certificates may still compute correct, distinct component hashes for
         // both, and falling straight through to the composite would strand them.
-        List<String> claimed = CertificateDigests.claimed(component, certificate);
         // Recorded rather than discarded: a row whose digest was refuted must be distinguishable from one that never
         // carried a digest at all, or the alias-repair refusal the guard column exists for cannot be implemented.
         boolean digestRefuted = false;
-        for (int index = 0; index < claimed.size(); index++) {
-            String digest = claimed.get(index);
-            if (refuted.contains(digest)) {
+        for (CertificateDigests.Claim claimed : CertificateDigests.claims(component, certificate)) {
+            if (refuted.contains(claimed.digest())) {
                 digestRefuted = true;
                 continue;
             }
-            boolean fromFingerprint = digest.equals(CertificateDigests.fingerprintDigest(certificate));
-            return new Tier("CRT|H|" + SPEC_ID + "|" + PreImageSlot.of(digest),
-                    fromFingerprint ? ChainStep.CRT_FINGERPRINT : ChainStep.CRT_COMPONENT_HASH, digestRefuted,
-                    List.of());
+            return new Tier("CRT|H|" + SPEC_ID + "|" + PreImageSlot.of(claimed.digest()), claimed.step(), digestRefuted,
+                    List.of(), claimed.sha256());
         }
 
         String serial = text(certificate, "serialNumber");
