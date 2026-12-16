@@ -141,56 +141,76 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
 
     @ParameterizedTest
     @CsvSource({"1.6,1.7", "1.7,1.6"})
-    void sharesCertificateIdentityButKeepsEachCbomContribution(String firstFormat, String secondFormat)
+    void sharesCertificateIdentity_whenCycloneDxFormatsDiffer(String firstFormat, String secondFormat)
             throws Exception {
-        JsonNode firstDocument = certificateSpecimen(firstFormat);
-        JsonNode secondDocument = certificateSpecimen(secondFormat);
-        Cbom first = cbom(firstDocument);
-        Cbom second = cbom(secondDocument);
-
+        // given
+        JsonNode firstDocument = loadCertificateSpecimen(firstFormat);
+        JsonNode secondDocument = loadCertificateSpecimen(secondFormat);
+        Cbom first = createCbom(firstDocument);
+        Cbom second = createCbom(secondDocument);
         ingest(first, firstDocument);
-        UUID certificate = certificateContribution(first).getUuid();
+        UUID certificate = findCertificateContribution(first).getUuid();
+
+        // when
         ingest(second, secondDocument);
         ingest(first, firstDocument);
         ingest(second, secondDocument);
+        CryptographicAssetDetailDto detail = assetDetail(certificate);
 
-        assertThat(certificateContribution(first).getUuid()).isEqualTo(certificate);
-        assertThat(certificateContribution(second).getUuid()).isEqualTo(certificate);
+        // then
+        assertThat(findCertificateContribution(first).getUuid()).isEqualTo(certificate);
+        assertThat(findCertificateContribution(second).getUuid()).isEqualTo(certificate);
         assertThat(assetRepository.findAll())
                 .filteredOn(asset -> asset.getAssetType() == CryptographicAssetType.CERTIFICATE)
                 .extracting(CryptoAsset::getUuid)
                 .containsExactly(certificate);
-        CryptographicAssetDetailDto detail = assetDetail(certificate);
         assertThat(detail.getSourceCbomCount()).isEqualTo(2);
         assertThat(detail.getOccurrenceCount()).isEqualTo(4);
         for (Cbom source : List.of(first, second)) {
             assertThat(sourceLocations(detail, source)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
             assertCertificateReferences(certificate, source);
         }
+    }
 
-        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(first.getUuid()));
+    @Test
+    void hidesCertificateSource_whenTheCallerCannotListItsCbom() throws Exception {
+        // given
+        JsonNode visibleDocument = loadCertificateSpecimen("1.6");
+        JsonNode hiddenDocument = loadCertificateSpecimen("1.7");
+        Cbom visible = createCbom(visibleDocument);
+        Cbom hidden = createCbom(hiddenDocument);
+        ingest(visible, visibleDocument);
+        ingest(hidden, hiddenDocument);
+        UUID certificate = findCertificateContribution(visible).getUuid();
+        assertThat(findCertificateContribution(hidden).getUuid()).isEqualTo(certificate);
+        restrictObjectAccess(Resource.CBOM, ResourceAction.LIST, List.of(visible.getUuid()));
+
+        // when
         CryptographicAssetDetailDto restricted = assetDetail(certificate);
+
+        // then
         assertThat(restricted.getSources())
                 .extracting(CryptographicAssetSourceDto::getCbomUuid)
-                .containsExactly(first.getUuid());
-        assertThat(sourceLocations(restricted, first)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+                .containsExactly(visible.getUuid());
+        assertThat(sourceLocations(restricted, visible)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void reingestsTheSplitCertificateOnANewerRevisionWithoutRewritingEvidence(boolean legacyFirst) throws Exception {
-        ObjectNode olderDocument = certificateSpecimen("1.6");
+    void repairsSplitIdentity_whenAHigherRevisionSuppliesTheFingerprint(boolean legacyFirst) throws Exception {
+        // given
+        ObjectNode olderDocument = loadCertificateSpecimen("1.6");
         ObjectNode withoutFingerprint = olderDocument.deepCopy();
-        ArrayNode properties = (ArrayNode) certificateComponent(withoutFingerprint).get("properties");
+        ArrayNode properties = (ArrayNode) findCertificateComponent(withoutFingerprint).get("properties");
         for (int index = 0; index < properties.size(); index++) {
             if ("cdx:crypto:fingerprint".equals(properties.get(index).path("name").asText())) {
                 properties.remove(index);
                 break;
             }
         }
-        JsonNode standardDocument = certificateSpecimen("1.7");
-        Cbom original = cbom(withoutFingerprint);
-        Cbom standard = cbom(standardDocument);
+        JsonNode standardDocument = loadCertificateSpecimen("1.7");
+        Cbom original = createCbom(withoutFingerprint);
+        Cbom standard = createCbom(standardDocument);
 
         if (legacyFirst) {
             ingest(original, withoutFingerprint);
@@ -199,33 +219,37 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
             ingest(standard, standardDocument);
             ingest(original, withoutFingerprint);
         }
-        UUID legacy = certificateContribution(original).getUuid();
-        UUID canonical = certificateContribution(standard).getUuid();
+        UUID legacy = findCertificateContribution(original).getUuid();
+        UUID canonical = findCertificateContribution(standard).getUuid();
         assertThat(legacy).isNotEqualTo(canonical);
         CryptoAsset oldAsset = assetRepository.findById(legacy).orElseThrow();
         oldAsset.setRulesetVersion(3);
         assetRepository.saveAndFlush(oldAsset);
 
+        // when
         ingest(original, olderDocument);
-        assertThat(certificateContribution(original).getUuid()).isEqualTo(legacy);
-        assertThat(sourceLocations(assetDetail(legacy), original)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
-
+        UUID originalAfterReplay = findCertificateContribution(original).getUuid();
+        List<String> locationsAfterReplay = sourceLocations(assetDetail(legacy), original);
         ObjectNode newerDocument = olderDocument.deepCopy().put("version", original.getVersion() + 1);
-        Cbom newer = cbom(newerDocument);
+        Cbom newer = createCbom(newerDocument);
         ingest(newer, newerDocument);
-        assertThat(ingestService.ingest(original.getUuid(), olderDocument, NOW, POLICY))
-                .isEqualTo(CbomAssetIngestService.IngestOutcome.SUPERSEDED);
+        CbomAssetIngestService.IngestOutcome oldRevisionReplay = ingestService
+                .ingest(original.getUuid(), olderDocument, NOW, POLICY);
         ingest(newer, newerDocument);
+        CryptographicAssetDetailDto current = assetDetail(canonical);
+        CryptographicAssetDetailDto retained = assetDetail(legacy);
 
+        // then
+        assertThat(originalAfterReplay).isEqualTo(legacy);
+        assertThat(locationsAfterReplay).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+        assertThat(oldRevisionReplay).isEqualTo(CbomAssetIngestService.IngestOutcome.SUPERSEDED);
         assertThat(list(original.getUuid()).getItems()).isEmpty();
-        assertThat(certificateContribution(standard).getUuid()).isEqualTo(canonical);
-        assertThat(certificateContribution(newer).getUuid()).isEqualTo(canonical);
+        assertThat(findCertificateContribution(standard).getUuid()).isEqualTo(canonical);
+        assertThat(findCertificateContribution(newer).getUuid()).isEqualTo(canonical);
         assertThat(assetRepository.findById(canonical).orElseThrow().getRulesetVersion())
                 .isEqualTo(IdentityRuleset.VERSION);
-        CryptographicAssetDetailDto current = assetDetail(canonical);
         assertThat(current.getSourceCbomCount()).isEqualTo(2);
         assertThat(sourceLocations(current, newer)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
-        CryptographicAssetDetailDto retained = assetDetail(legacy);
         assertThat(retained.getSourceCbomCount()).isZero();
         assertThat(retained.getOccurrenceCount()).isZero();
         assertThat(revisionLocations(retained, original, CbomRevisionEvidenceStatus.UNVERIFIED))
@@ -233,23 +257,31 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
     }
 
     @Test
-    void anotherCertificateWithTheSameSubjectHasItsOwnInventoryUuid() throws Exception {
-        JsonNode document = certificateSpecimen("1.6");
-        Cbom first = cbom(document);
-        ingest(first, document);
+    void assignsDifferentInventoryUuids_whenCertificatesShareASubjectButHaveDifferentFingerprints() throws Exception {
+        // given
+        JsonNode document = loadCertificateSpecimen("1.6");
+        Cbom first = createCbom(document);
         Cbom second = cbom("urn:uuid:b9f86282-7f10-49c7-a707-c7888e3f67c1", 1, "1.6");
         // SHA-256 over DER from the independently issued same-subject certificate.
+        String distinctCertificateDigest = "f7cbe4aef2ffd1a2be86cfd05407bdd4a216de895aea3e6d726dea401434ef64";
         JsonNode sameSubject = CbomIngestTestFixtures.documentOf("""
                 {"type":"cryptographic-asset","name":"third-party-upload.test",
                  "cryptoProperties":{"assetType":"certificate","certificateProperties":{"subjectName":"%s"}},
                  "properties":[{"name":"cdx:crypto:fingerprint",
-                 "value":"f7cbe4aef2ffd1a2be86cfd05407bdd4a216de895aea3e6d726dea401434ef64"}]}
-                """.formatted(CERTIFICATE_SUBJECT));
-        assertThat(certificateComponent(document).at("/cryptoProperties/certificateProperties/subjectName").asText())
+                 "value":"%s"}]}
+                """.formatted(CERTIFICATE_SUBJECT, distinctCertificateDigest));
+        assertThat(
+                findCertificateComponent(document).at("/cryptoProperties/certificateProperties/subjectName").asText())
                 .isEqualTo(CERTIFICATE_SUBJECT);
-        ingest(second, sameSubject);
 
-        assertThat(certificateContribution(second).getUuid()).isNotEqualTo(certificateContribution(first).getUuid());
+        // when
+        ingest(first, document);
+        ingest(second, sameSubject);
+        UUID firstCertificate = findCertificateContribution(first).getUuid();
+        UUID secondCertificate = findCertificateContribution(second).getUuid();
+
+        // then
+        assertThat(secondCertificate).isNotEqualTo(firstCertificate);
     }
 
     @Test
@@ -1202,7 +1234,7 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
         return cbomRepository.save(cbom);
     }
 
-    private CbomContributedAssetDto certificateContribution(Cbom cbom) throws NotFoundException {
+    private CbomContributedAssetDto findCertificateContribution(Cbom cbom) throws NotFoundException {
         return list(cbom.getUuid())
                 .getItems()
                 .stream()
@@ -1235,7 +1267,7 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
         }
     }
 
-    private static ObjectNode certificateSpecimen(String format) throws IOException {
+    private static ObjectNode loadCertificateSpecimen(String format) throws IOException {
         String resource = "/cbom/certificate-identity/cdxgen-" + format + ".cdx.json";
         try (InputStream input = Objects
                 .requireNonNull(CbomContributedAssetsITest.class.getResourceAsStream(resource), resource)) {
@@ -1243,7 +1275,7 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
         }
     }
 
-    private static ObjectNode certificateComponent(JsonNode document) {
+    private static ObjectNode findCertificateComponent(JsonNode document) {
         for (JsonNode component : document.path("components")) {
             if ("certificate".equals(component.at("/cryptoProperties/assetType").asText())) {
                 return (ObjectNode) component;
@@ -1252,7 +1284,7 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
         throw new AssertionError("certificate missing from fixture");
     }
 
-    private Cbom cbom(JsonNode document) {
+    private Cbom createCbom(JsonNode document) {
         return cbom(document.path("serialNumber").asText(), document.path("version").asInt(),
                 document.path("specVersion").asText());
     }
