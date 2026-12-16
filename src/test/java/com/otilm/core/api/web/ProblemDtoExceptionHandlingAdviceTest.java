@@ -10,9 +10,11 @@ import com.otilm.core.exception.DanglingReferenceException;
 import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.util.ApplicationMessageConverters;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,8 @@ class ProblemDtoExceptionHandlingAdviceTest {
 
     private static final String MARKED_PATH = "/v1/signingProfiles/marked";
     private static final String VALIDATED_PATH = "/v1/signingProfiles/validated";
+    private static final String VALIDATED_SET_PATH = "/v1/signingProfiles/validated-set";
+    private static final String NO_BLANK_ENTRIES = "entries must not contain blank names";
     private static final String UNMARKED_PATH = "/v1/signingProfiles/unmarked";
     private static final String REFUSED = "The request was refused.";
 
@@ -62,7 +66,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
         // then
         assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
         assertThat(MediaType.parseMediaType(response.getContentType())).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
-        assertThat(read(response, "$.detail")).isEqualTo(REFUSED);
+        assertThat(read(response, "$.detail")).isEqualTo("The Signing Profile has 1 problem.");
     }
 
     @Test
@@ -78,6 +82,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
         MockHttpServletResponse response = postTo(MARKED_PATH);
 
         // then
+        assertThat(read(response, "$.detail")).isEqualTo("The Signing Profile has 2 problems.");
         assertThat(extractCauses(response)).containsExactly(Map.of("reason", disabled), Map.of("reason", inactive));
     }
 
@@ -131,6 +136,24 @@ class ProblemDtoExceptionHandlingAdviceTest {
     }
 
     @Test
+    void namesTheSet_whenAnElementOfASetBreaksAFieldRule() throws Exception {
+        // given
+        var blankEntry = "{\"entries\": [\" \"]}";
+
+        // when
+        MockHttpServletResponse response = mockMvc
+                .perform(post(VALIDATED_SET_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .content(blankEntry))
+                .andReturn()
+                .getResponse();
+
+        // then
+        assertThat(extractCauses(response)).containsExactly(Map.of("name", "entries", "reason", NO_BLANK_ENTRIES));
+    }
+
+    @Test
     void reportsANamelessCause_whenAReferencedObjectNoLongerExists() throws Exception {
         // given
         var dangling = "Timestamp source profile no longer exists";
@@ -155,7 +178,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
 
         // then
         assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
-        assertThat(read(response, "$.detail")).isEqualTo("The connector refused the request.");
+        assertThat(read(response, "$.detail")).isEqualTo("The connector refuses 1 attribute.");
         assertThat(extractCauses(response))
                 .containsExactly(Map.of("name", "signatureText", "reason", blankText.getReason()));
         assertThat(response.getContentAsString()).doesNotContain(CONNECTOR_DETAIL);
@@ -274,6 +297,9 @@ class ProblemDtoExceptionHandlingAdviceTest {
      * Signing Profile endpoints served by this test's standalone MockMvc. A subclass keeps the profile controller's
      * advice scope, and its mappings produce JSON as the contract's do.
      */
+    record Entries(Set<@NotBlank(message = NO_BLANK_ENTRIES) String> entries) {
+    }
+
     static class FailingSigningProfileController extends SigningProfileControllerImpl {
 
         private Exception failure;
@@ -296,6 +322,13 @@ class ProblemDtoExceptionHandlingAdviceTest {
         @PostMapping(path = "/validated", consumes = MediaType.APPLICATION_JSON_VALUE,
                 produces = MediaType.APPLICATION_JSON_VALUE)
         public void validate(@Valid @RequestBody ProblemCauseDto cause) {
+            // Bean validation refuses the body before this runs.
+        }
+
+        @AnswersProblemDto
+        @PostMapping(path = "/validated-set", consumes = MediaType.APPLICATION_JSON_VALUE,
+                produces = MediaType.APPLICATION_JSON_VALUE)
+        public void validateSet(@Valid @RequestBody Entries entries) {
             // Bean validation refuses the body before this runs.
         }
 

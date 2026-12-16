@@ -58,9 +58,12 @@ public class ConnectorProfileValidation {
     }
 
     private static ValidationError refusal(SigningProfileAttributeErrorDto error) {
-        ProblemCauseDto cause = new ProblemCauseDto(error.getAttributeName(), error.getReason());
-        cause.setFillableBy(error.getFillableBy());
-        return new ValidationErrorWithProblemCause(cause);
+        return new ValidationErrorWithProblemCause(ProblemCauseDto
+                .builder()
+                .name(error.getAttributeName())
+                .reason(error.getReason())
+                .fillableBy(error.getFillableBy())
+                .build());
     }
 
     private static ValidateSigningProfileRequestDto validateProfileRequest(ContentSigningWorkflowRequestDto workflow) {

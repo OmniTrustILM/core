@@ -21,7 +21,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -44,11 +43,11 @@ public final class SigningRequestAttributesCheck {
             Set<String> allowed, List<RequestAttribute> requested) throws SigningEngineException {
         List<ProblemCauseDto> causes = refusals(definitions, allowed, requested);
         if (!causes.isEmpty()) {
-            String refusal = "Signing request attributes refused: "
-                    + causes.stream().map(ProblemCauseDto::getReason).collect(Collectors.joining("; "));
-            throw new SigningEngineException(SigningEngineFailure.INVALID_INPUT,
-                    "Signing Profile '%s' refuses the request. %s".formatted(profileName, refusal), null, refusal,
-                    List.copyOf(causes));
+            String summary = "Signing Profile '%s' refuses %d request %s."
+                    .formatted(profileName, causes.size(), causes.size() == 1 ? "attribute" : "attributes");
+            String reasons = causes.stream().map(ProblemCauseDto::getReason).collect(Collectors.joining("; "));
+            throw new SigningEngineException(SigningEngineFailure.INVALID_INPUT, summary + " " + reasons, null, summary,
+                    causes);
         }
     }
 
@@ -83,22 +82,21 @@ public final class SigningRequestAttributesCheck {
                 continue;
             }
             Set<String> problems = new LinkedHashSet<>();
-            Consumer<String> refuse = problems::add;
             List<RequestAttribute> copies = sent.getValue();
             if (copies.size() > 1) {
-                refuse.accept("'%s' is sent %d times".formatted(name, copies.size()));
+                problems.add("'%s' is sent %d times".formatted(name, copies.size()));
             }
             DataAttribute definition = declared.get(name);
             if (signingProfileNames.contains(name)) {
-                refuse
-                        .accept("'%s' is a signing profile attribute, which only the Signing Profile sets"
+                problems
+                        .add("'%s' is a signing profile attribute, which only the Signing Profile sets"
                                 .formatted(name));
             } else if (definition == null) {
-                refuse.accept("'%s' is not a signing request attribute the formatter declares".formatted(name));
+                problems.add("'%s' is not a signing request attribute the formatter declares".formatted(name));
             } else if (!isAllowed(definition, allowed)) {
-                refuse.accept(notAllowedReason(definition));
+                problems.add(notAllowedReason(definition));
             } else {
-                copies.forEach(copy -> valueProblem(definition, copy).ifPresent(refuse));
+                copies.forEach(copy -> valueProblem(definition, copy).ifPresent(problems::add));
             }
             if (!problems.isEmpty()) {
                 causes.add(new ProblemCauseDto(name, String.join("; ", problems)));

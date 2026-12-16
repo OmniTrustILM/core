@@ -16,25 +16,25 @@ final class ProblemDtoResponses {
     private ProblemDtoResponses() {
     }
 
-    /** A refusal of the whole request whose reason is also its only cause. */
-    static ResponseEntity<ProblemDto> refusal(String reason) {
-        return refusal(reason, List.of());
+    /** A refusal of the whole request whose detail is also its only cause. */
+    static ResponseEntity<ProblemDto> refusal(String detail) {
+        return refusal(detail, List.of());
     }
 
     /** A refusal of the whole request. */
-    static ResponseEntity<ProblemDto> refusal(String reason, List<ProblemCauseDto> causes) {
-        return refusal(reason, null, causes);
+    static ResponseEntity<ProblemDto> refusal(String detail, List<ProblemCauseDto> causes) {
+        return refusal(detail, null, causes);
     }
 
     /**
      * A refusal whose detail names the failing item, if any. A problem lists at least one cause, so a refusal without
-     * causes reports its reason as a nameless cause.
+     * causes reports its detail as a nameless cause.
      */
-    static ResponseEntity<ProblemDto> refusal(String reason, String itemIdentifier, List<ProblemCauseDto> causes) {
+    static ResponseEntity<ProblemDto> refusal(String detail, String itemIdentifier, List<ProblemCauseDto> causes) {
         ProblemDto problem = new ProblemDto();
-        problem.setDetail(namingTheItem(itemIdentifier, reason));
+        problem.setDetail(namingTheItem(itemIdentifier, detail));
         problem.setItemIdentifier(itemIdentifier);
-        problem.setCauses(causes.isEmpty() ? List.of(new ProblemCauseDto(null, reason)) : causes);
+        problem.setCauses(causes.isEmpty() ? List.of(new ProblemCauseDto(null, detail)) : causes);
         return ResponseEntity.unprocessableContent().contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
     }
 

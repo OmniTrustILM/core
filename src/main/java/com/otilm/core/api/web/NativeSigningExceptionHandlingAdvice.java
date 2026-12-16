@@ -42,7 +42,7 @@ public class NativeSigningExceptionHandlingAdvice {
                 || failure == SigningEngineFailure.MALFORMED_INPUT;
         // The signer and formatting clients wrap an unreachable connector in a fault of their own.
         if (!callerFault && isConnectorOutage(ex)) {
-            return serviceUnavailable(namingTheItem(ex, CONNECTOR_UNAVAILABLE));
+            return serviceUnavailable(ProblemDtoResponses.namingTheItem(ex.itemIdentifier(), CONNECTOR_UNAVAILABLE));
         }
         return switch (failure) {
             case INVALID_INPUT,
@@ -85,11 +85,8 @@ public class NativeSigningExceptionHandlingAdvice {
     }
 
     private static String faultMessage(SigningEngineException ex) {
-        return namingTheItem(ex, Objects.requireNonNullElse(ex.clientMessage(), INTERNAL_FALLBACK));
-    }
-
-    private static String namingTheItem(SigningEngineException ex, String message) {
-        return ProblemDtoResponses.namingTheItem(ex.itemIdentifier(), message);
+        return ProblemDtoResponses
+                .namingTheItem(ex.itemIdentifier(), Objects.requireNonNullElse(ex.clientMessage(), INTERNAL_FALLBACK));
     }
 
     private static ResponseEntity<Object> serviceUnavailable(String message) {

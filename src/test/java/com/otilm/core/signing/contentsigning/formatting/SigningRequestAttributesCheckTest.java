@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -82,6 +83,21 @@ class SigningRequestAttributesCheckTest {
         }
 
         @Test
+        void summarisesTheRefusalByItsCount_whenTwoAttributesAreRefused() {
+            // given
+            var requested = List.of(value(SUB_FILTER, "ETSI.CAdES.detached"), value(LOCATION, "Prague"));
+
+            // when
+            ThrowingCallable check = () -> SigningRequestAttributesCheck
+                    .requireAccepted(PROFILE_NAME, DEFINITIONS, Set.of(VISIBLE_SIGNATURE), requested);
+
+            // then
+            assertThatThrownBy(check)
+                    .isInstanceOfSatisfying(SigningEngineException.class, refusal -> assertThat(refusal.clientMessage())
+                            .isEqualTo("Signing Profile '%s' refuses 2 request attributes.".formatted(PROFILE_NAME)));
+        }
+
+        @Test
         void refusesASigningProfileAttribute() {
             // given
             var requested = List.of(value(SUB_FILTER, "ETSI.CAdES.detached"));
@@ -137,8 +153,8 @@ class SigningRequestAttributesCheckTest {
 
             // then
             assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
-                assertThat(refusal.clientMessage()).contains("an attribute is sent without a name");
-                assertThat(refusal.clientMessage()).doesNotContain("null", "sent 2 times");
+                assertThat(reasonsOf(refusal)).contains("an attribute is sent without a name");
+                assertThat(reasonsOf(refusal)).doesNotContain("null", "sent 2 times");
             });
         }
 
@@ -260,10 +276,10 @@ class SigningRequestAttributesCheckTest {
 
             // then
             assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
-                assertThat(refusal.clientMessage())
+                assertThat(reasonsOf(refusal))
                         .contains("'%s' is not allowed by the Signing Profile, nor is its group '%s'"
                                 .formatted(TEXT, VISIBLE_SIGNATURE));
-                assertThat(refusal.clientMessage()).doesNotContain("'" + PAGE + "'");
+                assertThat(reasonsOf(refusal)).doesNotContain("'" + PAGE + "'");
             });
         }
 
@@ -510,7 +526,7 @@ class SigningRequestAttributesCheckTest {
 
             // then
             assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
-                assertThat(refusal.clientMessage()).doesNotContain(notLettersOnly);
+                assertThat(reasonsOf(refusal)).doesNotContain(notLettersOnly);
                 assertThat(refusal.operatorMessage()).doesNotContain(notLettersOnly);
             });
         }
@@ -616,10 +632,14 @@ class SigningRequestAttributesCheckTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
+    private static String reasonsOf(SigningEngineException refusal) {
+        return refusal.causes().stream().map(ProblemCauseDto::getReason).collect(Collectors.joining("; "));
+    }
+
     private static void assertRefusalSays(ThrowingCallable check, String... fragments) {
         assertThatThrownBy(check).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
             assertThat(refusal.failure()).isEqualTo(SigningEngineFailure.INVALID_INPUT);
-            assertThat(refusal.clientMessage()).contains(fragments);
+            assertThat(reasonsOf(refusal)).contains(fragments);
         });
     }
 

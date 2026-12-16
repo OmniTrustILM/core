@@ -3022,16 +3022,18 @@ public class AttributeEngine {
             AttributeDefinition definition = definitionsMapping.get(attribute.getName());
             if (definition == null) {
                 errors
-                        .add(ValidationError
-                                .create("Content for custom attribute {} is provided but resource {} is not associated with it",
+                        .add(ValidationErrorWithProblemCause
+                                .naming(attribute.getName(),
+                                        "Content for custom attribute {} is provided but resource {} is not associated with it",
                                         attribute.getName(), resource.getLabel()));
                 continue;
             }
             if (!Boolean.TRUE.equals(definition.isEnabled())) {
                 errors
-                        .add(ValidationError
-                                .create("Content for custom attribute {} is provided but attribute is disabled",
-                                        attribute.getName(), resource.getLabel()));
+                        .add(ValidationErrorWithProblemCause
+                                .naming(attribute.getName(),
+                                        "Content for custom attribute {} is provided but attribute is disabled",
+                                        attribute.getName()));
             }
         }
 
@@ -3478,11 +3480,14 @@ public class AttributeEngine {
             if (definition == null) {
                 errors
                         .add(attribute.getUuid() == null
-                                ? ValidationError
-                                        .create("Attribute {} has no uuid and its name does not match any definition; "
-                                                + "provide the uuid of the attribute", attribute.getName())
-                                : ValidationError
-                                        .create("Content for attribute {} is provided but definition is not found",
+                                ? ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Attribute {} has no uuid and its name does not match any definition; "
+                                                        + "provide the uuid of the attribute",
+                                                attribute.getName())
+                                : ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Content for attribute {} is provided but definition is not found",
                                                 attribute.getName()));
                 continue;
             }

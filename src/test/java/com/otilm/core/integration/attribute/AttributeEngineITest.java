@@ -3100,57 +3100,60 @@ class AttributeEngineITest extends BaseSpringBootTest {
         }
 
         @Test
+        void namesTheCustomAttribute_whenTheResourceIsNotAssociatedWithIt() {
+            // given
+            var notAssociated = customAttributeRequest(departmentCustomAttribute,
+                    new StringAttributeContentV3("Sales"));
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateCustomAttributesContent(Resource.SIGNING_PROFILE, List.of(notAssociated));
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractRefusedNames(refusal))
+                                    .containsExactly(departmentCustomAttribute.getName()))
+                    .hasMessageContaining("is not associated with it");
+        }
+
+        @Test
         void namesTheAttributeWithItsDefinitionsMessage_whenItsContentBreaksAConstraint() {
             // given
-            DataAttributeV3 definition = aDataAttribute().withName("unicodeVersion").build();
-            definition
-                    .setConstraints(List
-                            .of(new RegexpAttributeConstraint(null, "Unicode version must be six digits",
-                                    "^[0-9]{6}$")));
-            var request = aCustomAttribute()
-                    .withUuid(UUID.fromString(definition.getUuid()))
-                    .withName(definition.getName())
-                    .withStringContent("abc")
-                    .build();
+            var definitionsMessage = "Unicode version must be six digits";
+            DataAttributeV3 definition = aDefinitionRequiringSixDigits(definitionsMessage);
+            var notSixDigits = requestWithContent(definition, "abc");
             publish(null, null, definition);
 
             // when
             ThrowingCallable validate = () -> attributeEngine
-                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(request));
+                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(notSixDigits));
 
             // then
             assertThatThrownBy(validate)
                     .isInstanceOfSatisfying(ValidationException.class,
                             refusal -> assertThat(extractRefusedCauses(refusal))
-                                    .containsExactly(new ProblemCauseDto("unicodeVersion",
-                                            "Unicode version must be six digits")));
+                                    .containsExactly(new ProblemCauseDto(definition.getName(), definitionsMessage)));
         }
 
         @Test
         void namesTheAttributeInTheMessage_whenItsContentBreaksAConstraint() {
             // given
-            DataAttributeV3 definition = aDataAttribute().withName("unicodeVersion").build();
-            definition
-                    .setConstraints(List
-                            .of(new RegexpAttributeConstraint(null, "Unicode version must be six digits",
-                                    "^[0-9]{6}$")));
-            var request = aCustomAttribute()
-                    .withUuid(UUID.fromString(definition.getUuid()))
-                    .withName(definition.getName())
-                    .withStringContent("abc")
-                    .build();
+            var definitionsMessage = "Unicode version must be six digits";
+            DataAttributeV3 definition = aDefinitionRequiringSixDigits(definitionsMessage);
+            var notSixDigits = requestWithContent(definition, "abc");
             publish(null, null, definition);
 
             // when
             ThrowingCallable validate = () -> attributeEngine
-                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(request));
+                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(notSixDigits));
 
             // then
             assertThatThrownBy(validate)
                     .isInstanceOfSatisfying(ValidationException.class,
                             refusal -> assertThat(refusal.getErrors())
                                     .extracting(ValidationError::getErrorDescription)
-                                    .containsExactly("unicodeVersion: Unicode version must be six digits"));
+                                    .containsExactly(definition.getName() + ": " + definitionsMessage));
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
@@ -3162,6 +3165,20 @@ class AttributeEngineITest extends BaseSpringBootTest {
                     .filter(ValidationErrorWithProblemCause.class::isInstance)
                     .map(error -> ((ValidationErrorWithProblemCause) error).cause().getName())
                     .toList();
+        }
+
+        private static DataAttributeV3 aDefinitionRequiringSixDigits(String errorMessage) {
+            DataAttributeV3 definition = aDataAttribute().withName("unicodeVersion").build();
+            definition.setConstraints(List.of(new RegexpAttributeConstraint(null, errorMessage, "^[0-9]{6}$")));
+            return definition;
+        }
+
+        private static RequestAttribute requestWithContent(DataAttributeV3 definition, String content) {
+            return aCustomAttribute()
+                    .withUuid(UUID.fromString(definition.getUuid()))
+                    .withName(definition.getName())
+                    .withStringContent(content)
+                    .build();
         }
 
         private static List<ProblemCauseDto> extractRefusedCauses(ValidationException refusal) {

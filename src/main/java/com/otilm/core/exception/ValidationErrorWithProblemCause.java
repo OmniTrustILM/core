@@ -11,7 +11,10 @@ public class ValidationErrorWithProblemCause extends ValidationError {
 
     private final ProblemCauseDto cause;
 
-    /** The description joins the cause's name and reason for the log. */
+    /**
+     * An error whose cause carries a bare reason. Its description, which an endpoint answering a list of strings
+     * reports, puts the cause's name before that reason.
+     */
     public ValidationErrorWithProblemCause(ProblemCauseDto cause) {
         this(describe(cause), cause);
     }
@@ -22,8 +25,7 @@ public class ValidationErrorWithProblemCause extends ValidationError {
     }
 
     /**
-     * An error about the attribute {@code name}, whose cause's reason is the whole description. An endpoint answering a
-     * list of strings reports that same text.
+     * An error about the attribute {@code name} whose message already names it, so the cause's reason is that message.
      */
     public static ValidationErrorWithProblemCause naming(String name, String template, Object... arguments) {
         String description = ValidationError.create(template, arguments).getErrorDescription();

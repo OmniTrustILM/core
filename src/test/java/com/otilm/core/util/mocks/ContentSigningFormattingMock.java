@@ -145,7 +145,9 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
         return this;
     }
 
-    /** Answers {@code computeDtbs} with a problem+json refusal carrying {@code errorCode}. */
+    /**
+     * Answers {@code computeDtbs} with a problem+json refusal carrying {@code errorCode}, a code that needs no causes.
+     */
     public ContentSigningFormattingMock stubComputeDtbsRefusal(ErrorCode errorCode) {
         return stubComputeDtbsRefusal(errorCode, List.of());
     }

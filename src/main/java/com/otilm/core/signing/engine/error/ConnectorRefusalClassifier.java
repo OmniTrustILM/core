@@ -99,6 +99,14 @@ public final class ConnectorRefusalClassifier {
                 : new Classification(failure, errorCode.getTitle(), forwardedCauses(problem));
     }
 
+    /** Counts the attributes the causes name, as one attribute may break several rules; {@code fallback} names none. */
+    public static String summaryOf(List<ProblemCauseDto> causes, String fallback) {
+        long refused = causes.stream().map(ProblemCauseDto::getName).filter(Objects::nonNull).distinct().count();
+        return refused == 0
+                ? fallback
+                : "The connector refuses %d %s.".formatted(refused, refused == 1 ? "attribute" : "attributes");
+    }
+
     /**
      * The causes Core forwards to the caller. A refusal that blames Core's own request, which the caller cannot fix, or
      * that names no cause gets one nameless cause of Core's own.
@@ -119,11 +127,10 @@ public final class ConnectorRefusalClassifier {
     }
 
     private static ProblemCauseDto withReason(ProblemCauseDto cause, String coreReason) {
-        ProblemCauseDto forwarded = new ProblemCauseDto(cause.getName(),
-                StringUtils.isBlank(cause.getReason()) ? coreReason : cause.getReason());
-        forwarded.setRule(cause.getRule());
-        forwarded.setFillableBy(cause.getFillableBy());
-        return forwarded;
+        return cause
+                .toBuilder()
+                .reason(StringUtils.isBlank(cause.getReason()) ? coreReason : cause.getReason())
+                .build();
     }
 
     /** A connector's 422 without a problem document, or a platform check failing ahead of the connector call. */

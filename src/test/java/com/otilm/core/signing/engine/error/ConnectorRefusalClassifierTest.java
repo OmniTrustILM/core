@@ -261,6 +261,33 @@ class ConnectorRefusalClassifierTest {
             assertThat(classification).isEqualTo(UNCLASSIFIED);
         }
 
+        @Test
+        void countsEachRefusedAttributeOnce_whenOneBreaksTwoRules() {
+            // given
+            var noText = new ProblemCauseDto("visibleSignature", "neither text nor image is set");
+            var noPlacement = new ProblemCauseDto("visibleSignature", "no placement mode is set");
+            var blankText = new ProblemCauseDto("signatureText", "signatureText is blank");
+
+            // when
+            String summary = ConnectorRefusalClassifier.summaryOf(List.of(noText, noPlacement, blankText), "unused");
+
+            // then
+            assertThat(summary).isEqualTo("The connector refuses 2 attributes.");
+        }
+
+        @Test
+        void keepsTheFallback_whenNoCauseNamesAnAttribute() {
+            // given
+            var nameless = new ProblemCauseDto(null, ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
+
+            // when
+            String summary = ConnectorRefusalClassifier
+                    .summaryOf(List.of(nameless), ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
+
+            // then
+            assertThat(summary).isEqualTo(ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
 
         private static Classification buildRefusalWithItsTitle(SigningEngineFailure failure, ErrorCode errorCode) {

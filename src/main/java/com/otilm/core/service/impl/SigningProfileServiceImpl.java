@@ -41,7 +41,6 @@ import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.error.ErrorCode;
-import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
@@ -1698,8 +1697,8 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     }
 
     private static ValidationError undefinedFormattingAttribute(String name) {
-        String reason = "The signature formatting connector does not define %s".formatted(name);
-        return new ValidationErrorWithProblemCause(new ProblemCauseDto(name, reason));
+        return ValidationErrorWithProblemCause
+                .naming(name, "The signature formatting connector does not define {}", name);
     }
 
     /** Returns the UUID of the certificate's key, or null when that key has no private item. */
@@ -1767,9 +1766,9 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     }
 
     private static ValidationError undeclaredAllowedEntry(String entry) {
-        String reason = "%s names neither a declared signing request attribute nor a group".formatted(entry);
-        return new ValidationErrorWithProblemCause(
-                new ProblemCauseDto(ALLOWED_SIGNING_REQUEST_ATTRIBUTES_FIELD, reason));
+        return ValidationErrorWithProblemCause
+                .naming(ALLOWED_SIGNING_REQUEST_ATTRIBUTES_FIELD,
+                        "{} names neither a declared signing request attribute nor a group", entry);
     }
 
     /**

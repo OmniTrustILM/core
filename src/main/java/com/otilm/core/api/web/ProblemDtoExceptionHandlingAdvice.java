@@ -43,6 +43,7 @@ public class ProblemDtoExceptionHandlingAdvice {
     private static final String FIELD_RULE_BROKEN = "The request breaks a field validation rule.";
     private static final String CONNECTOR_REFUSED = "The connector refused the request.";
     private static final String IDENTIFIER = "identifier";
+    private static final String SET_ELEMENT = "[]";
 
     /** A field path inside one item of a signing request, such as {@code items[1].data}. */
     private static final Pattern ITEM_FIELD = Pattern.compile("(items\\[\\d+])\\.(.+)");
@@ -99,7 +100,7 @@ public class ProblemDtoExceptionHandlingAdvice {
                 .getFieldErrors()
                 .stream()
                 .collect(Collectors
-                        .groupingBy(FieldError::getField, LinkedHashMap::new,
+                        .groupingBy(ProblemDtoExceptionHandlingAdvice::fieldNameOf, LinkedHashMap::new,
                                 Collectors
                                         .mapping(FieldError::getDefaultMessage, Collectors
                                                 .filtering(Objects::nonNull, Collectors.toCollection(TreeSet::new)))));
@@ -110,6 +111,11 @@ public class ProblemDtoExceptionHandlingAdvice {
                 .toList();
         LOG.info("HTTP 422: {}", causes);
         return ProblemDtoResponses.refusal(FIELD_RULE_BROKEN, failedItemIdentifier(bindingResult), causes);
+    }
+
+    /** An element of a set has no index, so its error names the set itself, as the caller's form does. */
+    private static String fieldNameOf(FieldError error) {
+        return StringUtils.removeEnd(error.getField(), SET_ELEMENT);
     }
 
     /**
@@ -138,9 +144,9 @@ public class ProblemDtoExceptionHandlingAdvice {
 
     private static ResponseEntity<ProblemDto> validationRefusal(ValidationException ex) {
         LOG.info("HTTP 422: {}", ex.getMessage());
+        List<ProblemCauseDto> causes = ex.getErrors().stream().map(ProblemDtoExceptionHandlingAdvice::causeOf).toList();
         return ProblemDtoResponses
-                .refusal(ProblemDtoResponses.REFUSED,
-                        ex.getErrors().stream().map(ProblemDtoExceptionHandlingAdvice::causeOf).toList());
+                .refusal("The Signing Profile has %s.".formatted(counted(causes.size(), "problem")), causes);
     }
 
     private static ProblemCauseDto causeOf(ValidationError error) {
@@ -158,7 +164,11 @@ public class ProblemDtoExceptionHandlingAdvice {
     /** Core writes the detail and forwards the connector's causes. The connector's own detail goes to the log. */
     private static ResponseEntity<ProblemDto> connectorRefusal(ConnectorProblemException ex) {
         LOG.warn("HTTP 422: {} {}", ex.getFullMessage(false), ex.getProblemDetail());
-        return ProblemDtoResponses
-                .refusal(CONNECTOR_REFUSED, ConnectorRefusalClassifier.forwardedCauses(ex.getProblemDetail()));
+        List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(ex.getProblemDetail());
+        return ProblemDtoResponses.refusal(ConnectorRefusalClassifier.summaryOf(causes, CONNECTOR_REFUSED), causes);
+    }
+
+    private static String counted(long count, String noun) {
+        return count == 1 ? "1 " + noun : count + " " + noun + "s";
     }
 }

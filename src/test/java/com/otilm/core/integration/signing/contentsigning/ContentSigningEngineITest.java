@@ -784,7 +784,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(sign).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
                 assertThat(refusal.failure()).isEqualTo(SigningEngineFailure.INVALID_INPUT);
-                assertThat(refusal.clientMessage()).contains(LOCATION);
+                assertThat(refusal.causes()).extracting(ProblemCauseDto::getName).containsExactly(LOCATION);
             });
             assertThat(contentSigningFormattingMock.signingRequestAttributesReceivedByComputeDtbs()).isEmpty();
         }
@@ -807,7 +807,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(sign).isInstanceOfSatisfying(SigningEngineException.class, refusal -> {
                 assertThat(refusal.failure()).isEqualTo(SigningEngineFailure.INVALID_INPUT);
-                assertThat(refusal.clientMessage()).contains(LOCATION);
+                assertThat(refusal.causes()).extracting(ProblemCauseDto::getName).containsExactly(LOCATION);
             });
             assertThat(contentSigningFormattingMock.signingRequestAttributesReceivedByComputeDtbs()).isEmpty();
         }
@@ -1411,8 +1411,10 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
             assertThat(MediaType.parseMediaType(response.getContentType()))
                     .isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
             String itemIdentifier = read(response, "$.itemIdentifier");
+            String detail = read(response, "$.detail");
             List<Map<String, Object>> causes = read(response, "$.causes");
             assertThat(itemIdentifier).isEqualTo(itemWithAGap);
+            assertThat(detail).isEqualTo("Item '%s': The connector refuses 1 attribute.".formatted(itemWithAGap));
             assertThat(causes)
                     .containsExactly(Map
                             .of("name", missingPlacement.getName(), "reason", missingPlacement.getReason(), "rule",

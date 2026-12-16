@@ -84,7 +84,9 @@ public class ContentSigningFormattingClient {
         } catch (ConnectorException | ValidationException | IllegalStateException e) {
             Classification classification = classifier.apply(e);
             throw SigningEngineException
-                    .stepFailed(classification.failure(), step, e.getMessage(), e, classification.clientMessage(),
+                    .stepFailed(classification.failure(), step, e.getMessage(), e,
+                            ConnectorRefusalClassifier
+                                    .summaryOf(classification.causes(), classification.clientMessage()),
                             classification.causes());
         }
     }
