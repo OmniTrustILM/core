@@ -2558,47 +2558,56 @@ class CbomServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void preservesObsoleteIdentity_whenHistoricalObservationsRemainUnverified() throws Exception {
+    void preservesPriorAssessment_whenRepairingAnAlreadySyncedRevision() throws Exception {
         // given
-        Cbom cbom = seedLegacyKemDocument("");
-        UUID obsolete = cryptoAssetRepository.findAll().getFirst().getUuid();
-        String historicalSerial = "urn:uuid:historical-kem";
-        String location = "filesystem:///fixture/retired-kem.pem";
-        Cbom historical = savePendingHeader(historicalSerial);
-        OffsetDateTime then = OffsetDateTime.now().minusDays(1);
+        Cbom observed = seedLegacyKemDocument("");
+        String serial = observed.getSerialNumber();
+        UUID obsolete = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(observed.getUuid()).getFirst();
+        CryptoAssetSource original = cryptoAssetSourceRepository
+                .findByAssetUuidAndCbomUuid(obsolete, observed.getUuid())
+                .orElseThrow();
+
+        Cbom assessment = savePendingHeader(serial, 2);
+        Cbom current = savePendingHeader(serial, 3);
         cryptoAssetSourceWriter
-                .upsertSource(obsolete, historical.getUuid(), Map.of("assetType", "algorithm"),
-                        List.of(Map.of("location", location)), then);
-        assertThat(syncStateWriter.markSynced(historical.getUuid(), then, Set.of(obsolete))).isEqualTo(1);
-        Cbom successor = savePendingHeader(historicalSerial, 2);
+                .upsertSource(obsolete, current.getUuid(), original.getOriginalCryptoProperties(),
+                        original.getEvidence(), original.getOccurrenceCount(), original.getBomRefs(),
+                        OffsetDateTime.now());
         assertThat(assetIngestService
-                .ingest(successor.getUuid(), CbomIngestTestFixtures.documentOf(), OffsetDateTime.now(),
+                .ingest(assessment.getUuid(), CbomIngestTestFixtures.documentOf(), OffsetDateTime.now(),
                         CbomSyncPolicy.DEFAULTS))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
-        var retained = revisionEvidenceReader.forCbom(historical.getUuid()).items();
-        assertThat(retained).singleElement().satisfies(row -> {
+        // Establish the completed legacy revision without changing the existing assessment.
+        assertThat(syncStateWriter.markSynced(current.getUuid(), OffsetDateTime.now(), Set.of(obsolete))).isEqualTo(1);
+        var retained = revisionEvidenceReader.forCbom(observed.getUuid()).items();
+        assertThat(retained).hasSize(2).allSatisfy(row -> {
             assertThat(row.status()).isEqualTo(CbomRevisionEvidenceStatus.UNVERIFIED);
-            assertThat(row.observedCbomUuid()).isEqualTo(historical.getUuid());
-            assertThat(row.assessedCbomUuid()).isEqualTo(successor.getUuid());
-            assertThat(row.evidence().getLocation()).isEqualTo(location);
+            assertThat(row.observedCbomUuid()).isEqualTo(observed.getUuid());
+            assertThat(row.assessedCbomUuid()).isEqualTo(assessment.getUuid());
         });
+
+        ObjectNode exact = (ObjectNode) objectMapper.readTree(buildLegacyKemDocument(""));
+        exact.put("version", current.getVersion());
+        exact.putArray("properties").addObject().put("name", "otilm:cbom:coverage:v1").put("value", """
+                {"scopes":[{"location":"filesystem:///kem-first","outcome":"complete"},
+                           {"location":"filesystem:///kem-second","outcome":"complete"}]}
+                """);
+        mockExactAssetDocument(serial, current.getVersion(), objectMapper.writeValueAsBytes(exact));
         applyIdentityRepairMigration();
 
         // when
         cbomInternalService.sync();
 
         // then
-        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()))
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(current.getUuid()))
                 .singleElement()
                 .isNotEqualTo(obsolete);
         assertThat(cryptoAssetRepository.findById(obsolete))
                 .hasValueSatisfying(row -> assertThat(row.getSourceCount()).isZero());
-        assertThat(revisionEvidenceReader.forCbom(historical.getUuid()).items()).containsExactlyElementsOf(retained);
-        assertThat(cbomService.getCbomVersions(historical.getSecuredUuid()))
-                .extracting(CbomDto::getVersion)
-                .containsExactlyInAnyOrder(1, 2);
-        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(historical.getUuid())).isEmpty();
-        mockServer.verify(0, WireMock.getRequestedFor(WireMock.urlPathEqualTo("/api/v1/bom/" + historicalSerial)));
+        assertThat(revisionEvidenceReader.forCbom(observed.getUuid()).items()).containsExactlyElementsOf(retained);
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(observed.getUuid())).isEmpty();
+        verifyExactRevisionReads(current, 1);
+        verifyExactRevisionReads(observed, 0);
     }
 
     @ParameterizedTest
@@ -2631,6 +2640,53 @@ class CbomServiceITest extends BaseSpringBootTest {
 
         // then
         verifyExactRevisionReads(cbom, CbomAssetIngestService.MAX_CONTENT_REFUSALS);
+    }
+
+    @Test
+    void preservesCoalescedSource_whenPartialRepairSkipsAComponentWithTheSameIdentity() throws Exception {
+        // given
+        ObjectNode exact = (ObjectNode) objectMapper.readTree(buildLegacyKemDocument("""
+                ,{"type":"cryptographic-asset","name":"ML-KEM-512","bom-ref":"skipped",
+                  "cryptoProperties":{"assetType":"unknown",
+                    "algorithmProperties":{"primitive":"kem","parameterSetIdentifier":"800"}},
+                  "evidence":{"occurrences":[{"location":"filesystem:///kem-third"}]}}
+                """));
+        ObjectNode legacyDocument = exact.deepCopy();
+        ((ObjectNode) legacyDocument.at("/components/1/cryptoProperties")).put("assetType", "algorithm");
+        Cbom cbom = savePendingHeader(exact.path("serialNumber").asText());
+        assertThat(assetIngestService
+                .ingest(cbom.getUuid(), legacyDocument, OffsetDateTime.now().minusDays(1), CbomSyncPolicy.DEFAULTS))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        CryptoAsset shared = findAssetNamed("ml-kem-512");
+        shared.setRulesetVersion(3);
+        cryptoAssetRepository.save(shared);
+        CryptoAssetSource original = cryptoAssetSourceRepository
+                .findByAssetUuidAndCbomUuid(shared.getUuid(), cbom.getUuid())
+                .orElseThrow();
+        assertThat(original.getBomRefs()).containsExactly("legacy-kem", "skipped");
+        assertThat(original.getOccurrenceCount()).isEqualTo(3);
+        assertThat(original.getEvidence()).hasSize(3);
+        mockSearchResponse(List.of());
+        mockExactAssetDocument(cbom.getSerialNumber(), objectMapper.writeValueAsBytes(exact));
+        applyIdentityRepairMigration();
+
+        // when
+        cbomInternalService.sync();
+
+        // then
+        assertThat(cbomRepository.findAssetSyncState(cbom.getUuid())).contains(CbomAssetSyncState.FAILED);
+        assertThat(cbomRepository.hasPendingAssetIdentityRepair(cbom.getUuid())).isTrue();
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()))
+                .containsExactly(shared.getUuid());
+        assertThat(cryptoAssetSourceRepository.findByAssetUuidAndCbomUuid(shared.getUuid(), cbom.getUuid()))
+                .hasValueSatisfying(retained -> {
+                    assertThat(retained.getUuid()).isEqualTo(original.getUuid());
+                    assertThat(retained.getEvidence()).isEqualTo(original.getEvidence());
+                    assertThat(retained.getOccurrenceCount()).isEqualTo(original.getOccurrenceCount());
+                    assertThat(retained.getBomRefs()).isEqualTo(original.getBomRefs());
+                });
+        assertThat(cryptoAssetRepository.findById(shared.getUuid()))
+                .hasValueSatisfying(asset -> assertThat(asset.getSourceCount()).isEqualTo(1));
     }
 
     @Test
@@ -2682,12 +2738,16 @@ class CbomServiceITest extends BaseSpringBootTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {404, 503, 200})
-    void preservesCurrentEvidence_whenTheExactRevisionIsUnavailable(int status) throws Exception {
+    @CsvSource({"404,1,false", "503,1,false", "200,2,false", "200,1,true"})
+    void preservesCurrentEvidence_whenTheExactRevisionIsUnavailable(int status, int responseVersion,
+            boolean mismatchedSerial) throws Exception {
         // given
         Cbom cbom = seedLegacyKemDocument("");
         UUID oldAsset = cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(cbom.getUuid()).getFirst();
         applyIdentityRepairMigration();
+        String responseSerial = mismatchedSerial
+                ? "urn:uuid:0bb6c536-add5-4db4-b0aa-39be95449d6e"
+                : cbom.getSerialNumber();
         var unavailable = mockServer
                 .stubFor(WireMock
                         .get(WireMock.urlPathEqualTo("/api/v1/bom/" + cbom.getSerialNumber()))
@@ -2698,8 +2758,8 @@ class CbomServiceITest extends BaseSpringBootTest {
                                 .withStatus(status)
                                 .withHeader("Content-Type", CONTENT_TYPE)
                                 .withBody("""
-                                        {"serialNumber":"%s","version":2,"specVersion":"1.6","components":[]}
-                                        """.formatted(cbom.getSerialNumber()))));
+                                        {"serialNumber":"%s","version":%d,"specVersion":"1.6","components":[]}
+                                        """.formatted(responseSerial, responseVersion))));
 
         // when
         cbomInternalService.sync();
@@ -3377,7 +3437,7 @@ class CbomServiceITest extends BaseSpringBootTest {
                 .verify(requests,
                         WireMock
                                 .getRequestedFor(WireMock.urlPathEqualTo("/api/v1/bom/" + cbom.getSerialNumber()))
-                                .withQueryParam("version", WireMock.equalTo("1")));
+                                .withQueryParam("version", WireMock.equalTo(Integer.toString(cbom.getVersion()))));
     }
 
     private CryptoAsset findAssetNamed(String name) {
@@ -3478,10 +3538,14 @@ class CbomServiceITest extends BaseSpringBootTest {
     }
 
     private void mockExactAssetDocument(String serial, byte[] document) {
+        mockExactAssetDocument(serial, 1, document);
+    }
+
+    private void mockExactAssetDocument(String serial, int version, byte[] document) {
         mockServer
                 .stubFor(WireMock
                         .get(WireMock.urlPathEqualTo("/api/v1/bom/" + serial))
-                        .withQueryParam("version", WireMock.equalTo("1"))
+                        .withQueryParam("version", WireMock.equalTo(Integer.toString(version)))
                         .willReturn(WireMock.aResponse().withHeader("Content-Type", CONTENT_TYPE).withBody(document)));
     }
 }

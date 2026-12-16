@@ -209,7 +209,11 @@ public class CbomAssetDetachService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void reconcileRekeyedSources(UUID cbomUuid, Set<UUID> writtenSources, List<String> completeLocations,
             boolean assessEarlierRevisions, Optional<Set<String>> extractedRefsWhenPartial, int batchSize) {
-        List<UUID> stale = unmatchedSources(cbomUuid, writtenSources);
+        List<UUID> stale = sourceRepository
+                .findAssetUuidsByCbomUuid(cbomUuid)
+                .stream()
+                .filter(assetUuid -> !writtenSources.contains(assetUuid))
+                .toList();
         if (extractedRefsWhenPartial.isPresent()
                 && !canAccountForSources(cbomUuid, stale, extractedRefsWhenPartial.get())) {
             throw new IllegalStateException("A partial extraction could not account for all prior sources");
@@ -217,24 +221,19 @@ public class CbomAssetDetachService {
         assessRevisionEvidence(cbomUuid, completeLocations, batchSize, stale, assessEarlierRevisions);
     }
 
-    /** Checks whether a partial repair can account for sources it will replace, under the write locks. */
+    /**
+     * Checks every existing source before a partial re-key. A matching identity can coalesce a skipped component, so
+     * even a source that keeps its identity could lose evidence when refreshed.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
-    public boolean canReconcilePartialRekey(UUID cbomUuid, Set<UUID> matchingSources, Set<String> extractedRefs) {
-        return canAccountForSources(cbomUuid, unmatchedSources(cbomUuid, matchingSources), extractedRefs);
+    public boolean canReconcilePartialRekey(UUID cbomUuid, Set<String> extractedRefs) {
+        return canAccountForSources(cbomUuid, sourceRepository.findAssetUuidsByCbomUuid(cbomUuid), extractedRefs);
     }
 
-    private List<UUID> unmatchedSources(UUID cbomUuid, Set<UUID> matched) {
-        return sourceRepository
-                .findAssetUuidsByCbomUuid(cbomUuid)
-                .stream()
-                .filter(assetUuid -> !matched.contains(assetUuid))
-                .toList();
-    }
-
-    private boolean canAccountForSources(UUID cbomUuid, List<UUID> stale, Set<String> extractedRefs) {
+    private boolean canAccountForSources(UUID cbomUuid, List<UUID> assetUuids, Set<String> extractedRefs) {
         // The retained projection can identify the old source only while its full ref list is available.
-        return stale.isEmpty() || sourceRepository
-                .findBomRefsByCbomUuidAndAssetUuids(cbomUuid, stale)
+        return assetUuids.isEmpty() || sourceRepository
+                .findBomRefsByCbomUuidAndAssetUuids(cbomUuid, assetUuids)
                 .stream()
                 .allMatch(source -> !source.bomRefs().isEmpty() && source.bomRefs().size() < ExtractedAsset.MAX_BOM_REFS
                         && extractedRefs.containsAll(source.bomRefs()));

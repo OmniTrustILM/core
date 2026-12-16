@@ -717,8 +717,8 @@ public class CbomAssetIngestService {
         if (checkOnly || !refuted.isEmpty()) {
             return new AssetBatchResult(BatchOutcome.WRITTEN, Set.of(), refuted);
         }
-        if (extractedRefsWhenPartial.isPresent() && !detachService
-                .canReconcilePartialRekey(cbomUuid, Set.copyOf(rows.values()), extractedRefsWhenPartial.get())) {
+        if (extractedRefsWhenPartial.isPresent()
+                && !detachService.canReconcilePartialRekey(cbomUuid, extractedRefsWhenPartial.get())) {
             return new AssetBatchResult(BatchOutcome.UNACCOUNTED_REKEY, Set.of(), Set.of());
         }
         final List<CbomAssetExtractor.ExtractedAsset> ordered = batch

@@ -311,7 +311,7 @@ class CbomAssetIngestServiceTest {
 
         // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
-        verify(detachService).canReconcilePartialRekey(CBOM, Set.of(), Set.of());
+        verify(detachService).canReconcilePartialRekey(CBOM, Set.of());
         verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
         verify(stateWriter).markFailed(eq(CBOM), anyString());
         verify(stateWriter, never()).markRefusedForContent(any(), anyString());
