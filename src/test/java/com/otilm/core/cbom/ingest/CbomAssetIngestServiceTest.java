@@ -232,9 +232,9 @@ class CbomAssetIngestServiceTest {
         String betweenConflicts = "RSA-2048";
         JsonNode document = CbomIngestTestFixtures
                 .documentOf(CbomIngestTestFixtures.algorithmWithRef(beforeConflict, "before"),
-                        certificateWithDigest("first", firstDigest),
+                        createCertificateWithDigest("first", firstDigest),
                         CbomIngestTestFixtures.algorithmWithRef(betweenConflicts, "between"),
-                        certificateWithDigest("second", secondDigest));
+                        createCertificateWithDigest("second", secondDigest));
         stubRetainedCertificateConflict(document, "first");
         stubRetainedCertificateConflict(document, "second");
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
@@ -272,8 +272,8 @@ class CbomAssetIngestServiceTest {
     void stopsWithoutReextracting_whenALaterValidationBatchCannotTakeTheCbomLock() {
         // given
         JsonNode document = CbomIngestTestFixtures
-                .documentOf(certificateWithDigest("first", "ab".repeat(32)),
-                        certificateWithDigest("second", "cd".repeat(32)));
+                .documentOf(createCertificateWithDigest("first", "ab".repeat(32)),
+                        createCertificateWithDigest("second", "cd".repeat(32)));
         stubRetainedCertificateConflict(document, "first");
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true, false);
         CbomAssetExtractor extractor = spy(realExtractor());
@@ -1149,7 +1149,7 @@ class CbomAssetIngestServiceTest {
                 .thenReturn(List.of(new CertificateFactFields("CN=incumbent.example", null, null, null, null, false)));
     }
 
-    private static String certificateWithDigest(String name, String digest) {
+    private static String createCertificateWithDigest(String name, String digest) {
         return """
                 {"type":"cryptographic-asset","name":"%s",
                  "cryptoProperties":{"assetType":"certificate",
