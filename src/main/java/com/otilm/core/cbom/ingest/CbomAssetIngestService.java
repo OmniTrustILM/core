@@ -646,10 +646,14 @@ public class CbomAssetIngestService {
                 .toList();
         for (CbomAssetExtractor.ExtractedAsset asset : ordered) {
             final UUID assetUuid = assetWriter.upsertIdentity(asset.identityKey(), fieldsOf(asset), asset.guard());
-            sourceWriter
-                    .upsertSource(assetUuid, cbomUuid, propertiesOf(asset), asset.evidence(),
-                            asset.reportedOccurrences(), asset.storedBomRefs(), asset.application(),
-                            asset.searchOccurrences(), seenAt);
+            if (asset.certificateClaim() == null) {
+                sourceWriter
+                        .upsertSource(assetUuid, cbomUuid, propertiesOf(asset), asset.evidence(),
+                                asset.reportedOccurrences(), asset.storedBomRefs(), asset.application(),
+                                asset.searchOccurrences(), seenAt);
+            } else {
+                sourceWriter.upsertCertificateSource(assetUuid, cbomUuid, propertiesOf(asset), asset, seenAt);
+            }
             written.add(assetUuid);
         }
         stampVerdicts(written);
@@ -660,10 +664,9 @@ public class CbomAssetIngestService {
     private boolean isRefutedCertificateClaim(CbomAssetExtractor.CertificateClaim claim, UUID uuid) {
         return claim != null && !claim.facts().isEmpty()
                 && sourceWriter
-                        .retainedProperties(uuid)
+                        .retainedCertificateFacts(uuid)
                         .stream()
-                        .anyMatch(properties -> extractor
-                                .contradictsRetainedCertificate(claim, JSON_COLUMN.valueToTree(properties)));
+                        .anyMatch(facts -> extractor.contradictsRetainedCertificate(claim, facts));
     }
 
     /** The kinds a certificate names one of; two of a kind are ambiguous and resolve to nothing. */

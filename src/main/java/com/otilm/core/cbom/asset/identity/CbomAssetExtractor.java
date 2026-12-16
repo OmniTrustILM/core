@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.core.cbom.asset.OccurrenceEvidenceCapper;
 import com.otilm.core.model.cbom.CbomHeaderCounts;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import java.util.ArrayDeque;
@@ -251,10 +252,8 @@ public final class CbomAssetExtractor {
         }
     }
 
-    public boolean contradictsRetainedCertificate(CertificateClaim claim, JsonNode retainedProperties) {
-        Map<String, String> retainedFacts = DocumentScope
-                .claimedFacts(retainedProperties.get(CbomNames.CERTIFICATE_PROPERTIES), identity.normalizer());
-        return DocumentScope.contradicts(claim.facts, retainedFacts);
+    public boolean contradictsRetainedCertificate(CertificateClaim claim, CertificateFactFields retained) {
+        return DocumentScope.contradicts(claim.facts, DocumentScope.claimedFacts(retained, identity.normalizer()));
     }
 
     private CertificateClaim certificateClaim(CryptoAssetIdentity.Identity extracted, JsonNode component) {

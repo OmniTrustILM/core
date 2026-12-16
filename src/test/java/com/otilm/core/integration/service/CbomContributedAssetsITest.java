@@ -48,6 +48,7 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
@@ -60,6 +61,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -72,6 +74,7 @@ import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aProper
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.assertj.core.api.InstanceOfAssertFactories.MAP;
 
 /**
  * The assets one CBOM record contributed, read through the CBOM gate and the asset gate: what the page carries, which
@@ -234,6 +237,158 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
                 .containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
         assertCertificateReferences(originalCertificate, original);
         assertCertificateReferences(conflictingCertificate, conflicting);
+    }
+
+    @Test
+    void refutesCertificateDigest_whenOnlyTheNonElectedSourceStatesTheConflictingSubject() throws Exception {
+        // given
+        ObjectNode leanDocument = loadCertificateSpecimen("1.6");
+        ObjectNode leanProperties = (ObjectNode) findCertificateComponent(leanDocument)
+                .at("/cryptoProperties/certificateProperties");
+        leanProperties.removeAll().put("subjectName", CERTIFICATE_SUBJECT);
+        ObjectNode richDocument = loadCertificateSpecimen("1.7");
+        ((ObjectNode) findCertificateComponent(richDocument).at("/cryptoProperties/certificateProperties"))
+                .remove("subjectName");
+        ObjectNode conflictingDocument = leanDocument.deepCopy();
+        conflictingDocument.put("serialNumber", "urn:uuid:b9f86282-7f10-49c7-a707-c7888e3f67c3");
+        String conflictingSubject = "CN=other-certificate.test";
+        ((ObjectNode) findCertificateComponent(conflictingDocument).at("/cryptoProperties/certificateProperties"))
+                .put("subjectName", conflictingSubject);
+        Cbom lean = createCbom(leanDocument);
+        Cbom rich = createCbom(richDocument);
+        Cbom conflicting = createCbom(conflictingDocument);
+        ingest(lean, leanDocument);
+        ingest(rich, richDocument);
+        UUID certificate = findCertificateContribution(lean).getUuid();
+        UUID electedSource = assetSourceRepository
+                .findByAssetUuidAndCbomUuid(certificate, rich.getUuid())
+                .orElseThrow()
+                .getUuid();
+        assertThat(assetRepository.findById(certificate).orElseThrow().getPropertiesSourceUuid())
+                .isEqualTo(electedSource);
+
+        // when
+        ingest(conflicting, conflictingDocument);
+        UUID conflictingCertificate = findCertificateContribution(conflicting).getUuid();
+
+        // then
+        assertThat(conflictingCertificate).isNotEqualTo(certificate);
+        assertThat(findCertificateContribution(rich).getUuid()).isEqualTo(certificate);
+        assertThat(assetDetail(certificate).getSourceCbomCount()).isEqualTo(2);
+    }
+
+    @Test
+    void preservesCertificateFacts_whenTheElectedComponentOmitsAnIdentifyingField() throws Exception {
+        // given
+        ObjectNode compoundDocument = loadCertificateSpecimen("1.7");
+        ObjectNode electedComponent = findCertificateComponent(compoundDocument);
+        addSparseCertificateComponent(compoundDocument, electedComponent);
+        ((ObjectNode) electedComponent.at("/cryptoProperties/certificateProperties")).remove("subjectName");
+        Cbom compound = createCbom(compoundDocument);
+
+        // when
+        ingest(compound, compoundDocument);
+        UUID certificate = findCertificateContribution(compound).getUuid();
+        Map<String, Object> retained = assetSourceRepository
+                .findByAssetUuidAndCbomUuid(certificate, compound.getUuid())
+                .orElseThrow()
+                .getOriginalCryptoProperties();
+        List<CertificateFactFields> facts = assetSourceRepository.findCertificateFactsByAssetUuid(certificate);
+
+        // then
+        assertThat(retained.get("certificateProperties")).asInstanceOf(MAP).doesNotContainKey("subjectName");
+        assertThat(facts)
+                .extracting(CertificateFactFields::subjectName, CertificateFactFields::normalized)
+                .containsExactly(tuple("2.5.4.3=third-party-upload.test", true));
+    }
+
+    @ParameterizedTest(name = "compound report first: {0}")
+    @ValueSource(booleans = {true, false})
+    void refutesCertificateDigest_whenAnotherReportContradictsACoalescedCertificateFact(boolean compoundFirst)
+            throws Exception {
+        // given
+        ObjectNode compoundDocument = loadCertificateSpecimen("1.7");
+        ObjectNode electedComponent = findCertificateComponent(compoundDocument);
+        addSparseCertificateComponent(compoundDocument, electedComponent);
+        ((ObjectNode) electedComponent.at("/cryptoProperties/certificateProperties")).remove("subjectName");
+        ObjectNode conflictingDocument = loadCertificateSpecimen("1.6");
+        String conflictingSubject = "CN=other-certificate.test";
+        ((ObjectNode) findCertificateComponent(conflictingDocument).at("/cryptoProperties/certificateProperties"))
+                .put("subjectName", conflictingSubject);
+        Cbom compound = createCbom(compoundDocument);
+        Cbom conflicting = createCbom(conflictingDocument);
+
+        // when
+        if (compoundFirst) {
+            ingest(compound, compoundDocument);
+            ingest(conflicting, conflictingDocument);
+        } else {
+            ingest(conflicting, conflictingDocument);
+            ingest(compound, compoundDocument);
+        }
+        UUID conflictingCertificate = findCertificateContribution(conflicting).getUuid();
+        List<CbomContributedAssetDto> contributions = list(compound.getUuid()).getItems();
+
+        // then
+        assertThat(contributions)
+                .filteredOn(row -> row.getType() == CryptographicAssetType.CERTIFICATE)
+                .singleElement()
+                .satisfies(row -> {
+                    assertThat(row.getUuid()).isNotEqualTo(conflictingCertificate);
+                    assertThat(row.getBomRefs()).contains("sparse-certificate");
+                });
+        assertThat(assetDetail(conflictingCertificate).getSourceCbomCount()).isEqualTo(1);
+    }
+
+    @Test
+    void coalescesCertificateSources_whenRefutationFallsBackToAnEarlierBatchIdentity() throws Exception {
+        // given
+        ObjectNode incumbentDocument = loadCertificateSpecimen("1.7");
+        ObjectNode incomingDocument = loadCertificateSpecimen("1.6");
+        ObjectNode digestComponent = findCertificateComponent(incomingDocument);
+        String conflictingSubject = "CN=other-certificate.test";
+        ((ObjectNode) digestComponent.at("/cryptoProperties/certificateProperties"))
+                .put("subjectName", conflictingSubject);
+        String digestRef = digestComponent.path("bom-ref").asText();
+        String dnRef = "earlier-dn-certificate";
+        ObjectNode dnComponent = digestComponent.deepCopy().put("bom-ref", dnRef);
+        dnComponent.putArray("properties");
+        ((ArrayNode) dnComponent.at("/evidence/occurrences")).remove(1);
+        ((ArrayNode) digestComponent.at("/evidence/occurrences")).remove(0);
+        incomingDocument.withArray("components").insert(0, dnComponent);
+        Cbom incumbent = createCbom(incumbentDocument);
+        Cbom incoming = createCbom(incomingDocument);
+        ingest(incumbent, incumbentDocument);
+        UUID incumbentCertificate = findCertificateContribution(incumbent).getUuid();
+        CbomSyncPolicy singleAssetBatches = CbomIngestTestFixtures.policy(1);
+
+        // when
+        CbomAssetIngestService.IngestOutcome ingested = ingestService
+                .ingest(incoming.getUuid(), incomingDocument, NOW, singleAssetBatches);
+        UUID afterIngest = findCertificateContribution(incoming).getUuid();
+        CbomAssetIngestService.IngestOutcome replayed = ingestService
+                .ingest(incoming.getUuid(), incomingDocument, NOW, singleAssetBatches);
+        List<CbomContributedAssetDto> contributions = list(incoming.getUuid()).getItems();
+        CryptographicAssetDetailDto detail = assetDetail(afterIngest);
+
+        // then
+        assertThat(ingested).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(replayed).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(afterIngest).isNotEqualTo(incumbentCertificate);
+        assertThat(contributions)
+                .filteredOn(row -> row.getType() == CryptographicAssetType.CERTIFICATE)
+                .singleElement()
+                .satisfies(row -> {
+                    assertThat(row.getUuid()).isEqualTo(afterIngest);
+                    assertThat(row.getBomRefs()).containsExactly(dnRef, digestRef);
+                });
+        assertThat(assetRepository.findAll())
+                .filteredOn(asset -> asset.getAssetType() == CryptographicAssetType.CERTIFICATE)
+                .extracting(CryptoAsset::getUuid)
+                .containsExactlyInAnyOrder(incumbentCertificate, afterIngest);
+        assertThat(detail.getOccurrenceCount()).isEqualTo(2);
+        assertThat(sourceLocations(detail, incoming)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+        assertCertificateReferences(afterIngest, incoming);
     }
 
     @Test
@@ -1361,6 +1516,14 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
             }
         }
         throw new AssertionError("certificate missing from fixture");
+    }
+
+    private static void addSparseCertificateComponent(ObjectNode document, ObjectNode elected) {
+        ObjectNode sparse = elected.deepCopy().put("bom-ref", "sparse-certificate");
+        ObjectNode certificate = (ObjectNode) sparse.at("/cryptoProperties/certificateProperties");
+        certificate.retain("issuerName", "serialNumber", "subjectName", "fingerprint");
+        sparse.remove("evidence");
+        document.withArray("components").add(sparse);
     }
 
     private Cbom createCbom(JsonNode document) {

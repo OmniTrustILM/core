@@ -3,17 +3,18 @@ package com.otilm.core.service.writer.cbom;
 import com.otilm.core.cbom.asset.CryptoPropertiesDigest;
 import com.otilm.core.cbom.asset.JsonColumnText;
 import com.otilm.core.cbom.asset.OccurrenceEvidenceCapper;
+import com.otilm.core.cbom.asset.identity.CbomAssetExtractor.ExtractedAsset;
 import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
 import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection.Observation;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -61,10 +62,10 @@ public class CryptoAssetSourceWriter {
         this.assetRepository = assetRepository;
     }
 
-    /** Reads the payload from each current source during the ingest's alias decision transaction. */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public List<Map<String, Object>> retainedProperties(UUID assetUuid) {
-        return sourceRepository.findRetainedPropertiesByAssetUuid(assetUuid);
+    /** Reads distinct certificate facts from current sources during the ingest's alias decision transaction. */
+    @Transactional
+    public List<CertificateFactFields> retainedCertificateFacts(UUID assetUuid) {
+        return sourceRepository.findCertificateFactsByAssetUuid(assetUuid);
     }
 
     /**
@@ -91,7 +92,7 @@ public class CryptoAssetSourceWriter {
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             List<Map<String, Object>> occurrences, OffsetDateTime seenAt) {
         writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, occurrenceCount(occurrences), List.of(), null,
-                List.of(), seenAt);
+                List.of(), seenAt, null);
     }
 
     /**
@@ -110,7 +111,7 @@ public class CryptoAssetSourceWriter {
             List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs,
             OffsetDateTime seenAt) {
         writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, reportedOccurrences, bomRefs, null, List.of(),
-                seenAt);
+                seenAt, null);
     }
 
     /** Records the extracted source facts under the same observation recency rule as the retained evidence. */
@@ -119,7 +120,16 @@ public class CryptoAssetSourceWriter {
             List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs, String application,
             List<Observation> searchOccurrences, OffsetDateTime seenAt) {
         writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, reportedOccurrences, bomRefs, application,
-                searchOccurrences, seenAt);
+                searchOccurrences, seenAt, null);
+    }
+
+    /** Stores the digest's combined certificate facts with the same observation as the elected payload. */
+    @Transactional
+    public void upsertCertificateSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
+            ExtractedAsset source, OffsetDateTime seenAt) {
+        writeSource(assetUuid, cbomUuid, cryptoProperties, source.evidence(), source.reportedOccurrences(),
+                source.storedBomRefs(), source.application(), source.searchOccurrences(), seenAt,
+                source.certificateClaim().facts());
     }
 
     /**
@@ -127,7 +137,7 @@ public class CryptoAssetSourceWriter {
      */
     private void writeSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs, String application,
-            List<Observation> searchOccurrences, OffsetDateTime seenAt) {
+            List<Observation> searchOccurrences, OffsetDateTime seenAt, Map<String, String> certificateFacts) {
         assetRepository.lockForSourceChange(assetUuid);
         CryptoPropertiesDigest digest = CryptoPropertiesDigest.of(cryptoProperties);
         List<Map<String, Object>> evidence = OccurrenceEvidenceCapper.cap(occurrences);
@@ -141,7 +151,7 @@ public class CryptoAssetSourceWriter {
                 .upsertSource(UUID.randomUUID(), assetUuid, cbomUuid, JsonColumnText.render(cryptoProperties),
                         digest.leafCount(), digest.hash(), JsonColumnText.render(evidence), reportedOccurrences,
                         bomRefs == null ? new String[0] : bomRefs.toArray(String[]::new), application,
-                        JsonColumnText.render(searchEvidence), seenAt);
+                        JsonColumnText.render(searchEvidence), seenAt, JsonColumnText.render(certificateFacts));
         assetRepository.recomputeMergeFromSources(assetUuid);
     }
 

@@ -2,11 +2,11 @@ package com.otilm.core.dao.repository.cbom;
 
 import com.otilm.core.dao.entity.cbom.CryptoAssetSource;
 import com.otilm.core.dao.repository.SecurityFilterRepository;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetSourceBomRefsRow;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Limit;
@@ -30,11 +30,28 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
 
     boolean existsByCbomUuid(UUID cbomUuid);
 
-    @Query("""
-            SELECT s.originalCryptoProperties FROM CryptoAssetSource s
-            WHERE s.assetUuid = :assetUuid AND s.originalCryptoProperties IS NOT NULL
-            """)
-    List<Map<String, Object>> findRetainedPropertiesByAssetUuid(UUID assetUuid);
+    /** Projects distinct textual facts from every source. Binary collation preserves exact spellings for Java. */
+    @Query(value = """
+            SELECT DISTINCT
+                CASE WHEN jsonb_typeof(cert -> 'subjectName') = 'string'
+                    THEN cert ->> 'subjectName' END COLLATE "C" AS subject_name,
+                CASE WHEN jsonb_typeof(cert -> 'issuerName') = 'string'
+                    THEN cert ->> 'issuerName' END COLLATE "C" AS issuer_name,
+                CASE WHEN jsonb_typeof(cert -> 'serialNumber') = 'string'
+                    THEN cert ->> 'serialNumber' END COLLATE "C" AS serial_number,
+                CASE WHEN jsonb_typeof(cert -> 'notValidBefore') = 'string'
+                    THEN cert ->> 'notValidBefore' END COLLATE "C" AS not_valid_before,
+                CASE WHEN jsonb_typeof(cert -> 'notValidAfter') = 'string'
+                    THEN cert ->> 'notValidAfter' END COLLATE "C" AS not_valid_after,
+                normalized
+            FROM {h-schema}crypto_asset_source s
+            CROSS JOIN LATERAL (
+                SELECT COALESCE(s.certificate_identity_facts, s.original_crypto_properties -> 'certificateProperties')
+                    AS cert, s.certificate_identity_facts IS NOT NULL AS normalized
+            ) payload
+            WHERE s.asset_uuid = :assetUuid AND cert IS NOT NULL
+            """, nativeQuery = true)
+    List<CertificateFactFields> findCertificateFactsByAssetUuid(UUID assetUuid);
 
     @Query("""
             SELECT s.assetUuid FROM CryptoAssetSource s WHERE s.cbomUuid = :cbomUuid AND s.asset.assetType =
@@ -141,15 +158,21 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
     @Query(value = """
             WITH written_source AS (
               INSERT INTO {h-schema}crypto_asset_source (uuid, asset_uuid, cbom_uuid, original_crypto_properties,
+                    certificate_identity_facts,
                     properties_leaf_count, properties_hash, evidence, occurrence_count, bom_refs, application,
                     first_seen_at, last_seen_at)
-              VALUES (:uuid, :assetUuid, :cbomUuid, CAST(:properties AS jsonb), :leafCount, :propertiesHash,
+              VALUES (:uuid, :assetUuid, :cbomUuid, CAST(:properties AS jsonb), CAST(:certificateFacts AS jsonb),
+                    :leafCount, :propertiesHash,
                     CAST(:evidence AS jsonb), :occurrenceCount, :bomRefs, :application, :seenAt, :seenAt)
               ON CONFLICT (asset_uuid, cbom_uuid) DO UPDATE SET
                 original_crypto_properties = CASE
                     WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
                         THEN EXCLUDED.original_crypto_properties
                     ELSE crypto_asset_source.original_crypto_properties END,
+                certificate_identity_facts = CASE
+                    WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
+                        THEN EXCLUDED.certificate_identity_facts
+                    ELSE crypto_asset_source.certificate_identity_facts END,
                 properties_leaf_count = CASE
                     WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
                         THEN EXCLUDED.properties_leaf_count
@@ -197,7 +220,7 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
             @Param("propertiesHash") String propertiesHash, @Param("evidence") String evidence,
             @Param("occurrenceCount") int occurrenceCount, @Param("bomRefs") String[] bomRefs,
             @Param("application") String application, @Param("searchOccurrences") String searchOccurrences,
-            @Param("seenAt") OffsetDateTime seenAt);
+            @Param("seenAt") OffsetDateTime seenAt, @Param("certificateFacts") String certificateFacts);
 
     @Modifying
     @Query("DELETE FROM CryptoAssetSource s WHERE s.assetUuid = :assetUuid AND s.cbomUuid = :cbomUuid")

@@ -12,6 +12,7 @@ import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.cbom.asset.AssetRowKeys;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
+import com.otilm.core.cbom.asset.identity.CbomAssetExtractor;
 import com.otilm.core.cbom.asset.identity.IdentityRuleset;
 import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
 import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection.Observation;
@@ -36,6 +37,7 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.evaluator.CryptoAssetTriggerEvaluator;
 import com.otilm.core.model.cbom.CbomIngestFindingKind;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.service.CbomExternalService;
 import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
@@ -115,6 +117,9 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
     @Autowired
     private CryptoAssetSourceWriter sourceWriter;
+
+    @Autowired
+    private CbomAssetExtractor assetExtractor;
 
     @Autowired
     private CryptoAssetAliasWriter aliasWriter;
@@ -421,6 +426,66 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     }
 
     // ---- the merge and its provenance pointer ----
+
+    @Test
+    void projectsDistinctTextualCertificateFacts_whenRetainedSourcePayloadsDiffer() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        Cbom malformed = cbom("urn:uuid:malformed-certificate-facts", 1);
+        CertificateFactFields textual = new CertificateFactFields("CN=\"example\"", "CN=issuer", "00A1",
+                "2026-09-01T10:00:00Z", "2027-09-01T10:00:00Z", false);
+        Map<String, Object> certificate = Map
+                .of("subjectName", textual.subjectName(), "issuerName", textual.issuerName(), "serialNumber",
+                        textual.serialNumber(), "notValidBefore", textual.notValidBefore(), "notValidAfter",
+                        textual.notValidAfter());
+        Map<String, Object> nonTextFacts = Map
+                .of("subjectName", List.of(textual.subjectName()), "issuerName", Map.of("name", textual.issuerName()),
+                        "serialNumber", 161, "notValidBefore", true);
+        sourceWriter
+                .upsertSource(assetUuid, leanCbom.getUuid(), Map.of("certificateProperties", certificate), List.of(),
+                        NOW);
+        sourceWriter
+                .upsertSource(assetUuid, richCbom.getUuid(),
+                        Map.of("certificateProperties", certificate, "unrelatedData", List.of("different payload")),
+                        List.of(), NOW);
+        sourceWriter
+                .upsertSource(assetUuid, malformed.getUuid(), Map.of("certificateProperties", nonTextFacts), List.of(),
+                        NOW);
+
+        // when
+        List<CertificateFactFields> facts = sourceRepository.findCertificateFactsByAssetUuid(assetUuid);
+
+        // then
+        assertThat(facts)
+                .containsExactlyInAnyOrder(textual, new CertificateFactFields(null, null, null, null, null, false));
+    }
+
+    @Test
+    void retainsNewerCertificateFactsAndPayload_whenAnOlderObservationArrivesLater() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID cbomUuid = leanCbom.getUuid();
+        String newerSubject = "CN=newer.example";
+        String olderSubject = "CN=older.example";
+        Map<String, Object> newerPayload = Map.of("certificateProperties", Map.of("subjectName", newerSubject));
+        Map<String, Object> olderPayload = Map.of("certificateProperties", Map.of("subjectName", olderSubject));
+        sourceWriter
+                .upsertCertificateSource(assetUuid, cbomUuid, newerPayload, extractCertificateSource(newerSubject),
+                        NOW);
+
+        // when
+        sourceWriter
+                .upsertCertificateSource(assetUuid, cbomUuid, olderPayload, extractCertificateSource(olderSubject),
+                        NOW.minusSeconds(1));
+        List<CertificateFactFields> facts = sourceRepository.findCertificateFactsByAssetUuid(assetUuid);
+        CryptoAssetSource source = source(assetUuid, cbomUuid);
+
+        // then
+        assertThat(facts)
+                .containsExactly(new CertificateFactFields("2.5.4.3=newer.example", null, null, null, null, true));
+        assertThat(source.getOriginalCryptoProperties()).isEqualTo(newerPayload);
+        assertThat(source.getLastSeenAt()).isEqualTo(NOW);
+    }
 
     @Test
     void theMergedPayloadIsTheRichestSourcePayloadAndSaysWhichSourceItCameFrom() {
@@ -1737,6 +1802,14 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private CbomAssetExtractor.ExtractedAsset extractCertificateSource(String subject) {
+        return assetExtractor.extract(CbomIngestTestFixtures.documentOf("""
+                {"type":"cryptographic-asset","name":"certificate",
+                 "cryptoProperties":{"assetType":"certificate","certificateProperties":{"subjectName":"%s"}},
+                 "properties":[{"name":"cdx:crypto:fingerprint","value":"%s"}]}
+                """.formatted(subject, "a".repeat(64)))).assets().getFirst();
+    }
 
     private void seedSearchObservation(UUID assetUuid, UUID cbomUuid, String application, Observation observation,
             OffsetDateTime observed) {

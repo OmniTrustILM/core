@@ -1,6 +1,7 @@
 package com.otilm.core.cbom.asset.identity;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -44,6 +45,10 @@ public final class DocumentScope {
 
     /** Mirrors the extractor's bound, which mirrors the JSON parser's: nothing that parses is truncated. */
     private static final int MAX_DEPTH = 1000;
+
+    private static final String SERIAL_NUMBER = "serialNumber";
+    private static final String NOT_VALID_BEFORE = "notValidBefore";
+    private static final String NOT_VALID_AFTER = "notValidAfter";
 
     private final Set<String> refutedCertificateDigests;
     private final Set<String> refutedSuiteCodes;
@@ -373,16 +378,30 @@ public final class DocumentScope {
 
     /** The identifying facts a certificate component states about itself, absent entries left out. */
     static Map<String, String> claimedFacts(JsonNode certificateProperties, AssetNormalizer normalizer) {
+        return claimedFacts(new CertificateFactFields(text(certificateProperties, CbomNames.SUBJECT_NAME),
+                text(certificateProperties, CbomNames.ISSUER_NAME), text(certificateProperties, SERIAL_NUMBER),
+                text(certificateProperties, NOT_VALID_BEFORE), text(certificateProperties, NOT_VALID_AFTER), false),
+                normalizer);
+    }
+
+    static Map<String, String> claimedFacts(CertificateFactFields fields, AssetNormalizer normalizer) {
+        CertificateFactFields canonical = fields.normalized() ? fields : normalizeFacts(fields, normalizer);
         Map<String, String> facts = new LinkedHashMap<>();
-        put(facts, "subject",
-                DistinguishedNames.normalize(text(certificateProperties, CbomNames.SUBJECT_NAME), normalizer.tables()));
-        put(facts, "issuer",
-                DistinguishedNames.normalize(text(certificateProperties, CbomNames.ISSUER_NAME), normalizer.tables()));
-        String serial = text(certificateProperties, "serialNumber");
-        put(facts, "serial", AsciiText.fold(AsciiText.strip(serial == null ? "" : serial)));
-        put(facts, "notBefore", ValidityTimestamps.normalize(text(certificateProperties, "notValidBefore")));
-        put(facts, "notAfter", ValidityTimestamps.normalize(text(certificateProperties, "notValidAfter")));
+        put(facts, CbomNames.SUBJECT_NAME, canonical.subjectName());
+        put(facts, CbomNames.ISSUER_NAME, canonical.issuerName());
+        put(facts, SERIAL_NUMBER, canonical.serialNumber());
+        put(facts, NOT_VALID_BEFORE, canonical.notValidBefore());
+        put(facts, NOT_VALID_AFTER, canonical.notValidAfter());
         return facts;
+    }
+
+    private static CertificateFactFields normalizeFacts(CertificateFactFields fields, AssetNormalizer normalizer) {
+        String serial = fields.serialNumber();
+        return new CertificateFactFields(DistinguishedNames.normalize(fields.subjectName(), normalizer.tables()),
+                DistinguishedNames.normalize(fields.issuerName(), normalizer.tables()),
+                AsciiText.fold(AsciiText.strip(serial == null ? "" : serial)),
+                ValidityTimestamps.normalize(fields.notValidBefore()),
+                ValidityTimestamps.normalize(fields.notValidAfter()), true);
     }
 
     /**
