@@ -71,6 +71,62 @@ class OccurrenceCoverageProjectionTest {
         assertThat(links.items()).containsExactly(new CbomScanCoverageOccurrenceLinkDto("certificate", 0, 0, 0));
     }
 
+    @Test
+    void linksToDistinctGroups_whenProducerIdentifiersDifferOnlyByCase() {
+        // given
+        var directProducer = "Worker-A";
+        var incomingProducer = "worker-a";
+        var document = buildDocument("1.7", "network", "loopback", "complete", directProducer);
+        var incoming = buildIncomingScan(incomingProducer, "network", "loopback", "complete");
+        addProperty(getMetadataProperties(document), NATIVE, incoming.toString());
+        var certificate = addComponent(document.withArray("components"), "certificate");
+        addOccurrence(certificate, LOOPBACK, buildOriginContext("network", "127.0.0.1", directProducer));
+        addOccurrence(certificate, LOOPBACK, buildOriginContext("network", "127.0.0.1", incomingProducer));
+
+        // when
+        Links links = CbomScanCoverageDetail.read(document).occurrenceLinks();
+
+        // then
+        assertThat(links.items())
+                .containsExactly(new CbomScanCoverageOccurrenceLinkDto("certificate", 0, 0, 0),
+                        new CbomScanCoverageOccurrenceLinkDto("certificate", 1, 1, 0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0:0:0:0:0:0:0:1,tcp://[::1]:443", "::ffff:127.0.0.1,tcp://127.0.0.1:443"})
+    void linksNetworkOccurrence_whenScopeAndEndpointDenoteSameLoopbackAddress(String scope, String endpoint) {
+        // given
+        var document = buildDocument("1.7", "network", "loopback", "complete");
+        var certificate = addComponent(document.withArray("components"), "certificate");
+        addOccurrence(certificate, endpoint, buildOriginContext("network", scope, "worker.test"));
+
+        // when
+        Links links = CbomScanCoverageDetail.read(document).occurrenceLinks();
+
+        // then
+        assertThat(links.items()).containsExactly(new CbomScanCoverageOccurrenceLinkDto("certificate", 0, 0, 0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "127.0.0.1,tcp://127.0.0.2:443",
+            "192.0.2.1,tcp://127.0.0.1:443",
+            "127.0.0.1,tcp://192.0.2.1:443",
+            "192.0.2.1,tcp://192.0.2.1:443",
+            "localhost,tcp://127.0.0.1:443"})
+    void leavesNetworkOccurrenceUnassigned_whenScopeAndEndpointLackSameLoopbackAddress(String scope, String endpoint) {
+        // given
+        var document = buildDocument("1.7", "network", "loopback", "complete");
+        var certificate = addComponent(document.withArray("components"), "certificate");
+        addOccurrence(certificate, endpoint, buildOriginContext("network", scope, "worker.test"));
+
+        // when
+        Links links = CbomScanCoverageDetail.read(document).occurrenceLinks();
+
+        // then
+        assertThat(links.items()).isEmpty();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"failed", "unknown", "excluded"})
     void leavesNetworkOccurrenceUnassigned_whenOnlyMatchingSourceLacksPositiveCoverage(String outcome) {
@@ -197,13 +253,15 @@ class OccurrenceCoverageProjectionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {"filesystem:///C:/scanned/readable.jceks", "filesystem:///c:/scanned/./tmp/../readable.jceks"})
-    void linksFileOccurrence_whenWindowsLocationIsInsideTheScanScope(String location) {
+    @CsvSource({
+            "C:/scanned,filesystem:///C:/scanned/readable.jceks",
+            "C:/scanned,filesystem:///c:/scanned/./tmp/../readable.jceks",
+            "C:/,filesystem:///C:/readable.jceks"})
+    void linksFileOccurrence_whenWindowsLocationIsInsideTheScanScope(String scope, String location) {
         // given
         var document = buildDocument("1.7", "filesystem", "filesystem_root", "partial");
         var certificate = addComponent(document.withArray("components"), "certificate");
-        addOccurrence(certificate, location, buildOriginContext("file", "C:/scanned", "worker.test"));
+        addOccurrence(certificate, location, buildOriginContext("file", scope, "worker.test"));
 
         // when
         Links links = CbomScanCoverageDetail.read(document).occurrenceLinks();
@@ -333,10 +391,15 @@ class OccurrenceCoverageProjectionTest {
     }
 
     private static ObjectNode buildDocument(String specVersion, String kind, String scope, String outcome) {
+        return buildDocument(specVersion, kind, scope, outcome, "worker.test");
+    }
+
+    private static ObjectNode buildDocument(String specVersion, String kind, String scope, String outcome,
+            String producer) {
         var document = ObjectMapperFactory.jsonColumn().createObjectNode().put("specVersion", specVersion);
         var metadata = document.putObject("metadata");
         metadata.putObject("tools").putArray("components").addObject().put("name", "CBOM-Lens");
-        addCoverage(metadata.putArray("properties"), "worker.test", kind, scope, outcome);
+        addCoverage(metadata.putArray("properties"), producer, kind, scope, outcome);
         return document;
     }
 

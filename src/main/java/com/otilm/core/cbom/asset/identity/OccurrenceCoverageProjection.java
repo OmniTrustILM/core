@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -89,7 +90,7 @@ public final class OccurrenceCoverageProjection {
             if (group.sourceId() == null) {
                 return Map.of();
             }
-            String producer = group.sourceId().toLowerCase(Locale.ROOT);
+            String producer = group.sourceId();
             boolean hasScanScope = false;
             for (int scopeIndex = 0; scopeIndex < group.scopes().size(); scopeIndex++) {
                 var scope = group.scopes().get(scopeIndex);
@@ -127,7 +128,7 @@ public final class OccurrenceCoverageProjection {
         if (producer == null || kind == null) {
             return null;
         }
-        Target target = targets.get(new Source(producer.toLowerCase(Locale.ROOT), kind));
+        Target target = targets.get(new Source(producer, kind));
         return target != null && target.linkable() && matchesScope(kind, origin, occurrence) ? target : null;
     }
 
@@ -141,7 +142,7 @@ public final class OccurrenceCoverageProjection {
             URI uri = URI.create(location);
             if (NETWORK.equals(kind)) {
                 return "tcp".equals(uri.getScheme()) && uri.getPort() > 0 && uri.getPort() <= 65535
-                        && uri.getRawUserInfo() == null && isLoopback(scope) && isLoopback(uri.getHost());
+                        && uri.getRawUserInfo() == null && sameLoopbackAddress(scope, uri.getHost());
             }
             return location.startsWith("filesystem:///") && withinFilesystemScope(scope, uri.getPath());
         } catch (IllegalArgumentException ex) {
@@ -167,46 +168,49 @@ public final class OccurrenceCoverageProjection {
         if (!scope.startsWith("/") || location.indexOf('\0') >= 0) {
             return false;
         }
-        List<String> root = normalizedSegments(scope, drivePath);
-        List<String> path = normalizedSegments(location, drivePath);
-        return root != null && path != null && path.size() >= root.size() && path.subList(0, root.size()).equals(root);
+        Optional<List<String>> root = normalizedSegments(scope, drivePath);
+        Optional<List<String>> path = normalizedSegments(location, drivePath);
+        return root
+                .flatMap(prefix -> path
+                        .filter(segments -> segments.size() >= prefix.size()
+                                && segments.subList(0, prefix.size()).equals(prefix)))
+                .isPresent();
     }
 
-    private static List<String> normalizedSegments(String absolutePath, boolean drivePath) {
+    private static Optional<List<String>> normalizedSegments(String absolutePath, boolean drivePath) {
         List<String> segments = new ArrayList<>();
         for (String segment : absolutePath.split("/")) {
-            switch (segment) {
-                case "", "." -> {
+            if ("..".equals(segment)) {
+                if (!segments.isEmpty()) {
+                    segments.removeLast();
+                } else if (drivePath) {
+                    return Optional.empty();
                 }
-                case ".." -> {
-                    if (!segments.isEmpty()) {
-                        segments.removeLast();
-                    } else if (drivePath) {
-                        return null;
-                    }
-                }
-                default -> segments.add(segment);
+            } else if (!segment.isEmpty() && !".".equals(segment)) {
+                segments.add(segment);
             }
         }
-        return segments;
+        return Optional.of(segments);
     }
 
-    private static boolean isLoopback(String value) {
+    private static boolean sameLoopbackAddress(String scope, String host) {
+        InetAddress origin = literalAddress(scope);
+        return origin != null && origin.isLoopbackAddress() && origin.equals(literalAddress(host));
+    }
+
+    private static InetAddress literalAddress(String value) {
         if (value == null) {
-            return false;
+            return null;
         }
         String address = value.startsWith("[") && value.endsWith("]") ? value.substring(1, value.length() - 1) : value;
-        return AcmeIdentifierPolicy
-                .addressBytes(address)
-                .map(OccurrenceCoverageProjection::isLoopbackAddress)
-                .orElse(false);
-    }
-
-    private static boolean isLoopbackAddress(byte[] address) {
+        byte[] bytes = AcmeIdentifierPolicy.addressBytes(address).orElse(null);
+        if (bytes == null) {
+            return null;
+        }
         try {
-            return InetAddress.getByAddress(address).isLoopbackAddress();
+            return InetAddress.getByAddress(bytes);
         } catch (UnknownHostException ex) {
-            return false;
+            return null;
         }
     }
 
