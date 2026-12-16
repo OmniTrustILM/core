@@ -128,6 +128,14 @@ public class DiscoveryMessageWriter {
                 shorten(message, maxMessageLength), failed);
     }
 
+    /** Records the once-per-run coverage warning even when the log is full, since it affects the run's final status. */
+    @Transactional
+    public void appendCoverageIncomplete(UUID discoveryUuid) {
+        String message = "The Discovery Provider could not confirm complete coverage.";
+        write(discoveryUuid, DiscoveryMessageSeverity.WARNING, DiscoveryMessageCode.COVERAGE_INCOMPLETE.code(),
+                shorten(message, maxMessageLength), 1);
+    }
+
     private void recordMessage(UUID discoveryUuid, DiscoveryMessageDraft draft) {
         String code = shorten(draft.code(), MAX_CODE_LENGTH);
         String message = shorten(draft.message(), maxMessageLength);

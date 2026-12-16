@@ -23,7 +23,8 @@ public final class DiscoveryProgressSnapshot {
         // reports nothing.
         return progress != null && (progress.getTargetsProcessed() != null || progress.getTargetsTotal() != null
                 || progress.getTargetsFailed() != null || progress.getTargetsEmpty() != null
-                || progress.getPhase() != null || progress.getByResource() != null);
+                || progress.getCoverageIncomplete() != null || progress.getPhase() != null
+                || progress.getByResource() != null);
     }
 
     /**
