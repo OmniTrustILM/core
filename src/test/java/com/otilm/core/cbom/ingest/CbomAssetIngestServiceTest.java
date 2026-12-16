@@ -1139,7 +1139,8 @@ class CbomAssetIngestServiceTest {
         when(assetRepository.findUuidByIdentityKey(keyOfComponentNamed(document, componentName)))
                 .thenReturn(Optional.of(incumbent));
         when(sourceWriter.retainedCertificateFacts(incumbent))
-                .thenReturn(List.of(new CertificateFactFields("CN=incumbent.example", null, null, null, null, false)));
+                .thenReturn(List
+                        .of(new CertificateFactFields("CN=incumbent.example", null, null, null, null, false, false)));
     }
 
     private static String createCertificateWithDigest(String name, String digest) {

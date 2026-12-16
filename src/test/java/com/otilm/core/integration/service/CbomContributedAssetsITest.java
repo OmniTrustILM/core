@@ -219,6 +219,54 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refutesDistinctSubject_whenAnEscapedNulCertificateHasTheSameDigest() throws Exception {
+        // given
+        String escapedSubject = "CN=left\\00right";
+        String literalPercentIssuer = "CN=authority%00east";
+        ObjectNode firstDocument = loadCertificateSpecimen("1.7");
+        ObjectNode firstFields = (ObjectNode) findCertificateComponent(firstDocument)
+                .at("/cryptoProperties/certificateProperties");
+        firstFields.put("subjectName", escapedSubject).put("issuerName", literalPercentIssuer);
+        ObjectNode equivalentDocument = loadCertificateSpecimen("1.6");
+        ObjectNode equivalentFields = (ObjectNode) findCertificateComponent(equivalentDocument)
+                .at("/cryptoProperties/certificateProperties");
+        equivalentFields.put("subjectName", "cn=LEFT\\00RIGHT").put("issuerName", literalPercentIssuer);
+        ObjectNode conflictingDocument = firstDocument.deepCopy();
+        conflictingDocument.put("serialNumber", "urn:uuid:a1595a8e-68e9-4bf1-9af7-3cdfb6cb769a");
+        ((ObjectNode) findCertificateComponent(conflictingDocument).at("/cryptoProperties/certificateProperties"))
+                .put("subjectName", "CN=left%00right");
+        Cbom first = createCbom(firstDocument);
+        Cbom equivalent = createCbom(equivalentDocument);
+        Cbom conflicting = createCbom(conflictingDocument);
+
+        // when
+        ingest(first, firstDocument);
+        ingest(equivalent, equivalentDocument);
+        ingest(conflicting, conflictingDocument);
+        UUID certificate = findCertificateContribution(first).getUuid();
+        UUID alternative = findCertificateContribution(conflicting).getUuid();
+
+        // then
+        assertThat(findCertificateContribution(equivalent).getUuid()).isEqualTo(certificate);
+        assertThat(alternative).isNotEqualTo(certificate);
+        assertThat(assetDetail(certificate).getSourceCbomCount()).isEqualTo(2);
+        assertThat(assetRepository.findById(alternative).orElseThrow().getIdentityGuard())
+                .isEqualTo(CryptoAssetIdentityGuard.REFUTED_CERTIFICATE_DIGEST);
+        for (Cbom report : List.of(first, equivalent, conflicting)) {
+            assertThat(cbomRepository.findById(report.getUuid()).orElseThrow().getAssetSyncState())
+                    .isEqualTo(CbomAssetSyncState.SYNCED);
+        }
+        Map<String, Object> retained = assetSourceRepository
+                .findByAssetUuidAndCbomUuid(certificate, first.getUuid())
+                .orElseThrow()
+                .getOriginalCryptoProperties();
+        assertThat(retained.get("certificateProperties"))
+                .asInstanceOf(MAP)
+                .containsEntry("subjectName", escapedSubject)
+                .containsEntry("issuerName", literalPercentIssuer);
+    }
+
+    @Test
     void hidesCertificateSource_whenTheCallerCannotListItsCbom() throws Exception {
         // given
         JsonNode visibleDocument = loadCertificateSpecimen("1.6");

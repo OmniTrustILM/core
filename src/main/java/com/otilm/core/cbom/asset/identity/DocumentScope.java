@@ -380,12 +380,14 @@ public final class DocumentScope {
     static Map<String, String> claimedFacts(JsonNode certificateProperties, AssetNormalizer normalizer) {
         return claimedFacts(new CertificateFactFields(text(certificateProperties, CbomNames.SUBJECT_NAME),
                 text(certificateProperties, CbomNames.ISSUER_NAME), text(certificateProperties, SERIAL_NUMBER),
-                text(certificateProperties, NOT_VALID_BEFORE), text(certificateProperties, NOT_VALID_AFTER), false),
-                normalizer);
+                text(certificateProperties, NOT_VALID_BEFORE), text(certificateProperties, NOT_VALID_AFTER), false,
+                false), normalizer);
     }
 
     static Map<String, String> claimedFacts(CertificateFactFields fields, AssetNormalizer normalizer) {
-        CertificateFactFields canonical = fields.normalized() ? fields : normalizeFacts(fields, normalizer);
+        CertificateFactFields canonical = fields.normalized()
+                ? fields.decodeStoredEscapes()
+                : normalizeFacts(fields, normalizer);
         Map<String, String> facts = new LinkedHashMap<>();
         put(facts, CbomNames.SUBJECT_NAME, canonical.subjectName());
         put(facts, CbomNames.ISSUER_NAME, canonical.issuerName());
@@ -403,7 +405,7 @@ public final class DocumentScope {
                 DistinguishedNames.normalize(fields.issuerName(), normalizer.tables()),
                 AsciiText.fold(AsciiText.strip(serial == null ? "" : serial)),
                 ValidityTimestamps.normalize(fields.notValidBefore()),
-                ValidityTimestamps.normalize(fields.notValidAfter()), true);
+                ValidityTimestamps.normalize(fields.notValidAfter()), true, false);
     }
 
     /**

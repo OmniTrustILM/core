@@ -80,8 +80,8 @@ class DocumentScopeTest {
             boolean refuted) {
         // given
         Map<String, String> known = DocumentScope
-                .claimedFacts(new CertificateFactFields(null, null, "0A", null, null, false), NORMALIZER);
-        var candidate = new CertificateFactFields(null, null, candidateSerial, null, null, normalized);
+                .claimedFacts(new CertificateFactFields(null, null, "0A", null, null, false, false), NORMALIZER);
+        var candidate = new CertificateFactFields(null, null, candidateSerial, null, null, normalized, false);
 
         // when
         boolean contradicts = DocumentScope.contradicts(known, DocumentScope.claimedFacts(candidate, NORMALIZER));

@@ -158,7 +158,8 @@ public class CryptoAssetSourceWriter {
                         digest.leafCount(), digest.hash(), JsonColumnText.render(evidence),
                         observation.reportedOccurrences(),
                         bomRefs == null ? new String[0] : bomRefs.toArray(String[]::new), observation.application(),
-                        JsonColumnText.render(searchEvidence), seenAt, JsonColumnText.render(certificateFacts));
+                        JsonColumnText.render(searchEvidence), seenAt,
+                        JsonColumnText.render(CertificateFactFields.encodeNulForStorage(certificateFacts)));
         assetRepository.recomputeMergeFromSources(assetUuid);
     }
 

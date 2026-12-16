@@ -43,7 +43,8 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
                     THEN cert ->> 'notValidBefore' END COLLATE "C" AS not_valid_before,
                 CASE WHEN jsonb_typeof(cert -> 'notValidAfter') = 'string'
                     THEN cert ->> 'notValidAfter' END COLLATE "C" AS not_valid_after,
-                normalized
+                normalized,
+                COALESCE(s.certificate_identity_facts -> 'nulEncoding' = '"percent"'::jsonb, FALSE) AS nul_escaped
             FROM {h-schema}crypto_asset_source s
             CROSS JOIN LATERAL (
                 SELECT COALESCE(s.certificate_identity_facts, s.original_crypto_properties -> 'certificateProperties')

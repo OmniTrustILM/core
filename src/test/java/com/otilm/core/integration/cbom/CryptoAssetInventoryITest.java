@@ -434,7 +434,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         UUID assetUuid = upsert(rsa2048(), null);
         Cbom malformed = cbom("urn:uuid:malformed-certificate-facts", 1);
         CertificateFactFields textual = new CertificateFactFields("CN=\"example\"", "CN=issuer", "00A1",
-                "2026-09-01T10:00:00Z", "2027-09-01T10:00:00Z", false);
+                "2026-09-01T10:00:00Z", "2027-09-01T10:00:00Z", false, false);
         Map<String, Object> certificate = Map
                 .of("subjectName", textual.subjectName(), "issuerName", textual.issuerName(), "serialNumber",
                         textual.serialNumber(), "notValidBefore", textual.notValidBefore(), "notValidAfter",
@@ -458,7 +458,8 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
         // then
         assertThat(facts)
-                .containsExactlyInAnyOrder(textual, new CertificateFactFields(null, null, null, null, null, false));
+                .containsExactlyInAnyOrder(textual,
+                        new CertificateFactFields(null, null, null, null, null, false, false));
     }
 
     @Test
@@ -483,7 +484,8 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
         // then
         assertThat(facts)
-                .containsExactly(new CertificateFactFields("2.5.4.3=newer.example", null, null, null, null, true));
+                .containsExactly(
+                        new CertificateFactFields("2.5.4.3=newer.example", null, null, null, null, true, false));
         assertThat(source.getOriginalCryptoProperties()).isEqualTo(newerPayload);
         assertThat(source.getLastSeenAt()).isEqualTo(NOW);
     }
