@@ -51,11 +51,10 @@ public record PqcReferences(List<Reference> subjectKeys, List<Reference> signatu
 
         /** The expected target type has an applicable verdict. */
         public boolean resolved() {
-            CryptographicAssetType expected = kind == CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY
-                    ? CryptographicAssetType.RELATED_CRYPTO_MATERIAL
-                    : CryptographicAssetType.ALGORITHM;
             return target != null && targetVerdict != null && targetVerdict != PqcVerdict.NOT_APPLICABLE
-                    && targetType == expected;
+                    && (targetType == CryptographicAssetType.ALGORITHM
+                            || (kind == CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY
+                                    && targetType == CryptographicAssetType.RELATED_CRYPTO_MATERIAL));
         }
     }
 

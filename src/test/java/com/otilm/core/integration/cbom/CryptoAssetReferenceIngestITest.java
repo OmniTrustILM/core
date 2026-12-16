@@ -152,6 +152,29 @@ class CryptoAssetReferenceIngestITest extends BaseSpringBootTest {
         assertThat(protocol.getPqcEvaluatedFields()).containsEntry("unresolvedRefs", List.of("not-in-this-document"));
     }
 
+    @Test
+    void reportsNotReady_whenCertificateReferencesRsaAsItsSubjectKey() {
+        // given
+        String certificate = certificate("\"subjectPublicKeyRef\":\"alg-sig\"");
+
+        // when
+        ingest(certificate, SIGNATURE);
+        CryptoAsset algorithm = namedAsset("sha256withrsa");
+        CryptoAsset row = only(CryptographicAssetType.CERTIFICATE);
+        PqcDecision recomputed = explainer.explain(row.getUuid()).orElseThrow().explanation().decision();
+
+        // then
+        assertThat(algorithm.getPqcVerdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(row.getPqcVerdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(row.getPqcRuleId()).isEqualTo("CERT-SUBJECT-KEY");
+        assertThat(row.getPqcReferencedAssetUuid()).isEqualTo(algorithm.getUuid());
+        assertThat(row.getPqcEvaluatedFields()).containsEntry("subjectPublicKeyRef", "alg-sig");
+        assertThat(recomputed.verdict()).isEqualTo(row.getPqcVerdict());
+        assertThat(recomputed.ruleId()).isEqualTo(row.getPqcRuleId());
+        assertThat(recomputed.referencedAssetUuid()).isEqualTo(row.getPqcReferencedAssetUuid());
+        assertThat(recomputed.evaluatedFields()).isEqualTo(row.getPqcEvaluatedFields());
+    }
+
     /** A referrer's verdict is its target's, so a target evaluated after it puts it back on the sweep's work list. */
     @Test
     void reoffersReferrer_whenTargetIsEvaluatedLater() {

@@ -162,17 +162,37 @@ class AssetReferencesTest {
     }
 
     @Test
-    void structuredAlgorithmReferencesAreReadOnlyForIkev2KeyExchange() {
+    void readsStructuredAlgorithmReferences_whenTransformIsIkev2KeyExchange() {
+        // given
         JsonNode protocol = component("""
                 {"assetType":"protocol","protocolProperties":{"type":"ike","version":"2",
-                 "cryptoRefArray":["legacy",{"algorithm":"ignored"}],
                  "ikev2TransformTypes":{"ke":[{"algorithm":"kex"},{"group":31},{"algorithm":"kex"}]}}}
                 """);
 
-        assertThat(referencesOf(protocol))
+        // when
+        List<AssetReferences.Reference> references = referencesOf(protocol);
+
+        // then
+        assertThat(references)
                 .containsExactly(
-                        new AssetReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "legacy", null),
                         new AssetReferences.Reference(CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE, "kex", null));
+    }
+
+    @Test
+    void ignoresStructuredAlgorithmReferences_whenProtocolUsesLegacyArray() {
+        // given
+        JsonNode protocol = component("""
+                {"assetType":"protocol","protocolProperties":{"type":"ike","version":"2",
+                 "cryptoRefArray":["legacy",{"algorithm":"ignored"}]}}
+                """);
+
+        // when
+        List<AssetReferences.Reference> references = referencesOf(protocol);
+
+        // then
+        assertThat(references)
+                .containsExactly(
+                        new AssetReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "legacy", null));
     }
 
     private static List<AssetReferences.Reference> referencesOf(JsonNode component) {
