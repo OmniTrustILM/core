@@ -963,12 +963,12 @@ public class CertificateServiceImpl
     public void deleteCertificate(SecuredUUID uuid) throws NotFoundException {
         Certificate certificate = getCertificateEntity(uuid);
         UUID certificateRequestUuid = certificate.getCertificateRequestUuid();
+        String name = CertificateUtil.formatCommonName(certificate.getCommonName());
         if (certificate.getUserUuid() != null) {
             certificateEventHistoryService
                     .addEventHistorySurvivingRollback(certificate.getUuid(), CertificateEvent.DELETE,
                             CertificateEventStatus.FAILED, USER_BOUND_HISTORY, null);
-            throw new ValidationException(
-                    DELETE_REFUSAL.formatted(certificate.getCommonName(), certificate.getUuid(), USER_BOUND_REFUSAL));
+            throw new ValidationException(DELETE_REFUSAL.formatted(name, certificate.getUuid(), USER_BOUND_REFUSAL));
         }
         // Checked before the location removals below, which reach connectors and cannot be rolled back.
         Optional<TrustedCertificate> trust = trustedCertificateRepository.findByCertificateUuid(certificate.getUuid());
@@ -977,8 +977,7 @@ public class CertificateServiceImpl
             certificateEventHistoryService
                     .addEventHistorySurvivingRollback(certificate.getUuid(), CertificateEvent.DELETE,
                             CertificateEventStatus.FAILED, refusal, null);
-            throw new ValidationException(
-                    DELETE_REFUSAL.formatted(certificate.getCommonName(), certificate.getUuid(), refusal));
+            throw new ValidationException(DELETE_REFUSAL.formatted(name, certificate.getUuid(), refusal));
         }
         refuseDeleteWhileSigningProfilesHold(certificate);
 
@@ -1155,11 +1154,11 @@ public class CertificateServiceImpl
                 int end = Math.min(i + bulkDeleteBatchSize, totalToDelete);
                 List<UUID> batchUuids = requestedUuids.subList(i, end).stream().map(UUID::fromString).toList();
 
+                BulkDeleteResult result;
                 TransactionStatus txStatus = transactionManager.getTransaction(new DefaultTransactionDefinition());
                 try {
-                    int deletedInBatch = bulkDeleteCertificateBatch(filter, batchUuids, loggedUserUuid);
+                    result = bulkDeleteCertificateBatch(filter, batchUuids, loggedUserUuid);
                     transactionManager.commit(txStatus);
-                    deletedCount += deletedInBatch;
                 } catch (Exception e) {
                     // A failed commit has already rolled back and completed the transaction
                     if (!txStatus.isCompleted()) {
@@ -1171,7 +1170,11 @@ public class CertificateServiceImpl
                                     NotificationRecipient.buildUserNotificationRecipient(loggedUserUuid),
                                     "Batch certificate deletion failed for " + batchUuids.size() + " certificates",
                                     "The batch was rolled back and none of its certificates were deleted.");
+                    continue;
                 }
+                deletedCount += result.deletedCount();
+                // Check detail permissions only after commit so policy calls run outside the batch transaction.
+                result.refusals().forEach(refusal -> notifyBulkDeleteRefusal(refusal, loggedUserUuid));
             }
             log.debug("Bulk deleted {} of {} certificates.", deletedCount, totalToDelete);
         } else {
@@ -1179,7 +1182,14 @@ public class CertificateServiceImpl
         }
     }
 
-    private int bulkDeleteCertificateBatch(SecurityFilter filter, List<UUID> batchUuids, UUID loggedUserUuid) {
+    private record BulkDeleteRefusal(UUID certificateUuid, UUID raProfileUuid, String detail) {
+    }
+
+    private record BulkDeleteResult(int deletedCount, List<BulkDeleteRefusal> refusals) {
+    }
+
+    private BulkDeleteResult bulkDeleteCertificateBatch(SecurityFilter filter, List<UUID> batchUuids,
+            UUID loggedUserUuid) {
         TriFunction<Root<Certificate>, CriteriaBuilder, CriteriaQuery<?>, Predicate> additionalWhereClause = createAdditionalWhereClauseForBulkDeleteBatch(
                 batchUuids);
         List<UUID> permittedUuids = certificateRepository
@@ -1199,7 +1209,7 @@ public class CertificateServiceImpl
         }
 
         if (permittedUuids.isEmpty()) {
-            return 0;
+            return new BulkDeleteResult(0, List.of());
         }
 
         // Report only the first refusal, in the same order as deleteCertificate.
@@ -1208,28 +1218,41 @@ public class CertificateServiceImpl
                 .stream()
                 .collect(Collectors.toMap(TrustedCertificate::getCertificateUuid, this::trustRefusalOf));
         List<Certificate> fetched = certificateRepository.findAllWithAssociationsByUuidIn(permittedUuids);
+        // Check holds after the fetch so a hold committed during it is visible before location cleanup.
         Map<UUID, SigningProfileCertificateUse> uses = signingProfileUsesOf(permittedUuids);
         List<Certificate> deletable = new ArrayList<>();
+        List<BulkDeleteRefusal> refusals = new ArrayList<>();
         for (Certificate certificate : fetched) {
             UUID uuid = certificate.getUuid();
             String name = CertificateUtil.formatCommonName(certificate.getCommonName());
             String trustRefusal = trustRefusals.get(uuid);
             SigningProfileCertificateUse use = uses.get(uuid);
+            String historyMessage;
+            String detail;
             if (certificate.getUserUuid() != null) {
-                refuseBulkDelete(uuid, loggedUserUuid, USER_BOUND_HISTORY,
-                        DELETE_REFUSAL.formatted(name, uuid, USER_BOUND_REFUSAL));
+                log.info("Skipped deleting certificate {}: user binding", uuid);
+                historyMessage = USER_BOUND_HISTORY;
+                detail = DELETE_REFUSAL.formatted(name, uuid, USER_BOUND_REFUSAL);
             } else if (trustRefusal != null) {
-                refuseBulkDelete(uuid, loggedUserUuid, trustRefusal,
-                        DELETE_REFUSAL.formatted(name, uuid, trustRefusal));
+                log.info("Skipped deleting certificate {}: {}", uuid, trustRefusal);
+                historyMessage = trustRefusal;
+                detail = DELETE_REFUSAL.formatted(name, uuid, trustRefusal);
             } else if (use != null) {
-                refuseBulkDelete(uuid, loggedUserUuid, use.historyMessage(), use.deleteRefusal(name, uuid));
+                log.info("Skipped deleting certificate {}: a Signing Profile version holds it", uuid);
+                historyMessage = use.historyMessage();
+                detail = use.deleteRefusal(name, uuid);
             } else {
                 deletable.add(certificate);
+                continue;
             }
+            certificateEventHistoryService
+                    .addEventHistory(uuid, CertificateEvent.DELETE, CertificateEventStatus.FAILED, historyMessage,
+                            (String) null);
+            refusals.add(new BulkDeleteRefusal(uuid, certificate.getRaProfileUuid(), detail));
         }
 
         deleteWithDependents(deletable);
-        return deletable.size();
+        return new BulkDeleteResult(deletable.size(), refusals);
     }
 
     /**
@@ -1283,14 +1306,15 @@ public class CertificateServiceImpl
                 : TRUSTED_CERTIFICATE_REFUSAL;
     }
 
-    /** The batch records the refusal in its transaction and notifies the requester only after commit. */
-    private void refuseBulkDelete(UUID certificateUuid, UUID requesterUuid, String historyMessage, String detail) {
-        log.info("Skipped deleting certificate {}", certificateUuid);
-        certificateEventHistoryService
-                .addEventHistory(certificateUuid, CertificateEvent.DELETE, CertificateEventStatus.FAILED,
-                        historyMessage, (String) null);
+    private void notifyBulkDeleteRefusal(BulkDeleteRefusal refusal, UUID requesterUuid) {
+        UUID certificateUuid = refusal.certificateUuid();
+        boolean canRead = authorizationEnforcer
+                .isAuthorized(Resource.CERTIFICATE, ResourceAction.DETAIL, SecuredUUID.fromUUID(certificateUuid),
+                        Resource.RA_PROFILE, ResourceAction.MEMBERS,
+                        SecuredParentUUID.fromUUID(refusal.raProfileUuid()));
         InternalNotificationEventData notification = new InternalNotificationEventData(
-                DELETE_REFUSAL_TITLE + certificateUuid, detail);
+                DELETE_REFUSAL_TITLE + certificateUuid,
+                canRead ? refusal.detail() : "The certificate could not be deleted.");
         applicationEventPublisher
                 .publishEvent(new NotificationMessage(null, Resource.CERTIFICATE, certificateUuid, null,
                         NotificationRecipient.buildUserNotificationRecipient(requesterUuid), notification));
