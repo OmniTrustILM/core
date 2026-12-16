@@ -30,6 +30,7 @@ import com.otilm.core.service.writer.cbom.CbomIngestFindingWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetReferenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.OffsetDateTime;
@@ -108,8 +109,7 @@ class CbomAssetIngestServiceTest {
         // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         verify(assetWriter, times(2)).upsertIdentity(anyString(), any(), any());
-        verify(sourceWriter, times(2))
-                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any(), any(), eq(SEEN_AT));
+        verify(sourceWriter, times(2)).upsertSource(any(), eq(CBOM), any(), any(), any(), eq(SEEN_AT));
         verify(stateWriter).markInProgress(CBOM);
         verify(stateWriter).markSynced(CBOM, SEEN_AT, Set.of(firstAsset, secondAsset));
         verify(stateWriter, never()).markFailed(any(), anyString());
@@ -638,9 +638,7 @@ class CbomAssetIngestServiceTest {
         // then
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         InOrder order = inOrder(sourceWriter, detachService, stateWriter);
-        order
-                .verify(sourceWriter, atLeastOnce())
-                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), any(), any(), any(), any());
+        order.verify(sourceWriter, atLeastOnce()).upsertSource(any(), eq(CBOM), any(), any(), any(), any());
         order.verify(detachService).withdrawSuperseded(earlier, CBOM, POLICY.assetBatchSize());
         order.verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 2));
     }
@@ -732,14 +730,11 @@ class CbomAssetIngestServiceTest {
         ingest(theSameAlgorithmTwice(), 100);
 
         // then
-        ArgumentCaptor<Integer> occurrences = ArgumentCaptor.forClass(Integer.class);
-        ArgumentCaptor<List<Map<String, Object>>> evidence = ArgumentCaptor.forClass(List.class);
-        verify(sourceWriter, times(1))
-                .upsertSource(any(), eq(CBOM), any(), evidence.capture(), occurrences.capture(), any(), any(), any(),
-                        eq(SEEN_AT));
+        ArgumentCaptor<SourceObservation> observation = ArgumentCaptor.forClass(SourceObservation.class);
+        verify(sourceWriter, times(1)).upsertSource(any(), eq(CBOM), any(), observation.capture(), any(), eq(SEEN_AT));
         verify(assetWriter, times(1)).upsertIdentity(anyString(), any(), any());
-        assertThat(occurrences.getValue()).isEqualTo(2);
-        assertThat(evidence.getValue()).hasSize(2);
+        assertThat(observation.getValue().reportedOccurrences()).isEqualTo(2);
+        assertThat(observation.getValue().occurrences()).hasSize(2);
     }
 
     /** The refs travel with the asset to its source row, folded per asset: they are what the CBOM page links by. */
@@ -759,8 +754,7 @@ class CbomAssetIngestServiceTest {
 
         // then
         ArgumentCaptor<List<String>> refs = ArgumentCaptor.forClass(List.class);
-        verify(sourceWriter, times(2))
-                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), any(), any(), eq(SEEN_AT));
+        verify(sourceWriter, times(2)).upsertSource(any(), eq(CBOM), any(), any(), refs.capture(), eq(SEEN_AT));
         assertThat(refs.getAllValues())
                 .containsExactlyInAnyOrder(List.of("crypto/aes", "crypto/aes-again"), List.of("crypto/rsa"));
     }
@@ -793,8 +787,7 @@ class CbomAssetIngestServiceTest {
         final UUID certificate = uuidByKey.get(keyOfComponentNamed(document, "example.com"));
         assertThat(algorithm).isNotNull().isNotEqualTo(certificate);
         ArgumentCaptor<List<String>> refs = ArgumentCaptor.forClass(List.class);
-        verify(sourceWriter, times(2))
-                .upsertSource(any(), eq(CBOM), any(), any(), anyInt(), refs.capture(), any(), any(), eq(SEEN_AT));
+        verify(sourceWriter, times(2)).upsertSource(any(), eq(CBOM), any(), any(), refs.capture(), eq(SEEN_AT));
         assertThat(refs.getAllValues()).containsExactlyInAnyOrder(List.of(), List.of("cert"));
         ArgumentCaptor<List<ResolvedAssetReference>> resolved = ArgumentCaptor.forClass(List.class);
         verify(referenceWriter).replaceReferences(eq(certificate), eq(CBOM), eq(SEEN_AT), resolved.capture());

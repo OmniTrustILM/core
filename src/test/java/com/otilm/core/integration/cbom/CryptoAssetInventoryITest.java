@@ -44,6 +44,7 @@ import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
 import com.otilm.core.service.writer.cbom.CbomTombstoneWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -1714,8 +1715,8 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
         // when
         sourceWriter
-                .upsertSource(assetUuid, cbomUuid, null, List.of(), 0, List.of(), "older-app", List.of(),
-                        observed.minusSeconds(1));
+                .upsertSource(assetUuid, cbomUuid, null, new SourceObservation(List.of(), 0, "older-app", List.of()),
+                        List.of(), observed.minusSeconds(1));
 
         // then
         assertThat(source(assetUuid, cbomUuid).getApplication()).isEqualTo("first-app");
@@ -1736,8 +1737,9 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
         // when
         sourceWriter
-                .upsertSource(assetUuid, cbomUuid, null, List.of(), 52, List.of("source-ref"), "first-app",
-                        List.of(replacement), observed);
+                .upsertSource(assetUuid, cbomUuid, null,
+                        new SourceObservation(List.of(), 52, "first-app", List.of(replacement)), List.of("source-ref"),
+                        observed);
 
         // then
         assertThat(projectedServices(sourceUuid)).containsExactly("back-service");
@@ -1788,8 +1790,9 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
         // when
         sourceWriter
-                .upsertSource(assetUuid, cbomUuid, null, List.of(), reported, List.of("source-ref"), "first-app",
-                        observations, NOW);
+                .upsertSource(assetUuid, cbomUuid, null,
+                        new SourceObservation(List.of(), reported, "first-app", observations), List.of("source-ref"),
+                        NOW);
 
         // then
         CryptoAssetSource source = source(assetUuid, cbomUuid);
@@ -1814,8 +1817,10 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     private void seedSearchObservation(UUID assetUuid, UUID cbomUuid, String application, Observation observation,
             OffsetDateTime observed) {
         sourceWriter
-                .upsertSource(assetUuid, cbomUuid, null, List.of(Map.of("location", observation.location())), 1,
-                        List.of("source-ref"), application, List.of(observation), observed);
+                .upsertSource(assetUuid, cbomUuid, null,
+                        new SourceObservation(List.of(Map.of("location", observation.location())), 1, application,
+                                List.of(observation)),
+                        List.of("source-ref"), observed);
     }
 
     private List<String> projectedServices(UUID sourceUuid) {

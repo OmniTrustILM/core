@@ -31,6 +31,7 @@ import com.otilm.core.service.writer.cbom.CbomIngestFindingWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetReferenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.OffsetDateTime;
@@ -668,9 +669,10 @@ public class CbomAssetIngestService {
             final UUID assetUuid = assetWriter.upsertIdentity(asset.identityKey(), fieldsOf(asset), asset.guard());
             if (asset.certificateClaim() == null) {
                 sourceWriter
-                        .upsertSource(assetUuid, cbomUuid, propertiesOf(asset), asset.evidence(),
-                                asset.reportedOccurrences(), asset.storedBomRefs(), asset.application(),
-                                asset.searchOccurrences(), seenAt);
+                        .upsertSource(
+                                assetUuid, cbomUuid, propertiesOf(asset), new SourceObservation(asset.evidence(),
+                                        asset.reportedOccurrences(), asset.application(), asset.searchOccurrences()),
+                                asset.storedBomRefs(), seenAt);
             } else {
                 sourceWriter.upsertCertificateSource(assetUuid, cbomUuid, propertiesOf(asset), asset, seenAt);
             }

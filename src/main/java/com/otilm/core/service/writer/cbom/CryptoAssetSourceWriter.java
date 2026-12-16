@@ -91,8 +91,9 @@ public class CryptoAssetSourceWriter {
     @Transactional
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             List<Map<String, Object>> occurrences, OffsetDateTime seenAt) {
-        writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, occurrenceCount(occurrences), List.of(), null,
-                List.of(), seenAt, null);
+        writeSource(assetUuid, cbomUuid, cryptoProperties,
+                new SourceObservation(occurrences, occurrenceCount(occurrences), null, List.of()), List.of(), seenAt,
+                null);
     }
 
     /**
@@ -110,47 +111,53 @@ public class CryptoAssetSourceWriter {
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs,
             OffsetDateTime seenAt) {
-        writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, reportedOccurrences, bomRefs, null, List.of(),
-                seenAt, null);
+        writeSource(assetUuid, cbomUuid, cryptoProperties,
+                new SourceObservation(occurrences, reportedOccurrences, null, List.of()), bomRefs, seenAt, null);
     }
 
     /** Records the extracted source facts under the same observation recency rule as the retained evidence. */
     @Transactional
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
-            List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs, String application,
-            List<Observation> searchOccurrences, OffsetDateTime seenAt) {
-        writeSource(assetUuid, cbomUuid, cryptoProperties, occurrences, reportedOccurrences, bomRefs, application,
-                searchOccurrences, seenAt, null);
+            SourceObservation observation, List<String> bomRefs, OffsetDateTime seenAt) {
+        writeSource(assetUuid, cbomUuid, cryptoProperties, observation, bomRefs, seenAt, null);
+    }
+
+    /** The occurrence evidence, uncapped count, and search projection from one source observation. */
+    public record SourceObservation(List<Map<String, Object>> occurrences, int reportedOccurrences, String application,
+            List<Observation> searchOccurrences) {
     }
 
     /** Stores the digest's combined certificate facts with the same observation as the elected payload. */
     @Transactional
     public void upsertCertificateSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             ExtractedAsset source, OffsetDateTime seenAt) {
-        writeSource(assetUuid, cbomUuid, cryptoProperties, source.evidence(), source.reportedOccurrences(),
-                source.storedBomRefs(), source.application(), source.searchOccurrences(), seenAt,
-                source.certificateClaim().facts());
+        writeSource(
+                assetUuid, cbomUuid, cryptoProperties, new SourceObservation(source.evidence(),
+                        source.reportedOccurrences(), source.application(), source.searchOccurrences()),
+                source.storedBomRefs(), seenAt, source.certificateClaim().facts());
     }
 
     /**
      * Shared by the transactional entry points so the source projection and merge bookkeeping move together.
      */
     private void writeSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
-            List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs, String application,
-            List<Observation> searchOccurrences, OffsetDateTime seenAt, Map<String, String> certificateFacts) {
+            SourceObservation observation, List<String> bomRefs, OffsetDateTime seenAt,
+            Map<String, String> certificateFacts) {
         assetRepository.lockForSourceChange(assetUuid);
         CryptoPropertiesDigest digest = CryptoPropertiesDigest.of(cryptoProperties);
-        List<Map<String, Object>> evidence = OccurrenceEvidenceCapper.cap(occurrences);
+        List<Map<String, Object>> evidence = OccurrenceEvidenceCapper.cap(observation.occurrences());
         int evidenceSize = evidence == null ? 0 : evidence.size();
-        List<Observation> searchEvidence = searchOccurrences
+        List<Observation> searchEvidence = observation
+                .searchOccurrences()
                 .stream()
                 .limit(OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS)
-                .map(observation -> observation.withinEvidence(evidenceSize))
+                .map(searchOccurrence -> searchOccurrence.withinEvidence(evidenceSize))
                 .toList();
         sourceRepository
                 .upsertSource(UUID.randomUUID(), assetUuid, cbomUuid, JsonColumnText.render(cryptoProperties),
-                        digest.leafCount(), digest.hash(), JsonColumnText.render(evidence), reportedOccurrences,
-                        bomRefs == null ? new String[0] : bomRefs.toArray(String[]::new), application,
+                        digest.leafCount(), digest.hash(), JsonColumnText.render(evidence),
+                        observation.reportedOccurrences(),
+                        bomRefs == null ? new String[0] : bomRefs.toArray(String[]::new), observation.application(),
                         JsonColumnText.render(searchEvidence), seenAt, JsonColumnText.render(certificateFacts));
         assetRepository.recomputeMergeFromSources(assetUuid);
     }
