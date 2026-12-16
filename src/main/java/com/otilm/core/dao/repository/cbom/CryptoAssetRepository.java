@@ -316,8 +316,8 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
      * {@code input_revision} under the row lock, and a stamp records the revision it evaluated. A rule change re-offers
      * rows with a migration that advances it too. A counter rather than {@code i_upd}: a writer whose transaction began
      * before a sweep's and committed after it would stamp an {@code i_upd} earlier than the sweep's
-     * {@code pqc_evaluated_at}, and the row would never be offered again. A certificate or protocol is also stale once
-     * what its elected source references no longer holds the verdicts its own was decided from:
+     * {@code pqc_evaluated_at}, and the row would never be offered again. A certificate, key or protocol is also stale
+     * once what its elected source references no longer holds the verdicts its own was decided from:
      * {@code pqc_reference_basis} records them as read, and the arm rebuilds the same string from the rows as they
      * stand. A version rather than a time, for the same reason as the guard below -- a referrer and its target stamped
      * in one transaction share one {@code CURRENT_TIMESTAMP}, and one stamped from a read that preceded the target's
@@ -346,7 +346,7 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
                    xmin::text::bigint AS row_version
             FROM {h-schema}crypto_asset
             WHERE (pqc_evaluated_revision IS DISTINCT FROM input_revision
-                    OR (crypto_asset.asset_type IN ('CERTIFICATE', 'PROTOCOL')
+                    OR (crypto_asset.asset_type IN ('CERTIFICATE', 'PROTOCOL', 'RELATED_CRYPTO_MATERIAL')
                     AND crypto_asset.pqc_reference_basis IS DISTINCT FROM (
                         SELECT string_agg(COALESCE(CAST(r.target_asset_uuid AS TEXT), '') || ':'
                                 || COALESCE(t.pqc_verdict, '') || ':' || COALESCE(t.pqc_rule_id, '') || ':'
@@ -455,7 +455,7 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
                 i_upd = CURRENT_TIMESTAMP
             WHERE uuid = :uuid
               AND (pqc_evaluated_revision IS DISTINCT FROM input_revision
-                    OR (crypto_asset.asset_type IN ('CERTIFICATE', 'PROTOCOL')
+                    OR (crypto_asset.asset_type IN ('CERTIFICATE', 'PROTOCOL', 'RELATED_CRYPTO_MATERIAL')
                     AND crypto_asset.pqc_reference_basis IS DISTINCT FROM (
                         SELECT string_agg(COALESCE(CAST(r.target_asset_uuid AS TEXT), '') || ':'
                                 || COALESCE(t.pqc_verdict, '') || ':' || COALESCE(t.pqc_rule_id, '') || ':'
