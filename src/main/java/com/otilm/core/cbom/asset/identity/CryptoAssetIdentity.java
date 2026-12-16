@@ -105,7 +105,7 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
      * key is fenced from every client-facing surface.
      */
     public record Identity(String key, String preImage, String step, NormalizedAsset asset, MaterialRedaction redaction,
-            CryptoAssetIdentityGuard guard, List<String> findings) {
+            CryptoAssetIdentityGuard guard, List<String> findings, String certificateSha256) {
 
         @Override
         public String toString() {
@@ -166,7 +166,8 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
 
         recordCaseRisk(tier.caseRiskInputs(), asset);
         return new Identity(IdentityDigests.sha256Hex(preImage), preImage, tier.step().label(), asset,
-                normalized.redaction(), guardFor(tier.digestRefuted(), tier.step(), asset), List.copyOf(findings));
+                normalized.redaction(), guardFor(tier.digestRefuted(), tier.step(), asset), List.copyOf(findings),
+                tier.certificateSha256());
     }
 
     /**
@@ -215,7 +216,12 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
      * {@code digestRefuted} is set only by the certificate tier, so the refutation stays visible outside the method
      * that saw it.
      */
-    private record Tier(String preImage, ChainStep step, boolean digestRefuted, List<String> caseRiskInputs) {
+    private record Tier(String preImage, ChainStep step, boolean digestRefuted, List<String> caseRiskInputs,
+            String certificateSha256) {
+
+        Tier(String preImage, ChainStep step, boolean digestRefuted, List<String> caseRiskInputs) {
+            this(preImage, step, digestRefuted, caseRiskInputs, null);
+        }
 
         Tier(String preImage, ChainStep step) {
             this(preImage, step, false, List.of(preImage));
@@ -414,7 +420,7 @@ public record CryptoAssetIdentity(AssetNormalizer normalizer) {
                 continue;
             }
             return new Tier("CRT|H|" + SPEC_ID + "|" + PreImageSlot.of(claimed.digest()), claimed.step(), digestRefuted,
-                    List.of());
+                    List.of(), claimed.sha256());
         }
 
         String serial = text(certificate, "serialNumber");

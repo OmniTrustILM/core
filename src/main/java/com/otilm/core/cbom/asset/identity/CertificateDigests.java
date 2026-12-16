@@ -83,6 +83,13 @@ public final class CertificateDigests {
     }
 
     record Claim(String digest, ChainStep step) {
+
+        String sha256() {
+            String prefix = SHA_256_LABEL + ":";
+            return digest.startsWith(prefix) && SHA_256_HEX.matcher(digest.substring(prefix.length())).matches()
+                    ? digest
+                    : null;
+        }
     }
 
     /**

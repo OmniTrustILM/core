@@ -17,6 +17,7 @@ import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeP
 import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.cbom.CbomAssetSyncState;
 import com.otilm.api.model.core.cbom.CbomContributedAssetDto;
 import com.otilm.api.model.core.cbom.CbomRevisionEvidenceDto;
 import com.otilm.api.model.core.cbom.CbomRevisionEvidenceStatus;
@@ -193,6 +194,84 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
                 .extracting(CryptographicAssetSourceDto::getCbomUuid)
                 .containsExactly(visible.getUuid());
         assertThat(sourceLocations(restricted, visible)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+    }
+
+    @ParameterizedTest(name = "conflicting report format {0}, original ingested first: {1}")
+    @CsvSource({"1.6,true", "1.6,false", "1.7,true", "1.7,false"})
+    void assignsDifferentInventoryUuids_whenSeparateReportsContradictTheSameDigest(String conflictingFormat,
+            boolean originalFirst) throws Exception {
+        // given
+        ObjectNode originalDocument = loadCertificateSpecimen("1.6");
+        ObjectNode conflictingDocument = loadCertificateSpecimen(conflictingFormat);
+        conflictingDocument.put("serialNumber", "urn:uuid:b9f86282-7f10-49c7-a707-c7888e3f67c2");
+        String conflictingSubject = "CN=other-certificate.test";
+        ObjectNode conflictingProperties = (ObjectNode) findCertificateComponent(conflictingDocument)
+                .at("/cryptoProperties/certificateProperties");
+        conflictingProperties.put("subjectName", conflictingSubject);
+        Cbom original = createCbom(originalDocument);
+        Cbom conflicting = createCbom(conflictingDocument);
+
+        // when
+        if (originalFirst) {
+            ingest(original, originalDocument);
+            ingest(conflicting, conflictingDocument);
+        } else {
+            ingest(conflicting, conflictingDocument);
+            ingest(original, originalDocument);
+        }
+        ingest(original, originalDocument);
+        ingest(conflicting, conflictingDocument);
+        UUID originalCertificate = findCertificateContribution(original).getUuid();
+        UUID conflictingCertificate = findCertificateContribution(conflicting).getUuid();
+
+        // then
+        assertThat(conflictingCertificate).isNotEqualTo(originalCertificate);
+        assertThat(assetDetail(originalCertificate).getSourceCbomCount()).isEqualTo(1);
+        assertThat(assetDetail(conflictingCertificate).getSourceCbomCount()).isEqualTo(1);
+        assertThat(sourceLocations(assetDetail(originalCertificate), original))
+                .containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+        assertThat(sourceLocations(assetDetail(conflictingCertificate), conflicting))
+                .containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+        assertCertificateReferences(originalCertificate, original);
+        assertCertificateReferences(conflictingCertificate, conflicting);
+    }
+
+    @Test
+    void replacesPartialCertificateAssignment_whenTheConflictingSourceIsRemoved() throws Exception {
+        // given
+        ObjectNode incumbentDocument = loadCertificateSpecimen("1.7");
+        ObjectNode retryDocument = loadCertificateSpecimen("1.6");
+        ObjectNode certificateWithoutRef = findCertificateComponent(retryDocument);
+        certificateWithoutRef.remove("bom-ref");
+        ((ObjectNode) certificateWithoutRef.at("/cryptoProperties/certificateProperties"))
+                .put("subjectName", "CN=other-certificate.test");
+        Cbom incumbent = createCbom(incumbentDocument);
+        Cbom retry = createCbom(retryDocument);
+        ingest(incumbent, incumbentDocument);
+        ingest(retry, retryDocument);
+        UUID fallback = findCertificateContribution(retry).getUuid();
+        assertThat(fallback).isNotEqualTo(findCertificateContribution(incumbent).getUuid());
+        // A failure after the source commit leaves these rows attached without a successful sync stamp.
+        Cbom partial = cbomRepository.findById(retry.getUuid()).orElseThrow();
+        partial.setAssetSyncState(CbomAssetSyncState.FAILED);
+        partial.setAssetsSyncedAt(null);
+        cbomRepository.saveAndFlush(partial);
+        cbomService.deleteCbom(incumbent.getUuid());
+
+        // when
+        ingest(retry, retryDocument);
+        List<CbomContributedAssetDto> contributions = list(retry.getUuid()).getItems();
+
+        // then
+        assertThat(contributions)
+                .filteredOn(row -> row.getType() == CryptographicAssetType.CERTIFICATE)
+                .singleElement()
+                .satisfies(row -> {
+                    assertThat(row.getUuid()).isNotEqualTo(fallback);
+                    assertThat(row.getBomRefs()).isEmpty();
+                });
+        assertThat(assetSourceRepository.findByAssetUuidAndCbomUuid(fallback, retry.getUuid())).isEmpty();
+        assertThat(assetRepository.findById(fallback)).isEmpty();
     }
 
     @ParameterizedTest

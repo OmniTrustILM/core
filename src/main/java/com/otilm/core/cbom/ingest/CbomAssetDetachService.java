@@ -11,7 +11,9 @@ import com.otilm.core.service.writer.cbom.CryptoAssetRevisionEvidenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
@@ -180,11 +182,42 @@ public class CbomAssetDetachService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void assessRevisionEvidence(UUID cbomUuid, List<String> completeLocations, int batchSize) {
         clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        assessRevisionEvidence(cbomUuid, completeLocations, batchSize, List.of());
+    }
+
+    /**
+     * Finalizes evidence and reconciles this CBOM's certificate assignments after a partial attempt. The final ingest
+     * holds the document and alias decision locks.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void assessCertificateRevisionEvidence(UUID cbomUuid, List<String> completeLocations,
+            Set<UUID> writtenSources, int batchSize) {
+        List<UUID> stale = sourceRepository
+                .findCertificateAssetUuidsByCbomUuid(cbomUuid)
+                .stream()
+                .filter(assetUuid -> !writtenSources.contains(assetUuid))
+                .toList();
+        assessRevisionEvidence(cbomUuid, completeLocations, batchSize, stale);
+    }
+
+    private void assessRevisionEvidence(UUID cbomUuid, List<String> completeLocations, int batchSize,
+            List<UUID> stale) {
         List<UUID> candidates = revisionEvidence.unverifiedAssetsBefore(cbomUuid);
+        List<UUID> affected = candidates;
+        if (!stale.isEmpty()) {
+            // The sweep can lock assets used by both reconciliation and evidence collection.
+            affected = Stream
+                    .concat(candidates.stream(), stale.stream())
+                    .distinct()
+                    .sorted(DATABASE_UUID_ORDER)
+                    .toList();
+            affected.forEach(assetRepository::lockForSourceChange);
+            stale.forEach(assetUuid -> sourceWriter.detachCbom(assetUuid, cbomUuid));
+        }
         if (!candidates.isEmpty()) {
             revisionEvidenceWriter.assess(cbomUuid, completeLocations);
-            collectOrphans(candidates, batchSize);
         }
+        collectOrphans(affected, batchSize);
     }
 
     /** An explicit deletion withdraws the selected document's observations. */

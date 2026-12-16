@@ -308,20 +308,24 @@ public final class DocumentScope {
     private static Set<String> refute(Map<String, List<Map<String, String>>> claims) {
         Set<String> refuted = new LinkedHashSet<>();
         claims.forEach((digest, records) -> {
-            for (String field : List.of("subject", "issuer", "serial", "notBefore", "notAfter")) {
-                Set<String> stated = new HashSet<>();
-                records
-                        .stream()
-                        .filter(claim -> claim.containsKey(field))
-                        .map(claim -> claim.get(field))
-                        .forEach(stated::add);
-                if (stated.size() > 1) {
+            Map<String, String> stated = new LinkedHashMap<>();
+            for (Map<String, String> facts : records) {
+                if (contradicts(stated, facts)) {
                     refuted.add(digest);
                     return;
                 }
+                stated.putAll(facts);
             }
         });
         return Set.copyOf(refuted);
+    }
+
+    static boolean contradicts(Map<String, String> first, Map<String, String> second) {
+        return first
+                .entrySet()
+                .stream()
+                .anyMatch(fact -> second.containsKey(fact.getKey())
+                        && !second.get(fact.getKey()).equals(fact.getValue()));
     }
 
     /** Every content digest claimed in this document, with the facts claimed beside it. */
@@ -368,7 +372,7 @@ public final class DocumentScope {
     }
 
     /** The identifying facts a certificate component states about itself, absent entries left out. */
-    private static Map<String, String> claimedFacts(JsonNode certificateProperties, AssetNormalizer normalizer) {
+    static Map<String, String> claimedFacts(JsonNode certificateProperties, AssetNormalizer normalizer) {
         Map<String, String> facts = new LinkedHashMap<>();
         put(facts, "subject",
                 DistinguishedNames.normalize(text(certificateProperties, CbomNames.SUBJECT_NAME), normalizer.tables()));

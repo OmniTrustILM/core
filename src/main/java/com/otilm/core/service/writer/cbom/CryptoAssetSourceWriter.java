@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -58,6 +59,12 @@ public class CryptoAssetSourceWriter {
             CryptoAssetRepository assetRepository) {
         this.sourceRepository = sourceRepository;
         this.assetRepository = assetRepository;
+    }
+
+    /** Reads the payload from each current source during the ingest's alias decision transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Map<String, Object>> retainedProperties(UUID assetUuid) {
+        return sourceRepository.findRetainedPropertiesByAssetUuid(assetUuid);
     }
 
     /**

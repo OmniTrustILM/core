@@ -6,6 +6,7 @@ import com.otilm.core.model.cbom.CryptoAssetSourceBomRefsRow;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Limit;
@@ -28,6 +29,18 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
     List<CryptoAssetSource> findByAssetUuidOrderByFirstSeenAt(UUID assetUuid);
 
     boolean existsByCbomUuid(UUID cbomUuid);
+
+    @Query("""
+            SELECT s.originalCryptoProperties FROM CryptoAssetSource s
+            WHERE s.assetUuid = :assetUuid AND s.originalCryptoProperties IS NOT NULL
+            """)
+    List<Map<String, Object>> findRetainedPropertiesByAssetUuid(UUID assetUuid);
+
+    @Query("""
+            SELECT s.assetUuid FROM CryptoAssetSource s WHERE s.cbomUuid = :cbomUuid AND s.asset.assetType =
+            com.otilm.api.model.core.cryptoasset.CryptographicAssetType.CERTIFICATE
+            """)
+    List<UUID> findCertificateAssetUuidsByCbomUuid(UUID cbomUuid);
 
     /** Checks only the source rows written by this ingest, allowing unrelated rows from earlier attempts. */
     @Query(value = """
