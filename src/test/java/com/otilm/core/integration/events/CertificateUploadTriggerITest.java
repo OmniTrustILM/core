@@ -11,7 +11,6 @@ import com.otilm.core.dao.entity.workflows.EventHistory;
 import com.otilm.core.dao.entity.workflows.TriggerHistoryRecord;
 import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
-import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.workflows.EventHistoryRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryRecordRepository;
 import com.otilm.core.events.handlers.CertificateUploadedEventHandler;
@@ -21,6 +20,7 @@ import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.seeders.CertificateUploadTriggerSeeder;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.List;
@@ -46,7 +46,7 @@ class CertificateUploadTriggerITest extends BaseSpringBootTest {
     @Autowired
     private CertificateEventHistoryRepository certificateEventHistoryRepository;
     @Autowired
-    private RaProfileRepository raProfileRepository;
+    private EstRouteSeeder estRouteSeeder;
     @Autowired
     private EventHistoryRepository eventHistoryRepository;
     @Autowired
@@ -57,9 +57,7 @@ class CertificateUploadTriggerITest extends BaseSpringBootTest {
     @Test
     void importsCertificateWithoutRaProfile_whenTriggerRaProfileSwitchIsRefused() throws Exception {
         // given
-        var refusingRaProfile = new RaProfile();
-        refusingRaProfile.setName("ra-profile-without-authority");
-        refusingRaProfile = raProfileRepository.save(refusingRaProfile);
+        RaProfile refusingRaProfile = estRouteSeeder.seedRaProfileWithoutAuthority("ra-profile-without-authority");
         triggerSeeder.seedSwitchRaProfileTrigger(refusingRaProfile.getUuid());
         X509Certificate x509 = CertificateGeneratorHelper.generateCACertificate(null, "CN=uploaded");
 

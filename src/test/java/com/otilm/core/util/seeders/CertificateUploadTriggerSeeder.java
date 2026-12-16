@@ -181,17 +181,17 @@ public class CertificateUploadTriggerSeeder {
 
     /** Creates and globally associates a trigger that switches every uploaded certificate to the RA profile. */
     public void seedSwitchRaProfileTrigger(UUID raProfileUuid) throws AlreadyExistException, NotFoundException {
-        seedSetFieldTrigger(propertyItem(FilterField.RA_PROFILE_NAME, raProfileUuid.toString()));
+        seedSetFieldTrigger(buildPropertyItem(FilterField.RA_PROFILE_NAME, raProfileUuid.toString()));
     }
 
     /** Creates and globally associates a trigger that puts every uploaded certificate in the group. */
     public void seedSetGroupTrigger(UUID groupUuid) throws AlreadyExistException, NotFoundException {
-        seedSetFieldTrigger(propertyItem(FilterField.GROUP_NAME, groupUuid.toString()));
+        seedSetFieldTrigger(buildPropertyItem(FilterField.GROUP_NAME, groupUuid.toString()));
     }
 
     /** Creates and globally associates a trigger that makes the user owner of every uploaded certificate. */
     public void seedSetOwnerOfEveryUploadTrigger(UUID ownerUuid) throws AlreadyExistException, NotFoundException {
-        seedSetFieldTrigger(propertyItem(FilterField.OWNER, ownerUuid.toString()));
+        seedSetFieldTrigger(buildPropertyItem(FilterField.OWNER, ownerUuid.toString()));
     }
 
     /** Creates and globally associates a trigger that sets a text custom attribute of every uploaded certificate. */
@@ -227,7 +227,7 @@ public class CertificateUploadTriggerSeeder {
                         List.of(UUID.fromString(triggerUuid)), true);
     }
 
-    private static ExecutionItemRequestDto propertyItem(FilterField field, String value) {
+    private static ExecutionItemRequestDto buildPropertyItem(FilterField field, String value) {
         ExecutionItemRequestDto item = new ExecutionItemRequestDto();
         item.setFieldSource(FilterFieldSource.PROPERTY);
         item.setFieldIdentifier(field.toString());
