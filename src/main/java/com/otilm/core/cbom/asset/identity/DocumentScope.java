@@ -389,7 +389,9 @@ public final class DocumentScope {
         Map<String, String> facts = new LinkedHashMap<>();
         put(facts, CbomNames.SUBJECT_NAME, canonical.subjectName());
         put(facts, CbomNames.ISSUER_NAME, canonical.issuerName());
-        put(facts, SERIAL_NUMBER, canonical.serialNumber());
+        if (!normalizer.tables().isSentinel(canonical.serialNumber())) {
+            put(facts, SERIAL_NUMBER, canonical.serialNumber());
+        }
         put(facts, NOT_VALID_BEFORE, canonical.notValidBefore());
         put(facts, NOT_VALID_AFTER, canonical.notValidAfter());
         return facts;

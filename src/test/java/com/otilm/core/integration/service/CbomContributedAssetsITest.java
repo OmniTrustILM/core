@@ -176,6 +176,47 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
         }
     }
 
+    @ParameterizedTest(name = "placeholder report first: {0}")
+    @ValueSource(booleans = {true, false})
+    void sharesCertificateIdentity_whenOneReportUsesAnUnknownSerial(boolean placeholderFirst) throws Exception {
+        // given
+        ObjectNode placeholderDocument = loadCertificateSpecimen("1.7");
+        placeholderDocument.put("serialNumber", "urn:uuid:b9f86282-7f10-49c7-a707-c7888e3f67c4");
+        String placeholderSerial = "unknown";
+        ObjectNode placeholderFields = (ObjectNode) findCertificateComponent(placeholderDocument)
+                .at("/cryptoProperties/certificateProperties");
+        placeholderFields.remove("fingerprint");
+        placeholderFields.put("serialNumber", placeholderSerial);
+        JsonNode standardDocument = loadCertificateSpecimen("1.7");
+        Cbom placeholder = createCbom(placeholderDocument);
+        Cbom standard = createCbom(standardDocument);
+
+        // when
+        if (placeholderFirst) {
+            ingest(placeholder, placeholderDocument);
+            ingest(standard, standardDocument);
+        } else {
+            ingest(standard, standardDocument);
+            ingest(placeholder, placeholderDocument);
+        }
+        UUID certificate = findCertificateContribution(standard).getUuid();
+        UUID placeholderCertificate = findCertificateContribution(placeholder).getUuid();
+        CryptographicAssetDetailDto detail = assetDetail(certificate);
+
+        // then
+        assertThat(placeholderCertificate).isEqualTo(certificate);
+        assertThat(detail.getSourceCbomCount()).isEqualTo(2);
+        assertThat(sourceLocations(detail, placeholder)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+        assertThat(sourceLocations(detail, standard)).containsExactlyInAnyOrder(CERTIFICATE_LOCATIONS);
+        Map<String, Object> retained = assetSourceRepository
+                .findByAssetUuidAndCbomUuid(certificate, placeholder.getUuid())
+                .orElseThrow()
+                .getOriginalCryptoProperties();
+        assertThat(retained.get("certificateProperties"))
+                .asInstanceOf(MAP)
+                .containsEntry("serialNumber", placeholderSerial);
+    }
+
     @Test
     void hidesCertificateSource_whenTheCallerCannotListItsCbom() throws Exception {
         // given
