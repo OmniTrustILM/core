@@ -28,6 +28,7 @@ import com.otilm.api.model.common.UuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
+import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.data.ResourceCertificateContentData;
 import com.otilm.api.model.common.attribute.v3.content.data.ResourceObjectContentData;
 import com.otilm.api.model.common.events.data.InternalNotificationEventData;
@@ -82,6 +83,7 @@ import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.ListingSortResolver;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.request.IssuanceDefinitionResolver;
+import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
@@ -301,6 +303,7 @@ public class CertificateServiceImpl
     private X509CertificateRepository x509CertificateRepository;
     private CvcCertificateRepository cvcCertificateRepository;
     private CertificateTypeHandlerRegistry typeHandlerRegistry;
+    private AuthorityCertificateTypes authorityCertificateTypes;
     private CertificateChainService chainService;
     private CertificateValidationWriter validationWriter;
     private CertificateRequestRepository certificateRequestRepository;
@@ -478,6 +481,11 @@ public class CertificateServiceImpl
     @Autowired
     public void setCertificateRepository(CertificateRepository certificateRepository) {
         this.certificateRepository = certificateRepository;
+    }
+
+    @Autowired
+    public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
+        this.authorityCertificateTypes = authorityCertificateTypes;
     }
 
     @Autowired
@@ -2439,7 +2447,25 @@ public class CertificateServiceImpl
         if (!Boolean.TRUE.equals(raProfile.getEnabled())) {
             throw new NotFoundException(RaProfile.class, raProfileUuid);
         }
+        if (issuesOnlyCvc(raProfile)) {
+            List<DataAttributeV3> fixed = typeHandlerRegistry
+                    .require(CertificateType.CVC.getCode())
+                    .fixedRequestAttributes()
+                    .orElse(List.of());
+            return new ArrayList<>(fixed);
+        }
         return new ArrayList<>(issuanceDefinitionResolver.resolve(raProfile));
+    }
+
+    private boolean issuesOnlyCvc(RaProfile raProfile) {
+        if (raProfile.getAuthorityInstanceReference() == null) {
+            return false;
+        }
+        try {
+            return authorityCertificateTypes.supportedTypes(raProfile.getUuid()).equals(Set.of(CertificateType.CVC));
+        } catch (NotFoundException e) {
+            return false;
+        }
     }
 
     @Override

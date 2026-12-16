@@ -25,6 +25,11 @@ import com.otilm.api.model.core.cryptography.key.KeyEvent;
 import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.api.model.core.logging.Sensitive;
+import com.otilm.core.certificate.type.cvc.CvcFormatException;
+import com.otilm.core.certificate.type.cvc.CvcPublicKey;
+import com.otilm.core.certificate.type.cvc.CvcRequestBuilder;
+import com.otilm.core.certificate.type.cvc.CvcSignatureAlgorithm;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.config.TokenContentSigner;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
@@ -604,6 +609,49 @@ public class CryptographicOperationServiceImpl
                 altKeyPair, altSignatureAttributes);
     }
 
+    @Override
+    // Reaches the crypto connector, so the DB connection is not held while it answers, like generateCsr.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public CvcSigningKey resolveCvcSigningKey(UUID keyUuid, UUID tokenProfileUuid,
+            List<RequestAttribute> signatureAttributes) throws NotFoundException {
+        CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
+        requireUsage(keyPair.privateKeyItem(), KeyUsage.SIGN);
+        AlgorithmIdentifier algorithm = adapterFor(keyPair.privateKeyItem())
+                .resolveSignatureAlgorithm(keyPair.privateKeyItem(), keyPair.publicKeyItem(), signatureAttributes)
+                .algorithmIdentifier();
+        try {
+            byte[] publicKeyInfo = Base64.getDecoder().decode(keyPair.publicKey());
+            CvcSignatureAlgorithm cvcAlgorithm = CvcRequestBuilder.algorithmOf(algorithm);
+            CvcRequestBuilder.keyOf(publicKeyInfo, cvcAlgorithm);
+            return new CvcSigningKey(publicKeyInfo, cvcAlgorithm);
+        } catch (CvcFormatException e) {
+            throw new ValidationException(ValidationError.create(e.getMessage()));
+        }
+    }
+
+    @Override
+    // Reaches the crypto connector, so the DB connection is not held while it signs, like generateCsr.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public byte[] signCvcRequestBody(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes,
+            byte[] body) throws NotFoundException {
+        CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
+        requireUsage(keyPair.privateKeyItem(), KeyUsage.SIGN);
+        ContentSigner signer = csrSigner(keyPair, signatureAttributes);
+        try {
+            CvcPublicKey key = CvcRequestBuilder
+                    .keyOf(Base64.getDecoder().decode(keyPair.publicKey()),
+                            CvcRequestBuilder.algorithmOf(signer.getAlgorithmIdentifier()));
+            try (OutputStream out = signer.getOutputStream()) {
+                out.write(body);
+            }
+            return CvcRequestBuilder.plainSignature(signer.getSignature(), key);
+        } catch (CvcFormatException e) {
+            throw new ValidationException(ValidationError.create(e.getMessage()));
+        } catch (IOException e) {
+            throw new ValidationException(ValidationError.create("Failed to sign the CVC request: " + e.getMessage()));
+        }
+    }
+
     /**
      * A key pair to put in a certificate request: its public key and the operation snapshots of both items.
      */
@@ -614,6 +662,7 @@ public class CryptographicOperationServiceImpl
     /**
      * Requires both item snapshots to remain associated with the authorized CSR key and profile.
      */
+    // Access to the token profile is enough to sign a certificate request with its keys, for every certificate type.
     private CsrKeyPair getPublicAndPrivateKey(UUID tokenProfileUuid, UUID keyUuid) throws NotFoundException {
         authorizationEnforcer
                 .enforce(Resource.TOKEN_PROFILE, ResourceAction.DETAIL, SecuredUUID.fromUUID(tokenProfileUuid));

@@ -1,5 +1,6 @@
 package com.otilm.core.integration.service;
 
+import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
@@ -7,11 +8,18 @@ import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.DataAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.raprofile.AttributeSetMergeMode;
+import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesUpdateDto;
+import com.otilm.api.model.core.raprofile.RaProfileDto;
+import com.otilm.api.model.core.raprofile.ValueSourceBindingDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.settings.SettingsSectionCategory;
+import com.otilm.core.attribute.CvcRequestAttributes;
 import com.otilm.core.certificate.request.DefaultRequestAttributeSet;
+import com.otilm.core.certificate.type.AuthorityCertificateTypes;
+import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.RaProfile;
@@ -22,18 +30,24 @@ import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.RaProfileCertificateRequestAttributeRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.SettingRepository;
+import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CertificateExternalService;
+import com.otilm.core.service.RaProfileCertificateRequestAttributeService;
+import com.otilm.core.service.RaProfileExternalService;
 import com.otilm.core.service.v2.ExtendedAttributeService;
 import com.otilm.core.service.writer.RaProfileCertificateRequestAttributeWriter;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import static com.otilm.core.util.builders.MappedDataAttributeV3Builder.aMappedDataAttribute;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -46,6 +60,10 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateExternalService certificateService;
+    @Autowired
+    private RaProfileExternalService raProfileService;
+    @Autowired
+    private RaProfileCertificateRequestAttributeService requestAttributeService;
     @Autowired
     private RaProfileRepository raProfileRepository;
     @Autowired
@@ -62,6 +80,9 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
     // Stub the connector dynamic-set fetch so no test needs a live authority/connector round-trip.
     @MockitoBean
     private ExtendedAttributeService extendedAttributeService;
+
+    @MockitoBean
+    private AuthorityCertificateTypes authorityCertificateTypes;
 
     private static DataAttributeV3 def(String uuid, String name) {
         DataAttributeV3 attribute = new DataAttributeV3();
@@ -83,7 +104,7 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
     private RaProfile newProfileWithAuthority(String authorityInstanceUuid, AttributeSetMergeMode mergeMode) {
         Connector connector = new Connector();
-        connector.setUrl("http://localhost");
+        connector.setUrl("http://localhost/" + UUID.randomUUID());
         connector.setVersion(ConnectorVersion.V1);
         connector.setStatus(ConnectorStatus.CONNECTED);
         connector = connectorRepository.save(connector);
@@ -193,6 +214,236 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
     }
 
     @Test
+    void returnsTheX509Attributes_whenTheAuthorityIssuesBothX509AndCvc() throws Exception {
+        // given: an authority that issues both types, which the fixed CVC set must not replace
+        RaProfile raProfile = newProfileWithAuthority("5", AttributeSetMergeMode.MERGE);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid()))
+                .thenReturn(Set.of(CertificateType.X509, CertificateType.CVC));
+        when(extendedAttributeService.listCertificateRequestAttributes(any()))
+                .thenReturn(List.of(def("c1", "connector-attr")));
+
+        // when
+        List<BaseAttribute> resolved = certificateService
+                .getCsrGenerationAttributes(SecuredUUID.fromUUID(raProfile.getUuid()));
+
+        // then
+        assertThat(resolved).extracting(BaseAttribute::getName).containsExactly("connector-attr");
+    }
+
+    @Test
+    void returnsTheHolderReferenceAttribute_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given: an authority that issues card verifiable certificates only
+        RaProfile raProfile = newProfileWithAuthority("4", AttributeSetMergeMode.MERGE);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+
+        // when
+        List<BaseAttribute> resolved = certificateService
+                .getCsrGenerationAttributes(SecuredUUID.fromUUID(raProfile.getUuid()));
+
+        // then: the fixed CVC set, and no X.509 request attribute set is resolved
+        assertThat(resolved)
+                .extracting(BaseAttribute::getName)
+                .containsExactly(CvcRequestAttributes.HOLDER_REFERENCE_ATTRIBUTE_NAME);
+        verify(extendedAttributeService, never()).listCertificateRequestAttributes(any());
+    }
+
+    @Test
+    void failsTheRead_whenTheCertificateTypesOfTheAuthorityCannotBeRead() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("13", AttributeSetMergeMode.MERGE);
+        Connector connector = raProfile.getAuthorityInstanceReference().getConnector();
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid()))
+                .thenThrow(new CertificateTypesUnavailableException(raProfile.getName(), connector,
+                        new ConnectorException("connector is down")));
+
+        // when
+        ThrowingCallable reading = () -> certificateService
+                .getCsrGenerationAttributes(SecuredUUID.fromUUID(raProfile.getUuid()));
+
+        // then
+        assertThatThrownBy(reading).isInstanceOf(CertificateTypesUnavailableException.class);
+    }
+
+    @Test
+    void refusesRequestAttributes_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given: an authority that issues card verifiable certificates only
+        RaProfile raProfile = newProfileWithAuthority("6", AttributeSetMergeMode.MERGE);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+        DataAttributeV3 server = aMappedDataAttribute()
+                .withUuid(UUID.randomUUID())
+                .withName("server")
+                .mappingRdn("2.5.4.3")
+                .build();
+        RaProfileCertificateRequestAttributesUpdateDto x509Attributes = updateWith(server);
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
+                        x509Attributes);
+
+        // then
+        assertThatThrownBy(saving)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("issues only CVC certificates");
+        assertThat(readStoredSet(raProfile)).isEmpty();
+    }
+
+    @Test
+    void savesRequestAttributes_whenTheAuthorityIssuesBothX509AndCvc() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("7", AttributeSetMergeMode.MERGE);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid()))
+                .thenReturn(Set.of(CertificateType.X509, CertificateType.CVC));
+        DataAttributeV3 server = aMappedDataAttribute()
+                .withUuid(UUID.randomUUID())
+                .withName("server")
+                .mappingRdn("2.5.4.3")
+                .build();
+        RaProfileCertificateRequestAttributesUpdateDto x509Attributes = updateWith(server);
+
+        // when
+        RaProfileDto updated = raProfileService
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
+                        x509Attributes);
+
+        // then
+        assertThat(updated.getCertificateRequestAttributes().getRequestAttributes())
+                .extracting(BaseAttribute::getName)
+                .containsExactly("server");
+    }
+
+    @Test
+    void refusesTheMergeMode_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("10", AttributeSetMergeMode.STATIC_ONLY);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+        RaProfileCertificateRequestAttributesUpdateDto merging = updateWith();
+        merging.setMergeMode(AttributeSetMergeMode.MERGE);
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
+                        merging);
+
+        // then
+        assertThatThrownBy(saving).isInstanceOf(ValidationException.class).hasMessageContaining("only CVC");
+    }
+
+    @Test
+    void refusesTheExternalRequestStrictness_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("11", AttributeSetMergeMode.STATIC_ONLY);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+        RaProfileCertificateRequestAttributesUpdateDto strict = updateWith();
+        strict.setMergeMode(AttributeSetMergeMode.STATIC_ONLY);
+        strict.setExternalCsrValidationStrict(true);
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
+                        strict);
+
+        // then
+        assertThatThrownBy(saving).isInstanceOf(ValidationException.class).hasMessageContaining("only CVC");
+    }
+
+    @Test
+    void refusesValueSourceBindings_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("12", AttributeSetMergeMode.STATIC_ONLY);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+        ValueSourceBindingDto binding = new ValueSourceBindingDto();
+        binding.setAttributeName("server");
+        RaProfileCertificateRequestAttributesUpdateDto withBinding = updateWith();
+        withBinding.setMergeMode(AttributeSetMergeMode.STATIC_ONLY);
+        withBinding.setValueSourceBindings(List.of(binding));
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
+                        withBinding);
+
+        // then
+        assertThatThrownBy(saving).isInstanceOf(ValidationException.class).hasMessageContaining("only CVC");
+    }
+
+    @Test
+    void clearsTheRequestAttributes_whenTheAuthorityIssuesCvcOnly() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("8", AttributeSetMergeMode.MERGE);
+        writer
+                .saveStaticSet(raProfile, AttributeDefinitionUtils.serialize(List.of(def("s1", "department"))),
+                        AttributeSetMergeMode.MERGE, null);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenReturn(Set.of(CertificateType.CVC));
+        RaProfileCertificateRequestAttributesUpdateDto noAttributes = updateWith();
+        noAttributes.setMergeMode(AttributeSetMergeMode.STATIC_ONLY);
+
+        // when
+        RaProfileDto updated = raProfileService
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
+                        noAttributes);
+
+        // then
+        assertThat(updated.getCertificateRequestAttributes().getRequestAttributes()).isEmpty();
+        assertThat(readStoredSet(raProfile)).isEmpty();
+    }
+
+    @Test
+    void refusesRequestAttributes_whenTheCertificateTypesOfTheAuthorityCannotBeRead() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("9", AttributeSetMergeMode.MERGE);
+        Connector connector = raProfile.getAuthorityInstanceReference().getConnector();
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid()))
+                .thenThrow(new CertificateTypesUnavailableException(raProfile.getName(), connector,
+                        new ConnectorException("connector is down")));
+        DataAttributeV3 server = aMappedDataAttribute()
+                .withUuid(UUID.randomUUID())
+                .withName("server")
+                .mappingRdn("2.5.4.3")
+                .build();
+        RaProfileCertificateRequestAttributesUpdateDto x509Attributes = updateWith(server);
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
+                        x509Attributes);
+
+        // then
+        assertThatThrownBy(saving).isInstanceOf(CertificateTypesUnavailableException.class);
+        assertThat(readStoredSet(raProfile)).isEmpty();
+    }
+
+    @Test
+    void refusesRequestAttributes_whenTheRaProfileMovesToAnotherAuthorityDuringTheTypesLookup() throws Exception {
+        // given
+        RaProfile raProfile = newProfileWithAuthority("10", AttributeSetMergeMode.MERGE);
+        RaProfile otherAuthorityProfile = newProfileWithAuthority("11", AttributeSetMergeMode.MERGE);
+        when(authorityCertificateTypes.supportedTypes(raProfile.getUuid())).thenAnswer(invocation -> {
+            RaProfile moving = raProfileRepository.findById(raProfile.getUuid()).orElseThrow();
+            moving.setAuthorityInstanceReferenceUuid(otherAuthorityProfile.getAuthorityInstanceReferenceUuid());
+            raProfileRepository.save(moving);
+            return Set.of(CertificateType.X509);
+        });
+        DataAttributeV3 server = aMappedDataAttribute()
+                .withUuid(UUID.randomUUID())
+                .withName("server")
+                .mappingRdn("2.5.4.3")
+                .build();
+        RaProfileCertificateRequestAttributesUpdateDto x509Attributes = updateWith(server);
+
+        // when
+        ThrowingCallable saving = () -> raProfileService
+                .updateRaProfileRequestAttributesConfiguration(readAuthorityUuid(raProfile), readProfileUuid(raProfile),
+                        x509Attributes);
+
+        // then
+        assertThatThrownBy(saving)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("changed at the same time");
+        assertThat(readStoredSet(raProfile)).isEmpty();
+    }
+
+    @Test
     void withDisabledProfileThrowsNotFound() {
         // given
         RaProfile disabled = new RaProfile();
@@ -257,5 +508,26 @@ class CsrGenerationAttributesITest extends BaseSpringBootTest {
 
         // then
         assertThat(result).extracting(BaseAttribute::getName).containsExactly("server-fqdn");
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static RaProfileCertificateRequestAttributesUpdateDto updateWith(DataAttributeV3... definitions) {
+        RaProfileCertificateRequestAttributesUpdateDto update = new RaProfileCertificateRequestAttributesUpdateDto();
+        update.setRequestAttributes(List.of(definitions));
+        update.setMergeMode(AttributeSetMergeMode.MERGE);
+        return update;
+    }
+
+    private static SecuredParentUUID readAuthorityUuid(RaProfile raProfile) {
+        return raProfile.getAuthorityInstanceReference().getSecuredParentUuid();
+    }
+
+    private static SecuredUUID readProfileUuid(RaProfile raProfile) {
+        return raProfile.getSecuredUuid();
+    }
+
+    private List<BaseAttribute> readStoredSet(RaProfile raProfile) {
+        return requestAttributeService.getStaticSet(raProfile);
     }
 }

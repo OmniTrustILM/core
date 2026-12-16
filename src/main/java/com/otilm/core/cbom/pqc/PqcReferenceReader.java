@@ -3,6 +3,7 @@ package com.otilm.core.cbom.pqc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
+import com.otilm.core.cbom.asset.identity.AsciiText;
 import com.otilm.core.cbom.asset.identity.AssetReferences;
 import com.otilm.core.dao.repository.cbom.CryptoAssetReferenceRepository;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
@@ -28,7 +29,7 @@ public class PqcReferenceReader {
         this.referenceRepository = referenceRepository;
     }
 
-    /** @return the references of every certificate and protocol among the rows, by asset */
+    /** @return the references of every certificate, key and protocol among the rows, by asset */
     public Map<UUID, List<PqcReferences.Reference>> load(List<PqcStaleVerdictRow> rows) {
         List<UUID> referrers = rows
                 .stream()
@@ -45,28 +46,39 @@ public class PqcReferenceReader {
         return loaded;
     }
 
-    /** One row's references, with the suites its own payload records. */
+    /** One row's references and the TLS offers its own payload records. */
     public static PqcReferences forRow(PqcStaleVerdictRow row, JsonNode mergedCryptoProperties,
             Map<UUID, List<PqcReferences.Reference>> loaded) {
         if (!PqcReferenceRules.decides(row.assetType())) {
             return PqcReferences.NONE;
         }
-        return PqcReferences.of(loaded.getOrDefault(row.uuid(), List.of()), cipherSuites(mergedCryptoProperties));
-    }
-
-    private static List<String> cipherSuites(JsonNode mergedCryptoProperties) {
-        JsonNode protocol = mergedCryptoProperties == null ? null : mergedCryptoProperties.get("protocolProperties");
-        JsonNode suites = protocol == null ? null : protocol.get("cipherSuites");
-        if (suites == null || !suites.isArray()) {
-            return List.of();
-        }
-        List<String> labels = new ArrayList<>(suites.size());
-        for (int i = 0; i < suites.size(); i++) {
-            if (suites.get(i).isObject()) {
-                labels.add(AssetReferences.suiteLabel(suites.get(i), i));
+        List<String> labels = new ArrayList<>();
+        List<PqcReferences.TlsOffer> offers = new ArrayList<>();
+        if (row.assetType() == CryptographicAssetType.PROTOCOL && mergedCryptoProperties != null) {
+            JsonNode suites = mergedCryptoProperties.path("protocolProperties").path("cipherSuites");
+            if (suites.isArray()) {
+                for (int i = 0; i < suites.size(); i++) {
+                    JsonNode suite = suites.get(i);
+                    if (suite.isObject()) {
+                        String label = AssetReferences.suiteLabel(suite, i);
+                        labels.add(label);
+                        addOffers(offers, suite.path("tlsGroups"), label, true);
+                        addOffers(offers, suite.path("tlsSignatureSchemes"), label, false);
+                    }
+                }
             }
         }
-        return labels;
+        return PqcReferences.of(loaded.getOrDefault(row.uuid(), List.of()), labels, offers);
+    }
+
+    private static void addOffers(List<PqcReferences.TlsOffer> offers, JsonNode names, String suite, boolean group) {
+        if (names.isArray()) {
+            for (JsonNode name : names) {
+                if (name.isTextual() && !AsciiText.isBlank(name.textValue())) {
+                    offers.add(new PqcReferences.TlsOffer(name.textValue(), suite, group));
+                }
+            }
+        }
     }
 
     private static PqcReferences.Reference referenceOf(Tuple row) {

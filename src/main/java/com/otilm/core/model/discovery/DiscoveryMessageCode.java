@@ -52,6 +52,9 @@ public enum DiscoveryMessageCode {
     /** Targets the connector was asked to examine and could not read; the count is how many. */
     TARGETS_FAILED("targetsFailed"),
 
+    /** The connector could not confirm complete coverage of the requested scope. */
+    COVERAGE_INCOMPLETE("coverageIncomplete"),
+
     /** Run metadata Core did not record: a statement over the size cap or malformed, or storing it failed. */
     RUN_METADATA_NOT_RECORDED("runMetadataNotRecorded"),
     /** A discovered key the pipeline could not turn into a key record. */

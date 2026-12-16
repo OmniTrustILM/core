@@ -1,6 +1,7 @@
 package com.otilm.core.integration.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -19,6 +20,7 @@ import com.otilm.api.model.core.cbom.CbomAssetSyncState;
 import com.otilm.api.model.core.cbom.CbomDetailDto;
 import com.otilm.api.model.core.cbom.CbomDto;
 import com.otilm.api.model.core.cbom.CbomRevisionEvidenceStatus;
+import com.otilm.api.model.core.cbom.CbomScanCoverageOccurrenceLinkDto;
 import com.otilm.api.model.core.cbom.CbomUploadRequestDto;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.other.ResourceEvent;
@@ -87,6 +89,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -298,37 +302,61 @@ class CbomServiceITest extends BaseSpringBootTest {
         assertEquals(syncedAt.toInstant(), afterSync.getItems().getFirst().getAssetSyncedAt().toInstant());
     }
 
-    @Test
-    void testGetCbomDetail_Success() throws Exception {
-        // Given
-        SecuredUUID uuid = SecuredUUID.fromString("807d4ff9-8bcf-4dd4-9239-3a8f2a177710");
+    @ParameterizedTest
+    @ValueSource(strings = {"1.6", "1.7"})
+    void servesExactRevisionCoverage_whenIngestWasReplayed(String specVersion) throws Exception {
+        // given
         String serialNumber = "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79";
         int version = 1;
-
-        // Create and save Cbom entity
+        OffsetDateTime seenAt = OffsetDateTime.parse("2026-12-14T19:29:36Z");
         Cbom cbom = new Cbom();
-        cbom.setUuid(uuid.getValue());
         cbom.setSerialNumber(serialNumber);
         cbom.setVersion(version);
-        cbom.setSpecVersion("1.6");
-        cbom.setTimestamp(OffsetDateTime.now());
-        cbomRepository.save(cbom);
+        cbom.setSpecVersion(specVersion);
+        cbom.setTimestamp(seenAt);
+        UUID uuid = cbomRepository.save(cbom).getUuid();
 
-        String responseBody = """
-                {
-                "$schema": "https://cyclonedx.org/schema/bom-1.6.schema.json",
-                "bomFormat": "CycloneDX",
-                "specVersion": "1.6",
-                "serialNumber": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
-                "version": 1,
-                "metadata": {},
-                "components": []
-                }
-                """;
+        ObjectNode document = (ObjectNode) CbomIngestTestFixtures
+                .documentOf(CbomIngestTestFixtures.algorithmWithRef("AES-256", "aes-ref"));
+        document
+                .put("bomFormat", "CycloneDX")
+                .put("specVersion", specVersion)
+                .put("serialNumber", serialNumber)
+                .put("version", version);
+        var metadata = document.putObject("metadata");
+        metadata.put("timestamp", seenAt.toString());
+        metadata.putObject("tools").putArray("components").addObject().put("name", "CBOM-Lens");
+        var properties = metadata.putArray("properties");
+        properties.addObject().put("name", "cbom-lens:source:id").put("value", "worker.test");
+        properties.addObject().put("name", "cbom-lens:scan:coverage:v1").put("value", """
+                {"sources":[{"id":"source-1","kind":"filesystem","scope":"filesystem_root","outcome":"partial",
+                "reasons":["read_error"]}]}
+                """);
+        ((ObjectNode) document.path("components").get(0))
+                .putObject("evidence")
+                .putArray("occurrences")
+                .addObject()
+                .put("location", "filesystem:///scanned/readable.jceks")
+                .put("additionalContext", """
+                        {"origin":{"kind":"keystore","scope":"/scanned","source":"worker.test"}}
+                        """);
+        String responseBody = objectMapper.writeValueAsString(document);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThat(assetIngestService.ingest(uuid, document, seenAt, CbomSyncPolicy.DEFAULTS))
+                    .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        }
+        assertThat(cryptoAssetSourceRepository.findAssetUuidsByCbomUuid(uuid)).hasSize(1);
+        assertThat(objectMapper.writeValueAsString(document)).isEqualTo(responseBody);
 
+        Cbom laterRevision = new Cbom();
+        laterRevision.setSerialNumber(serialNumber);
+        laterRevision.setVersion(2);
+        laterRevision.setSpecVersion(specVersion);
+        laterRevision.setTimestamp(seenAt.plusHours(1));
+        cbomRepository.save(laterRevision);
         mockServer
                 .stubFor(WireMock
-                        .get(WireMock.urlPathMatching("/api/v1/bom/.*"))
+                        .get(WireMock.urlPathEqualTo("/api/v1/bom/" + serialNumber))
                         .withQueryParam("version", WireMock.equalTo(Integer.toString(version)))
                         .willReturn(WireMock
                                 .aResponse()
@@ -336,20 +364,23 @@ class CbomServiceITest extends BaseSpringBootTest {
                                 .withHeader("Content-Type", "application/json")
                                 .withBody(responseBody)));
 
-        // When
-        CbomDetailDto result = cbomService.getCbomDetail(uuid);
+        // when
+        CbomDetailDto result = cbomService.getCbomDetail(SecuredUUID.fromString(uuid.toString()));
 
-        // Then
-        assertNotNull(result);
-        assertEquals(serialNumber, result.getSerialNumber());
-        assertEquals(version, result.getVersion());
-        assertNotNull(result.getContent());
-        assertEquals("CycloneDX", result.getContent().get("bomFormat"));
-
-        // Verify WireMock was called
+        // then
+        assertThat(result.getUuid()).isEqualTo(uuid);
+        assertThat(result.getSerialNumber()).isEqualTo(serialNumber);
+        assertThat(result.getVersion()).isEqualTo(version);
+        assertThat(result.getAssetSyncState()).isEqualTo(CbomAssetSyncState.SYNCED);
+        assertThat(result.getScanCoverageGroups()).hasSize(1);
+        assertThat(result.getScanCoverage().getFirst().reasons()).containsExactly("read_error");
+        assertThat(result.getScanCoverageOccurrenceLinks())
+                .containsExactly(new CbomScanCoverageOccurrenceLinkDto("aes-ref", 0, 0, 0));
+        JsonNode content = objectMapper.valueToTree(result.getContent());
+        assertThat(content).isEqualTo(document);
         mockServer
                 .verify(WireMock
-                        .getRequestedFor(WireMock.urlPathMatching("/api/v1/bom/.*"))
+                        .getRequestedFor(WireMock.urlPathEqualTo("/api/v1/bom/" + serialNumber))
                         .withQueryParam("version", WireMock.equalTo(Integer.toString(version))));
     }
 

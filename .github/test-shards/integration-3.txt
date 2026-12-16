@@ -32,6 +32,7 @@ com/otilm/core/integration/migration/AlignCertificateSchemaWithEntitiesITest.jav
 com/otilm/core/integration/migration/AttributeContentItemDropUnmappedMigrationITest.java
 com/otilm/core/integration/migration/CertificateRequestKeyIndexesMigrationITest.java
 com/otilm/core/integration/migration/ComplianceProfileAssociationDropOrphanedMigrationITest.java
+com/otilm/core/integration/migration/CryptoAssetCertificateFactsMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetSourceBomRefsMigrationITest.java
 com/otilm/core/integration/migration/EnumCollectionsColumnsBitmaskITest.java
 com/otilm/core/integration/migration/KeyImportMigrationITest.java
@@ -66,6 +67,7 @@ com/otilm/core/integration/service/CbomServiceITest.java
 com/otilm/core/integration/service/CertificateChainLinkingITest.java
 com/otilm/core/integration/service/CertificateChainParityITest.java
 com/otilm/core/integration/service/CertificateValidationITest.java
+com/otilm/core/integration/service/ClientOperationServiceCvcRequestITest.java
 com/otilm/core/integration/service/ClientOperationServiceRegisterITest.java
 com/otilm/core/integration/service/ClientOperationServiceV1ITest.java
 com/otilm/core/integration/service/CommentAuthorizationITest.java

@@ -95,7 +95,7 @@ public class StubCertificateTypeHandler implements CertificateTypeHandler {
 
     @Override
     public String generateRequest(List<DataAttributeV3> definitions, List<RequestAttribute> requestAttributes,
-            CertificateRequestFormat format, RequestSigning signing) {
+            CertificateRequestFormat format, RequestSigning signing, List<ParsedCertificate> issuerChain) {
         throw new UnsupportedOperationException("The stub type generates no requests");
     }
 

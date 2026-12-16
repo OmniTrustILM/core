@@ -5,10 +5,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -68,6 +72,22 @@ class DocumentScopeTest {
                 certificate("rich", "CN=alpha.example", RICHER_FACTS));
 
         assertThat(DocumentScope.of(document, NORMALIZER).refutedCertificateDigests()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,' UnKnOwN ',false", "true,unknown,false", "false,0B,true", "true,0b,true"})
+    void refutesSerialClaim_whenBothSerialsAreRealAndDifferent(boolean normalized, String candidateSerial,
+            boolean refuted) {
+        // given
+        Map<String, String> known = DocumentScope
+                .claimedFacts(new CertificateFactFields(null, null, "0A", null, null, false, false), NORMALIZER);
+        var candidate = new CertificateFactFields(null, null, candidateSerial, null, null, normalized, false);
+
+        // when
+        boolean contradicts = DocumentScope.contradicts(known, DocumentScope.claimedFacts(candidate, NORMALIZER));
+
+        // then
+        assertThat(contradicts).isEqualTo(refuted);
     }
 
     /**

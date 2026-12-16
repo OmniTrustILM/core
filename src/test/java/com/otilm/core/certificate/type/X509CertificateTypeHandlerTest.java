@@ -775,7 +775,8 @@ class X509CertificateTypeHandlerTest {
                 .thenReturn(signedRequest);
 
         // when
-        String generated = handler.generateRequest(List.of(), List.of(), CertificateRequestFormat.PKCS10, signing);
+        String generated = handler
+                .generateRequest(List.of(), List.of(), CertificateRequestFormat.PKCS10, signing, List.of());
 
         // then
         assertThat(generated).isEqualTo(signedRequest);
@@ -788,12 +789,13 @@ class X509CertificateTypeHandlerTest {
         var unsupportedFormat = CertificateRequestFormat.CRMF;
 
         // when
-        ThrowingCallable generate = () -> handler.generateRequest(List.of(), List.of(), unsupportedFormat, signing);
+        ThrowingCallable generate = () -> handler
+                .generateRequest(List.of(), List.of(), unsupportedFormat, signing, List.of());
 
         // then
         assertThatThrownBy(generate)
                 .isInstanceOf(CertificateException.class)
-                .hasMessageContaining("CRMF format is not supported");
+                .hasMessageContaining(unsupportedFormat.name() + " format is not supported");
     }
 
     @Test
