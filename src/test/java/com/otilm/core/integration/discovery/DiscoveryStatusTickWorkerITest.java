@@ -59,6 +59,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.within;
+import static org.assertj.core.groups.Tuple.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -519,6 +520,59 @@ class DiscoveryStatusTickWorkerITest extends BaseSpringBootTest {
     }
 
     @Test
+    void incompleteCoverageAlone_filesOneCoverageWarningAfterCompletion() throws Exception {
+        Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
+        armStatusRow(run, 0);
+        DiscoveryProgressDto progress = new DiscoveryProgressDto();
+        progress.setCoverageIncomplete(true);
+        DiscoveryStatusResponseDto running = statusResponse(DiscoveryRunState.RUNNING);
+        running.setProgress(progress);
+        answers(running);
+
+        worker.tick(admitTick(run, 0));
+
+        assertThat(reload(run).getProgress().getCoverageIncomplete()).isTrue();
+        assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid())).isEmpty();
+
+        // Status progress is optional, so the last report supplies the coverage after the connector completes.
+        answers(statusResponse(DiscoveryRunState.COMPLETED));
+        worker.tick(admitTick(run, 0));
+        worker.tick(admitTick(run, 0));
+
+        assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid()))
+                .singleElement()
+                .satisfies(message -> {
+                    assertThat(message.getCode()).isEqualTo(DiscoveryMessageCode.COVERAGE_INCOMPLETE.code());
+                    assertThat(message.getSeverity()).isEqualTo(DiscoveryMessageSeverity.WARNING);
+                    assertThat(message.getMessage())
+                            .isEqualTo("The Discovery Provider could not confirm complete coverage.");
+                    assertThat(message.getOccurrences()).isEqualTo(1);
+                });
+    }
+
+    @Test
+    void incompleteCoverageAndFailedTargets_fileSeparateWarningsEvenWhenTheLogIsFull() throws Exception {
+        Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
+        armStatusRow(run, 0);
+        for (int i = 1; i <= 50; i++) {
+            messageWriter
+                    .append(run.getUuid(),
+                            new DiscoveryMessageDraft(DiscoveryMessageSeverity.INFO, "code" + i, "a problem", 1));
+        }
+        DiscoveryStatusResponseDto response = completedWithTargets(10, 5, 3);
+        response.getProgress().setCoverageIncomplete(true);
+        answers(response);
+
+        worker.tick(admitTick(run, 0));
+
+        assertThat(messageRepository.findByDiscoveryUuidOrderByIdAsc(run.getUuid()))
+                .filteredOn(message -> message.getSeverity() == DiscoveryMessageSeverity.WARNING)
+                .extracting(DiscoveryMessage::getCode, DiscoveryMessage::getOccurrences)
+                .containsExactly(tuple(DiscoveryMessageCode.TARGETS_FAILED.code(), 3L),
+                        tuple(DiscoveryMessageCode.COVERAGE_INCOMPLETE.code(), 1L));
+    }
+
+    @Test
     void aConnectorThatCompletesAgain_filesTheTargetsWarningOnce() throws Exception {
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
         armStatusRow(run, 0);
@@ -582,7 +636,9 @@ class DiscoveryStatusTickWorkerITest extends BaseSpringBootTest {
     void completedAnswerWhoseTargetsWereOnlyEmpty_filesNothing() throws Exception {
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
         armStatusRow(run, 0);
-        answers(completedWithTargets(10, 10, 0));
+        DiscoveryStatusResponseDto response = completedWithTargets(10, 10, 0);
+        response.getProgress().setCoverageIncomplete(false);
+        answers(response);
 
         worker.tick(admitTick(run, 0));
 
