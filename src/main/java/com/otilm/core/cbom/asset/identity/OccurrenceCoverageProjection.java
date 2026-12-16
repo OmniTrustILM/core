@@ -1,0 +1,172 @@
+package com.otilm.core.cbom.asset.identity;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.otilm.api.model.core.cbom.CbomScanCoverageGroupDto;
+import com.otilm.api.model.core.cbom.CbomScanCoverageOccurrenceLinkDto;
+import com.otilm.core.service.acme.identifier.AcmeIdentifierPolicy;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/** Correlates Lens occurrences with coverage only when their evidence identifies a single compatible source. */
+public final class OccurrenceCoverageProjection {
+
+    private static final String FILESYSTEM = "filesystem";
+    private static final String NETWORK = "network";
+    private static final String BOM_REF = "bom-ref";
+    private static final int MAX_LINKS = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
+    private static final Target AMBIGUOUS = new Target(-1, -1, false);
+
+    private OccurrenceCoverageProjection() {
+    }
+
+    public record Links(List<CbomScanCoverageOccurrenceLinkDto> items, boolean truncated) {
+
+        public static Links empty() {
+            return new Links(List.of(), false);
+        }
+    }
+
+    public static Links read(JsonNode document, List<CbomScanCoverageGroupDto> groups) {
+        if (groups.isEmpty() || !OccurrenceSearchProjection.isLensProducer(document.path("metadata"))) {
+            return Links.empty();
+        }
+        Map<Source, Target> targets = indexTargets(groups);
+        if (targets.values().stream().noneMatch(Target::linkable)) {
+            return Links.empty();
+        }
+        var walk = CbomComponentWalk.read(document);
+        if (walk.depthLimitReached()) {
+            return Links.empty();
+        }
+        Set<String> duplicateRefs = duplicateRefs(walk.components());
+        List<CbomScanCoverageOccurrenceLinkDto> links = new ArrayList<>();
+        for (JsonNode component : walk.components()) {
+            String ref = OccurrenceSearchProjection.text(component.path(BOM_REF), 1024);
+            JsonNode occurrences = component.path("evidence").path("occurrences");
+            if (ref == null || duplicateRefs.contains(ref) || !occurrences.isArray()) {
+                continue;
+            }
+            for (int index = 0; index < occurrences.size(); index++) {
+                Target target = target(occurrences.get(index), targets);
+                if (target == null) {
+                    continue;
+                }
+                if (links.size() == MAX_LINKS) {
+                    return new Links(List.copyOf(links), true);
+                }
+                links.add(new CbomScanCoverageOccurrenceLinkDto(ref, index, target.groupIndex(), target.scopeIndex()));
+            }
+        }
+        return new Links(List.copyOf(links), false);
+    }
+
+    private static Set<String> duplicateRefs(List<JsonNode> components) {
+        Set<String> seen = new HashSet<>();
+        Set<String> duplicates = new HashSet<>();
+        for (JsonNode component : components) {
+            String ref = OccurrenceSearchProjection.text(component.path(BOM_REF), 1024);
+            if (ref != null && !seen.add(ref)) {
+                duplicates.add(ref);
+            }
+        }
+        return duplicates;
+    }
+
+    private static Map<Source, Target> indexTargets(List<CbomScanCoverageGroupDto> groups) {
+        Map<Source, Target> targets = new HashMap<>();
+        for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
+            var group = groups.get(groupIndex);
+            if (group.sourceId() == null) {
+                return Map.of();
+            }
+            String producer = group.sourceId().toLowerCase(Locale.ROOT);
+            boolean hasScanScope = false;
+            for (int scopeIndex = 0; scopeIndex < group.scopes().size(); scopeIndex++) {
+                var scope = group.scopes().get(scopeIndex);
+                var coverage = scope.coverage();
+                if (FILESYSTEM.equals(coverage.kind()) || NETWORK.equals(coverage.kind())) {
+                    hasScanScope = true;
+                    String expectedScope = FILESYSTEM.equals(coverage.kind()) ? "filesystem_root" : "loopback";
+                    boolean linkable = scope.localSourceId() != null && expectedScope.equals(coverage.scope())
+                            && ("complete".equals(coverage.outcome()) || "partial".equals(coverage.outcome()));
+                    targets
+                            .merge(new Source(producer, coverage.kind()), new Target(groupIndex, scopeIndex, linkable),
+                                    (first, second) -> AMBIGUOUS);
+                }
+            }
+            if (!hasScanScope) {
+                targets.put(new Source(producer, FILESYSTEM), AMBIGUOUS);
+                targets.put(new Source(producer, NETWORK), AMBIGUOUS);
+            }
+        }
+        return targets;
+    }
+
+    private static Target target(JsonNode occurrence, Map<Source, Target> targets) {
+        JsonNode origin = OccurrenceSearchProjection.lensContext(occurrence.path("additionalContext")).path("origin");
+        String producer = OccurrenceSearchProjection.text(origin.path("source"), 253);
+        String kind = switch (origin.path("kind").asText()) {
+            case "file", "keystore" -> FILESYSTEM;
+            case NETWORK -> NETWORK;
+            default -> null;
+        };
+        if (producer == null || kind == null) {
+            return null;
+        }
+        Target target = targets.get(new Source(producer.toLowerCase(Locale.ROOT), kind));
+        return target != null && target.linkable() && matchesScope(kind, origin, occurrence) ? target : null;
+    }
+
+    private static boolean matchesScope(String kind, JsonNode origin, JsonNode occurrence) {
+        String scope = OccurrenceSearchProjection.text(origin.path("scope"), 1024);
+        String location = OccurrenceSearchProjection.text(occurrence.path("location"), 1024);
+        if (scope == null || location == null) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(location);
+            if (NETWORK.equals(kind)) {
+                return "tcp".equals(uri.getScheme()) && uri.getPort() > 0 && uri.getPort() <= 65535
+                        && uri.getRawUserInfo() == null && isLoopback(scope) && isLoopback(uri.getHost());
+            }
+            return location.startsWith("filesystem:///") && scope.startsWith("/")
+                    && Path.of(uri.getPath()).normalize().startsWith(Path.of(scope).normalize());
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private static boolean isLoopback(String value) {
+        if (value == null) {
+            return false;
+        }
+        String address = value.startsWith("[") && value.endsWith("]") ? value.substring(1, value.length() - 1) : value;
+        return AcmeIdentifierPolicy
+                .addressBytes(address)
+                .map(OccurrenceCoverageProjection::isLoopbackAddress)
+                .orElse(false);
+    }
+
+    private static boolean isLoopbackAddress(byte[] address) {
+        try {
+            return InetAddress.getByAddress(address).isLoopbackAddress();
+        } catch (UnknownHostException ex) {
+            return false;
+        }
+    }
+
+    private record Source(String producer, String kind) {
+    }
+
+    private record Target(int groupIndex, int scopeIndex, boolean linkable) {
+    }
+}

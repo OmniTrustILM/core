@@ -31,6 +31,7 @@ import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -84,6 +85,17 @@ class CbomContributedAssetsHttpITest extends BaseSpringBootTest {
                 .perform(post(endpoint(cbomUuid)).contentType("application/json").content("{}"))
                 .andExpectAll(status().isForbidden(), jsonPath("$.code").value("ACCESS_DENIED"),
                         jsonPath("$.message").value(containsString("'CBOM'")));
+    }
+
+    @Test
+    void deniesCbomDetailBeforeServingCoverageAndOccurrenceLinks() throws Exception {
+        denyResourceAccess(Resource.CBOM, ResourceAction.DETAIL);
+
+        mockMvc
+                .perform(get("/v1/cboms/" + cbomUuid))
+                .andExpectAll(status().isForbidden(), jsonPath("$.code").value("ACCESS_DENIED"),
+                        jsonPath("$.scanCoverageGroups").doesNotExist(),
+                        jsonPath("$.scanCoverageOccurrenceLinks").doesNotExist());
     }
 
     @Test
