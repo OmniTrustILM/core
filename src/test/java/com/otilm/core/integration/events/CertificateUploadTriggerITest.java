@@ -14,11 +14,11 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.workflows.EventHistoryRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryRecordRepository;
 import com.otilm.core.events.handlers.CertificateUploadedEventHandler;
-import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.model.CertificateUploadEventMessageData;
 import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.seeders.CertificateUploadTriggerSeeder;
 import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.security.cert.X509Certificate;
@@ -59,7 +59,7 @@ class CertificateUploadTriggerITest extends BaseSpringBootTest {
         // given
         RaProfile refusingRaProfile = estRouteSeeder.seedRaProfileWithoutAuthority("ra-profile-without-authority");
         triggerSeeder.seedSwitchRaProfileTrigger(refusingRaProfile.getUuid());
-        X509Certificate x509 = CertificateGeneratorHelper.generateCACertificate(null, "CN=uploaded");
+        X509Certificate x509 = PkiFixtures.rootCa("uploaded").certificate();
 
         // when
         certificateUploadedEventHandler.handleEvent(buildUploadMessage(x509));
@@ -72,9 +72,7 @@ class CertificateUploadTriggerITest extends BaseSpringBootTest {
                 .singleElement()
                 .asString()
                 .contains(refusingRaProfile.getName());
-        assertThat(eventHistoryRepository.findAll())
-                .extracting(EventHistory::getEvent, EventHistory::getStatus)
-                .containsExactly(tuple(ResourceEvent.CERTIFICATE_UPLOADED, EventStatus.FINISHED));
+        assertUploadFinished(eventHistoryRepository.findAll());
         assertThat(triggerHistoryRecordRepository.findAll())
                 .extracting(TriggerHistoryRecord::getMessage)
                 .singleElement()
@@ -87,7 +85,7 @@ class CertificateUploadTriggerITest extends BaseSpringBootTest {
     void importsCertificate_whenTriggerSetFieldExecutionIsRefused(TriggerSeeding seed) throws Exception {
         // given
         seed.into(triggerSeeder);
-        X509Certificate x509 = CertificateGeneratorHelper.generateCACertificate(null, "CN=uploaded");
+        X509Certificate x509 = PkiFixtures.rootCa("uploaded").certificate();
 
         // when
         certificateUploadedEventHandler.handleEvent(buildUploadMessage(x509));
@@ -95,9 +93,7 @@ class CertificateUploadTriggerITest extends BaseSpringBootTest {
         // then
         Optional<Certificate> uploaded = certificateRepository.findByFingerprint(CertificateUtil.getThumbprint(x509));
         assertThat(uploaded).isPresent();
-        assertThat(eventHistoryRepository.findAll())
-                .extracting(EventHistory::getEvent, EventHistory::getStatus)
-                .containsExactly(tuple(ResourceEvent.CERTIFICATE_UPLOADED, EventStatus.FINISHED));
+        assertUploadFinished(eventHistoryRepository.findAll());
         assertThat(triggerHistoryRecordRepository.findAll())
                 .extracting(TriggerHistoryRecord::getMessage)
                 .singleElement()
@@ -127,6 +123,12 @@ class CertificateUploadTriggerITest extends BaseSpringBootTest {
                         .builder()
                         .certificateContent(Base64.getEncoder().encodeToString(x509.getEncoded()))
                         .build());
+    }
+
+    private static void assertUploadFinished(List<EventHistory> history) {
+        assertThat(history)
+                .extracting(EventHistory::getEvent, EventHistory::getStatus)
+                .containsExactly(tuple(ResourceEvent.CERTIFICATE_UPLOADED, EventStatus.FINISHED));
     }
 
     private List<String> findRefusedRaProfileSwitches(Certificate certificate) {
