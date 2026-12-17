@@ -1,6 +1,7 @@
 package com.otilm.core.events.handlers;
 
 import com.otilm.api.exception.EventException;
+import com.otilm.api.model.common.events.data.DiscoveryFinishedEventData;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
 import com.otilm.api.model.core.other.ResourceEvent;
@@ -61,15 +62,18 @@ public class DiscoveryFinishedEventHandler extends EventHandler<Discovery> {
             discoveryRepository.save(discovery);
         }
 
-        EventContext<Discovery> context = new EventContext<>(eventMessage, triggerEvaluator, discovery,
-                getEventData(discovery, eventMessage.getData()));
+        DiscoveryFinishedEventData eventData = getEventData(discovery, eventMessage.getData());
+        // A notification profile's Default recipient: the user who ran the discovery, who also receives the
+        // built-in notification.
+        eventData.setDiscoveryUserUuid(eventMessage.getUserUuid());
+        EventContext<Discovery> context = new EventContext<>(eventMessage, triggerEvaluator, discovery, eventData);
         fetchEventTriggers(context, null, null); // triggers without resource and its UUID are platform ones
 
         return context;
     }
 
     @Override
-    protected Object getEventData(Discovery discovery, Object eventMessageData) {
+    protected DiscoveryFinishedEventData getEventData(Discovery discovery, Object eventMessageData) {
         return EventDataBuilder.getDiscoveryFinishedEventData(discovery);
     }
 
