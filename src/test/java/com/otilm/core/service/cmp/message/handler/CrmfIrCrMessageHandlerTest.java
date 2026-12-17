@@ -89,6 +89,31 @@ class CrmfIrCrMessageHandlerTest {
     }
 
     @Test
+    void issuesWithTheProfilesIssueAttributes_whenNotInRegistrationMode() throws Exception {
+        // given
+        ConfigurationContext configuration = configuration(UUID.randomUUID(), UUID.randomUUID());
+        List<RequestAttribute> profileIssueAttributes = List
+                .of(new RequestAttributeV2(UUID.randomUUID(), "endEntityProfile", AttributeContentType.STRING,
+                        List.of(new StringAttributeContentV2("devices"))));
+        when(configuration.getClientOperationAttributes(false)).thenReturn(profileIssueAttributes);
+        when(clientOperationService
+                .issueCertificate(any(SecuredParentUUID.class), any(SecuredUUID.class),
+                        any(ClientCertificateIssueRequestDto.class), any(CertificateProtocolInfo.class)))
+                .thenReturn(new ClientCertificateDataResponseDto());
+
+        // when
+        handler.handle(irMessage(), configuration);
+
+        // then
+        ArgumentCaptor<ClientCertificateIssueRequestDto> issueRequest = ArgumentCaptor
+                .forClass(ClientCertificateIssueRequestDto.class);
+        verify(clientOperationService)
+                .issueCertificate(any(SecuredParentUUID.class), any(SecuredUUID.class), issueRequest.capture(),
+                        any(CertificateProtocolInfo.class));
+        assertThat(issueRequest.getValue().getAttributes()).isEqualTo(profileIssueAttributes);
+    }
+
+    @Test
     void rejectsWithBadRequestNamingTheOperation_whenTheTypeCannotBeEnrolledThroughCmp() throws Exception {
         // given
         var refusal = UnsupportedCertificateTypeException

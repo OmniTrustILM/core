@@ -1189,6 +1189,10 @@ public class AcmeServiceImpl implements AcmeExternalService {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.UNAUTHORIZED,
                     "The requested account has been deactivated");
         }
+        if (!acmeAccount.isEnabled()) {
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.UNAUTHORIZED,
+                    "The requested account is disabled");
+        }
     }
 
     private void deactivateOrders(AcmeAccount acmeAccount) {
