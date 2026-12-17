@@ -85,6 +85,7 @@ public class SigningProfileControllerImpl implements SigningProfileController {
     }
 
     @Override
+    @AnswersProblemDto
     @AuditLogged(module = Module.SIGNING, resource = Resource.SIGNING_PROFILE, operation = Operation.CREATE)
     public SigningProfileDto createSigningProfile(SigningProfileRequestDto request)
             throws AlreadyExistException, AttributeException, ConnectorException, NotFoundException {
@@ -92,6 +93,7 @@ public class SigningProfileControllerImpl implements SigningProfileController {
     }
 
     @Override
+    @AnswersProblemDto
     @AuditLogged(module = Module.SIGNING, resource = Resource.SIGNING_PROFILE, operation = Operation.UPDATE)
     public SigningProfileDto updateSigningProfile(@LogResource(uuid = true) UUID uuid, SigningProfileRequestDto request)
             throws AlreadyExistException, AttributeException, ConnectorException, NotFoundException {
