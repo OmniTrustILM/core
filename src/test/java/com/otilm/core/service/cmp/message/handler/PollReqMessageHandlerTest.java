@@ -81,7 +81,7 @@ class PollReqMessageHandlerTest {
     private ConfigurationContext configuration;
 
     @BeforeEach
-    void setUp() {
+    void wireHandler() {
         cmpTransactionService = Mockito.mock(CmpTransactionService.class);
         handler = new PollReqMessageHandler();
         handler.setCmpTransactionService(cmpTransactionService);

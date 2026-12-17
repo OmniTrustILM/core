@@ -144,7 +144,7 @@ class CrmfMessageHandlerITest extends BaseSpringBootTest {
     private X509Certificate x509Certificate;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void createCmpFixture() throws Exception {
         // -- GIVEN --
         mockServer = CmpTestUtil.createIssuingPlatform();
 

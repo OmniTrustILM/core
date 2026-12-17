@@ -132,7 +132,7 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
     private X509Certificate x509Certificate;
 
     @BeforeEach
-    public void setUp() throws Exception {
+    public void createCmpFixture() throws Exception {
         // -- GIVEN --
         mockServer = CmpTestUtil.createIssuingPlatform();
 

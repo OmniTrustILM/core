@@ -58,7 +58,7 @@ class CaPubsBuilderTest {
     private CaPubsBuilder caPubsBuilder;
 
     @BeforeEach
-    void setUp() {
+    void wireBuilder() {
         caPubsBuilder = new CaPubsBuilder();
         caPubsBuilder.setCertificateService(certificateService);
         caPubsBuilder.setValidationStatusPoller(validationStatusPoller);
@@ -70,10 +70,10 @@ class CaPubsBuilderTest {
         // The leaf is resolved through the poller (its DTO may be VALID already, or NOT_CHECKED
         // that resolves during the wait — both surface here as VALID).
         UUID leafUuid = UUID.randomUUID();
-        Certificate leaf = leafCertificate(leafUuid);
-        CertificateDetail leafDto = certificateDto(leafUuid.toString(), CertificateValidationStatus.NOT_CHECKED);
+        Certificate leaf = buildLeafCertificate(leafUuid);
+        CertificateDetail leafDto = buildCertificateDto(leafUuid.toString(), CertificateValidationStatus.NOT_CHECKED);
         when(certificateService.getCertificateChain(any(SecuredUUID.class), eq(true)))
-                .thenReturn(chainResponse(leafDto));
+                .thenReturn(buildChainResponse(leafDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.VALID);
 
         // when
@@ -89,10 +89,10 @@ class CaPubsBuilderTest {
         // NOT_CHECKED is a transient state for the freshly-issued leaf, not a verdict : if the poller cannot resolve it
         // within the budget, the leaf still passes.
         UUID leafUuid = UUID.randomUUID();
-        Certificate leaf = leafCertificate(leafUuid);
-        CertificateDetail leafDto = certificateDto(leafUuid.toString(), CertificateValidationStatus.NOT_CHECKED);
+        Certificate leaf = buildLeafCertificate(leafUuid);
+        CertificateDetail leafDto = buildCertificateDto(leafUuid.toString(), CertificateValidationStatus.NOT_CHECKED);
         when(certificateService.getCertificateChain(any(SecuredUUID.class), eq(true)))
-                .thenReturn(chainResponse(leafDto));
+                .thenReturn(buildChainResponse(leafDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.NOT_CHECKED);
 
         // when
@@ -106,10 +106,10 @@ class CaPubsBuilderTest {
     void rejectsLeaf_whenResolveOrKeepReturnsInvalid() throws Exception {
         // given
         UUID leafUuid = UUID.randomUUID();
-        Certificate leaf = leafCertificate(leafUuid);
-        CertificateDetail leafDto = certificateDto(leafUuid.toString(), CertificateValidationStatus.NOT_CHECKED);
+        Certificate leaf = buildLeafCertificate(leafUuid);
+        CertificateDetail leafDto = buildCertificateDto(leafUuid.toString(), CertificateValidationStatus.NOT_CHECKED);
         when(certificateService.getCertificateChain(any(SecuredUUID.class), eq(true)))
-                .thenReturn(chainResponse(leafDto));
+                .thenReturn(buildChainResponse(leafDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.INVALID);
 
         // when
@@ -127,11 +127,12 @@ class CaPubsBuilderTest {
         // leaf. A CA / issuer cert in the chain that is still NOT_CHECKED must be rejected, not
         // waited on and advertised. The leaf here is VALID; the CA entry is NOT_CHECKED.
         UUID leafUuid = UUID.randomUUID();
-        Certificate leaf = leafCertificate(leafUuid);
-        CertificateDetail leafDto = certificateDto(leafUuid.toString(), CertificateValidationStatus.VALID);
-        CertificateDetail caDto = certificateDto(UUID.randomUUID().toString(), CertificateValidationStatus.NOT_CHECKED);
+        Certificate leaf = buildLeafCertificate(leafUuid);
+        CertificateDetail leafDto = buildCertificateDto(leafUuid.toString(), CertificateValidationStatus.VALID);
+        CertificateDetail caDto = buildCertificateDto(UUID.randomUUID().toString(),
+                CertificateValidationStatus.NOT_CHECKED);
         when(certificateService.getCertificateChain(any(SecuredUUID.class), eq(true)))
-                .thenReturn(chainResponse(leafDto, caDto));
+                .thenReturn(buildChainResponse(leafDto, caDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.VALID);
 
         // when
@@ -149,7 +150,7 @@ class CaPubsBuilderTest {
     @Test
     void returnsNoCaPubs_whenTheChainCannotBeFound() throws Exception {
         // given
-        Certificate leaf = leafCertificate(UUID.randomUUID());
+        Certificate leaf = buildLeafCertificate(UUID.randomUUID());
         when(certificateService.getCertificateChain(any(SecuredUUID.class), eq(true)))
                 .thenThrow(new NotFoundException("chain not found"));
 
@@ -164,11 +165,11 @@ class CaPubsBuilderTest {
     void rejects_whenACertificateOfTheChainCannotBeParsed() throws Exception {
         // given
         UUID leafUuid = UUID.randomUUID();
-        Certificate leaf = leafCertificate(leafUuid);
-        CertificateDetail leafDto = certificateDto(leafUuid.toString(), CertificateValidationStatus.VALID);
+        Certificate leaf = buildLeafCertificate(leafUuid);
+        CertificateDetail leafDto = buildCertificateDto(leafUuid.toString(), CertificateValidationStatus.VALID);
         leafDto.setCertificateContent(Base64.getEncoder().encodeToString("not a certificate".getBytes()));
         when(certificateService.getCertificateChain(any(SecuredUUID.class), eq(true)))
-                .thenReturn(chainResponse(leafDto));
+                .thenReturn(buildChainResponse(leafDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.VALID);
 
         // when
@@ -180,18 +181,20 @@ class CaPubsBuilderTest {
                 .hasMessageContaining("Failed to parse");
     }
 
-    private static Certificate leafCertificate(UUID uuid) {
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Certificate buildLeafCertificate(UUID uuid) {
         return aCertificate().withUuid(uuid).withSerialNumber("01").build();
     }
 
-    private static CertificateChainResponseDto chainResponse(CertificateDetail... certificates) {
+    private static CertificateChainResponseDto buildChainResponse(CertificateDetail... certificates) {
         CertificateChainResponseDto response = new CertificateChainResponseDto();
         response.setCompleteChain(true);
         response.setCertificates(List.of(certificates));
         return response;
     }
 
-    private static CertificateDetail certificateDto(String uuid, CertificateValidationStatus status) {
+    private static CertificateDetail buildCertificateDto(String uuid, CertificateValidationStatus status) {
         CertificateDetail dto = new X509CertificateDetail();
         dto.setUuid(uuid);
         dto.setFingerprint("aa:bb:cc");

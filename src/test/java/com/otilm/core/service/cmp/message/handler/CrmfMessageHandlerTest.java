@@ -48,13 +48,13 @@ class CrmfMessageHandlerTest {
     private CrmfMessageHandler handler;
 
     @BeforeEach
-    void setUp() {
+    void createHandler() {
         handler = new CrmfMessageHandler();
     }
 
     @Test
-    void asyncAcceptance_returnsIpWithStatusWaiting_notBarePollRep() {
-        // RFC 4210 §5.3.22: the polling exchange is initiated by the server returning an
+    void returnsWaitingIp_whenIssuanceIsStillPending() {
+        // given — RFC 4210 §5.3.22: the polling exchange is initiated by the server returning an
         // ip/cp/kup whose PKIStatusInfo is 'waiting' — the client then sends pollReq. A bare
         // pollRep as the direct answer to ir is out-of-state and conformant clients
         // (openssl cmp) abort with "unexpected pkibody", orphaning the issued certificate.
@@ -73,10 +73,12 @@ class CrmfMessageHandlerTest {
         ClientCertificateDataResponseDto requestedCert = new ClientCertificateDataResponseDto();
         requestedCert.setUuid(UUID.randomUUID().toString());
 
+        // when
         PKIMessage response = (PKIMessage) ReflectionTestUtils
                 .invokeMethod(handler, "handleAsynchronousAcceptance", request.getHeader().getTransactionID(), request,
                         configuration, "ir", requestedCert, UUID.randomUUID(), certRequest);
 
+        // then
         assertThat(response).isNotNull();
         assertThat(response.getBody().getType()).isEqualTo(PKIBody.TYPE_INIT_REP);
         CertRepMessage repMessage = (CertRepMessage) response.getBody().getContent();
