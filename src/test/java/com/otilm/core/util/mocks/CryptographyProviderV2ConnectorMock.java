@@ -21,6 +21,7 @@ import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.error.ProblemDetailExtended;
 import com.otilm.api.model.connector.cryptography.v2.key.ExportableKeyTypeV2Dto;
 import com.otilm.api.model.connector.cryptography.v2.key.ImportableKeyTypeV2Dto;
@@ -188,6 +189,23 @@ public class CryptographyProviderV2ConnectorMock extends BaseConnectorMock {
                                 .withHeader("Content-Type", "application/json")
                                 .withTransformers(RealSignerTransformer.NAME)
                                 .withTransformerParameters(signerParameters)));
+        return this;
+    }
+
+    /**
+     * Answers {@code sign} with a problem+json refusal carrying {@code errorCode}, {@code detail} and {@code causes}.
+     */
+    public CryptographyProviderV2ConnectorMock stubSignRefusal(ErrorCode errorCode, String detail,
+            List<ProblemCauseDto> causes) throws JsonProcessingException {
+        ProblemDetailExtended problem = ProblemDetailExtended.withCauses(errorCode, detail, null, null, causes);
+        server
+                .stubFor(WireMock
+                        .post(WireMock.urlPathEqualTo(OPERATIONS + "sign"))
+                        .willReturn(WireMock
+                                .aResponse()
+                                .withStatus(problem.getStatus())
+                                .withHeader("Content-Type", "application/problem+json")
+                                .withBody(ObjectMapperFactory.wire().writeValueAsString(problem))));
         return this;
     }
 

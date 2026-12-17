@@ -153,7 +153,7 @@ class PqcReferenceRulesTest {
      * whose condition did not hold says what kept it from holding, in terms of this asset's references.
      */
     @Test
-    void everyStepSaysWhatItFoundForTheReferencesTheAssetHas() {
+    void reportsReferenceSteps_whenExplainingCertificate() {
         PqcExplanation.Step readyKey = step(CryptographicAssetType.CERTIFICATE, "CERT-SUBJECT-KEY",
                 key(PqcVerdict.READY), dangling(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, "gone"));
         assertThat(readyKey.outcome()).isEqualTo(PqcExplanationStepOutcome.MATCHED);
@@ -173,10 +173,10 @@ class PqcReferenceRulesTest {
                 .describedAs("the suite's algorithm is ready, which holds; the missing key exchange outranks it")
                 .isEqualTo(PqcExplanationStepOutcome.MATCHED);
         assertThat(step(CryptographicAssetType.PROTOCOL, "PROTOCOL-NO-KEY-EXCHANGE", keyExchange(PqcVerdict.READY))
-                .message()).isEqualTo("A resolved algorithm establishes a key");
+                .message()).isEqualTo("The protocol records key establishment");
         assertThat(step(CryptographicAssetType.PROTOCOL, "PROTOCOL-NO-KEY-EXCHANGE",
                 suite(AES, PqcVerdict.NOT_READY, "des")).message())
-                .isEqualTo("An algorithm the cipher suites name is not ready");
+                .isEqualTo("The readiness of every recorded offer could not be affirmed");
     }
 
     private PqcExplanation.Step step(CryptographicAssetType type, String ruleId,
@@ -216,6 +216,71 @@ class PqcReferenceRulesTest {
 
         assertThat(protocol(notApplicable).ruleId()).isEqualTo("PROTOCOL-SUITE-UNRESOLVED");
         assertThat(protocol(referrer).ruleId()).isEqualTo("PROTOCOL-SUITE-UNRESOLVED");
+    }
+
+    @Test
+    void selectsWeakestTlsOffer_whenProtocolRecordsNegotiationOptions() {
+        var hybrid = new PqcReferences.TlsOffer("X25519MLKEM768", "0x1302", true);
+        var pqSignature = new PqcReferences.TlsOffer("ml_dsa_87", "0x1302", false);
+        var classicalSignature = new PqcReferences.TlsOffer("rsa_pss_rsae_sha256", "0x1302", false);
+        var classicalCurve = new PqcReferences.TlsOffer("secp256r1", "0x1302", true);
+        var ecdsa = new PqcReferences.TlsOffer("ecdsa_secp256r1_sha256", "0x1302", false);
+
+        PqcDecision ready = withOffers(hybrid, pqSignature);
+        assertThat(ready.verdict()).isEqualTo(PqcVerdict.READY);
+        assertThat(ready.evaluatedFields()).containsEntry("tlsSignatureSchemes", List.of(pqSignature.name()));
+        assertThat(withOffers(hybrid, classicalSignature).evaluatedFields())
+                .containsEntry("tlsSignatureScheme", classicalSignature.name());
+        assertThat(withOffers(hybrid, classicalSignature).verdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(withOffers(classicalCurve).verdict()).isEqualTo(PqcVerdict.NOT_READY);
+        PqcDecision ecdsaProtocol = withOffers(hybrid, ecdsa);
+        assertThat(ecdsaProtocol.verdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(ecdsaProtocol.evaluatedFields()).containsEntry("tlsSignatureScheme", ecdsa.name());
+        assertThat(withOffers(new PqcReferences.TlsOffer("ffdhe2048", "0x1302", true)).verdict())
+                .isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(withOffers(pqSignature).ruleId()).isEqualTo("PROTOCOL-NO-KEY-EXCHANGE");
+        assertThat(withOffers(hybrid, new PqcReferences.TlsOffer("unclassified", "0x1302", false)).verdict())
+                .isEqualTo(PqcVerdict.UNKNOWN);
+    }
+
+    @Test
+    void reportsNotReady_whenTlsOffersSm2Signature() {
+        var hybrid = new PqcReferences.TlsOffer("X25519MLKEM768", "0x1302", true);
+        var signature = new PqcReferences.TlsOffer("sm2sig_sm3", "0x1302", false);
+
+        PqcDecision decision = withOffers(hybrid, signature);
+        assertThat(decision.verdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(decision.evaluatedFields()).containsEntry("tlsSignatureScheme", signature.name());
+    }
+
+    private PqcDecision withOffers(PqcReferences.TlsOffer... offers) {
+        PqcRuleInput input = input(CryptographicAssetType.PROTOCOL);
+        PqcReferences references = PqcReferences.of(List.of(), List.of("0x1302"), List.of(offers));
+        PqcDecision decision = evaluator.evaluate(input, null, references);
+        PqcExplanationTest.assertExplains(evaluator.explain(input, null, references), decision, input.assetType());
+        return decision;
+    }
+
+    @Test
+    void returnsUnknown_whenAlgorithmReferenceTargetsKey() {
+        PqcDecision decision = decide(CryptographicAssetType.RELATED_CRYPTO_MATERIAL,
+                new PqcReferences.Reference(CryptoAssetReferenceKind.KEY_ALGORITHM, "other-key", null, KEY,
+                        CryptographicAssetType.RELATED_CRYPTO_MATERIAL, PqcVerdict.READY, "TARGET-RULE"));
+        assertThat(decision.verdict()).isEqualTo(PqcVerdict.UNKNOWN);
+        assertThat(decision.ruleId()).isEqualTo("KEY-NO-ALGORITHM");
+        assertThat(decision.referencedAssetUuid()).isNull();
+        assertThat(decision.evaluatedFields()).containsEntry("unresolvedRefs", List.of("other-key"));
+    }
+
+    @Test
+    void selectsWeakestProtocolAlgorithm_whenAlternativesAreOffered() {
+        var pq = new PqcReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "pq-kex", null, KEY,
+                CryptographicAssetType.ALGORITHM, PqcVerdict.READY, "TARGET-RULE", "kem");
+        var classical = new PqcReferences.Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, "ecdh", null, RSA,
+                CryptographicAssetType.ALGORITHM, PqcVerdict.NOT_READY, "TARGET-RULE", "key-agree");
+        assertThat(protocol(pq).verdict()).isEqualTo(PqcVerdict.READY);
+        assertThat(protocol(pq, classical).verdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(protocol(pq, classical).evaluatedFields()).containsEntry("protocolAlgorithmRef", "ecdh");
     }
 
     /** Among equally weak algorithms the first in suite order is named, so the answer does not depend on the read. */

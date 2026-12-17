@@ -9,21 +9,22 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The document-internal references a certificate or a protocol makes to the components its PQC verdict is read from:
- * the key a certificate certifies and the algorithm it is signed with, and the algorithms a protocol's cipher suites
- * name. A bom-ref names a component only within its document, so these are resolved at ingest, while the document is in
- * hand.
+ * The document-internal references a certificate, key or protocol makes to the components its PQC verdict is read from:
+ * the certified key and signing algorithm, a key's algorithm, and a protocol's algorithms. A bom-ref names a component
+ * only within its document, so these are resolved at ingest.
  *
  * <p>
- * A role-specific 1.7 {@code relatedCryptographicAssets} entry is preferred over the deprecated 1.6 field, as the
- * certificate tier's own key slot prefers it. Two entries of one kind are both recorded: the reference is ambiguous,
- * and resolution treats it as naming nothing rather than letting array order decide.
+ * For singular certificate and key roles, a role-specific 1.7 {@code relatedCryptographicAssets} entry takes precedence
+ * over the deprecated 1.6 field. Multiple entries for a singular role are recorded as ambiguous. Protocols collect
+ * algorithms from both forms.
  *
  * <p>
  * A reference with no UTF-8 encoding is dropped rather than refusing the component: it cannot be stored, and the
  * component's own row does not depend on it.
  */
 public final class AssetReferences {
+
+    private static final String ALGORITHM = "algorithm";
 
     private static final String PUBLIC_KEY = "publickey";
 
@@ -33,29 +34,34 @@ public final class AssetReferences {
     }
 
     /**
-     * @param suite the cipher suite that named the algorithm, as {@link #suiteLabel} spells it; null on a certificate
+     * @param suite the cipher suite that named the algorithm, as {@link #suiteLabel} spells it; null outside cipher
+     * suites
      */
     public record Reference(CryptoAssetReferenceKind kind, String ref, String suite) {
     }
 
     /** The references the component makes, in document order; empty for every other asset type. */
-    public static List<Reference> of(JsonNode component) {
-        JsonNode properties = component == null ? null : component.get("cryptoProperties");
-        if (properties == null || !properties.isObject()) {
-            return List.of();
-        }
-        JsonNode certificate = properties.get("certificateProperties");
-        if (certificate != null && certificate.isObject()) {
-            List<Reference> references = new ArrayList<>();
-            certificateRefs(certificate, PUBLIC_KEY, "subjectPublicKeyRef")
-                    .forEach(ref -> references
-                            .add(new Reference(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, ref, null)));
-            certificateRefs(certificate, SIGNATURE_ALGORITHM, "signatureAlgorithmRef")
-                    .forEach(ref -> references
-                            .add(new Reference(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, ref, null)));
-            return List.copyOf(references);
-        }
-        return cipherSuiteRefs(properties.get("protocolProperties"));
+    static List<Reference> of(JsonNode component, String assetType) {
+        JsonNode properties = component.path("cryptoProperties");
+        return switch (assetType) {
+            case CbomNames.ASSET_TYPE_CERTIFICATE -> certificateRefs(properties.path("certificateProperties"));
+            case CbomNames.ASSET_TYPE_RELATED_CRYPTO_MATERIAL ->
+                singularRefs(properties.path("relatedCryptoMaterialProperties"), ALGORITHM, "algorithmRef")
+                        .stream()
+                        .map(ref -> new Reference(CryptoAssetReferenceKind.KEY_ALGORITHM, ref, null))
+                        .toList();
+            case CbomNames.ASSET_TYPE_PROTOCOL -> protocolRefs(properties.path("protocolProperties"));
+            default -> List.of();
+        };
+    }
+
+    private static List<Reference> certificateRefs(JsonNode certificate) {
+        List<Reference> references = new ArrayList<>();
+        singularRefs(certificate, PUBLIC_KEY, "subjectPublicKeyRef")
+                .forEach(ref -> references.add(new Reference(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, ref, null)));
+        singularRefs(certificate, SIGNATURE_ALGORITHM, "signatureAlgorithmRef")
+                .forEach(ref -> references.add(new Reference(CryptoAssetReferenceKind.SIGNATURE_ALGORITHM, ref, null)));
+        return List.copyOf(references);
     }
 
     /**
@@ -78,16 +84,16 @@ public final class AssetReferences {
      * the generic {@code algorithm} type for its signature. That type does not say what role the algorithm has, so a
      * dedicated signature reference takes precedence.
      */
-    private static List<String> certificateRefs(JsonNode certificate, String relatedType, String legacyField) {
-        JsonNode related = certificate.get("relatedCryptographicAssets");
-        List<Optional<String>> typed = relatedRefsOfType(related, relatedType);
+    private static List<String> singularRefs(JsonNode properties, String relatedType, String legacyField) {
+        JsonNode related = properties.get("relatedCryptographicAssets");
+        List<Optional<String>> typed = relatedRefsOfTypes(related, Set.of(relatedType));
         if (typed.isEmpty()) {
-            Optional<String> legacy = textOf(certificate.get(legacyField));
+            Optional<String> legacy = textOf(properties.get(legacyField));
             if (legacy.isPresent()) {
                 return List.of(legacy.get());
             }
             if (SIGNATURE_ALGORITHM.equals(relatedType)) {
-                typed = relatedRefsOfType(related, "algorithm");
+                typed = relatedRefsOfTypes(related, Set.of(ALGORITHM));
             }
         }
         if (typed.size() == 1) {
@@ -96,12 +102,12 @@ public final class AssetReferences {
         return typed.stream().map(ref -> ref.orElse(UNUSABLE_REF)).toList();
     }
 
-    private static List<Optional<String>> relatedRefsOfType(JsonNode related, String relatedType) {
+    private static List<Optional<String>> relatedRefsOfTypes(JsonNode related, Set<String> relatedTypes) {
         List<Optional<String>> typed = new ArrayList<>();
         if (related != null && related.isArray()) {
             for (JsonNode entry : related) {
                 JsonNode type = entry.isObject() ? entry.get("type") : null;
-                if (type != null && type.isTextual() && relatedType.equals(AsciiText.lookupKey(type.textValue()))) {
+                if (type != null && type.isTextual() && relatedTypes.contains(AsciiText.lookupKey(type.textValue()))) {
                     typed.add(textOf(entry.get("ref")));
                 }
             }
@@ -112,10 +118,33 @@ public final class AssetReferences {
     /** Stands in for a typed entry whose ref is missing, blank or unstorable, among several of its kind. */
     static final String UNUSABLE_REF = "(an entry with no usable bom-ref)";
 
+    private static List<Reference> protocolRefs(JsonNode protocol) {
+        List<Reference> references = new ArrayList<>(cipherSuiteRefs(protocol));
+        relatedRefsOfTypes(protocol.get("relatedCryptographicAssets"), Set.of(ALGORITHM, SIGNATURE_ALGORITHM))
+                .stream()
+                .map(ref -> ref.orElse(UNUSABLE_REF))
+                .forEach(ref -> references.add(new Reference(CryptoAssetReferenceKind.PROTOCOL_ALGORITHM, ref, null)));
+        appendRefs(references, protocol.path("cryptoRefArray"), CryptoAssetReferenceKind.PROTOCOL_ALGORITHM);
+        appendRefs(references, protocol.path("ikev2TransformTypes").path("ke"),
+                CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE);
+        return references.stream().distinct().toList();
+    }
+
+    private static void appendRefs(List<Reference> references, JsonNode array, CryptoAssetReferenceKind kind) {
+        if (array.isArray()) {
+            for (JsonNode node : array) {
+                JsonNode reference = kind == CryptoAssetReferenceKind.IKEV2_KEY_EXCHANGE && node.isObject()
+                        ? node.get(ALGORITHM)
+                        : node;
+                textOf(reference).ifPresent(ref -> references.add(new Reference(kind, ref, null)));
+            }
+        }
+    }
+
     /** One reference per distinct algorithm, attributed to the first suite that names it. */
     private static List<Reference> cipherSuiteRefs(JsonNode protocol) {
-        JsonNode suites = protocol == null ? null : protocol.get("cipherSuites");
-        if (suites == null || !suites.isArray()) {
+        JsonNode suites = protocol.path("cipherSuites");
+        if (!suites.isArray()) {
             return List.of();
         }
         List<Reference> references = new ArrayList<>();
