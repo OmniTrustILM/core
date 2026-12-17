@@ -34,10 +34,12 @@ public class InventoryIssuerPathFinder {
     private static final Logger logger = LoggerFactory.getLogger(InventoryIssuerPathFinder.class);
 
     /** How many issuer candidates one search tries at most, so an inventory full of cross-certificates stays cheap. */
-    private int maxAttempts = 1000;
+    @Value("${certificate.chain.max-issuer-search-attempts:1000}")
+    private int maxAttempts;
 
     /** How many certificates one lookup reads for an issuer's name; a name that has more cannot be searched. */
-    private int maxCandidatesPerName = 100;
+    @Value("${certificate.chain.max-issuer-candidates-per-name:100}")
+    private int maxCandidatesPerName;
 
     private X509CertificateRepository x509CertificateRepository;
 

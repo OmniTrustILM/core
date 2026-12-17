@@ -322,14 +322,8 @@ public class CertificateChainServiceImpl implements CertificateChainService {
         int chosenRank = -1;
         for (Certificate issuer : x509CertificateRepository
                 .findBySubjectDnNormalized(X509CertificateEntity.from(certificate).getIssuerDnNormalized())) {
-            if (issuer.getCertificateContent() == null) {
-                // a request or registration that shares the issuer's subject
-                continue;
-            }
-            X509Certificate issCert = parseOrNull(issuer.getCertificateContent().getContent());
-            // a hybrid CA renewed with only another alternative key also verifies the conventional signature
-            if (issCert == null || !verifySignature(subCert, issCert)
-                    || !CaIssuerCheck.alternativeSignatureMatches(subCert, issCert)) {
+            X509Certificate issCert = signerOrNull(issuer, subCert);
+            if (issCert == null) {
                 continue;
             }
             int rank = issuerRank(subCert, issuer, issCert);
@@ -342,6 +336,21 @@ public class CertificateChainServiceImpl implements CertificateChainService {
             }
         }
         return chosen;
+    }
+
+    /** The candidate's certificate when it signed the certificate, or null. */
+    private X509Certificate signerOrNull(Certificate candidate, X509Certificate subCert) {
+        if (candidate.getCertificateContent() == null) {
+            // a request or registration that shares the issuer's subject
+            return null;
+        }
+        X509Certificate issCert = parseOrNull(candidate.getCertificateContent().getContent());
+        // a hybrid CA renewed with only another alternative key also verifies the conventional signature
+        if (issCert == null || !verifySignature(subCert, issCert)
+                || !CaIssuerCheck.alternativeSignatureMatches(subCert, issCert)) {
+            return null;
+        }
+        return issCert;
     }
 
     /** The rank of an issuer that the authority key identifier names, is not revoked and is valid now. */

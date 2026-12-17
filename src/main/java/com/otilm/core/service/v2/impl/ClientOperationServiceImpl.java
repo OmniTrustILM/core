@@ -2462,7 +2462,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     public ClientCertificateDataResponseDto issueExistingCertificate(final SecuredParentUUID authorityUuid,
             final SecuredUUID raProfileUuid, final String certificateUuid,
             final ClientCertificateIssueRequestDto request) throws NotFoundException, CertificateException {
-        return issueExistingCertificate(authorityUuid, raProfileUuid, certificateUuid, request, requestUuid -> {
+        return issueExisting(authorityUuid, raProfileUuid, certificateUuid, request, requestUuid -> {
         });
     }
 
@@ -2473,6 +2473,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     public ClientCertificateDataResponseDto issueExistingCertificate(final SecuredParentUUID authorityUuid,
             final SecuredUUID raProfileUuid, final String certificateUuid,
             final ClientCertificateIssueRequestDto request, final Consumer<UUID> onRequestAttached)
+            throws NotFoundException, CertificateException {
+        return issueExisting(authorityUuid, raProfileUuid, certificateUuid, request, onRequestAttached);
+    }
+
+    private ClientCertificateDataResponseDto issueExisting(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid,
+            String certificateUuid, ClientCertificateIssueRequestDto request, Consumer<UUID> onRequestAttached)
             throws NotFoundException, CertificateException {
         // NOT_SUPPORTED so the CSR attach below commits in its own transaction before the ISSUE action is
         // enqueued; otherwise the async consumer could read the placeholder before the CSR is visible and fail it.
