@@ -8,6 +8,7 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.acme.AcmeProfileEditRequestDto;
 import com.otilm.api.model.client.acme.AcmeProfileRequestDto;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
+import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.NameAndUuidDto;
@@ -26,6 +27,8 @@ import com.otilm.api.model.core.acme.AcmeProfileListDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.protocol.ProtocolCertificateAssociationsRequestDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.attribute.engine.AttributeOperation;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
@@ -44,6 +47,7 @@ import com.otilm.core.service.AcmeProfileExternalService;
 import com.otilm.core.service.AcmeProfileInternalService;
 import com.otilm.core.service.acme.eab.AcmeEabKeys;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.util.List;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -54,12 +58,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
 class AcmeProfileServiceITest extends BaseSpringBootTest {
+
+    private static final String STORED_ISSUE_ATTRIBUTE = "storedIssueAttribute";
 
     @Autowired
     private AttributeEngine attributeEngine;
@@ -80,6 +88,8 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
     private ProtocolCertificateAssociationsRepository protocolCertificateAssociationsRepository;
     @Autowired
     private RaProfileRepository raProfileRepository;
+    @Autowired
+    private EstRouteSeeder estRouteSeeder;
     @Autowired
     private AuthorityInstanceReferenceRepository authorityInstanceReferenceRepository;
     @Autowired
@@ -824,15 +834,51 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
                     .hasMessageContaining("authority has a connector");
         }
 
+        @Test
+        void rejectsEdit_whenItSendsRevokeAttributes() {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            AcmeProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+            request.setRevokeCertificateAttributes(List.of(domainAttrRequestAttribute));
+
+            // when
+            ThrowingCallable edit = () -> acmeProfileService.editAcmeProfile(acmeProfile.getSecuredUuid(), request);
+
+            // then
+            assertThatThrownBy(edit)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Revoke certificate attributes");
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenEditRemovesTheRaProfile() throws Exception {
+            // given
+            UUID connectorOfTheLostAuthority = setUpDefaultRaProfileOnConnector();
+            removeAuthorityOfDefaultRaProfile();
+            AcmeProfileEditRequestDto request = createEditRequest();
+
+            // when
+            acmeProfileService.editAcmeProfile(acmeProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine
+                    .getObjectDataAttributesContent(buildIssueAttributesInfo(connectorOfTheLostAuthority))).isEmpty();
+        }
+
         // ── Helpers ──────────────────────────────────────────────────────────
 
         private RaProfile setUpDefaultRaProfileWithoutAuthority() {
-            RaProfile raProfile = new RaProfile();
-            raProfile.setName("raProfileWithoutAuthority");
-            raProfileRepository.save(raProfile);
+            RaProfile raProfile = estRouteSeeder.seedRaProfileWithoutAuthority("raProfileWithoutAuthority");
             acmeProfile.setRaProfile(raProfile);
             acmeProfileRepository.save(acmeProfile);
             return raProfile;
+        }
+
+        private void removeAuthorityOfDefaultRaProfile() {
+            RaProfile raProfile = acmeProfile.getRaProfile();
+            raProfile.setAuthorityInstanceReference(null);
+            raProfileRepository.save(raProfile);
         }
 
         private static AcmeProfileEditRequestDto createEditRequest() {
@@ -841,5 +887,59 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
             request.setDnsResolverPort("53");
             return request;
         }
+    }
+
+    // ── DefaultRaProfileWithConnector ────────────────────────────────────────
+
+    @Nested
+    class DefaultRaProfileWithConnector {
+
+        @Test
+        void returnsStoredIssueAttributes() throws Exception {
+            // given
+            setUpDefaultRaProfileOnConnector();
+
+            // when
+            AcmeProfileDto dto = acmeProfileService.getAcmeProfile(acmeProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getIssueCertificateAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(STORED_ISSUE_ATTRIBUTE);
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private UUID setUpDefaultRaProfileOnConnector() throws Exception {
+        RaProfile raProfile = estRouteSeeder.seedRaProfile("raProfileOnConnector");
+        UUID connectorUuid = raProfileRepository
+                .findWithAuthorityByUuid(raProfile.getUuid())
+                .orElseThrow()
+                .getAuthorityInstanceReference()
+                .getConnectorUuid();
+        var attributeUuid = UUID.randomUUID();
+        attributeEngine
+                .updateDataAttributeDefinitions(connectorUuid, AttributeOperation.CERTIFICATE_ISSUE,
+                        List.of(aDataAttribute().withUuid(attributeUuid).withName(STORED_ISSUE_ATTRIBUTE).build()));
+        attributeEngine
+                .updateObjectDataAttributesContent(buildIssueAttributesInfo(connectorUuid),
+                        List
+                                .of(aDataAttributeValue()
+                                        .withUuid(attributeUuid)
+                                        .withName(STORED_ISSUE_ATTRIBUTE)
+                                        .withStringContent("stored")
+                                        .build()));
+        acmeProfile.setRaProfile(raProfile);
+        acmeProfileRepository.save(acmeProfile);
+        return connectorUuid;
+    }
+
+    private ObjectAttributeContentInfo buildIssueAttributesInfo(UUID connectorUuid) {
+        return ObjectAttributeContentInfo
+                .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
+                .connector(connectorUuid)
+                .operation(AttributeOperation.CERTIFICATE_ISSUE)
+                .build();
     }
 }

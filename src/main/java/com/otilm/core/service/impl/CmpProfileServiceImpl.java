@@ -44,7 +44,7 @@ import com.otilm.core.service.CmpProfileInternalService;
 import com.otilm.core.service.CommentInternalService;
 import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.model.SecuredList;
-import com.otilm.core.service.v2.ExtendedAttributeService;
+import com.otilm.core.service.protocol.ProtocolRaProfileAttributes;
 import com.otilm.core.util.CertificateEligibilityUtil;
 import jakarta.transaction.Transactional;
 import java.util.ArrayList;
@@ -55,7 +55,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.util.CollectionUtils;
+
+import static com.otilm.core.service.protocol.ProtocolRaProfileAttributes.connectorUuid;
 
 @Service(Resource.Codes.CMP_PROFILE)
 @Transactional
@@ -72,7 +73,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
     private CmpProfileRepository cmpProfileRepository;
     private RaProfileInternalService raProfileService;
     private AuthorityCertificateTypes authorityCertificateTypes;
-    private ExtendedAttributeService extendedAttributeService;
+    private ProtocolRaProfileAttributes raProfileAttributes;
     private CertificateInternalService certificateService;
     private AttributeEngine attributeEngine;
     private ProtocolCertificateAssociationsRepository certificateAssociationRepository;
@@ -106,8 +107,8 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
     }
 
     @Autowired
-    public void setExtendedAttributeService(ExtendedAttributeService extendedAttributeService) {
-        this.extendedAttributeService = extendedAttributeService;
+    public void setRaProfileAttributes(ProtocolRaProfileAttributes raProfileAttributes) {
+        this.raProfileAttributes = raProfileAttributes;
     }
 
     @Autowired
@@ -252,6 +253,10 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
                                     .connector(oldConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_ISSUE)
                                     .build());
+        } else if (cmpProfile.getRaProfile() != null) {
+            // The connector these were stored for is no longer known, and they would come back with it.
+            attributeEngine
+                    .deleteObjectAttributeContentByType(AttributeType.DATA, Resource.CMP_PROFILE, cmpProfile.getUuid());
         }
 
         cmpProfile.setDescription(request.getDescription());
@@ -571,8 +576,8 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null && !request.getRaProfileUuid().isEmpty()) {
             raProfile = getX509RaProfile(request.getRaProfileUuid());
-            validateConnectorAttributes(raProfile, request.getIssueCertificateAttributes(),
-                    request.getRevokeCertificateAttributes());
+            raProfileAttributes.validateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
+            raProfileAttributes.validateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
         }
         return raProfile;
     }
@@ -688,27 +693,5 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
     @Autowired
     public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
         this.authorityCertificateTypes = authorityCertificateTypes;
-    }
-
-    /**
-     * Without a connector on the RA Profile's authority there is nothing to check the attributes against, so such an RA
-     * Profile can be the default only without them.
-     */
-    private void validateConnectorAttributes(RaProfile raProfile, List<RequestAttribute> issueAttributes,
-            List<RequestAttribute> revokeAttributes) throws ConnectorException, AttributeException, NotFoundException {
-        if (connectorUuid(raProfile) != null) {
-            extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, issueAttributes);
-            extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, revokeAttributes);
-        } else if (!CollectionUtils.isEmpty(issueAttributes) || !CollectionUtils.isEmpty(revokeAttributes)) {
-            throw new ValidationException(ValidationError
-                    .create("Issue and revoke certificate attributes need an RA Profile whose authority has a connector"));
-        }
-    }
-
-    private static UUID connectorUuid(RaProfile raProfile) {
-        if (raProfile == null || raProfile.getAuthorityInstanceReference() == null) {
-            return null;
-        }
-        return raProfile.getAuthorityInstanceReference().getConnectorUuid();
     }
 }

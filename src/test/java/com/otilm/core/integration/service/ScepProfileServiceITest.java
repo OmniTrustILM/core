@@ -6,6 +6,7 @@ import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
+import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.scep.ScepProfileEditRequestDto;
 import com.otilm.api.model.client.scep.ScepProfileRequestDto;
@@ -31,6 +32,8 @@ import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.api.model.core.scep.ScepProfileDetailDto;
 import com.otilm.api.model.core.scep.ScepProfileDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.attribute.engine.AttributeOperation;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.Connector;
@@ -62,6 +65,7 @@ import com.otilm.core.service.ScepProfileInternalService;
 import com.otilm.core.service.model.SecuredItem;
 import com.otilm.core.service.model.SecuredList;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
@@ -80,6 +84,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -88,6 +94,8 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 
 class ScepProfileServiceITest extends BaseSpringBootTest {
+
+    private static final String STORED_ISSUE_ATTRIBUTE = "storedIssueAttribute";
     @Autowired
     private AttributeEngine attributeEngine;
 
@@ -132,6 +140,8 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private RaProfileRepository raProfileRepository;
+    @Autowired
+    private EstRouteSeeder estRouteSeeder;
 
     private ScepProfile scepProfile;
     private X509CertificateEntity certificate;
@@ -1122,15 +1132,34 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
                     .hasMessageContaining("authority has a connector");
         }
 
+        @Test
+        void deletesStoredConnectorAttributes_whenEditRemovesTheRaProfile() throws Exception {
+            // given
+            UUID connectorOfTheLostAuthority = setUpDefaultRaProfileOnConnector();
+            removeAuthorityOfDefaultRaProfile();
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine
+                    .getObjectDataAttributesContent(buildIssueAttributesInfo(connectorOfTheLostAuthority))).isEmpty();
+        }
+
         // ── Helpers ──────────────────────────────────────────────────────────
 
         private RaProfile setUpDefaultRaProfileWithoutAuthority() {
-            RaProfile raProfile = new RaProfile();
-            raProfile.setName("raProfileWithoutAuthority");
-            raProfileRepository.save(raProfile);
+            RaProfile raProfile = estRouteSeeder.seedRaProfileWithoutAuthority("raProfileWithoutAuthority");
             scepProfile.setRaProfile(raProfile);
             scepProfileRepository.save(scepProfile);
             return raProfile;
+        }
+
+        private void removeAuthorityOfDefaultRaProfile() {
+            RaProfile raProfile = scepProfile.getRaProfile();
+            raProfile.setAuthorityInstanceReference(null);
+            raProfileRepository.save(raProfile);
         }
 
         private ScepProfileEditRequestDto createEditRequest() {
@@ -1138,5 +1167,59 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
             request.setCaCertificateUuid(certificate.getUuid().toString());
             return request;
         }
+    }
+
+    // ── DefaultRaProfileWithConnector ────────────────────────────────────────
+
+    @Nested
+    class DefaultRaProfileWithConnector {
+
+        @Test
+        void returnsStoredIssueAttributes() throws Exception {
+            // given
+            setUpDefaultRaProfileOnConnector();
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getIssueCertificateAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(STORED_ISSUE_ATTRIBUTE);
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private UUID setUpDefaultRaProfileOnConnector() throws Exception {
+        RaProfile raProfile = estRouteSeeder.seedRaProfile("raProfileOnConnector");
+        UUID connectorUuid = raProfileRepository
+                .findWithAuthorityByUuid(raProfile.getUuid())
+                .orElseThrow()
+                .getAuthorityInstanceReference()
+                .getConnectorUuid();
+        var attributeUuid = UUID.randomUUID();
+        attributeEngine
+                .updateDataAttributeDefinitions(connectorUuid, AttributeOperation.CERTIFICATE_ISSUE,
+                        List.of(aDataAttribute().withUuid(attributeUuid).withName(STORED_ISSUE_ATTRIBUTE).build()));
+        attributeEngine
+                .updateObjectDataAttributesContent(buildIssueAttributesInfo(connectorUuid),
+                        List
+                                .of(aDataAttributeValue()
+                                        .withUuid(attributeUuid)
+                                        .withName(STORED_ISSUE_ATTRIBUTE)
+                                        .withStringContent("stored")
+                                        .build()));
+        scepProfile.setRaProfile(raProfile);
+        scepProfileRepository.save(scepProfile);
+        return connectorUuid;
+    }
+
+    private ObjectAttributeContentInfo buildIssueAttributesInfo(UUID connectorUuid) {
+        return ObjectAttributeContentInfo
+                .builder(Resource.SCEP_PROFILE, scepProfile.getUuid())
+                .connector(connectorUuid)
+                .operation(AttributeOperation.CERTIFICATE_ISSUE)
+                .build();
     }
 }

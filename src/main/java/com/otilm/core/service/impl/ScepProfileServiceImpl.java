@@ -45,7 +45,7 @@ import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.ScepProfileExternalService;
 import com.otilm.core.service.ScepProfileInternalService;
 import com.otilm.core.service.model.SecuredList;
-import com.otilm.core.service.v2.ExtendedAttributeService;
+import com.otilm.core.service.protocol.ProtocolRaProfileAttributes;
 import com.otilm.core.util.CertificateEligibilityUtil;
 import com.otilm.core.util.ValidatorUtil;
 import java.util.ArrayList;
@@ -57,7 +57,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.CollectionUtils;
+
+import static com.otilm.core.service.protocol.ProtocolRaProfileAttributes.connectorUuid;
 
 @Service(Resource.Codes.SCEP_PROFILE)
 @Transactional
@@ -67,7 +68,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
     private final ScepProfileRepository scepProfileRepository;
     private RaProfileInternalService raProfileService;
     private AuthorityCertificateTypes authorityCertificateTypes;
-    private ExtendedAttributeService extendedAttributeService;
+    private ProtocolRaProfileAttributes raProfileAttributes;
     private CertificateInternalService certificateService;
     private AttributeEngine attributeEngine;
     private ProtocolCertificateAssociationsRepository certificateAssociationRepository;
@@ -101,8 +102,8 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
     }
 
     @Autowired
-    public void setExtendedAttributeService(ExtendedAttributeService extendedAttributeService) {
-        this.extendedAttributeService = extendedAttributeService;
+    public void setRaProfileAttributes(ProtocolRaProfileAttributes raProfileAttributes) {
+        this.raProfileAttributes = raProfileAttributes;
     }
 
     @Autowired
@@ -172,7 +173,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
         if (request.getRaProfileUuid() != null && !request.getRaProfileUuid().isEmpty()) {
             raProfile = getX509RaProfile(request.getRaProfileUuid());
 
-            validateConnectorAttributes(raProfile, request.getIssueCertificateAttributes());
+            raProfileAttributes.validateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         }
 
         logger.info("Creating a new SCEP Profile");
@@ -254,7 +255,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null) {
             raProfile = getX509RaProfile(request.getRaProfileUuid());
-            validateConnectorAttributes(raProfile, request.getIssueCertificateAttributes());
+            raProfileAttributes.validateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         }
 
         scepProfile.setRequireManualApproval(false);
@@ -282,6 +283,11 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
                                     .connector(oldConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_ISSUE)
                                     .build());
+        } else if (scepProfile.getRaProfile() != null) {
+            // The connector these were stored for is no longer known, and they would come back with it.
+            attributeEngine
+                    .deleteObjectAttributeContentByType(AttributeType.DATA, Resource.SCEP_PROFILE,
+                            scepProfile.getUuid());
         }
 
         scepProfile.setRaProfile(raProfile);
@@ -642,26 +648,5 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
     @Autowired
     public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
         this.authorityCertificateTypes = authorityCertificateTypes;
-    }
-
-    /**
-     * Without a connector on the RA Profile's authority there is nothing to check the attributes against, so such an RA
-     * Profile can be the default only without them.
-     */
-    private void validateConnectorAttributes(RaProfile raProfile, List<RequestAttribute> issueAttributes)
-            throws ConnectorException, AttributeException, NotFoundException {
-        if (connectorUuid(raProfile) != null) {
-            extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, issueAttributes);
-        } else if (!CollectionUtils.isEmpty(issueAttributes)) {
-            throw new ValidationException(ValidationError
-                    .create("Issue certificate attributes need an RA Profile whose authority has a connector"));
-        }
-    }
-
-    private static UUID connectorUuid(RaProfile raProfile) {
-        if (raProfile == null || raProfile.getAuthorityInstanceReference() == null) {
-            return null;
-        }
-        return raProfile.getAuthorityInstanceReference().getConnectorUuid();
     }
 }
