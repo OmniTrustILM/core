@@ -54,12 +54,14 @@ import com.otilm.api.model.common.enums.cryptography.KeyFormat;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.common.enums.cryptography.RsaSignatureScheme;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.connector.cryptography.v2.operations.SignatureAlgorithmAttribute;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingAttributesDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.SignatureFormattingOperation;
+import com.otilm.api.model.connector.signatures.formatting.v2.SigningProfileAttributeErrorDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
@@ -109,6 +111,7 @@ import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.enums.FilterField;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.helpers.TestCertificateAuthority;
 import com.otilm.core.integration.service.V2TokenFixture.V2Token;
@@ -1911,15 +1914,44 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
+        void namesTheAllowedListInACausePerEntry_whenTheFormatterDeclaresNeither() {
+            // given
+            contentSigningFormattingMock
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(List
+                            .of(signingRequestAttributeDefinition(UUID.randomUUID(), "visibleSignaturePage",
+                                    "visibleSignature")));
+            var undeclaredGroup = "visible_signature_frame";
+            var undeclaredAttribute = "signatureColour";
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService
+                    .createSigningProfile(aManagedContentSigningProfile("ct-allowed-undeclared-entries")
+                            .withContentSigning(aManagedContentSigningWorkflow()
+                                    .withAllowedSigningRequestAttributes(undeclaredGroup, undeclaredAttribute)
+                                    .build())
+                            .build());
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractCauses(refusal))
+                                    .allSatisfy(cause -> assertThat(cause.getName())
+                                            .isEqualTo("workflow.allowedSigningRequestAttributes"))
+                                    .extracting(ProblemCauseDto::getReason)
+                                    .satisfiesExactlyInAnyOrder(reason -> assertThat(reason).contains(undeclaredGroup),
+                                            reason -> assertThat(reason).contains(undeclaredAttribute)));
+        }
+
+        @Test
         void refusesTheProfile_whenItsValueOfASigningRequestAttributeBreaksTheDefinitionsConstraint() {
             // given
             var location = "location";
             var locationUuid = UUID.randomUUID();
+            var definitionsMessage = "Location must hold letters only";
             DataAttributeV3 lettersOnly = signingRequestAttributeDefinition(locationUuid, location, null);
             lettersOnly
-                    .setConstraints(List
-                            .of(new RegexpAttributeConstraint("Letters only", "Location must hold letters only",
-                                    "^[A-Za-z ]+$")));
+                    .setConstraints(
+                            List.of(new RegexpAttributeConstraint("Letters only", definitionsMessage, "^[A-Za-z ]+$")));
             contentSigningFormattingMock.stubComputeDtbsSigningRequestAttributeDefinitions(List.of(lettersOnly));
             var notLettersOnly = "Prague 1";
 
@@ -1934,7 +1966,36 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                             .build());
 
             // then
-            assertThatThrownBy(create).isInstanceOf(ValidationException.class).hasMessageContaining(notLettersOnly);
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class, refusal -> assertThat(extractCauses(refusal))
+                            .containsExactly(new ProblemCauseDto(location, definitionsMessage)));
+        }
+
+        @Test
+        void namesTheAttributeInItsCause_whenTheProfileSendsAValueWithoutItsUuid() {
+            // given
+            var location = "location";
+            contentSigningFormattingMock
+                    .stubComputeDtbsSigningRequestAttributeDefinitions(
+                            List.of(signingRequestAttributeDefinition(UUID.randomUUID(), location, null)));
+            UUID noUuid = null;
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService
+                    .createSigningProfile(aManagedContentSigningProfile("ct-signing-request-attribute-without-uuid")
+                            .withContentSigning(aManagedContentSigningWorkflow()
+                                    .withAllowedSigningRequestAttributes(location)
+                                    .withSignatureFormattingConnectorAttributes(
+                                            List.of(aStringAttribute(noUuid, location, "Prague")))
+                                    .build())
+                            .build());
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractCauses(refusal))
+                                    .extracting(ProblemCauseDto::getName)
+                                    .containsExactly(location));
         }
 
         @ParameterizedTest(name = "{0}")
@@ -3264,6 +3325,29 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .hasMessageContaining(font)
                     .hasMessageContaining(reason);
             assertThat(signingProfileRepository.findByName(name)).isEmpty();
+        }
+
+        @Test
+        void reportsEachErrorAsACause_whenTheConnectorRefusesTheProfile() {
+            // given
+            var missingPlacement = new SigningProfileAttributeErrorDto("visibleSignature", "no placement mode is set",
+                    "visible_signature_placement");
+            var unparsableFont = new SigningProfileAttributeErrorDto("font", "The font file cannot be parsed");
+            contentSigningFormattingMock.stubValidateProfileReporting(missingPlacement, unparsableFont);
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService
+                    .createSigningProfile(aManagedContentSigningProfile("ct-validate-refusal-cause")
+                            .withContentSigning(aManagedContentSigningWorkflow().build())
+                            .build());
+
+            // then
+            var placementCause = new ProblemCauseDto(missingPlacement.getAttributeName(), missingPlacement.getReason());
+            placementCause.setFillableBy(missingPlacement.getFillableBy());
+            var fontCause = new ProblemCauseDto(unparsableFont.getAttributeName(), unparsableFont.getReason());
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractCauses(refusal)).containsExactly(placementCause, fontCause));
         }
 
         @Test
@@ -5446,6 +5530,30 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             assertThatThrownBy(create).isInstanceOf(ValidationException.class).hasMessageContaining(retiredName);
         }
 
+        @Test
+        void namesTheAttributeInItsCause_whenTheFormatterNoLongerDefinesIt() throws Exception {
+            // given — a profile stored the attribute's definition before the formatter stopped publishing it
+            UUID retiredUuid = UUID.fromString("0000eeee-1111-2222-3333-444444444444");
+            var retiredName = "data_retiredContentScope";
+            contentSigningFormattingMock.stubPerOperationFormattingAttributeDefinition(retiredUuid, retiredName);
+            signingProfileService
+                    .createSigningProfile(aContentSigningProfileRequest("content-signing-scope-before-retirement",
+                            aStringAttribute(retiredUuid, retiredName, "scope-a")));
+            contentSigningFormattingMock.stubPerOperationFormattingAttributes();
+            var request = aContentSigningProfileRequest("content-signing-scope-after-retirement",
+                    aStringAttribute(retiredUuid, retiredName, "scope-b"));
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService.createSigningProfile(request);
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractCauses(refusal))
+                                    .extracting(ProblemCauseDto::getName)
+                                    .containsExactly(retiredName));
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
 
         private SigningProfileRequestDto aTimestampingProfileRequest(String name,
@@ -6352,6 +6460,15 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static List<ProblemCauseDto> extractCauses(ValidationException refusal) {
+        return refusal
+                .getErrors()
+                .stream()
+                .filter(ValidationErrorWithProblemCause.class::isInstance)
+                .map(error -> ((ValidationErrorWithProblemCause) error).cause())
+                .toList();
+    }
 
     private SigningProfileRequestDtoBuilder aManagedContentSigningProfile(String name) {
         return aSigningProfileRequest().withName(name).withStaticKeyManagedSigning(defaultSigningCertificate.getUuid());

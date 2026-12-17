@@ -2,6 +2,7 @@ package com.otilm.core.integration.attribute;
 
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV2;
@@ -58,6 +59,7 @@ import com.otilm.api.model.common.attribute.v3.mapping.RdnMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.SanMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.ValueSource;
 import com.otilm.api.model.common.attribute.v3.mapping.ValueSourceType;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.core.auth.AttributeResource;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
@@ -93,6 +95,7 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.OwnerAssociationRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.oid.OidHandler;
 import com.otilm.core.oid.OidRecord;
 import com.otilm.core.security.authz.SecuredUUID;
@@ -3052,6 +3055,190 @@ class AttributeEngineITest extends BaseSpringBootTest {
         AttributeDefinition claimed = storedDefinition(connectorUuid, definition);
         Assertions.assertEquals(AttributeOperation.SIGN, claimed.getOperation());
         Assertions.assertTrue(claimed.getUpdatedAt().isAfter(published), "updated_at: " + claimed.getUpdatedAt());
+    }
+
+    // ── RefusedAttributeNames ─────────────────────────────────────────────────
+
+    @Nested
+    class RefusedAttributeNames {
+
+        @Test
+        void namesTheAttribute_whenItIsSentInAnotherVersionThanItsDefinition() {
+            // given
+            DataAttributeV3 definition = aDataAttribute().withName("placement").build();
+            var sentAsV2 = new RequestAttributeV2(UUID.fromString(definition.getUuid()), definition.getName(),
+                    AttributeContentType.STRING, List.of(new StringAttributeContentV2("value")));
+            publish(null, null, definition);
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(sentAsV2));
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractRefusedNames(refusal)).containsExactly(definition.getName()))
+                    .hasMessageContaining("must be sent with");
+        }
+
+        @Test
+        void namesTheAttribute_whenARequiredAttributeIsMissing() {
+            // given
+            DataAttributeV3 requiredDefinition = aDataAttribute().withName("placement").build();
+            requiredDefinition.getProperties().setRequired(true);
+            publish(null, null, requiredDefinition);
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateUpdateDataAttributes(null, null, List.of(requiredDefinition), List.of());
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractRefusedNames(refusal))
+                                    .containsExactly(requiredDefinition.getName()))
+                    .hasMessageContaining("is not provided");
+        }
+
+        @Test
+        void namesTheCustomAttribute_whenTheResourceIsNotAssociatedWithIt() {
+            // given
+            var notAssociated = customAttributeRequest(departmentCustomAttribute,
+                    new StringAttributeContentV3("Sales"));
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateCustomAttributesContent(Resource.SIGNING_PROFILE, List.of(notAssociated));
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractRefusedNames(refusal))
+                                    .containsExactly(departmentCustomAttribute.getName()))
+                    .hasMessageContaining("is not associated with it");
+        }
+
+        @Test
+        void namesTheAttributeWithItsDefinitionsMessage_whenItsContentBreaksAConstraint() {
+            // given
+            var definitionsMessage = "Unicode version must be six digits";
+            DataAttributeV3 definition = buildDefinitionRequiringSixDigits(definitionsMessage);
+            var notSixDigits = buildRequestWithContent(definition, "abc");
+            publish(null, null, definition);
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(notSixDigits));
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(extractRefusedCauses(refusal))
+                                    .containsExactly(new ProblemCauseDto(definition.getName(), definitionsMessage)));
+        }
+
+        @Test
+        void namesTheAttributeInTheMessage_whenItsContentBreaksAConstraint() {
+            // given
+            var definitionsMessage = "Unicode version must be six digits";
+            DataAttributeV3 definition = buildDefinitionRequiringSixDigits(definitionsMessage);
+            var notSixDigits = buildRequestWithContent(definition, "abc");
+            publish(null, null, definition);
+
+            // when
+            ThrowingCallable validate = () -> attributeEngine
+                    .validateUpdateDataAttributes(null, null, List.of(definition), List.of(notSixDigits));
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOfSatisfying(ValidationException.class,
+                            refusal -> assertThat(refusal.getErrors())
+                                    .extracting(ValidationError::getErrorDescription)
+                                    .containsExactly(definition.getName() + ": " + definitionsMessage));
+        }
+
+        @Test
+        void namesTheAttribute_whenItsExtensionValueBreaksTheExtensionsType() {
+            // given
+            var extensionOid = "1.3.6.1.4.1.99999.5.6";
+            Map<String, OidRecord> savedCache = OidHandler.getOidCache(OidCategory.CERTIFICATE_EXTENSION);
+            try {
+                ensureOidCached(OidCategory.CERTIFICATE_EXTENSION, extensionOid,
+                        OidRecord
+                                .builder()
+                                .displayName("Two Integers Extension")
+                                .valueEncoding(ExtensionValueEncoding.DER)
+                                .valueSchema("""
+                                        M DEFINITIONS IMPLICIT TAGS ::= BEGIN
+                                        Ext ::= SEQUENCE { a INTEGER, b INTEGER }
+                                        END""")
+                                .build());
+                DataAttributeV3 definition = buildDefinitionMappedToExtension(extensionOid);
+                var missingMember = buildRequestWithContent(definition, "{\"a\":1}");
+                publish(null, null, definition);
+
+                // when
+                ThrowingCallable validate = () -> attributeEngine
+                        .validateUpdateDataAttributes(null, null, List.of(definition), List.of(missingMember));
+
+                // then
+                assertThatThrownBy(validate)
+                        .isInstanceOfSatisfying(ValidationException.class,
+                                refusal -> assertThat(extractRefusedNames(refusal))
+                                        .containsExactly(definition.getName()))
+                        .hasMessageContaining("Extension value of attribute");
+            } finally {
+                OidHandler
+                        .cacheOidCategory(OidCategory.CERTIFICATE_EXTENSION,
+                                savedCache != null ? new HashMap<>(savedCache) : new HashMap<>());
+            }
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static List<String> extractRefusedNames(ValidationException refusal) {
+            return refusal
+                    .getErrors()
+                    .stream()
+                    .filter(ValidationErrorWithProblemCause.class::isInstance)
+                    .map(error -> ((ValidationErrorWithProblemCause) error).cause().getName())
+                    .toList();
+        }
+
+        private static DataAttributeV3 buildDefinitionRequiringSixDigits(String errorMessage) {
+            DataAttributeV3 definition = aDataAttribute().withName("unicodeVersion").build();
+            definition.setConstraints(List.of(new RegexpAttributeConstraint(null, errorMessage, "^[0-9]{6}$")));
+            return definition;
+        }
+
+        private static DataAttributeV3 buildDefinitionMappedToExtension(String extensionOid) {
+            ExtensionMappedField field = new ExtensionMappedField();
+            field.setFieldType(FieldType.EXTENSION);
+            field.setExtensionOid(extensionOid);
+            FieldMapping mapping = new FieldMapping();
+            mapping.setObjectType(ObjectType.X509_CERTIFICATE);
+            mapping.setFields(List.of(field));
+            DataAttributeV3 definition = aDataAttribute().withName("serviceIdentity").build();
+            definition.setFieldMapping(mapping);
+            return definition;
+        }
+
+        private static RequestAttribute buildRequestWithContent(DataAttributeV3 definition, String content) {
+            return aCustomAttribute()
+                    .withUuid(UUID.fromString(definition.getUuid()))
+                    .withName(definition.getName())
+                    .withStringContent(content)
+                    .build();
+        }
+
+        private static List<ProblemCauseDto> extractRefusedCauses(ValidationException refusal) {
+            return refusal
+                    .getErrors()
+                    .stream()
+                    .filter(ValidationErrorWithProblemCause.class::isInstance)
+                    .map(error -> ((ValidationErrorWithProblemCause) error).cause())
+                    .toList();
+        }
     }
 
     // ── DataAttributeIdentity ─────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import com.otilm.api.model.client.cryptography.operations.SignatureResponseData;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureInputMode;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CryptographicOperationInternalService;
@@ -144,6 +145,24 @@ class CryptographicOperationServiceSignerTest {
             assertThatThrownBy(sign).isInstanceOfSatisfying(SigningEngineException.class, thrown -> {
                 assertThat(thrown.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED);
                 assertThat(thrown.clientMessage()).isEqualTo(ErrorCode.PARAMETER_UNSUPPORTED.getTitle());
+            });
+        }
+
+        @Test
+        void reportsOnlyTheErrorCodesTitle_whenTheProviderRejectsTheAttributes() throws Exception {
+            // given
+            var echoedPin = new ProblemCauseDto("pin", "1234 is not the token's PIN");
+            var rejectedAttributes = problemRefusal(ErrorCode.ATTRIBUTES_REJECTED, List.of(echoedPin));
+            given(cryptographicOperationService.signDataWithoutEventHistory(any(), any(), any(), any(), any()))
+                    .willThrow(rejectedAttributes);
+
+            // when
+            ThrowingCallable sign = () -> signer.sign(DTBS_0);
+
+            // then
+            assertThatThrownBy(sign).isInstanceOfSatisfying(SigningEngineException.class, thrown -> {
+                assertThat(thrown.clientMessage()).isEqualTo(ErrorCode.ATTRIBUTES_REJECTED.getTitle());
+                assertThat(thrown.causes()).isEmpty();
             });
         }
 

@@ -269,6 +269,55 @@ class CbomAssetIngestServiceTest {
     }
 
     @Test
+    void usesBoundedBatches_whenRepairingCompleteAlgorithmDocument() {
+        // given
+        when(cbomRepository.hasPendingAssetIdentityRepair(CBOM)).thenReturn(true);
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(twoAlgorithms(), 1);
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        InOrder writes = inOrder(synchronizer, assetWriter);
+        writes.verify(synchronizer).tryLock(LOCK_KEY);
+        writes.verify(assetWriter).upsertIdentity(anyString(), any(), any());
+        writes.verify(synchronizer).tryLock(LOCK_KEY);
+        writes.verify(assetWriter).upsertIdentity(anyString(), any(), any());
+    }
+
+    @Test
+    void refusesSourceWrites_whenRefutationLeavesAnUnaccountedSource() {
+        // given
+        String digest = "ab".repeat(32);
+        JsonNode document = CbomIngestTestFixtures
+                .documentOf(CbomIngestTestFixtures.algorithmWithRef("AES-256", "first"),
+                        createCertificateWithDigest("certificate", digest));
+        CbomAssetExtractor extractor = spy(realExtractor());
+        doAnswer(call -> {
+            CbomAssetExtractor.Extraction reextracted = (CbomAssetExtractor.Extraction) call.callRealMethod();
+            return new CbomAssetExtractor.Extraction(reextracted.assets().subList(0, 1),
+                    List.of(new CbomAssetExtractor.Skip("certificate", "cannot extract the fallback")), false, false,
+                    List.of(), reextracted.headerCounts());
+        }).when(extractor).extract(document, Set.of("sha-256:" + digest));
+        stubRetainedCertificateConflict(document, "certificate");
+        when(cbomRepository.hasPendingAssetIdentityRepair(CBOM)).thenReturn(true);
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = service(extractor)
+                .ingest(CBOM, document, SEEN_AT, CbomIngestTestFixtures.policy(1));
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
+        verify(detachService).canReconcilePartialRekey(CBOM, Set.of());
+        verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
+        verify(stateWriter).markFailed(eq(CBOM), anyString());
+        verify(stateWriter, never()).markRefusedForContent(any(), anyString());
+    }
+
+    @Test
     void stopsWithoutReextracting_whenALaterValidationBatchCannotTakeTheCbomLock() {
         // given
         JsonNode document = CbomIngestTestFixtures
@@ -390,6 +439,26 @@ class CbomAssetIngestServiceTest {
 
         verify(synchronizer).tryLock(LOCK_KEY);
         assertThat(LOCK_KEY).contains(CBOM.toString());
+    }
+
+    @Test
+    void skipsSourceWrites_whenNewerRevisionCommitsDuringAliasLockWait() {
+        // given
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+        doAnswer(invocation -> {
+            when(cbomRepository.hasIngestedLaterVersion(CBOM)).thenReturn(true);
+            return null;
+        }).when(synchronizer).lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        when(detachService.withdraw(CBOM, POLICY.assetBatchSize()))
+                .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, true));
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingest(oneAlgorithm(), POLICY.assetBatchSize());
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.SUPERSEDED);
+        verify(assetWriter, never()).upsertIdentity(anyString(), any(), any());
     }
 
     /**

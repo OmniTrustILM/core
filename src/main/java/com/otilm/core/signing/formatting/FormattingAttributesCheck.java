@@ -45,15 +45,20 @@ public final class FormattingAttributesCheck {
     }
 
     /**
-     * The configured names the formatter does not define. A published group defines any name, since its members are
-     * known only once its callback runs.
+     * The configured names the formatter does not define, each once. A published group defines any name, since its
+     * members are known only once its callback runs.
      */
     public static List<String> undefinedNames(List<BaseAttribute> definitions, List<RequestAttribute> attributes) {
         if (publishesGroup(definitions)) {
             return List.of();
         }
         Set<String> defined = definitions.stream().map(BaseAttribute::getName).collect(Collectors.toSet());
-        return attributes.stream().map(RequestAttribute::getName).filter(name -> !defined.contains(name)).toList();
+        return attributes
+                .stream()
+                .map(RequestAttribute::getName)
+                .filter(name -> !defined.contains(name))
+                .distinct()
+                .toList();
     }
 
     private static boolean publishesGroup(List<BaseAttribute> definitions) {

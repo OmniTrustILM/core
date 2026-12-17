@@ -5,11 +5,14 @@ import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
+import com.otilm.api.model.connector.signatures.formatting.v2.SigningProfileAttributeErrorDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.ValidateSigningProfileRequestDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.ValidateSigningProfileResponseDto;
 import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.core.client.ConnectorApiFactory;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -48,15 +51,19 @@ public class ConnectorProfileValidation {
                 .validateFormattingProfile(connector, validateProfileRequest(workflow));
         requireDeclaredModes(connector, workflow.getFamily(), judgement.getTransferModes());
         if (!judgement.getErrors().isEmpty()) {
-            throw new ValidationException(judgement
-                    .getErrors()
-                    .stream()
-                    .map(error -> ValidationError
-                            .create("Formatting connector refused attribute {}: {}", error.getAttributeName(),
-                                    error.getReason()))
-                    .toList());
+            throw new ValidationException(
+                    judgement.getErrors().stream().map(ConnectorProfileValidation::refusal).toList());
         }
         return judgement.getTransferModes();
+    }
+
+    private static ValidationError refusal(SigningProfileAttributeErrorDto error) {
+        return new ValidationErrorWithProblemCause(ProblemCauseDto
+                .builder()
+                .name(error.getAttributeName())
+                .reason(error.getReason())
+                .fillableBy(error.getFillableBy())
+                .build());
     }
 
     private static ValidateSigningProfileRequestDto validateProfileRequest(ContentSigningWorkflowRequestDto workflow) {
