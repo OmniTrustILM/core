@@ -9,9 +9,11 @@ import com.otilm.api.model.common.attribute.common.DataAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.content.data.AttributeContentData;
 import com.otilm.api.model.common.attribute.common.properties.DataAttributeProperties;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.core.signing.engine.error.SigningEngineException;
 import com.otilm.core.signing.engine.error.SigningEngineFailure;
 import com.otilm.core.util.AttributeDefinitionUtils;
+import com.otilm.core.util.BeautificationUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -40,11 +42,13 @@ public final class SigningRequestAttributesCheck {
      */
     public static void requireAccepted(String profileName, ContentSigningFormattingDefinitions definitions,
             Set<String> allowed, List<RequestAttribute> requested) throws SigningEngineException {
-        Set<String> problems = problems(definitions, allowed, requested);
-        if (!problems.isEmpty()) {
-            String refusal = "Signing request attributes refused: " + String.join("; ", problems);
-            throw new SigningEngineException(SigningEngineFailure.INVALID_INPUT,
-                    "Signing Profile '%s' refuses the request. %s".formatted(profileName, refusal), refusal);
+        List<ProblemCauseDto> causes = refusals(definitions, allowed, requested);
+        if (!causes.isEmpty()) {
+            String summary = "Signing Profile '%s' refuses %s."
+                    .formatted(profileName, BeautificationUtil.counted(causes.size(), "request attribute"));
+            String reasons = causes.stream().map(ProblemCauseDto::getReason).collect(Collectors.joining("; "));
+            throw new SigningEngineException(SigningEngineFailure.INVALID_INPUT, summary + " " + reasons, null, summary,
+                    causes);
         }
     }
 
@@ -59,7 +63,11 @@ public final class SigningRequestAttributesCheck {
         return allowed.stream().filter(name -> !declaredPermissionNames.contains(name)).toList();
     }
 
-    private static Set<String> problems(ContentSigningFormattingDefinitions definitions, Set<String> allowed,
+    /**
+     * One cause per refused attribute, joining its distinct problems, and one nameless cause for attributes sent
+     * without a name.
+     */
+    private static List<ProblemCauseDto> refusals(ContentSigningFormattingDefinitions definitions, Set<String> allowed,
             List<RequestAttribute> requested) {
         Set<String> signingProfileNames = definitions
                 .signingProfileAttributes()
@@ -67,13 +75,14 @@ public final class SigningRequestAttributesCheck {
                 .map(BaseAttribute::getName)
                 .collect(Collectors.toSet());
         Map<String, DataAttribute> declared = requestDefinitionsByName(definitions);
-        Set<String> problems = new LinkedHashSet<>();
+        List<ProblemCauseDto> causes = new ArrayList<>();
         for (Map.Entry<String, List<RequestAttribute>> sent : sentByName(requested).entrySet()) {
             String name = sent.getKey();
             if (name == null) {
-                problems.add("an attribute is sent without a name");
+                causes.add(new ProblemCauseDto(null, "an attribute is sent without a name"));
                 continue;
             }
+            Set<String> problems = new LinkedHashSet<>();
             List<RequestAttribute> copies = sent.getValue();
             if (copies.size() > 1) {
                 problems.add("'%s' is sent %d times".formatted(name, copies.size()));
@@ -90,8 +99,11 @@ public final class SigningRequestAttributesCheck {
             } else {
                 copies.forEach(copy -> valueProblem(definition, copy).ifPresent(problems::add));
             }
+            if (!problems.isEmpty()) {
+                causes.add(new ProblemCauseDto(name, String.join("; ", problems)));
+            }
         }
-        return problems;
+        return causes;
     }
 
     private static boolean isAllowed(DataAttribute definition, Set<String> allowed) {

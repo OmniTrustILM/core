@@ -44,6 +44,7 @@ import com.otilm.api.model.common.attribute.v3.mapping.MappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.RdnMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.SanMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.ValueSourceType;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.core.auth.AttributeResource;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
@@ -65,6 +66,7 @@ import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AttributeContentItemRepository;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.AttributeRelationRepository;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.extension.ExtensionValues;
 import com.otilm.core.extension.JerCodec;
 import com.otilm.core.model.AttributeDefinitionIdentity;
@@ -1184,20 +1186,21 @@ public class AttributeEngine {
 
     /** Why a data attribute identifies no definition, naming the attribute. */
     private ValidationError dataAttributeMatchError(UUID connectorUuid, RequestAttribute requestAttribute) {
+        String name = requestAttribute.getName();
         if (requestAttribute.getUuid() == null) {
-            return ValidationError
-                    .create("Attribute {} has no uuid; provide the uuid of the attribute", requestAttribute.getName());
+            return ValidationErrorWithProblemCause
+                    .naming(name, "Attribute {} has no uuid; provide the uuid of the attribute", name);
         }
         boolean nameKnown = !attributeDefinitionRepository
-                .findAllByTypeAndConnectorUuidAndName(AttributeType.DATA, connectorUuid, requestAttribute.getName())
+                .findAllByTypeAndConnectorUuidAndName(AttributeType.DATA, connectorUuid, name)
                 .isEmpty();
         if (nameKnown) {
-            return ValidationError
-                    .create("Attribute {} is sent with uuid {}, which is not the uuid of its definition",
-                            requestAttribute.getName(), requestAttribute.getUuid());
+            return ValidationErrorWithProblemCause
+                    .naming(name, "Attribute {} is sent with uuid {}, which is not the uuid of its definition", name,
+                            requestAttribute.getUuid());
         }
-        return ValidationError
-                .create("Content for attribute {} is provided but definition is not found", requestAttribute.getName());
+        return ValidationErrorWithProblemCause
+                .naming(name, "Content for attribute {} is provided but definition is not found", name);
     }
 
     private AttributeDefinition requireDataAttributeDefinition(UUID connectorUuid, RequestAttribute requestAttribute) {
@@ -1255,7 +1258,11 @@ public class AttributeEngine {
             if (definition == null || !(definition.getDefinition() instanceof DataAttributeV3 v3)) {
                 continue;
             }
-            errors.addAll(validateJsonExtensionValues(v3, requestAttribute));
+            validateJsonExtensionValues(v3, requestAttribute)
+                    .stream()
+                    .map(error -> ValidationErrorWithProblemCause
+                            .naming(v3.getName(), "{}", error.getErrorDescription()))
+                    .forEach(errors::add);
         }
         return errors;
     }
@@ -3020,16 +3027,18 @@ public class AttributeEngine {
             AttributeDefinition definition = definitionsMapping.get(attribute.getName());
             if (definition == null) {
                 errors
-                        .add(ValidationError
-                                .create("Content for custom attribute {} is provided but resource {} is not associated with it",
+                        .add(ValidationErrorWithProblemCause
+                                .naming(attribute.getName(),
+                                        "Content for custom attribute {} is provided but resource {} is not associated with it",
                                         attribute.getName(), resource.getLabel()));
                 continue;
             }
             if (!Boolean.TRUE.equals(definition.isEnabled())) {
                 errors
-                        .add(ValidationError
-                                .create("Content for custom attribute {} is provided but attribute is disabled",
-                                        attribute.getName(), resource.getLabel()));
+                        .add(ValidationErrorWithProblemCause
+                                .naming(attribute.getName(),
+                                        "Content for custom attribute {} is provided but attribute is disabled",
+                                        attribute.getName()));
             }
         }
 
@@ -3460,8 +3469,9 @@ public class AttributeEngine {
             }
             String expected = AttributeVersion.fromIntVersion(definition.getVersion()).getCode();
             errors
-                    .add(ValidationError
-                            .create("Attribute {} is defined in version {} and must be sent with \"version\": \"{}\"",
+                    .add(ValidationErrorWithProblemCause
+                            .naming(attribute.getName(),
+                                    "Attribute {} is defined in version {} and must be sent with \"version\": \"{}\"",
                                     attribute.getName(), expected, expected));
         }
         return errors;
@@ -3475,18 +3485,23 @@ public class AttributeEngine {
             if (definition == null) {
                 errors
                         .add(attribute.getUuid() == null
-                                ? ValidationError
-                                        .create("Attribute {} has no uuid and its name does not match any definition; "
-                                                + "provide the uuid of the attribute", attribute.getName())
-                                : ValidationError
-                                        .create("Content for attribute {} is provided but definition is not found",
+                                ? ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Attribute {} has no uuid and its name does not match any definition; "
+                                                        + "provide the uuid of the attribute",
+                                                attribute.getName())
+                                : ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Content for attribute {} is provided but definition is not found",
                                                 attribute.getName()));
                 continue;
             }
             try {
                 validateAttributeContent(definition, attribute.getContent());
             } catch (AttributeException e) {
-                errors.add(ValidationError.create(e.getMessage()));
+                errors
+                        .add(new ValidationErrorWithProblemCause(
+                                new ProblemCauseDto(attribute.getName(), e.getReason())));
             }
 
             definitionsMapping.remove(attribute.getName());
@@ -3496,8 +3511,8 @@ public class AttributeEngine {
         for (AttributeDefinition definition : definitionsMapping.values()) {
             if (Boolean.TRUE.equals(definition.isRequired())) {
                 errors
-                        .add(ValidationError
-                                .create("Content for required {} attribute {} is not provided.",
+                        .add(ValidationErrorWithProblemCause
+                                .naming(definition.getName(), "Content for required {} attribute {} is not provided.",
                                         definition.getType().getLabel(), definition.getName()));
             }
         }
