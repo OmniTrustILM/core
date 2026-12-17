@@ -304,10 +304,13 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
         EventHistory eventHistoryPlatform = createEventHistory(ResourceEvent.CERTIFICATE_DISCOVERED, null, null);
 
         List<DiscoveryContentGroup> groups = groupByContent(batch);
+        // The run's starter, not the userless event message: a notification profile's Default recipient resolves to
+        // this discovery user.
+        UUID discoveryUserUuid = discovery.getStartedByUserUuid();
         // null totalGroups: this batch is not the run, so it has no percentage to report. The PROCESS worker owns
         // v2's progress message, because it is the only party that knows what the run still has left.
         DiscoveryRunContext runContext = new DiscoveryRunContext(discovery.getUuid(), discovery.getName(),
-                discovery.getConnectorUuid(), discovery.getConnectorName(), discovery.getKind(), context.getUserUuid(),
+                discovery.getConnectorUuid(), discovery.getConnectorName(), discovery.getKind(), discoveryUserUuid,
                 mergedIgnoreTriggers, mergedTriggers, eventHistoryDiscovery.getUuid(), eventHistoryPlatform.getUuid(),
                 null, context);
         try {

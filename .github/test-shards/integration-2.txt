@@ -12,6 +12,7 @@ com/otilm/core/integration/cbom/CryptoAssetListQueryITest.java
 com/otilm/core/integration/cbom/CryptoAssetPqcSweepITest.java
 com/otilm/core/integration/cbom/CryptoAssetReferenceIngestITest.java
 com/otilm/core/integration/cbom/PqcStoredRowRoundTripITest.java
+com/otilm/core/integration/discovery/CertificateDiscoveredDefaultRecipientITest.java
 com/otilm/core/integration/discovery/CheckpointedDeliveryITest.java
 com/otilm/core/integration/discovery/CheckpointedDrainRaceITest.java
 com/otilm/core/integration/discovery/CheckpointedRefusalITest.java
