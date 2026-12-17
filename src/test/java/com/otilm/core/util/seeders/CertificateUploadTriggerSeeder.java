@@ -2,6 +2,7 @@ package com.otilm.core.util.seeders;
 
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.other.ResourceEvent;
@@ -176,6 +177,62 @@ public class CertificateUploadTriggerSeeder {
         triggerService
                 .createTriggerAssociations(ResourceEvent.CERTIFICATE_UPLOADED, null, null,
                         List.of(UUID.fromString(triggerUuid)), true);
+    }
+
+    /** Creates and globally associates a trigger that switches every uploaded certificate to the RA profile. */
+    public void seedSwitchRaProfileTrigger(UUID raProfileUuid) throws AlreadyExistException, NotFoundException {
+        seedSetFieldTrigger(buildPropertyItem(FilterField.RA_PROFILE_NAME, raProfileUuid.toString()));
+    }
+
+    /** Creates and globally associates a trigger that puts every uploaded certificate in the group. */
+    public void seedSetGroupTrigger(UUID groupUuid) throws AlreadyExistException, NotFoundException {
+        seedSetFieldTrigger(buildPropertyItem(FilterField.GROUP_NAME, groupUuid.toString()));
+    }
+
+    /** Creates and globally associates a trigger that makes the user owner of every uploaded certificate. */
+    public void seedSetOwnerOfEveryUploadTrigger(UUID ownerUuid) throws AlreadyExistException, NotFoundException {
+        seedSetFieldTrigger(buildPropertyItem(FilterField.OWNER, ownerUuid.toString()));
+    }
+
+    /** Creates and globally associates a trigger that sets a text custom attribute of every uploaded certificate. */
+    public void seedSetCustomAttributeTrigger(String attributeName, String value)
+            throws AlreadyExistException, NotFoundException {
+        ExecutionItemRequestDto item = new ExecutionItemRequestDto();
+        item.setFieldSource(FilterFieldSource.CUSTOM);
+        item.setFieldIdentifier(attributeName + "|" + AttributeContentType.TEXT.name());
+        item.setData(value);
+        seedSetFieldTrigger(item);
+    }
+
+    private void seedSetFieldTrigger(ExecutionItemRequestDto item) throws AlreadyExistException, NotFoundException {
+        String executionUuid = createExecution("SetFieldUploadExecution", List.of(item));
+
+        ActionRequestDto actionRequest = new ActionRequestDto();
+        actionRequest.setName("SetFieldUploadAction");
+        actionRequest.setResource(Resource.CERTIFICATE);
+        actionRequest.setExecutionsUuids(List.of(executionUuid));
+        String actionUuid = actionService.createAction(actionRequest).getUuid();
+
+        TriggerRequestDto triggerRequest = new TriggerRequestDto();
+        triggerRequest.setName("SetFieldUploadTrigger");
+        triggerRequest.setType(TriggerType.EVENT);
+        triggerRequest.setEvent(ResourceEvent.CERTIFICATE_UPLOADED);
+        triggerRequest.setResource(Resource.CERTIFICATE);
+        triggerRequest.setActionsUuids(List.of(actionUuid));
+        triggerRequest.setIgnoreTrigger(false);
+        String triggerUuid = triggerService.createTrigger(triggerRequest).getUuid();
+
+        triggerService
+                .createTriggerAssociations(ResourceEvent.CERTIFICATE_UPLOADED, null, null,
+                        List.of(UUID.fromString(triggerUuid)), true);
+    }
+
+    private static ExecutionItemRequestDto buildPropertyItem(FilterField field, String value) {
+        ExecutionItemRequestDto item = new ExecutionItemRequestDto();
+        item.setFieldSource(FilterFieldSource.PROPERTY);
+        item.setFieldIdentifier(field.toString());
+        item.setData(value);
+        return item;
     }
 
     private String createExecution(String name, List<ExecutionItemRequestDto> items)

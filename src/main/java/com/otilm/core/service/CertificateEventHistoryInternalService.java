@@ -36,6 +36,10 @@ public interface CertificateEventHistoryInternalService {
      * runs in a separate ({@code REQUIRES_NEW}) transaction, its FK insert against the certificate would block on a row
      * lock the suspended caller still holds — a single-thread self-deadlock.
      * </p>
+     * <p>
+     * A certificate the surrounding transaction created and has not committed is not visible to a separate transaction,
+     * so its event is recorded in the surrounding transaction and is kept or discarded together with the certificate.
+     * </p>
      *
      * @param certificateUuid UUID of certificate that should record the event
      * @param event Certificate event
