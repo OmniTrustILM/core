@@ -36,6 +36,7 @@ import com.otilm.core.security.authn.client.UserManagementApiClient;
 import com.otilm.core.service.AttributeExternalService;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.UserManagementExternalService;
+import com.otilm.core.service.UserManagementInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.CertificateException;
@@ -45,6 +46,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.mockito.ArgumentCaptor;
@@ -83,6 +85,9 @@ class UserManagementServiceITest extends BaseSpringBootTest {
     private UserManagementExternalService userManagementService;
 
     @Autowired
+    private UserManagementInternalService userManagementInternalService;
+
+    @Autowired
     private AttributeEngine attributeEngine;
 
     @Autowired
@@ -99,6 +104,11 @@ class UserManagementServiceITest extends BaseSpringBootTest {
 
     @MockitoBean
     AuthenticationCache authenticationCache;
+
+    @BeforeEach
+    void stubCurrentUserDetail() {
+        when(userManagementApiClient.getUserDetail(anyString())).thenReturn(userDetailDto());
+    }
 
     @Test
     void testDoNotUseArchivedCertificates() {
@@ -507,6 +517,55 @@ class UserManagementServiceITest extends BaseSpringBootTest {
                                 .of(new NameAndUuidDto(firstGroup.getUuid(), firstGroup.getName()),
                                         new NameAndUuidDto(secondGroup.getUuid(), secondGroup.getName())),
                         requestCaptor.getValue().getGroups());
+    }
+
+    @Test
+    void testUpdateUserWithoutGroupUuidsKeepsCurrentGroups() throws Exception {
+        String userUuid = UUID.randomUUID().toString();
+        List<NameAndUuidDto> currentGroups = List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "operations"));
+        UserDetailDto current = userDetailDto();
+        current.setGroups(currentGroups);
+        when(userManagementApiClient.getUserDetail(userUuid)).thenReturn(current);
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+
+        userManagementService.updateUser(userUuid, new UpdateUserRequestDto());
+
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
+        Assertions.assertEquals(currentGroups, requestCaptor.getValue().getGroups());
+    }
+
+    @Test
+    void testProfileUpdateWithoutGroupUuidsKeepsCurrentGroups() throws Exception {
+        String userUuid = UUID.randomUUID().toString();
+        List<NameAndUuidDto> currentGroups = List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "operations"));
+        UserDetailDto current = userDetailDto();
+        current.setGroups(currentGroups);
+        when(userManagementApiClient.getUserDetail(userUuid)).thenReturn(current);
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+
+        userManagementInternalService.updateUserInternal(userUuid, new UpdateUserRequestDto(), "", "");
+
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
+        Assertions.assertEquals(currentGroups, requestCaptor.getValue().getGroups());
+    }
+
+    @Test
+    void testUpdateUserWithEmptyGroupUuidsRemovesEveryGroup() throws Exception {
+        String userUuid = UUID.randomUUID().toString();
+        UserDetailDto current = userDetailDto();
+        current.setGroups(List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "operations")));
+        when(userManagementApiClient.getUserDetail(userUuid)).thenReturn(current);
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setGroupUuids(List.of());
+        userManagementService.updateUser(userUuid, request);
+
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
+        Assertions.assertTrue(requestCaptor.getValue().getGroups().isEmpty());
     }
 
     private Group saveGroup(String name) {
