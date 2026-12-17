@@ -3162,21 +3162,21 @@ class AttributeEngineITest extends BaseSpringBootTest {
             // given
             var extensionOid = "1.3.6.1.4.1.99999.5.6";
             Map<String, OidRecord> savedCache = OidHandler.getOidCache(OidCategory.CERTIFICATE_EXTENSION);
-            ensureOidCached(OidCategory.CERTIFICATE_EXTENSION, extensionOid,
-                    OidRecord
-                            .builder()
-                            .displayName("Two Integers Extension")
-                            .valueEncoding(ExtensionValueEncoding.DER)
-                            .valueSchema("""
-                                    M DEFINITIONS IMPLICIT TAGS ::= BEGIN
-                                    Ext ::= SEQUENCE { a INTEGER, b INTEGER }
-                                    END""")
-                            .build());
-            DataAttributeV3 definition = buildDefinitionMappedToExtension(extensionOid);
-            var missingMember = buildRequestWithContent(definition, "{\"a\":1}");
-            publish(null, null, definition);
-
             try {
+                ensureOidCached(OidCategory.CERTIFICATE_EXTENSION, extensionOid,
+                        OidRecord
+                                .builder()
+                                .displayName("Two Integers Extension")
+                                .valueEncoding(ExtensionValueEncoding.DER)
+                                .valueSchema("""
+                                        M DEFINITIONS IMPLICIT TAGS ::= BEGIN
+                                        Ext ::= SEQUENCE { a INTEGER, b INTEGER }
+                                        END""")
+                                .build());
+                DataAttributeV3 definition = buildDefinitionMappedToExtension(extensionOid);
+                var missingMember = buildRequestWithContent(definition, "{\"a\":1}");
+                publish(null, null, definition);
+
                 // when
                 ThrowingCallable validate = () -> attributeEngine
                         .validateUpdateDataAttributes(null, null, List.of(definition), List.of(missingMember));
