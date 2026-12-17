@@ -4,6 +4,7 @@ import com.otilm.core.dao.entity.X509CertificateEntity;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -19,6 +20,14 @@ public interface X509CertificateRepository extends CertificateBaseRepository<X50
 
     @EntityGraph(attributePaths = {"certificateContent"})
     List<X509CertificateEntity> findBySubjectDnNormalized(String subjectDnNormalized);
+
+    /**
+     * At most {@code limit} certificates with the subject and with content, the one valid the longest first; requests
+     * and registrations that share the subject are left out.
+     */
+    @EntityGraph(attributePaths = {"certificateContent"})
+    List<X509CertificateEntity> findBySubjectDnNormalizedAndCertificateContentIdIsNotNullOrderByNotAfterDescUuidAsc(
+            String subjectDnNormalized, Limit limit);
 
     Optional<X509CertificateEntity> findBySubjectDnNormalizedAndSerialNumber(String subjectDnNormalized,
             String serialNumber);

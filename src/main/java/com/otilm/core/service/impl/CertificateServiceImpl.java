@@ -176,6 +176,7 @@ import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.TrustedCertificateInternalService;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.service.handler.KeystoreAvailability;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
@@ -239,6 +240,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -262,6 +264,7 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service(Resource.Codes.CERTIFICATE)
 @Transactional
@@ -308,6 +311,8 @@ public class CertificateServiceImpl
     private CertificateTypeHandlerRegistry typeHandlerRegistry;
     private AuthorityCertificateTypes authorityCertificateTypes;
     private CertificateChainService chainService;
+
+    private InventoryIssuerPathFinder issuerPathFinder;
     private CertificateValidationWriter validationWriter;
     private CertificateRequestRepository certificateRequestRepository;
     private RaProfileRepository raProfileRepository;
@@ -504,6 +509,11 @@ public class CertificateServiceImpl
     @Autowired
     public void setCvcCertificateRepository(CvcCertificateRepository cvcCertificateRepository) {
         this.cvcCertificateRepository = cvcCertificateRepository;
+    }
+
+    @Autowired
+    public void setIssuerPathFinder(InventoryIssuerPathFinder issuerPathFinder) {
+        this.issuerPathFinder = issuerPathFinder;
     }
 
     @Autowired
@@ -1502,6 +1512,37 @@ public class CertificateServiceImpl
             certificateChainResponseDto.setCertificates(certificateChain.stream().map(this::toChainDetail).toList());
         }
         return certificateChainResponseDto;
+    }
+
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        // The permission is checked before the transaction starts, so the check holds no database connection.
+        Certificate certificate = certificateRepository
+                .findByUuid(uuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, uuid));
+        raProfileService
+                .evaluateCertificateRaProfilePermissions(uuid,
+                        SecuredParentUUID.fromUUID(certificate.getRaProfileUuid()));
+        typeHandlerRegistry.requireSupport(certificate, CertificateOperation.VALIDATE_CHAIN);
+        TransactionTemplate readOnly = new TransactionTemplate(transactionManager);
+        readOnly.setReadOnly(true);
+        return readOnly
+                .execute(status -> certificateRepository
+                        .findByUuid(certificate.getUuid())
+                        .map(stored -> toChainDetails(issuerPathFinder.find(stored)))
+                        .orElse(List.of()));
+    }
+
+    /** Maps the issuers in order, loading the associations {@link Certificate#mapToChainDto()} reads in one query. */
+    private List<CertificateDetail> toChainDetails(List<Certificate> issuers) {
+        List<UUID> issuerUuids = issuers.stream().map(Certificate::getUuid).toList();
+        Map<UUID, Certificate> loaded = certificateRepository
+                .findChainWithAssociationsByUuidIn(issuerUuids)
+                .stream()
+                .collect(Collectors.toMap(Certificate::getUuid, Function.identity()));
+        return issuers.stream().map(issuer -> toChainDetail(loaded.getOrDefault(issuer.getUuid(), issuer))).toList();
     }
 
     private CertificateDetail toChainDetail(Certificate certificate) {

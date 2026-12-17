@@ -19,6 +19,7 @@ import com.otilm.core.service.cmp.registration.CmpRegistrationResolver;
 import com.otilm.core.util.CertificateUtil;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Predicate;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.DEROctetString;
@@ -43,6 +44,7 @@ public class CmpConfigurationContext implements ConfigurationContext {
 
     // Per-request signature state, set when protection validation trusts a signed request's certificate.
     private Certificate protectionCertificate;
+    private UUID submittedRequestUuid;
 
     public CmpConfigurationContext(CmpProfile cmpProfile, RaProfile raProfile, PKIMessage pkiRequest,
             CertificateKeyService certificateKeyServiceImpl, List<RequestAttribute> issueAttributes,
@@ -193,6 +195,16 @@ public class CmpConfigurationContext implements ConfigurationContext {
     @Override
     public void setProtectionCertificate(Certificate protectionCertificate) {
         this.protectionCertificate = protectionCertificate;
+    }
+
+    @Override
+    public UUID getSubmittedRequestUuid() {
+        return submittedRequestUuid;
+    }
+
+    @Override
+    public void setSubmittedRequestUuid(UUID submittedRequestUuid) {
+        this.submittedRequestUuid = submittedRequestUuid;
     }
 
     @Override
