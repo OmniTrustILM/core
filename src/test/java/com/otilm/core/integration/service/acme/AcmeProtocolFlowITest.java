@@ -243,7 +243,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         // ── Step 6: Wait for async certificate issuance ───────────────────────
         // finalizeOrder hands the issuance to the ActionProducer doAnswer, which calls
         // issueCertificateAction; poll until the order reaches VALID.
-        awaitOrderStatus(order.orderId, OrderStatus.VALID);
+        awaitOrderStatus(order.orderId, acmeAccountId, OrderStatus.VALID);
 
         // Verify the issue call was routed to the exact authority instance (not just any authority).
         wireMockServer
@@ -251,18 +251,20 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
                         + Pattern.quote(fixture.authority().getAuthorityInstanceUuid()) + "/certificates/issue")));
 
         // ── Step 7: Verify order status ───────────────────────────────────────
+        String orderPath = "/acme/" + ACME_PROFILE_NAME + "/order/" + order.orderId;
         ResponseEntity<com.otilm.api.model.core.acme.Order> orderResponse = acmeService
-                .getOrder(ACME_PROFILE_NAME, order.orderId,
-                        new URI("/acme/" + ACME_PROFILE_NAME + "/order/" + order.orderId), false);
+                .getOrder(ACME_PROFILE_NAME, order.orderId, createJws(null, orderPath, acmeAccountId),
+                        new URI(orderPath), false);
         Assertions.assertNotNull(orderResponse.getBody());
         Assertions.assertEquals(OrderStatus.VALID, orderResponse.getBody().getStatus());
 
         // ── Step 8: Certificate download ──────────────────────────────────────
         String certUrl = orderResponse.getBody().getCertificate();
         String certificateId = certUrl.substring(certUrl.lastIndexOf('/') + 1);
+        String certificatePath = "/acme/" + ACME_PROFILE_NAME + "/cert/" + certificateId;
         ResponseEntity<org.springframework.core.io.Resource> downloadResponse = acmeService
-                .downloadCertificate(ACME_PROFILE_NAME, certificateId,
-                        new URI("/acme/" + ACME_PROFILE_NAME + "/cert/" + certificateId), false);
+                .downloadCertificate(ACME_PROFILE_NAME, certificateId, createJws(null, certificatePath, acmeAccountId),
+                        new URI(certificatePath), false);
         Assertions.assertEquals(200, downloadResponse.getStatusCode().value());
         Assertions.assertNotNull(downloadResponse.getBody());
     }
@@ -297,7 +299,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         // ── Step 4: Challenge and finalization ────────────────────────────────
         validateChallenge(order1, acmeAccountId);
         finalizeOrder(order1.orderId, acmeAccountId);
-        awaitOrderStatus(order1.orderId, OrderStatus.VALID);
+        awaitOrderStatus(order1.orderId, acmeAccountId, OrderStatus.VALID);
 
         // ── Step 5: Create raProfile2 and update the ACME Profile to use it ──
         RaProfileDto raProfile2 = createSecondRaProfile(fixture);
@@ -317,7 +319,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         // ── Step 8: Challenge, finalize, and await the new order ──────────────
         validateChallenge(order2, acmeAccountId);
         finalizeOrder(order2.orderId, acmeAccountId);
-        awaitOrderStatus(order2.orderId, OrderStatus.VALID);
+        awaitOrderStatus(order2.orderId, acmeAccountId, OrderStatus.VALID);
 
         // ── Step 9: Assert certificate reflects the updated RA Profile ────────
         AcmeOrder acmeOrder = acmeOrderRepository.findByOrderId(order2.orderId).orElseThrow();
@@ -490,9 +492,10 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         acmeAuthorizationRepository.save(acmeAuthorization);
         acmeOrderRepository.save(acmeOrder);
 
+        String orderPath = "/acme/" + ACME_PROFILE_NAME + "/order/" + order.orderId;
         ResponseEntity<com.otilm.api.model.core.acme.Order> updatedOrder = acmeService
-                .getOrder(ACME_PROFILE_NAME, order.orderId,
-                        new URI("/acme/" + ACME_PROFILE_NAME + "/order/" + order.orderId), false);
+                .getOrder(ACME_PROFILE_NAME, order.orderId, createJws(null, orderPath, accountId), new URI(orderPath),
+                        false);
         Assertions.assertNotNull(updatedOrder.getBody());
         Assertions.assertEquals(OrderStatus.READY, updatedOrder.getBody().getStatus());
     }
@@ -554,7 +557,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
      * call) until the expected status is reached or a terminal failure state is detected, failing the test if the
      * timeout (10 s) is exceeded.
      */
-    private void awaitOrderStatus(String orderId, OrderStatus expected) throws Exception {
+    private void awaitOrderStatus(String orderId, String accountId, OrderStatus expected) throws Exception {
         URI orderUri = new URI("/acme/" + ACME_PROFILE_NAME + "/order/" + orderId);
         Awaitility
                 .await("Order " + orderId + " reaches " + expected)
@@ -563,12 +566,14 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
                 .pollInSameThread()
                 .failFast("Order reached INVALID status", () -> {
                     ResponseEntity<com.otilm.api.model.core.acme.Order> r = acmeService
-                            .getOrder(ACME_PROFILE_NAME, orderId, orderUri, false);
+                            .getOrder(ACME_PROFILE_NAME, orderId, createJws(null, orderUri.getPath(), accountId),
+                                    orderUri, false);
                     return r.getBody() != null && r.getBody().getStatus() == OrderStatus.INVALID;
                 })
                 .until(() -> {
                     ResponseEntity<com.otilm.api.model.core.acme.Order> r = acmeService
-                            .getOrder(ACME_PROFILE_NAME, orderId, orderUri, false);
+                            .getOrder(ACME_PROFILE_NAME, orderId, createJws(null, orderUri.getPath(), accountId),
+                                    orderUri, false);
                     return r.getBody() != null && r.getBody().getStatus() == expected;
                 });
     }

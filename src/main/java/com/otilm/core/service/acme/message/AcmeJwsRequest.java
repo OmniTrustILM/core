@@ -37,6 +37,7 @@ public class AcmeJwsRequest {
     @Getter
     private Payload jwsPayload;
     private PublicKey publicKey;
+    private boolean emptyPayload;
     @Getter
     private boolean isJwkPresent = false;
     @Getter
@@ -56,6 +57,14 @@ public class AcmeJwsRequest {
             readPublicKey();
         }
         return publicKey;
+    }
+
+    /**
+     * Whether the raw {@code payload} member of the JWS is exactly empty, which is what makes a request a POST-as-GET
+     * (RFC 8555 section 6.3). The decoded payload cannot tell: a malformed non-empty member can decode to no bytes.
+     */
+    public boolean hasEmptyPayload() {
+        return emptyPayload;
     }
 
     public boolean checkSignature(PublicKey publicKey) throws AcmeProblemDocumentException {
@@ -84,6 +93,7 @@ public class AcmeJwsRequest {
                     || jwsBody.getSignature() == null) {
                 throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED);
             }
+            this.emptyPayload = jwsBody.getPayload().isEmpty();
             this.jwsObject = new JWSObject(new Base64URL(jwsBody.getProtected()), new Base64URL(jwsBody.getPayload()),
                     new Base64URL(jwsBody.getSignature()));
             this.jwsHeader = jwsObject.getHeader();

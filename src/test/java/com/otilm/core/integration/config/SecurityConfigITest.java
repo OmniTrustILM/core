@@ -3,6 +3,7 @@ package com.otilm.core.integration.config;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.nimbusds.jose.JOSEException;
+import com.otilm.api.model.core.acme.Problem;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.settings.authentication.AuthenticationSettingsDto;
 import com.otilm.core.auth.oauth2.PlatformJwtDecoder;
@@ -56,6 +57,8 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @AutoConfigureMockMvc
@@ -316,6 +319,23 @@ class SecurityConfigITest extends BaseSpringBootTestNoAuth {
                 .perform(get(ServletUriComponentsBuilder.fromCurrentContextPath().build().getPath()
                         + "/v1/protocols/acme/raProfile/RA Profile/directory"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void answersAcmeMalformed_whenAnAcmeRequestHasNoBody() throws Exception {
+        // given
+        addAuthPostStub("\"systemUsername\":\"acme\"", UUID.randomUUID().toString(), "acme");
+        var bodilessAuthorizationRequest = post("/v1/protocols/acme/profile/authz/abc123")
+                .contentType("application/jose+json");
+
+        // when
+        ResultActions response = mvc.perform(bodilessAuthorizationRequest);
+
+        // then
+        response
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.type").value(Problem.MALFORMED.getType()));
     }
 
     @Test

@@ -33,6 +33,7 @@ import com.otilm.api.model.core.acme.ChallengeStatus;
 import com.otilm.api.model.core.acme.ChallengeType;
 import com.otilm.api.model.core.acme.Directory;
 import com.otilm.api.model.core.acme.Order;
+import com.otilm.api.model.core.acme.OrderList;
 import com.otilm.api.model.core.acme.OrderStatus;
 import com.otilm.api.model.core.acme.Problem;
 import com.otilm.api.model.core.auth.Resource;
@@ -73,10 +74,12 @@ import com.otilm.core.security.authz.opa.dto.OpaRequestedResource;
 import com.otilm.core.security.authz.opa.dto.OpaResourceAccessResult;
 import com.otilm.core.service.acme.AcmeConstants;
 import com.otilm.core.service.acme.AcmeExternalService;
+import com.otilm.core.service.acme.AcmeTestUtil;
 import com.otilm.core.service.acme.ChallengeValidationResult;
 import com.otilm.core.service.acme.impl.AcmeServiceImpl;
 import com.otilm.core.service.v2.impl.ClientOperationServiceImpl;
 import com.otilm.core.service.writer.AcmeChallengeWriter;
+import com.otilm.core.service.writer.AcmeNonceWriter;
 import com.otilm.core.service.writer.AcmeOrderWriter;
 import com.otilm.core.util.AcmeCommonHelper;
 import com.otilm.core.util.AcmePublicKeyProcessor;
@@ -106,6 +109,11 @@ import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -124,13 +132,20 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.orm.jpa.EntityManagerHolder;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
@@ -161,6 +176,9 @@ class AcmeServiceITest extends BaseSpringBootTest {
     private static final String ACME_ACCOUNT_ID_VALID = "RMAl70zrRrs";
     private static final String ACME_ACCOUNT_ID_INVALID = "invalidAccountId";
     private static final String OTHER_ACCOUNT_ID = "otherAccount";
+    private static final String RA_REGISTERED_ACCOUNT_ID = "raRegisteredAccount";
+    private static final String RA_REGISTERED_RA_PROFILE_NAME = "testRaProfile3";
+    private static final String CERTIFICATE_ID_VALID = "certificateValid";
     private static final String AUTHORIZATION_ID_PENDING = "auth123";
     private static final String ORDER_ID_VALID = "order123";
 
@@ -197,6 +215,12 @@ class AcmeServiceITest extends BaseSpringBootTest {
     private AcmeChallengeWriter acmeChallengeWriter;
 
     @Autowired
+    private AcmeNonceWriter acmeNonceWriter;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
     private AcmeOrderWriter acmeOrderWriter;
 
     @Autowired
@@ -217,7 +241,6 @@ class AcmeServiceITest extends BaseSpringBootTest {
     @Autowired
     private EntityManagerFactory entityManagerFactory;
 
-    private AcmeNonce acmeValidNonce;
     private JWSSigner rsa2048Signer;
     private RSAKey rsa2048PublicJWK;
     private JWSSigner newRsa2048Signer;
@@ -374,13 +397,6 @@ class AcmeServiceITest extends BaseSpringBootTest {
         challenge2.setToken("122324");
         challenge2.setAuthorizationUuid(authorization1.getUuid());
         acmeChallengeRepository.save(challenge2);
-
-        Date expires = AcmeCommonHelper.addSeconds(new Date(), AcmeConstants.NONCE_VALIDITY);
-        acmeValidNonce = new AcmeNonce();
-        acmeValidNonce.setNonce("5pSv1vR6SEJryGlA0JRns6e376ZGjUt-CYxmqvwBEaY");
-        acmeValidNonce.setCreated(new Date());
-        acmeValidNonce.setExpires(expires);
-        acmeNonceRepository.save(acmeValidNonce);
 
         // associate certificate with ACME protocol association
         CertificateProtocolAssociation certificateProtocolAssociation = new CertificateProtocolAssociation();
@@ -631,7 +647,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .jwk(rsa2048PublicJWK)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -643,7 +659,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .jwk(newRsa2048PublicJWK)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), newRsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -696,7 +712,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .jwk(rsa2048PublicJWK)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -717,7 +733,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .jwk(newRsa2048PublicJWK)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), newRsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -916,7 +932,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -1216,7 +1232,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
     private ResponseEntity<Order> getOrder1() throws Exception {
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
-        return acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, requestUri, false);
+        return acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, false);
     }
 
     private void detachCertificateAndMakeReady(AcmeOrder order) {
@@ -1232,7 +1248,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -2038,7 +2054,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -2074,61 +2090,525 @@ class AcmeServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(HttpStatus.OK, response.getStatusCode());
     }
 
+    @ParameterizedTest
+    @EnumSource(NonValidAccount.class)
+    void refusesAsUnauthorized_whenNonValidAccountRevokesWithItsKey(NonValidAccount account) throws Exception {
+        // given
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/revoke-cert");
+        arrange(account);
+        CertificateState stateBefore = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getState();
+        String requestJson = buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, b64UrlCertificate);
+
+        // when
+        ThrowingCallable revoke = () -> acmeService
+                .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(revoke)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        AcmeServiceITest::assertRefusedAsNonValidAccount);
+        assertThat(certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getState())
+                .isEqualTo(stateBefore);
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonValidAccount.class)
+    void revokes_whenCertificateKeySignsForNonValidAccount(NonValidAccount account) throws Exception {
+        // given
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/revoke-cert");
+        arrange(account);
+        RSAKey certificateKey = new RSAKeyGenerator(2048).generate();
+        assertThat(certificateKey.toPublicJWK().toPublicKey()).isNotEqualTo(rsa2048PublicJWK.toPublicKey());
+        X509Certificate x509Certificate = CertificateTestUtil.generateRandomX509Certificate(certificateKey.toKeyPair());
+        savedCertificate(x509Certificate);
+        String requestJson = buildRevokeCertRequestJSON(requestUri,
+                Base64.getUrlEncoder().encodeToString(x509Certificate.getEncoded()), certificateKey.toPublicJWK(),
+                new RSASSASigner(certificateKey));
+
+        // when
+        ResponseEntity<?> response = acmeService.revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
     @Test
-    void testGetOrderList() throws AcmeProblemDocumentException, NotFoundException {
+    void refusesAsBadPublicKey_whenAccountKeySignsRevocationOfCertificateWithAnotherKey() throws Exception {
+        // given
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/revoke-cert");
+        RSAKey certificateKey = new RSAKeyGenerator(2048).generate();
+        X509Certificate x509Certificate = CertificateTestUtil.generateRandomX509Certificate(certificateKey.toKeyPair());
+        savedCertificate(x509Certificate);
+        String requestJson = buildRevokeCertRequestJSON(requestUri,
+                Base64.getUrlEncoder().encodeToString(x509Certificate.getEncoded()), rsa2048PublicJWK, rsa2048Signer);
+
+        // when
+        ThrowingCallable revoke = () -> acmeService
+                .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(revoke)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.BAD_PUBLIC_KEY));
+    }
+
+    /** A certificate with a key of its own, issued to the fixture's ACME account like the fixture's certificate. */
+    private Certificate savedCertificate(X509Certificate x509Certificate) throws Exception {
+        CertificateContent content = new CertificateContent();
+        content.setContent(Base64.getEncoder().encodeToString(x509Certificate.getEncoded()));
+        content = certificateContentRepository.save(content);
+        Certificate saved = aCertificate().build();
+        saved.setCertificateContent(content);
+        saved.setFingerprint(CertificateUtil.getThumbprint(x509Certificate));
+        saved.setState(CertificateState.ISSUED);
+        saved.setValidationStatus(CertificateValidationStatus.VALID);
+        saved.setRaProfile(certificate.getRaProfile());
+        saved = certificateRepository.save(saved);
+        content.setCertificate(saved);
+        certificateContentRepository.save(content);
+        AcmeAccount account = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+        CertificateProtocolAssociation association = new CertificateProtocolAssociation();
+        association.setCertificate(saved);
+        association.setProtocol(CertificateProtocol.ACME);
+        association.setProtocolProfileUuid(account.getAcmeProfile().getUuid());
+        association.setAdditionalProtocolUuid(account.getUuid());
+        certificateProtocolAssociationRepository.save(association);
+        return saved;
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonValidAccount.class)
+    void refusesAsUnauthorized_whenNonValidAccountReadsAnAuthorization(NonValidAccount account) throws Exception {
+        // given
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/authz/" + AUTHORIZATION_ID_PENDING);
+        arrange(account);
+        String requestJson = buildGetAuthorizationRequestJSON(requestUri, baseUri);
+
+        // when
+        ThrowingCallable getAuthorization = () -> acmeService
+                .getAuthorization(ACME_PROFILE_NAME, AUTHORIZATION_ID_PENDING, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(getAuthorization)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        AcmeServiceITest::assertRefusedAsNonValidAccount);
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonValidAccount.class)
+    void refusesAsUnauthorized_whenNonValidAccountDeactivatesAuthorization(NonValidAccount account) throws Exception {
+        // given
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/authz/" + AUTHORIZATION_ID_PENDING);
+        arrange(account);
+        AuthorizationStatus statusBefore = acmeAuthorizationRepository
+                .findByAuthorizationId(AUTHORIZATION_ID_PENDING)
+                .orElseThrow()
+                .getStatus();
+        String requestJson = buildDeactivateRequestJSON(requestUri, baseUri);
+
+        // when
+        ThrowingCallable deactivate = () -> acmeService
+                .getAuthorization(ACME_PROFILE_NAME, AUTHORIZATION_ID_PENDING, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(deactivate)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        AcmeServiceITest::assertRefusedAsNonValidAccount);
+        assertThat(
+                acmeAuthorizationRepository.findByAuthorizationId(AUTHORIZATION_ID_PENDING).orElseThrow().getStatus())
+                .isEqualTo(statusBefore);
+    }
+
+    @Test
+    void testGetOrderList() throws Exception {
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
-        ResponseEntity<List<Order>> orders = acmeService
-                .listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, requestUri, false);
+        ResponseEntity<OrderList> orders = acmeService
+                .listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
         assertGetOrderList(orders);
         order1.setStatus(OrderStatus.READY);
         order1.setExpires(Date.from(Instant.now().minus(1, ChronoUnit.DAYS)));
         acmeOrderRepository.save(order1);
-        acmeService.listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, requestUri, false);
+        acmeService.listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
         AcmeAccount acmeAccount = acmeAccountRepository.findByUuid(order1.getAcmeAccountUuid()).orElseThrow();
         Assertions.assertEquals(1, acmeAccount.getFailedOrders());
     }
 
     @Test
-    void testGetOrderList_raProfileBased() throws AcmeProblemDocumentException, NotFoundException {
+    void testGetOrderList_raProfileBased() throws Exception {
         URI requestUri = URI.create(RA_BASE_URI + RA_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
-        ResponseEntity<List<Order>> orders = acmeService
-                .listOrders(RA_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, requestUri, true);
+        ResponseEntity<OrderList> orders = acmeService
+                .listOrders(RA_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, true);
         assertGetOrderList(orders);
     }
 
-    private void assertGetOrderList(ResponseEntity<List<Order>> orders) {
+    @Test
+    void listsTheUrlsOfTheAccountsOrders() throws Exception {
+        // given
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
+        String orderUrl = "http://localhost/v1/protocols/acme/" + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID;
+
+        // when
+        ResponseEntity<OrderList> orders = acmeService
+                .listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
+
+        // then
+        assertThat(orders.getBody().getOrders()).containsExactly(orderUrl);
+    }
+
+    @Test
+    void listsTheRaProfileUrlsOfTheAccountsOrders_whenListedThroughTheRaProfile() throws Exception {
+        // given
+        String raProfilePath = "/v1/protocols/acme/raProfile/" + RA_PROFILE_NAME;
+        currentRequest().setRequestURI(raProfilePath + "/orders/" + ACME_ACCOUNT_ID_VALID);
+        URI requestUri = URI.create(RA_BASE_URI + RA_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
+        String orderUrl = "http://localhost" + raProfilePath + "/order/" + ORDER_ID_VALID;
+
+        // when
+        ResponseEntity<OrderList> orders = acmeService
+                .listOrders(RA_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, true);
+
+        // then
+        assertThat(orders.getBody().getOrders()).containsExactly(orderUrl);
+    }
+
+    private void assertGetOrderList(ResponseEntity<OrderList> orders) {
         // status code is 200
         Assertions.assertEquals(HttpStatus.OK, orders.getStatusCode());
         Assertions.assertNotNull(orders);
     }
 
-    @Test
-    void testGetOrderListFail() {
-        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_INVALID);
-        Assertions
-                .assertThrows(AcmeProblemDocumentException.class,
-                        () -> acmeService.listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_INVALID, requestUri, false));
+    @ParameterizedTest
+    @ValueSource(strings = {OTHER_ACCOUNT_ID, ACME_ACCOUNT_ID_INVALID})
+    void refusesAsUnauthorized_whenAccountListsOrdersOfAnotherAccount(String listedAccountId) throws Exception {
+        // given
+        otherAccount();
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + listedAccountId);
+        String signedByOwnerOfAnotherList = postAsGet(requestUri);
+
+        // when
+        ThrowingCallable listOrders = () -> acmeService
+                .listOrders(ACME_PROFILE_NAME, listedAccountId, signedByOwnerOfAnotherList, requestUri, false);
+
+        // then
+        assertThatThrownBy(listOrders)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
     }
 
     @Test
-    void testGetOrderList_fail_isRaProfileBased() {
+    void refusesAsUnauthorized_whenAccountListsOrdersOfAnotherAccount_raProfileBased() throws Exception {
+        // given
         URI requestUri = URI.create(RA_BASE_URI + RA_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_INVALID);
-        Assertions
-                .assertThrows(AcmeProblemDocumentException.class,
-                        () -> acmeService.listOrders(RA_PROFILE_NAME, ACME_ACCOUNT_ID_INVALID, requestUri, true));
+        String signedByOwnerOfAnotherList = postAsGet(requestUri);
+
+        // when
+        ThrowingCallable listOrders = () -> acmeService
+                .listOrders(RA_PROFILE_NAME, ACME_ACCOUNT_ID_INVALID, signedByOwnerOfAnotherList, requestUri, true);
+
+        // then
+        assertThatThrownBy(listOrders)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    void refusesAsMalformed_whenOrderIsRequestedWithoutBody(String missingBody) throws Exception {
+        // given
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, missingBody, requestUri, false);
+
+        // then
+        assertThatThrownBy(getOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.MALFORMED));
     }
 
     @Test
-    void testGetOrder() throws AcmeProblemDocumentException, NotFoundException {
+    void refusesAsMalformed_whenOrderIsRequestedWithAPayload() throws Exception {
+        // given
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
-        ResponseEntity<Order> orders = acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, requestUri, false);
+        String payloadThatIsNotEmpty = signedWithAccountKey("{}", requestUri, BASE_URI + ACME_PROFILE_NAME);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, payloadThatIsNotEmpty, requestUri, false);
+
+        // then
+        assertThatThrownBy(getOrder).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
+            assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.MALFORMED);
+            assertThat(refused.getProblemDocument().getDetail())
+                    .isEqualTo("A POST-as-GET request must have an empty payload");
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"A", "===="})
+    void refusesAsMalformed_whenOrderIsRequestedWithAPayloadMemberThatDecodesToNothing(String rawPayload)
+            throws Exception {
+        // given
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
+        String requestJson = signedWithRawPayloadMember(rawPayload, requestUri, BASE_URI + ACME_PROFILE_NAME);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(getOrder).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
+            assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.MALFORMED);
+            assertThat(refused.getProblemDocument().getDetail())
+                    .isEqualTo("A POST-as-GET request must have an empty payload");
+        });
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenAnotherAccountReadsTheOrder() throws Exception {
+        // given
+        otherAccount();
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = URI.create(baseUri + "/order/" + ORDER_ID_VALID);
+        String signedByAnotherAccount = signedByOtherAccount("", requestUri, baseUri);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, signedByAnotherAccount, requestUri, false);
+
+        // then
+        assertThatThrownBy(getOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    void refusesAsMalformed_whenCertificateIsRequestedWithoutBody(String missingBody) throws Exception {
+        // given
+        order1.setCertificateId(CERTIFICATE_ID_VALID);
+        acmeOrderRepository.save(order1);
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/cert/" + CERTIFICATE_ID_VALID);
+
+        // when
+        ThrowingCallable download = () -> acmeService
+                .downloadCertificate(ACME_PROFILE_NAME, CERTIFICATE_ID_VALID, missingBody, requestUri, false);
+
+        // then
+        assertThatThrownBy(download)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.MALFORMED));
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenAnotherAccountDownloadsTheCertificate() throws Exception {
+        // given
+        order1.setCertificateId(CERTIFICATE_ID_VALID);
+        acmeOrderRepository.save(order1);
+        otherAccount();
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = URI.create(baseUri + "/cert/" + CERTIFICATE_ID_VALID);
+        String signedByAnotherAccount = signedByOtherAccount("", requestUri, baseUri);
+
+        // when
+        ThrowingCallable download = () -> acmeService
+                .downloadCertificate(ACME_PROFILE_NAME, CERTIFICATE_ID_VALID, signedByAnotherAccount, requestUri,
+                        false);
+
+        // then
+        assertThatThrownBy(download)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenAnotherAccountValidatesTheChallenge() throws Exception {
+        // given
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderForeignChall"), "authForeignChall",
+                "challengeForeignChall", "tokenForeignChall");
+        otherAccount();
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = URI.create(baseUri + "/chall/" + challenge.getChallengeId());
+        String signedByAnotherAccount = signedByOtherAccount("{}", requestUri, baseUri);
+
+        // when
+        ThrowingCallable validate = () -> acmeService
+                .validateChallenge(ACME_PROFILE_NAME, challenge.getChallengeId(), signedByAnotherAccount, requestUri,
+                        false);
+
+        // then
+        assertThatThrownBy(validate)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @Test
+    void returnsPendingChallenge_whenChallengeIsFetchedWithPostAsGet() throws Exception {
+        // given
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderFetchChall"), "authFetchChall",
+                "challengeFetchChall", "tokenFetchChall");
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/chall/" + challenge.getChallengeId());
+        String postAsGetFetch = postAsGet(requestUri);
+
+        // when
+        ResponseEntity<Challenge> response = acmeService
+                .validateChallenge(ACME_PROFILE_NAME, challenge.getChallengeId(), postAsGetFetch, requestUri, false);
+
+        // then
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"A", "===="})
+    void refusesAsMalformed_whenChallengeIsRequestedWithAPayloadMemberThatDecodesToNothing(String rawPayload)
+            throws Exception {
+        // given
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderRawChall"), "authRawChall",
+                "challengeRawChall", "tokenRawChall");
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/chall/" + challenge.getChallengeId());
+        String requestJson = signedWithRawPayloadMember(rawPayload, requestUri, BASE_URI + ACME_PROFILE_NAME);
+
+        // when
+        ThrowingCallable validate = () -> acmeService
+                .validateChallenge(ACME_PROFILE_NAME, challenge.getChallengeId(), requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(validate)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.MALFORMED));
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[]", "\"text\""})
+    void refusesAsMalformed_whenChallengeIsValidatedWithoutAnObjectPayload(String payloadThatIsNotAnObject)
+            throws Exception {
+        // given
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderEmptyChall"), "authEmptyChall",
+                "challengeEmptyChall", "tokenEmptyChall");
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/chall/" + challenge.getChallengeId());
+        String signedPayload = signedWithAccountKey(payloadThatIsNotAnObject, requestUri, BASE_URI + ACME_PROFILE_NAME);
+
+        // when
+        ThrowingCallable validate = () -> acmeService
+                .validateChallenge(ACME_PROFILE_NAME, challenge.getChallengeId(), signedPayload, requestUri, false);
+
+        // then
+        assertThatThrownBy(validate)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        AcmeServiceITest::assertRefusedAsMalformedPayload);
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenAnotherAccountReadsAnExpiredOrder() throws Exception {
+        // given
+        AcmeOrder expiredOrder = pendingOrder("orderForeignExpired");
+        expiredOrder.setExpires(new Date(System.currentTimeMillis() - 60_000));
+        acmeOrderRepository.save(expiredOrder);
+        int failedOrdersBefore = failedOrders(expiredOrder);
+        otherAccount();
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = URI.create(baseUri + "/order/orderForeignExpired");
+        String signedByAnotherAccount = signedByOtherAccount("", requestUri, baseUri);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME, "orderForeignExpired", signedByAnotherAccount, requestUri, false);
+
+        // then
+        assertThatThrownBy(getOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+        assertThat(acmeOrderRepository.findByOrderId("orderForeignExpired").orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PENDING);
+        assertThat(failedOrders(expiredOrder)).isEqualTo(failedOrdersBefore);
+    }
+
+    @ParameterizedTest
+    @EnumSource(SignedEndpoint.class)
+    void refusesAsMalformed_whenRequestIsSignedWithAnInlineKey(SignedEndpoint endpoint) throws Exception {
+        // given
+        order1.setCertificateId(CERTIFICATE_ID_VALID);
+        acmeOrderRepository.save(order1);
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderInline"), "authInline", "challengeInline",
+                "tokenInline");
+
+        // when
+        ThrowingCallable request = () -> callWithInlineKey(endpoint, challenge);
+
+        // then
+        assertThatThrownBy(request).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
+            assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.MALFORMED);
+            assertThat(refused.getProblemDocument().getDetail())
+                    .isEqualTo("The request must be signed with the account key and name the account");
+        });
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @ParameterizedTest
+    @MethodSource("nonValidAccountsOnEverySignedEndpoint")
+    void refusesAsUnauthorized_whenNonValidAccountSignsRequest(NonValidAccount account, SignedEndpoint endpoint)
+            throws Exception {
+        // given
+        order1.setCertificateId(CERTIFICATE_ID_VALID);
+        acmeOrderRepository.save(order1);
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderNonValid"), "authNonValid",
+                "challengeNonValid", "tokenNonValid");
+        arrange(account);
+
+        // when
+        ThrowingCallable request = () -> callWithAccountKey(endpoint, challenge);
+
+        // then
+        assertThatThrownBy(request)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        AcmeServiceITest::assertRefusedAsNonValidAccount);
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonValidAccount.class)
+    void refusesAsUnauthorized_whenNonValidAccountSignsForAnotherAccountsChallenge(NonValidAccount account)
+            throws Exception {
+        // given
+        AcmeAccount other = otherAccount();
+        AcmeOrder otherOrder = pendingOrder("orderOtherNonValid");
+        otherOrder.setAcmeAccount(other);
+        acmeOrderRepository.save(otherOrder);
+        AcmeChallenge challenge = pendingDnsChallenge(otherOrder, "authOtherNonValid", "challengeOtherNonValid",
+                "tokenOtherNonValid");
+        arrange(account);
+
+        // when
+        ThrowingCallable validate = () -> validateChallenge(challenge);
+
+        // then
+        assertThatThrownBy(validate)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        AcmeServiceITest::assertRefusedAsNonValidAccount);
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @Test
+    void testGetOrder() throws Exception {
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
+        ResponseEntity<Order> orders = acmeService
+                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, false);
         assertGetOrder(orders);
     }
 
     @Test
-    void testGetOrder_raProfileBased() throws AcmeProblemDocumentException, NotFoundException {
+    void testGetOrder_raProfileBased() throws Exception {
         URI requestUri = URI.create(RA_BASE_URI + RA_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
-        ResponseEntity<Order> orders = acmeService.getOrder(RA_PROFILE_NAME, ORDER_ID_VALID, requestUri, true);
+        ResponseEntity<Order> orders = acmeService
+                .getOrder(RA_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, true);
         assertGetOrder(orders);
     }
 
@@ -2148,7 +2628,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
         var documentedRetryInterval = "30";
 
         // when
-        ResponseEntity<Order> order = acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, requestUri, false);
+        ResponseEntity<Order> order = acmeService
+                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, false);
 
         // then
         assertThat(order.getHeaders().getFirst("Retry-After")).isEqualTo(documentedRetryInterval);
@@ -2289,8 +2770,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
      * authorization to settle learns that validation failed instead of polling a permanently pending one.
      */
     @Test
-    void testValidateChallenge_Dns01_noMatchingRecord()
-            throws AcmeProblemDocumentException, NotFoundException, NoSuchAlgorithmException, InvalidKeySpecException {
+    void testValidateChallenge_Dns01_noMatchingRecord() throws Exception {
         AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderDns01Invalid"), "authDns01Invalid",
                 "challengeDns01Invalid", "tokenDns01Invalid");
 
@@ -2447,7 +2927,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
         int failedOrdersBefore = failedOrders(order);
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/order/orderStaleGet");
 
-        ResponseEntity<Order> response = acmeService.getOrder(ACME_PROFILE_NAME, "orderStaleGet", requestUri, false);
+        ResponseEntity<Order> response = acmeService
+                .getOrder(ACME_PROFILE_NAME, "orderStaleGet", postAsGet(requestUri), requestUri, false);
 
         Assertions.assertEquals(OrderStatus.INVALID, Objects.requireNonNull(response.getBody()).getStatus());
         Assertions
@@ -2489,7 +2970,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
         failedChallengeLeftUnpropagated("orderStaleChall2", "authStaleChall2", "challengeStaleChall2");
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/order/orderStaleChall2");
 
-        ResponseEntity<Order> response = acmeService.getOrder(ACME_PROFILE_NAME, "orderStaleChall2", requestUri, false);
+        ResponseEntity<Order> response = acmeService
+                .getOrder(ACME_PROFILE_NAME, "orderStaleChall2", postAsGet(requestUri), requestUri, false);
 
         Assertions.assertEquals(OrderStatus.INVALID, Objects.requireNonNull(response.getBody()).getStatus());
         Assertions
@@ -2648,8 +3130,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/order/orderStaleExpired");
 
         AcmeProblemDocumentException refused = Assertions
-                .assertThrows(AcmeProblemDocumentException.class,
-                        () -> acmeService.getOrder(ACME_PROFILE_NAME, "orderStaleExpired", requestUri, false));
+                .assertThrows(AcmeProblemDocumentException.class, () -> acmeService
+                        .getOrder(ACME_PROFILE_NAME, "orderStaleExpired", postAsGet(requestUri), requestUri, false));
 
         Assertions.assertEquals(Problem.MALFORMED.getType(), refused.getProblemDocument().getType());
         Assertions
@@ -2741,7 +3223,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .jwk(rsa2048PublicJWK)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
 
@@ -2798,7 +3280,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(baseUri + "/acct/" + OTHER_ACCOUNT_ID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), newRsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -2813,7 +3295,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -2873,7 +3355,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/order/orderInvalidReport");
 
         ResponseEntity<Order> response = acmeService
-                .getOrder(ACME_PROFILE_NAME, "orderInvalidReport", requestUri, false);
+                .getOrder(ACME_PROFILE_NAME, "orderInvalidReport", postAsGet(requestUri), requestUri, false);
 
         Assertions.assertEquals(HttpStatus.OK, response.getStatusCode());
         Assertions.assertEquals(OrderStatus.INVALID, Objects.requireNonNull(response.getBody()).getStatus());
@@ -2927,7 +3409,423 @@ class AcmeServiceITest extends BaseSpringBootTest {
         Assertions.assertTrue(reloaded.getFailedOrders() >= failedBefore + 2);
     }
 
+    @Test
+    void refusesWithBadNonceAndAFreshNonce_whenANonceIsReplayed() throws Exception {
+        // given
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
+        String request = postAsGet(requestUri);
+        acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
+
+        // when
+        ThrowingCallable replay = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
+
+        // then
+        assertThatThrownBy(replay)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, this::assertRefusedAsBadNonce);
+    }
+
+    @Test
+    void keepsTheFreshNonce_whenTheRefusedRequestRollsBack() throws Exception {
+        // given
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
+        String request = postAsGet(requestUri);
+        acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
+        TransactionTemplate requestTransaction = new TransactionTemplate(transactionManager);
+
+        // when
+        AcmeProblemDocumentException refused = requestTransaction.execute(status -> {
+            status.setRollbackOnly();
+            try {
+                acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
+                return null;
+            } catch (AcmeProblemDocumentException e) {
+                return e;
+            } catch (NotFoundException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+
+        // then
+        assertThat(refused).isNotNull();
+        assertRefusedAsBadNonce(refused);
+    }
+
+    @Test
+    void refusesWithBadNonce_whenTheNonceHasExpired() throws Exception {
+        // given
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
+        String expiredNonce = saveNonceExpiredAMinuteAgo();
+        String request = signedWithAccountKeyAs(BASE_URI + ACME_PROFILE_NAME + "/acct/" + ACME_ACCOUNT_ID_VALID,
+                expiredNonce, "", requestUri);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
+
+        // then
+        assertThatThrownBy(getOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, this::assertRefusedAsBadNonce);
+    }
+
+    @Test
+    void acceptsANonceOnce_whenTwoRequestsUseItAtTheSameTime() throws Exception {
+        // given
+        String nonce = AcmeTestUtil.saveFreshNonce(acmeNonceRepository);
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        CountDownLatch firstConsumed = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        // when
+        Future<Boolean> first = executor.submit(() -> transaction.execute(status -> {
+            boolean consumed = acmeNonceWriter.consume(nonce);
+            firstConsumed.countDown();
+            sleepQuietly(500);
+            return consumed;
+        }));
+        Future<Boolean> second = executor.submit(() -> {
+            firstConsumed.await(10, TimeUnit.SECONDS);
+            return transaction.execute(status -> acmeNonceWriter.consume(nonce));
+        });
+
+        // then
+        try {
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactly(true, false);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenAnotherAccountRevokesARevokedCertificate() throws Exception {
+        // given
+        otherAccount();
+        certificate.setState(CertificateState.REVOKED);
+        certificateRepository.save(certificate);
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/revoke-cert");
+        String revokedByAnotherAccount = signedByOtherAccount(
+                "{\"certificate\":\"" + b64UrlCertificate + "\",\"reason\":0}", requestUri, baseUri);
+
+        // when
+        ThrowingCallable revoke = () -> acmeService
+                .revokeCertificate(ACME_PROFILE_NAME, revokedByAnotherAccount, requestUri, false);
+
+        // then
+        assertThatThrownBy(revoke)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenTheAccountIsUsedThroughAnotherAcmeProfile() throws Exception {
+        // given
+        String otherProfileUri = BASE_URI + ACME_PROFILE_NAME_2;
+        URI requestUri = URI.create(otherProfileUri + "/order/" + ORDER_ID_VALID);
+        String request = signedWithAccountKey("", requestUri, otherProfileUri);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME_2, ORDER_ID_VALID, request, requestUri, false);
+
+        // then
+        assertThatThrownBy(getOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenTheAccountIsUsedThroughAnotherRaProfile() throws Exception {
+        // given
+        String otherProfileUri = RA_BASE_URI + RA_PROFILE_NAME_2;
+        URI requestUri = URI.create(otherProfileUri + "/order/" + ORDER_ID_VALID);
+        String request = signedWithAccountKey("", requestUri, otherProfileUri);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(RA_PROFILE_NAME_2, ORDER_ID_VALID, request, requestUri, true);
+
+        // then
+        assertThatThrownBy(getOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+    }
+
+    @Test
+    void pointsTheAccountAtItsOrdersList() throws Exception {
+        // given
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/new-account");
+        String ordersUrl = "http://localhost/v1/protocols/acme/" + ACME_PROFILE_NAME + "/orders/"
+                + ACME_ACCOUNT_ID_VALID;
+
+        // when
+        ResponseEntity<Account> account = acmeService
+                .newAccount(ACME_PROFILE_NAME, buildNewAccountRequestJSON_withExistingKey(requestUri), requestUri,
+                        false);
+
+        // then
+        assertThat(account.getBody().getOrders()).isEqualTo(ordersUrl);
+    }
+
+    @Test
+    void pointsTheAccountAtItsOrdersList_whenRegisteredThroughTheRaProfile() throws Exception {
+        // given
+        URI requestUri = new URI(RA_BASE_URI + RA_PROFILE_NAME + "/new-account");
+        String ordersUrl = "http://localhost/v1/protocols/acme/raProfile/" + RA_PROFILE_NAME + "/orders/"
+                + ACME_ACCOUNT_ID_VALID;
+
+        // when
+        ResponseEntity<Account> account = acmeService
+                .newAccount(RA_PROFILE_NAME, buildNewAccountRequestJSON_withExistingKey(requestUri), requestUri, true);
+
+        // then
+        assertThat(account.getBody().getOrders()).isEqualTo(ordersUrl);
+    }
+
+    @Test
+    void listsOrders_whenAnAccountRegisteredThroughAnRaProfileUsesItsAcmeProfile() throws Exception {
+        // given
+        JWSSigner raRegisteredAccount = registerAccountThroughNonDefaultRaProfile();
+        String acmeProfileUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = URI.create(acmeProfileUri + "/orders/" + RA_REGISTERED_ACCOUNT_ID);
+        String request = listOrdersOfRaRegisteredAccount(raRegisteredAccount, acmeProfileUri, requestUri);
+
+        // when
+        ResponseEntity<OrderList> orders = acmeService
+                .listOrders(ACME_PROFILE_NAME, RA_REGISTERED_ACCOUNT_ID, request, requestUri, false);
+
+        // then
+        assertThat(orders.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(orders.getBody().getOrders()).isEmpty();
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenAnAccountRegisteredThroughAnRaProfileUsesTheDefaultRaProfile() throws Exception {
+        // given
+        JWSSigner raRegisteredAccount = registerAccountThroughNonDefaultRaProfile();
+        String defaultRaProfileUri = RA_BASE_URI + RA_PROFILE_NAME;
+        URI requestUri = URI.create(defaultRaProfileUri + "/orders/" + RA_REGISTERED_ACCOUNT_ID);
+        String request = listOrdersOfRaRegisteredAccount(raRegisteredAccount, defaultRaProfileUri, requestUri);
+
+        // when
+        ThrowingCallable listOrders = () -> acmeService
+                .listOrders(RA_PROFILE_NAME, RA_REGISTERED_ACCOUNT_ID, request, requestUri, true);
+
+        // then
+        assertThatThrownBy(listOrders)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+    }
+
+    @Test
+    void pointsTheUpdatedAccountAtItsOrdersList() throws Exception {
+        // given
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID);
+        String requestJson = signedWithAccountKey("{\"contact\":[\"mailto:new@test\"]}", requestUri, baseUri);
+        String ordersUrl = "http://localhost/v1/protocols/acme/" + ACME_PROFILE_NAME + "/orders/"
+                + ACME_ACCOUNT_ID_VALID;
+
+        // when
+        ResponseEntity<Account> account = acmeService
+                .updateAccount(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, requestJson, requestUri, false);
+
+        // then
+        assertThat(account.getBody().getOrders()).isEqualTo(ordersUrl);
+    }
+
+    @Test
+    void pointsTheUpdatedAccountAtItsOrdersList_whenUpdatedThroughTheRaProfile() throws Exception {
+        // given
+        String baseUri = RA_BASE_URI + RA_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID);
+        String requestJson = signedWithAccountKey("{\"contact\":[\"mailto:new@test\"]}", requestUri, baseUri);
+        String ordersUrl = "http://localhost/v1/protocols/acme/raProfile/" + RA_PROFILE_NAME + "/orders/"
+                + ACME_ACCOUNT_ID_VALID;
+
+        // when
+        ResponseEntity<Account> account = acmeService
+                .updateAccount(RA_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, requestJson, requestUri, true);
+
+        // then
+        assertThat(account.getBody().getOrders()).isEqualTo(ordersUrl);
+    }
+
+    @Test
+    void refusesAsUnauthorized_whenTheRaProfileMovedToAnotherAcmeProfile() throws Exception {
+        // given
+        RaProfile accountsRaProfile = raProfileRepository.findByName(RA_PROFILE_NAME).orElseThrow();
+        accountsRaProfile.setAcmeProfile(acmeProfileRepository.findByName(ACME_PROFILE_NAME_2).orElseThrow());
+        raProfileRepository.save(accountsRaProfile);
+        String raProfileUri = RA_BASE_URI + RA_PROFILE_NAME;
+        URI requestUri = URI.create(raProfileUri + "/order/" + ORDER_ID_VALID);
+        String request = signedWithAccountKey("", requestUri, raProfileUri);
+
+        // when
+        ThrowingCallable getOrder = () -> acmeService
+                .getOrder(RA_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, true);
+
+        // then
+        assertThatThrownBy(getOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED));
+    }
+
+    @Test
+    void downloadsTheCertificate_whenNewOrdersAreDisabled() throws Exception {
+        // given
+        AcmeProfile acmeProfile = acmeProfileRepository.findByName(ACME_PROFILE_NAME).orElseThrow();
+        acmeProfile.setDisableNewOrders(true);
+        acmeProfileRepository.save(acmeProfile);
+        order1.setCertificateId(CERTIFICATE_ID_VALID);
+        acmeOrderRepository.save(order1);
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/cert/" + CERTIFICATE_ID_VALID);
+
+        // when
+        ResponseEntity<?> certificate = acmeService
+                .downloadCertificate(ACME_PROFILE_NAME, CERTIFICATE_ID_VALID, postAsGet(requestUri), requestUri, false);
+
+        // then
+        assertThat(certificate.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void leavesInvalidOrdersOutOfTheOrdersList() throws Exception {
+        // given
+        order1.setStatus(OrderStatus.READY);
+        order1.setExpires(Date.from(Instant.now().minus(1, ChronoUnit.DAYS)));
+        acmeOrderRepository.save(order1);
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
+
+        // when
+        ResponseEntity<OrderList> orders = acmeService
+                .listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
+
+        // then
+        assertThat(orders.getBody().getOrders()).isEmpty();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private enum SignedEndpoint {
+        ORDER,
+        ORDERS,
+        CERTIFICATE,
+        CHALLENGE
+    }
+
+    /** Ways for the fixture account to be refused with 401: a status other than valid, or a valid but disabled one. */
+    private enum NonValidAccount {
+        DEACTIVATED(AccountStatus.DEACTIVATED, true),
+        REVOKED(AccountStatus.REVOKED, true),
+        DISABLED(AccountStatus.VALID, false);
+
+        private final AccountStatus status;
+        private final boolean enabled;
+
+        NonValidAccount(AccountStatus status, boolean enabled) {
+            this.status = status;
+            this.enabled = enabled;
+        }
+    }
+
+    private void arrange(NonValidAccount account) {
+        setFixtureAccountStatus(account.status);
+        setAccountEnabled(account.enabled);
+    }
+
+    private static Stream<Arguments> nonValidAccountsOnEverySignedEndpoint() {
+        return Stream
+                .of(NonValidAccount.values())
+                .flatMap(account -> Stream
+                        .of(SignedEndpoint.values())
+                        .map(endpoint -> Arguments.of(named(account.name(), account), endpoint)));
+    }
+
+    /** A POST-as-GET request (RFC 8555 section 6.3): signed with the fixture account's key, payload exactly "". */
+    private String postAsGet(URI requestUri) throws JOSEException {
+        return signedWithAccountKey("", requestUri, BASE_URI + ACME_PROFILE_NAME);
+    }
+
+    private void callWithAccountKey(SignedEndpoint endpoint, AcmeChallenge challenge) throws Exception {
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        switch (endpoint) {
+            case ORDER -> {
+                URI requestUri = URI.create(baseUri + "/order/" + ORDER_ID_VALID);
+                acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, false);
+            }
+            case ORDERS -> {
+                URI requestUri = URI.create(baseUri + "/orders/" + ACME_ACCOUNT_ID_VALID);
+                acmeService
+                        .listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
+            }
+            case CERTIFICATE -> {
+                URI requestUri = URI.create(baseUri + "/cert/" + CERTIFICATE_ID_VALID);
+                acmeService
+                        .downloadCertificate(ACME_PROFILE_NAME, CERTIFICATE_ID_VALID, postAsGet(requestUri), requestUri,
+                                false);
+            }
+            case CHALLENGE -> validateChallenge(challenge);
+        }
+    }
+
+    private void callWithInlineKey(SignedEndpoint endpoint, AcmeChallenge challenge) throws Exception {
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        switch (endpoint) {
+            case ORDER -> {
+                URI requestUri = URI.create(baseUri + "/order/" + ORDER_ID_VALID);
+                acmeService
+                        .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, signedWithInlineKey("", requestUri), requestUri,
+                                false);
+            }
+            case ORDERS -> {
+                URI requestUri = URI.create(baseUri + "/orders/" + ACME_ACCOUNT_ID_VALID);
+                acmeService
+                        .listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, signedWithInlineKey("", requestUri),
+                                requestUri, false);
+            }
+            case CERTIFICATE -> {
+                URI requestUri = URI.create(baseUri + "/cert/" + CERTIFICATE_ID_VALID);
+                acmeService
+                        .downloadCertificate(ACME_PROFILE_NAME, CERTIFICATE_ID_VALID,
+                                signedWithInlineKey("", requestUri), requestUri, false);
+            }
+            case CHALLENGE -> {
+                URI requestUri = URI.create(baseUri + "/chall/" + challenge.getChallengeId());
+                acmeService
+                        .validateChallenge(ACME_PROFILE_NAME, challenge.getChallengeId(),
+                                signedWithInlineKey("{}", requestUri), requestUri, false);
+            }
+        }
+    }
+
+    private String signedWithInlineKey(String payload, URI requestUri) throws JOSEException {
+        JWSObjectJSON jwsObjectJSON = new JWSObjectJSON(new Payload(payload));
+        jwsObjectJSON
+                .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
+                        .jwk(rsa2048PublicJWK)
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
+                        .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
+                        .build(), rsa2048Signer);
+        return jwsObjectJSON.serializeFlattened();
+    }
+
+    private static void assertRefusedWith(AcmeProblemDocumentException refused, HttpStatus status, Problem problem) {
+        assertThat(refused.getHttpStatusCode()).isEqualTo(status.value());
+        assertThat(refused.getProblemDocument().getType()).isEqualTo(problem.getType());
+    }
+
+    private void setFixtureAccountStatus(AccountStatus status) {
+        AcmeAccount account = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+        account.setStatus(status);
+        acmeAccountRepository.save(account);
+    }
+
+    private static void assertRefusedAsNonValidAccount(AcmeProblemDocumentException refused) {
+        assertThat(refused.getHttpStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED.value());
+        assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.UNAUTHORIZED.getType());
+    }
 
     private String buildNewOrderRequestJSON(URI requestUri, String baseUri) throws JOSEException {
         return buildNewOrderRequestJSON(requestUri, baseUri,
@@ -2939,7 +3837,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -3017,10 +3915,12 @@ class AcmeServiceITest extends BaseSpringBootTest {
         return challenge;
     }
 
-    private ResponseEntity<Challenge> validateChallenge(AcmeChallenge challenge)
-            throws NotFoundException, NoSuchAlgorithmException, InvalidKeySpecException, AcmeProblemDocumentException {
+    private ResponseEntity<Challenge> validateChallenge(AcmeChallenge challenge) throws NotFoundException,
+            NoSuchAlgorithmException, InvalidKeySpecException, AcmeProblemDocumentException, JOSEException {
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/chall/" + challenge.getChallengeId());
-        return acmeService.validateChallenge(ACME_PROFILE_NAME, challenge.getChallengeId(), requestUri, false);
+        return acmeService
+                .validateChallenge(ACME_PROFILE_NAME, challenge.getChallengeId(),
+                        signedWithAccountKey("{}", requestUri, BASE_URI + ACME_PROFILE_NAME), requestUri, false);
     }
 
     private AcmeChallenge reload(AcmeChallenge challenge) {
@@ -3054,7 +3954,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
@@ -3077,7 +3977,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .jwk(publicJWK)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), signer);
         return jwsObjectJSON.serializeFlattened();
@@ -3126,6 +4026,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     private static void assertRefusedAsDisabled(AcmeProblemDocumentException refused) {
+        assertThat(refused.getHttpStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED.value());
         assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.UNAUTHORIZED.getType());
         assertThat(refused.getProblemDocument().getDetail()).isEqualTo("The requested account is disabled");
     }
@@ -3171,15 +4072,76 @@ class AcmeServiceITest extends BaseSpringBootTest {
         return signedWithAccountKeyAs(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID, payload, requestUri);
     }
 
+    /**
+     * A request signed with the account key whose raw {@code payload} member is the given text, signed as it is written
+     * and not as the base64url of a payload: it lets a test send a member that is not valid base64url.
+     */
+    private String signedWithRawPayloadMember(String rawPayload, URI requestUri, String baseUri) throws JOSEException {
+        JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256)
+                .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
+                .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
+                .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
+                .build();
+        String protectedMember = header.toBase64URL().toString();
+        byte[] signingInput = (protectedMember + "." + rawPayload).getBytes(StandardCharsets.US_ASCII);
+        Base64URL signature = rsa2048Signer.sign(header, signingInput);
+        return "{\"protected\":\"" + protectedMember + "\",\"payload\":\"" + rawPayload + "\",\"signature\":\""
+                + signature + "\"}";
+    }
+
     private String signedWithAccountKeyAs(String kid, String payload, URI requestUri) throws JOSEException {
+        return signedWithAccountKeyAs(kid, AcmeTestUtil.saveFreshNonce(acmeNonceRepository), payload, requestUri);
+    }
+
+    private String signedWithAccountKeyAs(String kid, String nonce, String payload, URI requestUri)
+            throws JOSEException {
+        return signedAs(rsa2048Signer, kid, nonce, payload, requestUri);
+    }
+
+    private static String signedAs(JWSSigner signer, String kid, String nonce, String payload, URI requestUri)
+            throws JOSEException {
         JWSObjectJSON jwsObjectJSON = new JWSObjectJSON(new Payload(payload));
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(kid)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, nonce)
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
-                        .build(), rsa2048Signer);
+                        .build(), signer);
         return jwsObjectJSON.serializeFlattened();
+    }
+
+    /**
+     * An account registered through an RA profile URL whose RA profile is not the default RA profile of the account's
+     * ACME profile.
+     *
+     * @return the signer of the account's key
+     */
+    private JWSSigner registerAccountThroughNonDefaultRaProfile() throws JOSEException {
+        RaProfile defaultRaProfile = raProfileRepository.findByName(RA_PROFILE_NAME).orElseThrow();
+        RaProfile nonDefaultRaProfile = new RaProfile();
+        nonDefaultRaProfile.setEnabled(true);
+        nonDefaultRaProfile.setName(RA_REGISTERED_RA_PROFILE_NAME);
+        nonDefaultRaProfile.setAuthorityInstanceReference(defaultRaProfile.getAuthorityInstanceReference());
+        nonDefaultRaProfile.setAcmeProfile(defaultRaProfile.getAcmeProfile());
+        raProfileRepository.save(nonDefaultRaProfile);
+
+        RSAKey accountKey = new RSAKeyGenerator(2048).generate();
+        AcmeAccount account = new AcmeAccount();
+        account.setStatus(AccountStatus.VALID);
+        account.setEnabled(true);
+        account.setAccountId(RA_REGISTERED_ACCOUNT_ID);
+        account.setTermsOfServiceAgreed(true);
+        account.setAcmeProfile(defaultRaProfile.getAcmeProfile());
+        account.setRaProfile(nonDefaultRaProfile);
+        account.setPublicKey(Base64.getEncoder().encodeToString(accountKey.toPublicKey().getEncoded()));
+        acmeAccountRepository.save(account);
+        return new RSASSASigner(accountKey);
+    }
+
+    private String listOrdersOfRaRegisteredAccount(JWSSigner signer, String profileUri, URI requestUri)
+            throws JOSEException {
+        return signedAs(signer, profileUri + "/acct/" + RA_REGISTERED_ACCOUNT_ID,
+                AcmeTestUtil.saveFreshNonce(acmeNonceRepository), "", requestUri);
     }
 
     private static void assertRefusedAsMalformedPayload(AcmeProblemDocumentException refused) {
@@ -3283,7 +4245,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         outerJws
                 .sign(new JWSHeader.Builder(selectSigningAlgorithm(accountKey))
                         .keyID(account)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), createSigner(accountKey));
         return outerJws.serializeFlattened();
@@ -3302,4 +4264,33 @@ class AcmeServiceITest extends BaseSpringBootTest {
                 .of(named("text that is not a timestamp", "not-a-date"), named("an empty string", ""),
                         named("an instant from before the Gregorian calendar", "1500-03-10T12:00:00Z"));
     }
+
+    private String saveNonceExpiredAMinuteAgo() {
+        AcmeNonce expired = new AcmeNonce();
+        expired.setNonce("expired-nonce-" + UUID.randomUUID());
+        expired.setCreated(Date.from(Instant.now().minus(61, ChronoUnit.MINUTES)));
+        expired.setExpires(Date.from(Instant.now().minus(1, ChronoUnit.MINUTES)));
+        acmeNonceRepository.save(expired);
+        return expired.getNonce();
+    }
+
+    private void assertRefusedAsBadNonce(AcmeProblemDocumentException refused) {
+        assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.BAD_NONCE);
+        String freshNonce = refused.getAdditionalHeaders().get(AcmeConstants.NONCE_HEADER_NAME);
+        assertThat(acmeNonceRepository.findByNonce(freshNonce)).isPresent();
+    }
+
+    private static MockHttpServletRequest currentRequest() {
+        return (MockHttpServletRequest) ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes())
+                .getRequest();
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
 }
