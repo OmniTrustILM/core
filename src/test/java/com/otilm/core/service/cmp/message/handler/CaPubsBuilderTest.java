@@ -731,6 +731,32 @@ class CaPubsBuilderTest {
     }
 
     @Test
+    void rejects_whenAnAncestorsDirectoryNameConstraintsDoNotAllowAnIntermediate() throws Exception {
+        // given — the ancestor permits the leaf's name but not the name of the CA between them
+        var onlyExampleOrganization = new GeneralName(new X500Name("O=example"));
+        PkiFixtures.Ca ancestor = PkiFixtures
+                .intermediateCaPermitting(ROOT_CA, "caPubs ancestor", onlyExampleOrganization);
+        PkiFixtures.Ca outsideIntermediate = PkiFixtures.intermediateCa(ancestor, "caPubs outside");
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.VALID,
+                PkiFixtures.clientCertificateFor(outsideIntermediate, "O=example,CN=device"));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID))
+                .thenReturn(CertificateValidationStatus.VALID);
+        CertificateDetail intermediateDto = buildCertificateDto(CertificateValidationStatus.VALID);
+        intermediateDto.setCertificateContent(encode(outsideIntermediate.certificate()));
+        CertificateDetail ancestorDto = buildCertificateDto(CertificateValidationStatus.VALID);
+        ancestorDto.setCertificateContent(encode(ancestor.certificate()));
+        stubIssuers(intermediateDto, ancestorDto, buildCertificateDto(CertificateValidationStatus.VALID));
+
+        // when
+        ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThatThrownBy(build)
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("name constraints");
+    }
+
+    @Test
     void rejects_whenAnIssuersNameConstraintsSetSubtreeBounds() throws Exception {
         // given
         GeneralName exampleCom = new GeneralName(GeneralName.dNSName, "example.com");
