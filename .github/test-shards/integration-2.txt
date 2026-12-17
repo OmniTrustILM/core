@@ -2,6 +2,7 @@ com/otilm/core/integration/ApplicationITest.java
 com/otilm/core/integration/api/tsp/TspControllerITest.java
 com/otilm/core/integration/api/tsp/TspSigningProfileControllerITest.java
 com/otilm/core/integration/api/web/SchedulerControllerHttpITest.java
+com/otilm/core/integration/api/web/SchedulerCronExpressionHttpITest.java
 com/otilm/core/integration/attribute/AttributeSchemaVersionUpgradeITest.java
 com/otilm/core/integration/attribute/CvcRequestAttributesRegistrationITest.java
 com/otilm/core/integration/auth/oauth2/OAuth2LoginControllerITest.java

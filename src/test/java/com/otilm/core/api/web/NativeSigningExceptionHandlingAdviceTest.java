@@ -3,6 +3,8 @@ package com.otilm.core.api.web;
 import com.otilm.api.exception.ConnectorCommunicationException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.model.common.ErrorMessageDto;
+import com.otilm.api.model.common.error.ProblemCauseDto;
+import com.otilm.api.model.common.error.ProblemDto;
 import com.otilm.core.signing.engine.error.SigningEngineException;
 import com.otilm.core.signing.engine.error.SigningEngineFailure;
 import io.netty.handler.timeout.ReadTimeoutException;
@@ -20,6 +22,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 
@@ -42,13 +45,48 @@ class NativeSigningExceptionHandlingAdviceTest {
         // given — a failure carrying operator detail and a client message
 
         // when
-        ResponseEntity<Object> response = handle(inputFailure);
+        ResponseEntity<?> response = handle(inputFailure);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
-        assertThat(response.getBody()).isEqualTo(List.of(CLIENT));
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(response.getBody())
+                .isInstanceOfSatisfying(ProblemDto.class, problem -> assertThat(problem.getDetail()).isEqualTo(CLIENT));
         assertThat(String.valueOf(response.getBody())).doesNotContain(OPERATOR_ONLY_DETAIL);
         assertThat(response.getHeaders().getFirst("Retry-After")).isNull();
+    }
+
+    @Test
+    void answers422WithTheClientMessageAsANamelessCause_whenTheRefusalHasNoCauses() {
+        // given — a refusal reporting no causes
+
+        // when
+        ResponseEntity<?> response = handle(SigningEngineFailure.INVALID_INPUT);
+
+        // then
+        assertThat(response.getBody())
+                .isInstanceOfSatisfying(ProblemDto.class,
+                        problem -> assertThat(problem.getCauses()).singleElement().satisfies(cause -> {
+                            assertThat(cause.getName()).isNull();
+                            assertThat(cause.getReason()).isEqualTo(CLIENT);
+                        }));
+    }
+
+    @Test
+    void answers422ListingTheRefusalsCauses_whenTheRefusalReportsThem() {
+        // given
+        var refusedAttribute = new ProblemCauseDto("visibleSignature", "no placement mode is set");
+        refusedAttribute.setFillableBy("visible_signature_placement");
+        SigningEngineException refusal = new SigningEngineException(SigningEngineFailure.INVALID_INPUT, OPERATOR, null,
+                CLIENT, List.of(refusedAttribute));
+
+        // when
+        ResponseEntity<?> response = advice.handleSigningEngineException(refusal);
+
+        // then
+        assertThat(response.getBody())
+                .isInstanceOfSatisfying(ProblemDto.class,
+                        problem -> assertThat(problem.getCauses()).containsExactly(refusedAttribute));
     }
 
     @ParameterizedTest
@@ -57,7 +95,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         // given — a failure carrying operator detail and a client message
 
         // when
-        ResponseEntity<Object> response = handle(downstreamFault);
+        ResponseEntity<?> response = handle(downstreamFault);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
@@ -74,7 +112,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         ConnectorCommunicationException unreachableConnector = createCommunicationFailure(refusedConnection);
 
         // when
-        ResponseEntity<Object> response = handle(SigningEngineFailure.SIGNER_FAULT, unreachableConnector);
+        ResponseEntity<?> response = handle(SigningEngineFailure.SIGNER_FAULT, unreachableConnector);
 
         // then
         assertConnectorUnavailable(response);
@@ -88,7 +126,7 @@ class NativeSigningExceptionHandlingAdviceTest {
                 createCommunicationFailure(noAnswerInTime));
 
         // when
-        ResponseEntity<Object> response = handle(SigningEngineFailure.CONNECTOR_FAULT, wrappedUnreachableConnector);
+        ResponseEntity<?> response = handle(SigningEngineFailure.CONNECTOR_FAULT, wrappedUnreachableConnector);
 
         // then
         assertConnectorUnavailable(response);
@@ -101,7 +139,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         ConnectorCommunicationException unreadableResponse = createCommunicationFailure(unreadableBody);
 
         // when
-        ResponseEntity<Object> response = handle(SigningEngineFailure.SIGNER_FAULT, unreadableResponse);
+        ResponseEntity<?> response = handle(SigningEngineFailure.SIGNER_FAULT, unreadableResponse);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
@@ -116,7 +154,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         var unexpectedContentType = new ConnectorCommunicationException(CONNECTOR_TEXT, null);
 
         // when
-        ResponseEntity<Object> response = handle(SigningEngineFailure.CONNECTOR_FAULT, unexpectedContentType);
+        ResponseEntity<?> response = handle(SigningEngineFailure.CONNECTOR_FAULT, unexpectedContentType);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
@@ -131,7 +169,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         var connectorRefusal = new ConnectorException("connector answered 500");
 
         // when
-        ResponseEntity<Object> response = handle(SigningEngineFailure.CONNECTOR_FAULT, connectorRefusal);
+        ResponseEntity<?> response = handle(SigningEngineFailure.CONNECTOR_FAULT, connectorRefusal);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
@@ -145,7 +183,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         ConnectorCommunicationException unreachableConnector = createCommunicationFailure(refusedConnection);
 
         // when
-        ResponseEntity<Object> response = handle(SigningEngineFailure.INVALID_INPUT, unreachableConnector);
+        ResponseEntity<?> response = handle(SigningEngineFailure.INVALID_INPUT, unreachableConnector);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
@@ -157,7 +195,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         // given — a failure carrying operator detail and a client message
 
         // when
-        ResponseEntity<Object> response = handle(SigningEngineFailure.TIME_UNAVAILABLE);
+        ResponseEntity<?> response = handle(SigningEngineFailure.TIME_UNAVAILABLE);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
@@ -173,7 +211,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         ConnectorCommunicationException unreachableConnector = createCommunicationFailure(refusedConnection);
 
         // when
-        ResponseEntity<Object> response = advice.handleConnectorCommunicationException(unreachableConnector);
+        ResponseEntity<?> response = advice.handleConnectorCommunicationException(unreachableConnector);
 
         // then
         assertConnectorUnavailable(response);
@@ -186,7 +224,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         ConnectorCommunicationException unreachableConnector = createCommunicationFailure(transportFailure);
 
         // when
-        ResponseEntity<Object> response = advice.handleConnectorCommunicationException(unreachableConnector);
+        ResponseEntity<?> response = advice.handleConnectorCommunicationException(unreachableConnector);
 
         // then
         assertConnectorUnavailable(response);
@@ -198,7 +236,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         var unexpectedContentType = new ConnectorCommunicationException(CONNECTOR_TEXT, null);
 
         // when
-        ResponseEntity<Object> response = advice.handleConnectorCommunicationException(unexpectedContentType);
+        ResponseEntity<?> response = advice.handleConnectorCommunicationException(unexpectedContentType);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
@@ -215,7 +253,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         // given — a failure carrying operator detail and a client message
 
         // when
-        ResponseEntity<Object> response = handle(platformFailure);
+        ResponseEntity<?> response = handle(platformFailure);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -232,11 +270,13 @@ class NativeSigningExceptionHandlingAdviceTest {
         var refusal = new SigningEngineException(SigningEngineFailure.INVALID_INPUT, OPERATOR, noClientMessage);
 
         // when
-        ResponseEntity<Object> response = advice.handleSigningEngineException(refusal);
+        ResponseEntity<?> response = advice.handleSigningEngineException(refusal);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
-        assertThat(response.getBody()).isEqualTo(List.of("The request was refused."));
+        assertThat(response.getBody())
+                .isInstanceOfSatisfying(ProblemDto.class,
+                        problem -> assertThat(problem.getDetail()).isEqualTo("The request was refused."));
     }
 
     @Test
@@ -246,7 +286,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         var stepFailure = new SigningEngineException(SigningEngineFailure.STEP_FAILED, OPERATOR, noClientMessage);
 
         // when
-        ResponseEntity<Object> response = advice.handleSigningEngineException(stepFailure);
+        ResponseEntity<?> response = advice.handleSigningEngineException(stepFailure);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -261,7 +301,7 @@ class NativeSigningExceptionHandlingAdviceTest {
         // given — a failure carrying operator detail and a client message
 
         // when
-        ResponseEntity<Object> response = handle(failure);
+        ResponseEntity<?> response = handle(failure);
 
         // then
         assertThat(response.getStatusCode()).matches(HttpStatusCode::isError, "an error status");
@@ -276,11 +316,14 @@ class NativeSigningExceptionHandlingAdviceTest {
                 CLIENT).withItem(failedItem);
 
         // when
-        ResponseEntity<Object> response = advice.handleSigningEngineException(refusal);
+        ResponseEntity<?> response = advice.handleSigningEngineException(refusal);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
-        assertThat(response.getBody()).isEqualTo(List.of("Item '" + failedItem + "': " + CLIENT));
+        assertThat(response.getBody()).isInstanceOfSatisfying(ProblemDto.class, problem -> {
+            assertThat(problem.getItemIdentifier()).isEqualTo(failedItem);
+            assertThat(problem.getDetail()).isEqualTo("Item '" + failedItem + "': " + CLIENT);
+        });
     }
 
     @Test
@@ -291,7 +334,7 @@ class NativeSigningExceptionHandlingAdviceTest {
                 CLIENT).withItem(failedItem);
 
         // when
-        ResponseEntity<Object> response = advice.handleSigningEngineException(signerFault);
+        ResponseEntity<?> response = advice.handleSigningEngineException(signerFault);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
@@ -310,7 +353,7 @@ class NativeSigningExceptionHandlingAdviceTest {
                 unreachableConnector, CLIENT).withItem(failedItem);
 
         // when
-        ResponseEntity<Object> response = advice.handleSigningEngineException(signerFault);
+        ResponseEntity<?> response = advice.handleSigningEngineException(signerFault);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
@@ -321,11 +364,11 @@ class NativeSigningExceptionHandlingAdviceTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private ResponseEntity<Object> handle(SigningEngineFailure failure) {
+    private ResponseEntity<?> handle(SigningEngineFailure failure) {
         return advice.handleSigningEngineException(new SigningEngineException(failure, OPERATOR, CLIENT));
     }
 
-    private ResponseEntity<Object> handle(SigningEngineFailure failure, Throwable cause) {
+    private ResponseEntity<?> handle(SigningEngineFailure failure, Throwable cause) {
         return advice.handleSigningEngineException(new SigningEngineException(failure, OPERATOR, cause, CLIENT));
     }
 
@@ -346,7 +389,7 @@ class NativeSigningExceptionHandlingAdviceTest {
                         named("connection pool exhausted", new PoolAcquirePendingLimitException()));
     }
 
-    private static void assertConnectorUnavailable(ResponseEntity<Object> response) {
+    private static void assertConnectorUnavailable(ResponseEntity<?> response) {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("30");
         assertThat(response.getBody())

@@ -129,7 +129,8 @@ public class CbomAssetSyncStateWriter {
      * publish again when this CBOM already completed an ingest.
      *
      * @param writtenSources asset UUIDs written by this ingest, checked again to detect a concurrent withdrawal
-     * @return 1 if the row was marked SYNCED, 0 if ineligible or a written source is missing
+     * @return 1 if the row was marked SYNCED, 0 if ineligible, a written source is missing or an earlier revision still
+     * contributes sources
      */
     @Transactional
     public int markSynced(UUID cbomUuid, OffsetDateTime syncedAt, Set<UUID> writtenSources) {
@@ -144,6 +145,10 @@ public class CbomAssetSyncStateWriter {
         clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
         if (!writtenSources.isEmpty()
                 && !sourceRepository.containsAllSources(cbomUuid, writtenSources.toArray(UUID[]::new))) {
+            return 0;
+        }
+        // An earlier ingest can reattach sources after our supersession withdrawal. A retry withdraws them again.
+        if (!cbomRepository.findSupersededVersionUuids(cbomUuid).isEmpty()) {
             return 0;
         }
         boolean completedBefore = cbomRepository.hasCompletedAssetSync(cbomUuid);

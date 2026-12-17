@@ -1943,6 +1943,12 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
             assetSyncStateWriter.markFailed(cbom.getUuid(), "the document could not be read (see the Core log)");
             return;
         }
+        if (cbom.isAssetIdentityRepairPending() && (!cbom.getSerialNumber().equals(document.get("serialNumber"))
+                || !Integer.toString(cbom.getVersion()).equals(Objects.toString(document.get("version"), null)))) {
+            assetSyncStateWriter.markFailed(cbom.getUuid(), "the CBOM Repository returned a different revision");
+            run.ingestFailed++;
+            return;
+        }
         countIngest(assetIngestService.ingest(cbom.getUuid(), document, run.startedAt, run.policy), run);
     }
 

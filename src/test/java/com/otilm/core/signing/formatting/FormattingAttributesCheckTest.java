@@ -38,6 +38,20 @@ class FormattingAttributesCheckTest {
     }
 
     @Test
+    void returnsAnUndefinedNameOnce_whenItIsConfiguredTwice() {
+        // given
+        var undefinedName = "data_retiredPolicy";
+        List<BaseAttribute> definitions = List.of(stringDefinition("data_formattingPolicy"));
+        List<RequestAttribute> attributes = List.of(stringAttribute(undefinedName), stringAttribute(undefinedName));
+
+        // when
+        List<String> undefined = FormattingAttributesCheck.undefinedNames(definitions, attributes);
+
+        // then
+        assertThat(undefined).containsExactly(undefinedName);
+    }
+
+    @Test
     void acceptsAConfiguredName_whenTheFormatterPublishesAGroup() {
         // given — a group's members are known only once its callback runs
         List<BaseAttribute> definitions = List.of(group("group_formattingPolicies"));

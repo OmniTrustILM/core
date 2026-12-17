@@ -28,6 +28,7 @@ public class NativeSigningControllerImpl implements NativeSigningController {
     }
 
     @Override
+    @AnswersProblemDto
     @AuditLogged(module = Module.SIGNING, resource = Resource.SIGNING_RECORD,
             affiliatedResource = Resource.SIGNING_PROFILE, operation = Operation.SIGN)
     public SignDocumentResponseDto signDocument(@LogResource(uuid = true, affiliated = true) UUID signingProfileUuid,
@@ -36,6 +37,7 @@ public class NativeSigningControllerImpl implements NativeSigningController {
     }
 
     @Override
+    @AnswersProblemDto
     @AuditLogged(module = Module.SIGNING, resource = Resource.SIGNING_RECORD,
             affiliatedResource = Resource.SIGNING_PROFILE, operation = Operation.SIGN)
     public SignRawResponseDto signRaw(@LogResource(uuid = true, affiliated = true) UUID signingProfileUuid,

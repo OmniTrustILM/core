@@ -29,6 +29,9 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
     @Query("SELECT COUNT(c) > 0 FROM Cbom c WHERE c.uuid = :uuid AND c.assetsSyncedAt IS NOT NULL")
     boolean hasCompletedAssetSync(@Param("uuid") UUID uuid);
 
+    @Query("SELECT COUNT(c) > 0 FROM Cbom c WHERE c.uuid = :uuid AND c.assetIdentityRepairPending = true")
+    boolean hasPendingAssetIdentityRepair(@Param("uuid") UUID uuid);
+
     @Query("""
             SELECT c2
             FROM Cbom c1
@@ -73,11 +76,12 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
      * <b>Ingested, not merely stored.</b> The write-off this answers is irreversible -- nothing in this application
      * moves a superseded row from {@code SYNCED} back to {@code PENDING}, and a migration that re-offers synced rows
      * re-offers only revisions that still contribute sources -- so it has to be earned by the newer revision actually
-     * contributing, not by its header row existing. After the upgrade that introduced the column every pre-existing row
-     * defaults to {@code PENDING}, which means a serial's revisions are commonly all unsynced at once: writing the
-     * older ones off against a newer row whose document turns out to be unreadable would leave the serial number
-     * contributing nothing at all, where before it contributed a stale-but-present inventory. The withdrawal half of
-     * supersession is already driven by a successful ingest, and this is the same test on the other half.
+     * contributing, not by its header row existing. A later revision requeued for replay still supersedes earlier
+     * revisions when it has a successful sync timestamp. After the upgrade that introduced the column every
+     * pre-existing row defaults to {@code PENDING}, which means a serial's revisions are commonly all unsynced at once:
+     * writing the older ones off against a newer row whose document turns out to be unreadable would leave the serial
+     * number contributing nothing at all, where before it contributed a stale-but-present inventory. The withdrawal
+     * half of supersession is already driven by a successful ingest, and this is the same test on the other half.
      */
     @Query("""
             SELECT COUNT(newer) > 0
@@ -85,7 +89,7 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
             JOIN Cbom newer
                 ON newer.serialNumber = self.serialNumber
             WHERE self.uuid = :uuid AND newer.version > self.version
-              AND newer.assetSyncState = :ingested
+              AND (newer.assetSyncState = :ingested OR newer.assetsSyncedAt IS NOT NULL)
             """)
     boolean hasIngestedLaterVersion(@Param("uuid") UUID uuid, @Param("ingested") CbomAssetSyncState ingested);
 
@@ -279,7 +283,10 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
             SET c.assetSyncState = :state,
                 c.assetSyncError = :error,
                 c.assetSyncAttemptedAt = CURRENT_TIMESTAMP,
-                c.assetsSyncedAt = COALESCE(:syncedAt, c.assetsSyncedAt)
+                c.assetsSyncedAt = COALESCE(:syncedAt, c.assetsSyncedAt),
+                c.assetIdentityRepairPending = CASE
+                    WHEN :state = com.otilm.api.model.core.cbom.CbomAssetSyncState.SYNCED THEN false
+                    ELSE c.assetIdentityRepairPending END
             WHERE c.uuid = :uuid
               AND (:expectedStates IS NULL OR c.assetSyncState IN :expectedStates)
             """)
@@ -308,6 +315,7 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
             UPDATE Cbom c
                SET c.assetSyncState = :state,
                    c.assetSyncError = null,
+                   c.assetIdentityRepairPending = false,
                    c.assetSyncAttemptedAt = CURRENT_TIMESTAMP,
                    c.assetsSyncedAt = COALESCE(:syncedAt, c.assetsSyncedAt)
              WHERE c.uuid = :uuid
@@ -317,7 +325,7 @@ public interface CbomRepository extends SecurityFilterRepository<Cbom, UUID> {
                    SELECT newer.uuid FROM Cbom newer
                    WHERE newer.serialNumber = c.serialNumber
                      AND newer.version > c.version
-                     AND newer.assetSyncState = :state)
+                     AND (newer.assetSyncState = :state OR newer.assetsSyncedAt IS NOT NULL))
             """)
     int updateAssetSyncStateUnlessError(@Param("uuid") UUID uuid, @Param("state") CbomAssetSyncState state,
             @Param("syncedAt") OffsetDateTime syncedAt, @Param("notOverError") String notOverError);
