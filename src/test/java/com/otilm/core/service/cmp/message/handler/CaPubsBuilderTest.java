@@ -180,7 +180,7 @@ class CaPubsBuilderTest {
     }
 
     @Test
-    void readsTheIssuers_afterWaitingForTheIssuedCertificatesValidation() throws Exception {
+    void readsTheIssuersAfterValidation_whenTheIssuedCertificateIsNotChecked() throws Exception {
         // given
         Certificate leaf = buildLeafCertificate(CertificateValidationStatus.NOT_CHECKED);
         when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.NOT_CHECKED))
@@ -402,6 +402,29 @@ class CaPubsBuilderTest {
 
         // then
         assertThatThrownBy(build).isInstanceOf(CmpCrmfValidationException.class).hasMessageContaining("did not sign");
+    }
+
+    @Test
+    void rejects_whenAnIntermediateIsMarkedAsNotTrusted() throws Exception {
+        // given — the intermediate is still VALID: the revalidation that updates the status has not run yet
+        PkiFixtures.Ca intermediate = PkiFixtures.intermediateCa(ROOT_CA, "caPubs distrusted CA");
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.VALID,
+                PkiFixtures.clientCertificateFor(intermediate, "CN=device"));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID))
+                .thenReturn(CertificateValidationStatus.VALID);
+        X509CertificateDetail distrusted = (X509CertificateDetail) buildCertificateDto(
+                CertificateValidationStatus.VALID);
+        distrusted.setCertificateContent(encode(intermediate.certificate()));
+        distrusted.setTrustedCa(false);
+        stubIssuers(distrusted, buildCertificateDto(CertificateValidationStatus.VALID));
+
+        // when
+        ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThatThrownBy(build)
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("marked as not trusted");
     }
 
     @Test

@@ -387,14 +387,6 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
         return ((ErrorMsgContent) response.getBody().getContent()).getPKIStatusInfo().getFailInfo().intValue();
     }
 
-    private void attachRequest(UUID certificateUuid, UUID requestUuid) {
-        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            Certificate certificate = certificateRepository.findByUuid(certificateUuid).orElseThrow();
-            certificate.setCertificateRequestUuid(requestUuid);
-            certificateRepository.save(certificate);
-        });
-    }
-
     /**
      * The issued certificate the poll returns once issuance finishes. Persists a backing row so the dispatcher's
      * by-UUID chain lookup resolves, but returns a detached twin carrying a plain (non-proxy) CertificateContent, so
@@ -765,6 +757,14 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
         cmpProfile.setResponseProtectionMethod(ProtectionMethod.SIGNATURE);
         cmpProfile.setSigningCertificate(signingCertificate);
         cmpProfile = cmpProfileRepository.saveAndFlush(cmpProfile);
+    }
+
+    private void attachRequest(UUID certificateUuid, UUID requestUuid) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            Certificate certificate = certificateRepository.findByUuid(certificateUuid).orElseThrow();
+            certificate.setCertificateRequestUuid(requestUuid);
+            certificateRepository.save(certificate);
+        });
     }
 
     private static CryptographicKeyItem findItem(CryptographicKey key, KeyType type) {
