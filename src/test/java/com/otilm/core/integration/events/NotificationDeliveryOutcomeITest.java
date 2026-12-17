@@ -7,6 +7,9 @@ import com.otilm.api.model.client.notification.NotificationProfileRequestDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.other.ResourceEvent;
+import com.otilm.api.model.core.workflows.ExecutionItemRequestDto;
+import com.otilm.api.model.core.workflows.ExecutionRequestDto;
+import com.otilm.api.model.core.workflows.ExecutionType;
 import com.otilm.api.model.core.workflows.NotificationDeliveryStatus;
 import com.otilm.api.model.core.workflows.TriggerType;
 import com.otilm.core.dao.entity.Connector;
@@ -21,6 +24,7 @@ import com.otilm.core.dao.repository.workflows.TriggerHistoryRepository;
 import com.otilm.core.dao.repository.workflows.TriggerRepository;
 import com.otilm.core.messaging.jms.listeners.NotificationListener;
 import com.otilm.core.messaging.model.NotificationMessage;
+import com.otilm.core.service.ActionExternalService;
 import com.otilm.core.service.NotificationProfileExternalService;
 import com.otilm.core.service.TriggerInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -55,6 +59,8 @@ class NotificationDeliveryOutcomeITest extends BaseSpringBootTest {
     private TriggerHistoryNotificationRepository triggerHistoryNotificationRepository;
     @Autowired
     private TriggerInternalService triggerService;
+    @Autowired
+    private ActionExternalService actionService;
 
     private WireMockServer mockServer;
     private UUID connectorUuid;
@@ -197,6 +203,28 @@ class NotificationDeliveryOutcomeITest extends BaseSpringBootTest {
     }
 
     @Test
+    void resolvesPendingOutcomeOfItsExecution_whenExecutionStillExists() throws Exception {
+        // given
+        UUID profileUuid = createWebhookProfile("workingWebhook");
+        UUID executionUuid = createNotificationExecution(profileUuid);
+        triggerService
+                .createPendingTriggerHistoryNotifications(triggerHistoryUuid, executionUuid, List.of(profileUuid));
+
+        // when
+        triggerService
+                .recordTriggerHistoryNotificationOutcome(triggerHistoryUuid, executionUuid, profileUuid,
+                        NotificationDeliveryStatus.DELIVERED, null);
+
+        // then
+        List<TriggerHistoryNotification> outcomes = triggerHistoryNotificationRepository
+                .findByTriggerHistoryUuid(triggerHistoryUuid);
+        assertThat(outcomes).singleElement().satisfies(outcome -> {
+            assertThat(outcome.getStatus()).isEqualTo(NotificationDeliveryStatus.DELIVERED);
+            assertThat(outcome.getExecutionUuid()).isEqualTo(executionUuid);
+        });
+    }
+
+    @Test
     void resolvesPendingOutcome_whenItsProfileWasDeletedSinceDispatch() {
         // given
         // Deleting a notification profile clears the reference of its pending outcome.
@@ -237,6 +265,17 @@ class NotificationDeliveryOutcomeITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private UUID createNotificationExecution(UUID notificationProfileUuid) throws Exception {
+        ExecutionItemRequestDto item = new ExecutionItemRequestDto();
+        item.setNotificationProfileUuid(notificationProfileUuid.toString());
+        ExecutionRequestDto request = new ExecutionRequestDto();
+        request.setName("notifyByWebhook");
+        request.setResource(Resource.CERTIFICATE);
+        request.setType(ExecutionType.SEND_NOTIFICATION);
+        request.setItems(List.of(item));
+        return UUID.fromString(actionService.createExecution(request).getUuid());
+    }
 
     private void savePendingOutcomeWithoutReferences() {
         TriggerHistoryNotification pending = new TriggerHistoryNotification();
