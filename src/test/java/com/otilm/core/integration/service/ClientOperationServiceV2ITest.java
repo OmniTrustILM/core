@@ -235,6 +235,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.ProducerCallback;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.concurrent.DelegatingSecurityContextExecutorService;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -5920,7 +5921,132 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             assertStillRegisteredWithoutARequest();
         }
 
+        @Test
+        void attachesARequestSignedWithTheKey_whenCompletedWithAKeyInsteadOfARequest() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            var requestSignedWithTheKey = Base64
+                    .getEncoder()
+                    .encodeToString(CertificateRequestUtils
+                            .createCertificateRequest(SAMPLE_PKCS10, CertificateRequestFormat.PKCS10)
+                            .getEncoded());
+
+            // when
+            clientOperationService.issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            Certificate registration = certificateRepository
+                    .findByUuid(UUID.fromString(registrationUuid))
+                    .orElseThrow();
+            CertificateRequestEntity attached = certificateRequestRepository
+                    .findById(registration.getCertificateRequestUuid())
+                    .orElseThrow();
+            assertThat(attached.getContent()).isEqualTo(requestSignedWithTheKey);
+            assertThat(attached.getKeyUuid()).isEqualTo(key.getUuid());
+            assertThat(registration.getKeyUuid()).isEqualTo(key.getUuid());
+            verify(actionProducer).produceMessage(any());
+        }
+
+        @Test
+        void storesTheSignatureAttributesUnderTheKeysConnector_whenCompletedWithAKey() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+
+            // when
+            clientOperationService.issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            CertificateDetail detail = certificateExternalService
+                    .getCertificate(SecuredUUID.fromString(registrationUuid));
+            assertThat(describe(detail.getCertificateRequest().getSignatureAttributes()))
+                    .isEqualTo(SHA256_WITH_RSA_FIELDS);
+        }
+
+        @Test
+        void refusesTheCompletion_whenItNamesAKeyWithoutItsTokenProfile() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            completion.setTokenProfileUuid(null);
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("A certificate signing request is required");
+            assertStillRegisteredWithoutARequest();
+        }
+
+        @Test
+        void signsNothingWithTheKey_whenTheCallerMayNotCreateCertificates() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.CREATE);
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete).isInstanceOf(AccessDeniedException.class);
+            verify(cryptographicOperationService, never())
+                    .generateCsr(any(), any(), any(), any(), any(), any(), any(), any());
+            assertStillRegisteredWithoutARequest();
+        }
+
+        @Test
+        void refusesTheCompletion_whenTheAttributesOfTheRequestToBuildAreInvalid() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            var unknownAttributeName = "notARequestAttribute";
+            completion
+                    .setCsrAttributes(List
+                            .of(new RequestAttributeV3(UUID.randomUUID(), unknownAttributeName,
+                                    AttributeContentType.STRING, List.of(new StringAttributeContentV3("value")))));
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(unknownAttributeName);
+            assertStillRegisteredWithoutARequest();
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        /** A completion as the administration sends it for an existing key: an empty request beside the key. */
+        private static ClientCertificateIssueRequestDto createKeyCompletionRequest(CryptographicKey key) {
+            ClientCertificateIssueRequestDto completion = new ClientCertificateIssueRequestDto();
+            completion.setRequest("");
+            completion.setKeyUuid(key.getUuid());
+            completion.setTokenProfileUuid(key.getTokenProfileUuid());
+            completion.setCsrAttributes(commonName("registered-device"));
+            completion.setSignatureAttributes(sha256WithRsa());
+            completion.setAttributes(List.of());
+            return completion;
+        }
+
+        private CryptographicKey persistSigningKey() throws Exception {
+            TokenInstanceReference token = persistV2Token();
+            CryptographicKey key = persistV2Key(token);
+            when(cryptographicOperationService.validateAttributesAndGetSchema(eq(key.getUuid()), anyList()))
+                    .thenReturn(signatureAlgorithmSchema(token.getConnectorUuid()));
+            when(cryptographicOperationService
+                    .generateCsr(eq(key.getUuid()), eq(key.getTokenProfileUuid()), any(), any(), anyList(), any(),
+                            any(), any()))
+                    .thenReturn(SAMPLE_PKCS10);
+            return key;
+        }
 
         private static ClientCertificateIssueRequestDto createCompletionRequest() {
             ClientCertificateIssueRequestDto completion = new ClientCertificateIssueRequestDto();
