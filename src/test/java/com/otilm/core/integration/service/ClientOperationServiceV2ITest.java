@@ -5469,7 +5469,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             // when
             clientOperationService
                     .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
-                            certificate.getUuid().toString(), revocationRequest());
+                            certificate.getUuid().toString(), createRevocationRequest());
 
             // then
             assertThat(transactionActiveWhenQueued).containsExactly(false);
@@ -5508,7 +5508,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             boolean connectedWhileTheAuthorityAnswers;
             try (ExecutorService revoker = new DelegatingSecurityContextExecutorService(
                     Executors.newSingleThreadExecutor())) {
-                Future<List<Exception>> revoke = revoker.submit(RevokeQueueing.this::revokeIgnoringRefusal);
+                Future<List<Exception>> revoke = revoker.submit(this::revokeIgnoringRefusal);
                 responseGate.awaitHeld();
                 connectedWhileTheAuthorityAnswers = revokingSession
                         .get()
@@ -5537,7 +5537,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             // when
             clientOperationService
                     .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
-                            certificate.getUuid().toString(), revocationRequest());
+                            certificate.getUuid().toString(), createRevocationRequest());
 
             // then
             assertThat(definitionsCommittedWhenQueued).containsExactly(1);
@@ -5600,14 +5600,15 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             try {
                 clientOperationService
                         .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(),
-                                raProfile.getSecuredUuid(), certificate.getUuid().toString(), revocationRequest());
+                                raProfile.getSecuredUuid(), certificate.getUuid().toString(),
+                                createRevocationRequest());
                 return List.of();
             } catch (Exception refusal) {
                 return List.of(refusal);
             }
         }
 
-        private static ClientCertificateRevocationDto revocationRequest() {
+        private static ClientCertificateRevocationDto createRevocationRequest() {
             ClientCertificateRevocationDto request = new ClientCertificateRevocationDto();
             request.setAttributes(List.of());
             return request;

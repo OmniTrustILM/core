@@ -115,7 +115,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         certificate = aCertificate()
                 .withSerialNumber(SERIAL_NUMBER)
                 .withIssuerDn(ISSUER_DN)
-                .withIssuerDnNormalized(normalized(ISSUER_DN))
+                .withIssuerDnNormalized(normalizeIssuerDn(ISSUER_DN))
                 .withState(CertificateState.ISSUED)
                 .withValidationStatus(CertificateValidationStatus.VALID)
                 .withRaProfile(fixture.raProfile())
@@ -131,7 +131,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     @Test
-    void revokesTheRequestedCertificateOutsideATransaction() throws Exception {
+    void revokesTheRequestedCertificateOutsideATransaction_whenIntuneRequestsItsRevocation() throws Exception {
         // given
         var revoking = mock(ClientOperationInternalService.class);
         List<Boolean> transactionActiveWhenRevoking = new ArrayList<>();
@@ -144,7 +144,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         task.setClientOperationService(revoking);
 
         // when
-        try (MockedConstruction<IntuneRevocationClient> ignored = intuneRequestingRevocationOfTheCertificate()) {
+        try (MockedConstruction<IntuneRevocationClient> ignored = mockIntuneRequestingRevocationOfTheCertificate()) {
             task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
         }
 
@@ -161,15 +161,15 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         // when
         ScheduledTaskResult result;
         List<CARevocationResult> uploaded;
-        try (MockedConstruction<IntuneRevocationClient> intune = intuneRequestingRevocationOfTheCertificate()) {
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
             result = task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
-            uploaded = uploadedResults(intune.constructed().getFirst());
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
         // then
         assertThat(result.getStatus()).isEqualTo(SchedulerJobExecutionStatus.SUCCESS);
         assertThat(uploaded).singleElement().satisfies(revocation -> assertThat(revocation.succeeded).isTrue());
-        assertThat(queuedActions()).singleElement().isInstanceOfSatisfying(ActionMessage.class, action -> {
+        assertThat(captureQueuedActions()).singleElement().isInstanceOfSatisfying(ActionMessage.class, action -> {
             assertThat(action.getResourceAction()).isEqualTo(ResourceAction.REVOKE);
             assertThat(action.getResourceUuid()).isEqualTo(certificate.getUuid());
         });
@@ -186,9 +186,9 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
 
         // when
         List<CARevocationResult> uploaded;
-        try (MockedConstruction<IntuneRevocationClient> intune = intuneRequestingRevocationOfTheCertificate()) {
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
             task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
-            uploaded = uploadedResults(intune.constructed().getFirst());
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
         // then
@@ -204,9 +204,9 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
 
         // when
         List<CARevocationResult> uploaded;
-        try (MockedConstruction<IntuneRevocationClient> intune = intuneRequestingRevocationOfTheCertificate()) {
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
             task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
-            uploaded = uploadedResults(intune.constructed().getFirst());
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
         // then
@@ -226,9 +226,9 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
 
         // when
         List<CARevocationResult> uploaded;
-        try (MockedConstruction<IntuneRevocationClient> intune = intuneRequestingRevocationOfTheCertificate()) {
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
             task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
-            uploaded = uploadedResults(intune.constructed().getFirst());
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
         // then
@@ -248,9 +248,9 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
 
         // when
         List<CARevocationResult> uploaded;
-        try (MockedConstruction<IntuneRevocationClient> intune = intuneRequestingRevocationOfTheCertificate()) {
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
             task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
-            uploaded = uploadedResults(intune.constructed().getFirst());
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
         // then
@@ -279,13 +279,13 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
                         .willReturn(WireMock.okJson("true")));
     }
 
-    private List<Object> queuedActions() {
+    private List<Object> captureQueuedActions() {
         ArgumentCaptor<Object> sent = ArgumentCaptor.forClass(Object.class);
         verify(jmsTemplate).convertAndSend(anyString(), sent.capture(), any(MessagePostProcessor.class));
         return sent.getAllValues();
     }
 
-    private static MockedConstruction<IntuneRevocationClient> intuneRequestingRevocationOfTheCertificate() {
+    private static MockedConstruction<IntuneRevocationClient> mockIntuneRequestingRevocationOfTheCertificate() {
         var revocationRequest = new CARevocationRequest("request-context", SERIAL_NUMBER, ISSUER_DN, null);
         return mockConstruction(IntuneRevocationClient.class,
                 (client, context) -> when(client.DownloadCARevocationRequests(anyString(), anyInt(), any()))
@@ -293,14 +293,14 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<CARevocationResult> uploadedResults(IntuneRevocationClient client) throws Exception {
+    private static List<CARevocationResult> captureUploadedResults(IntuneRevocationClient client) throws Exception {
         ArgumentCaptor<List<CARevocationResult>> results = ArgumentCaptor.forClass(List.class);
         verify(client).UploadRevocationResults(anyString(), results.capture());
         return results.getValue();
     }
 
     /** Normalizes the issuer as the task does before looking the certificate up. */
-    private static String normalized(String issuerDn) {
+    private static String normalizeIssuerDn(String issuerDn) {
         byte[] encodedIssuer = new X500Principal(issuerDn, OidHandler.getCodeToOidMap()).getEncoded();
         return X500Name.getInstance(new PlatformX500NameStyle(true), encodedIssuer).toString();
     }

@@ -229,7 +229,7 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                 logger
                         .debug(MarkerFactory.getMarker("scheduleInfo"),
                                 "Certificate for Intune revocation processed successfully: UUID={}, serialNumber={}, fingerprint={}",
-                                certificate.uuid().toString(), certificate.serialNumber(), certificate.fingerprint());
+                                certificate.uuid(), certificate.serialNumber(), certificate.fingerprint());
             } catch (NotFoundException e) {
                 logger
                         .debug(MarkerFactory.getMarker("scheduleInfo"),
