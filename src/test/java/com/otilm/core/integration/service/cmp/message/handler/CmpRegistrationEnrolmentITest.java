@@ -387,11 +387,6 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
         return ((ErrorMsgContent) response.getBody().getContent()).getPKIStatusInfo().getFailInfo().intValue();
     }
 
-    /**
-     * The issued certificate the poll returns once issuance finishes. Persists a backing row so the dispatcher's
-     * by-UUID chain lookup resolves, but returns a detached twin carrying a plain (non-proxy) CertificateContent, so
-     * response-building can read the content without the seeding session (the test is not transactional).
-     */
     private void attachRequest(UUID certificateUuid, UUID requestUuid) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             Certificate certificate = certificateRepository.findByUuid(certificateUuid).orElseThrow();
@@ -400,6 +395,11 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
         });
     }
 
+    /**
+     * The issued certificate the poll returns once issuance finishes. Persists a backing row so the dispatcher's
+     * by-UUID chain lookup resolves, but returns a detached twin carrying a plain (non-proxy) CertificateContent, so
+     * response-building can read the content without the seeding session (the test is not transactional).
+     */
     private Certificate seedIssuedCertificate() throws Exception {
         KeyPair keyPair = CmpTestUtil.generateKeyPairEC();
         var holder = CmpTestUtil
