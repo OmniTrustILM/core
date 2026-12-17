@@ -7,6 +7,7 @@ import com.otilm.api.interfaces.client.v1.NotificationInstanceSyncApiClient;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.events.data.CbomSyncedEventData;
 import com.otilm.api.model.common.events.data.CertificateEventData;
+import com.otilm.api.model.common.events.data.CertificateNotCompliantEventData;
 import com.otilm.api.model.common.events.data.CertificateRegisteredEventData;
 import com.otilm.api.model.common.events.data.CertificateRenewalDueEventData;
 import com.otilm.api.model.common.events.data.CommentEventData;
@@ -581,6 +582,32 @@ class NotificationListenerTest {
                     .recordTriggerHistoryNotificationOutcome(eq(message.getTriggerHistoryUuid()), isNull(),
                             eq(version.getNotificationProfileUuid()), eq(NotificationDeliveryStatus.DELIVERED),
                             contains("Error in internal notification"));
+        }
+
+        @Test
+        void recordsFailedOutcomeWithReason_whenInternalOnlyProfileHasNoOwnerToNotify() {
+            // given
+            NotificationProfileVersion version = createVersion(null, null);
+            version.setRecipientType(RecipientType.OWNER);
+            version.setInternalNotification(true);
+            version.setNotificationInstanceRefUuid(null);
+            when(versionRepository
+                    .findTopByNotificationProfileUuidOrderByVersionDesc(version.getNotificationProfileUuid()))
+                    .thenReturn(Optional.of(version));
+            var data = new CertificateNotCompliantEventData();
+            data.setSubjectDn("CN=ownerless");
+            NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT,
+                    Resource.CERTIFICATE, UUID.randomUUID(), List.of(version.getNotificationProfileUuid()), List.of(),
+                    data, UUID.randomUUID(), null, null);
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(eq(message.getTriggerHistoryUuid()), isNull(),
+                            eq(version.getNotificationProfileUuid()), eq(NotificationDeliveryStatus.FAILED),
+                            contains("has no recipient to notify"));
         }
 
         @Test

@@ -110,10 +110,10 @@ class NotificationDeliveryOutcomeITest extends BaseSpringBootTest {
     @Test
     void recordsOutcomePerProfile_whenOneOfThreeProfilesFails() throws Exception {
         // given
-        UUID emailProfileUuid = createWebhookProfile("workingEmail");
+        UUID firstWorkingProfileUuid = createWebhookProfile("firstWorking");
         UUID webhookProfileUuid = createWebhookProfile("workingWebhook");
         UUID brokenProfileUuid = createFailingWebhookProfile("brokenTemplate");
-        var message = createMessage(List.of(emailProfileUuid, webhookProfileUuid, brokenProfileUuid));
+        var message = createMessage(List.of(firstWorkingProfileUuid, webhookProfileUuid, brokenProfileUuid));
 
         // when
         notificationListener.processMessage(message);
@@ -124,7 +124,7 @@ class NotificationDeliveryOutcomeITest extends BaseSpringBootTest {
         assertThat(outcomes)
                 .extracting(TriggerHistoryNotification::getNotificationProfileUuid,
                         TriggerHistoryNotification::getStatus)
-                .containsExactlyInAnyOrder(tuple(emailProfileUuid, NotificationDeliveryStatus.DELIVERED),
+                .containsExactlyInAnyOrder(tuple(firstWorkingProfileUuid, NotificationDeliveryStatus.DELIVERED),
                         tuple(webhookProfileUuid, NotificationDeliveryStatus.DELIVERED),
                         tuple(brokenProfileUuid, NotificationDeliveryStatus.FAILED));
     }

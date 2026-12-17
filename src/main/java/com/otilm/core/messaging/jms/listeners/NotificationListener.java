@@ -189,7 +189,8 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
 
     /**
      * @param problems collects what went wrong for the profile, whether or not its notification still went out
-     * @return delivered when the notification reached the connector or at least one internal recipient
+     * @return delivered when the notification reached the connector or at least one internal recipient, suppressed when
+     * the profile's frequency or repetition settings withheld it, failed otherwise
      */
     private NotificationDeliveryStatus sendByNotificationProfile(UUID notificationProfileUuid,
             NotificationMessage message, List<String> problems) throws NotFoundException {
@@ -245,9 +246,15 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                 InternalNotificationOutcome outcome = sendInternalNotifications(recipients,
                         getInternalNotificationData(message), target.resource(), target.objectUuid());
                 notificationSent = notificationSent || outcome.notified() > 0;
-                reportInternalNotificationGap(outcome, "Notification profile %s in event %s"
-                        .formatted(notificationProfileVersion.getNotificationProfile().getName(), message.getEvent()),
-                        message, problems);
+                String context = "Notification profile %s in event %s"
+                        .formatted(notificationProfileVersion.getNotificationProfile().getName(), message.getEvent());
+                if (outcome.total() == 0 && !notificationSent) {
+                    // Nothing went out on any channel, so the failed outcome needs its reason.
+                    handleNotificationErrorWithWarnLog(
+                            "%s notified no one; it has no recipient to notify.".formatted(context), message, problems);
+                } else {
+                    reportInternalNotificationGap(outcome, context, message, problems);
+                }
             } catch (Exception e) {
                 // Whatever fails here must not undo the result of the external send above.
                 handleNotificationErrorWithErrorLog("Error in internal notification: %s".formatted(e.toString()),
