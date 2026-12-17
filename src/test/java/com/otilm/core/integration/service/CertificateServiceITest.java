@@ -1257,6 +1257,102 @@ class CertificateServiceITest extends BaseSpringBootTest {
                             .isInstanceOf(NotFoundException.class));
         }
 
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void skipsUserBoundCertificate_whenBulkDeletingMixedCertificates(boolean alsoTrusted) {
+            // given
+            var boundUserUuid = UUID.randomUUID();
+            var requesterUuid = UUID.fromString(AuthHelper.getUserIdentification().getUuid());
+            var commonName = "User certificate";
+            certificate.setCommonName(commonName);
+            certificate.setUserUuid(boundUserUuid);
+            certificateRepository.save(certificate);
+            if (alsoTrusted) {
+                trustedCertificateWriter.insert(certificate, true, false, null);
+            }
+            var unbound = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+            var request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString(), unbound.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid()))
+                    .map(Certificate::getUserUuid)
+                    .contains(boundUserUuid);
+            assertThat(certificateRepository.existsById(unbound.getUuid())).isFalse();
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is currently used by some user");
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer).onNotificationMessage(published.capture());
+            NotificationMessage message = published.getValue();
+            assertThat(message.getResource()).isEqualTo(Resource.CERTIFICATE);
+            assertThat(message.getObjectUuid()).isEqualTo(certificate.getUuid());
+            assertThat(message.getRecipients())
+                    .extracting(NotificationRecipient::getRecipientType, NotificationRecipient::getRecipientUuid)
+                    .containsExactly(tuple(RecipientType.USER, requesterUuid));
+            assertThat(((InternalNotificationEventData) message.getData()).getDetail())
+                    .isEqualTo("Could not delete certificate %s with UUID %s: Certificate is used by some user."
+                            .formatted(commonName, certificate.getUuid()));
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Resource.class, names = {"CERTIFICATE", "RA_PROFILE"})
+        void sendsGenericRefusal_whenRequesterCannotReadCertificateDetails(Resource deniedResource) {
+            // given
+            certificate.setCommonName("User certificate");
+            certificate.setUserUuid(UUID.randomUUID());
+            certificateRepository.save(certificate);
+            if (deniedResource == Resource.CERTIFICATE) {
+                denyResourceAccess(Resource.CERTIFICATE, ResourceAction.DETAIL, certificate.getUuid());
+            } else {
+                denyResourceAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS, certificate.getRaProfileUuid());
+            }
+            var request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is currently used by some user");
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer).onNotificationMessage(published.capture());
+            InternalNotificationEventData notification = (InternalNotificationEventData) published.getValue().getData();
+            assertThat(notification.getText()).isEqualTo("Unable to delete certificate " + certificate.getUuid());
+            assertThat(notification.getDetail()).isEqualTo("The certificate could not be deleted.");
+        }
+
+        @Test
+        void usesPlaceholderInDeleteRefusal_whenUserBoundCertificateHasNoCommonName() {
+            // given
+            certificate.setCommonName(null);
+            certificate.setUserUuid(UUID.randomUUID());
+            certificateRepository.save(certificate);
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThatThrownBy(delete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(
+                            "Could not delete certificate <empty> with UUID %s: Certificate is used by some user.",
+                            certificate.getUuid());
+        }
+
         @Test
         void notifiesAndContinues_whenBulkRemoveHasMissingUuid() {
             // given
@@ -2115,6 +2211,24 @@ class CertificateServiceITest extends BaseSpringBootTest {
     // ── TrustedCertificateGuards ─────────────────────────────────────────────
     @Nested
     class TrustedCertificateGuards {
+
+        @Test
+        void usesPlaceholderInDeleteRefusal_whenTrustedCertificateHasBlankCommonName() {
+            // given
+            var blankCommonName = "  ";
+            certificate.setCommonName(blankCommonName);
+            certificateRepository.save(certificate);
+            trustedCertificateWriter.insert(certificate, true, false, null);
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThatThrownBy(delete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Could not delete certificate <empty> with UUID %s: Certificate is trusted.",
+                            certificate.getUuid());
+        }
 
         @Test
         void refusesToDelete_whenTheCertificateIsTrusted() {
