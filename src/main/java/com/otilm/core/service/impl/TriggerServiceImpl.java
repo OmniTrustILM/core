@@ -29,6 +29,7 @@ import com.otilm.core.dao.entity.workflows.TriggerHistoryNotification;
 import com.otilm.core.dao.entity.workflows.TriggerHistoryRecord;
 import com.otilm.core.dao.repository.notifications.NotificationProfileRepository;
 import com.otilm.core.dao.repository.workflows.ActionRepository;
+import com.otilm.core.dao.repository.workflows.ExecutionRepository;
 import com.otilm.core.dao.repository.workflows.RuleRepository;
 import com.otilm.core.dao.repository.workflows.TriggerAssociationRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryNotificationRepository;
@@ -79,6 +80,7 @@ public class TriggerServiceImpl implements TriggerExternalService, TriggerIntern
     private TriggerHistoryNotificationRepository triggerHistoryNotificationRepository;
 
     private NotificationProfileRepository notificationProfileRepository;
+    private ExecutionRepository executionRepository;
 
     @Autowired
     public void setRuleRepository(RuleRepository ruleRepository) {
@@ -119,6 +121,11 @@ public class TriggerServiceImpl implements TriggerExternalService, TriggerIntern
     @Autowired
     public void setNotificationProfileRepository(NotificationProfileRepository notificationProfileRepository) {
         this.notificationProfileRepository = notificationProfileRepository;
+    }
+
+    @Autowired
+    public void setExecutionRepository(ExecutionRepository executionRepository) {
+        this.executionRepository = executionRepository;
     }
 
     // region Triggers
@@ -559,19 +566,21 @@ public class TriggerServiceImpl implements TriggerExternalService, TriggerIntern
     @Override
     public void recordTriggerHistoryNotificationOutcome(UUID triggerHistoryUuid, UUID executionUuid,
             UUID notificationProfileUuid, NotificationDeliveryStatus status, String message) {
+        // An execution or a profile deleted since the notification was dispatched cannot be referenced any more, and
+        // the delete has cleared it on the pending outcome too.
+        UUID survivingExecutionUuid = executionUuid != null && executionRepository.existsById(executionUuid)
+                ? executionUuid
+                : null;
+        UUID survivingProfileUuid = notificationProfileUuid != null
+                && notificationProfileRepository.existsById(notificationProfileUuid) ? notificationProfileUuid : null;
         TriggerHistoryNotification notification = triggerHistoryNotificationRepository
                 .findFirstByTriggerHistoryUuidAndExecutionUuidAndNotificationProfileUuidAndStatus(triggerHistoryUuid,
-                        executionUuid, notificationProfileUuid, NotificationDeliveryStatus.PENDING)
+                        survivingExecutionUuid, survivingProfileUuid, NotificationDeliveryStatus.PENDING)
                 .orElseGet(() -> {
                     TriggerHistoryNotification unannounced = new TriggerHistoryNotification();
                     unannounced.setTriggerHistoryUuid(triggerHistoryUuid);
-                    unannounced.setExecutionUuid(executionUuid);
-                    // A profile deleted since the notification was dispatched cannot be referenced any more.
-                    unannounced
-                            .setNotificationProfileUuid(
-                                    notificationProfileRepository.existsById(notificationProfileUuid)
-                                            ? notificationProfileUuid
-                                            : null);
+                    unannounced.setExecutionUuid(survivingExecutionUuid);
+                    unannounced.setNotificationProfileUuid(survivingProfileUuid);
                     return unannounced;
                 });
         notification.setStatus(status);

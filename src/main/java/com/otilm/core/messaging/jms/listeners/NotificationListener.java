@@ -248,7 +248,8 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                 reportInternalNotificationGap(outcome, "Notification profile %s in event %s"
                         .formatted(notificationProfileVersion.getNotificationProfile().getName(), message.getEvent()),
                         message, problems);
-            } catch (ValidationException e) {
+            } catch (Exception e) {
+                // Whatever fails here must not undo the result of the external send above.
                 handleNotificationErrorWithErrorLog("Error in internal notification: %s".formatted(e.toString()),
                         message, problems);
             }

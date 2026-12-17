@@ -196,7 +196,54 @@ class NotificationDeliveryOutcomeITest extends BaseSpringBootTest {
         });
     }
 
+    @Test
+    void resolvesPendingOutcome_whenItsProfileWasDeletedSinceDispatch() {
+        // given
+        // Deleting a notification profile clears the reference of its pending outcome.
+        savePendingOutcomeWithoutReferences();
+        UUID deletedProfileUuid = UUID.randomUUID();
+
+        // when
+        triggerService
+                .recordTriggerHistoryNotificationOutcome(triggerHistoryUuid, null, deletedProfileUuid,
+                        NotificationDeliveryStatus.FAILED, "profile not found");
+
+        // then
+        List<TriggerHistoryNotification> outcomes = triggerHistoryNotificationRepository
+                .findByTriggerHistoryUuid(triggerHistoryUuid);
+        assertThat(outcomes)
+                .extracting(TriggerHistoryNotification::getStatus)
+                .containsExactly(NotificationDeliveryStatus.FAILED);
+    }
+
+    @Test
+    void resolvesPendingOutcome_whenItsExecutionWasDeletedSinceDispatch() {
+        // given
+        // Deleting an execution clears the reference of its pending outcome.
+        savePendingOutcomeWithoutReferences();
+        UUID deletedExecutionUuid = UUID.randomUUID();
+
+        // when
+        triggerService
+                .recordTriggerHistoryNotificationOutcome(triggerHistoryUuid, deletedExecutionUuid, null,
+                        NotificationDeliveryStatus.DELIVERED, null);
+
+        // then
+        List<TriggerHistoryNotification> outcomes = triggerHistoryNotificationRepository
+                .findByTriggerHistoryUuid(triggerHistoryUuid);
+        assertThat(outcomes)
+                .extracting(TriggerHistoryNotification::getStatus)
+                .containsExactly(NotificationDeliveryStatus.DELIVERED);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void savePendingOutcomeWithoutReferences() {
+        TriggerHistoryNotification pending = new TriggerHistoryNotification();
+        pending.setTriggerHistoryUuid(triggerHistoryUuid);
+        pending.setStatus(NotificationDeliveryStatus.PENDING);
+        triggerHistoryNotificationRepository.save(pending);
+    }
 
     private UUID createWebhookProfile(String name) throws Exception {
         return createWebhookProfile(name, UUID.randomUUID());

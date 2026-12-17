@@ -70,6 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -561,6 +562,25 @@ class NotificationListenerTest {
             verify(triggerService)
                     .recordTriggerHistoryNotificationOutcome(message.getTriggerHistoryUuid(), null,
                             version.getNotificationProfileUuid(), NotificationDeliveryStatus.SUPPRESSED, null);
+        }
+
+        @Test
+        void recordsDeliveredOutcome_whenInternalNotificationFailsAfterTheConnectorAccepted() throws Exception {
+            // given
+            // The message carries no event data, which the internal notification cannot be built from.
+            NotificationProfileVersion version = createVersion(null, null);
+            version.setInternalNotification(true);
+            stubFirstSend(version);
+            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(eq(message.getTriggerHistoryUuid()), isNull(),
+                            eq(version.getNotificationProfileUuid()), eq(NotificationDeliveryStatus.DELIVERED),
+                            contains("Error in internal notification"));
         }
 
         @Test
