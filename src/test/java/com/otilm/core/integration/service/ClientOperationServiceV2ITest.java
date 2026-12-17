@@ -248,6 +248,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -5983,6 +5984,26 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
+        void refusesTheCompletion_whenItNamesAnAlternativeKeyWithoutItsTokenProfile() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            completion.setAltKeyUuid(UUID.randomUUID());
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("alternative key without its token profile");
+            verify(cryptographicOperationService, never())
+                    .generateCsr(any(), any(), any(), any(), any(), any(), any(), any());
+            assertStillRegisteredWithoutARequest();
+        }
+
+        @Test
         void signsNothingWithTheKey_whenTheCallerMayNotCreateCertificates() throws Exception {
             // given
             CryptographicKey key = persistSigningKey();
@@ -6008,8 +6029,11 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             var unknownAttributeName = "notARequestAttribute";
             completion
                     .setCsrAttributes(List
-                            .of(new RequestAttributeV3(UUID.randomUUID(), unknownAttributeName,
-                                    AttributeContentType.STRING, List.of(new StringAttributeContentV3("value")))));
+                            .of(aDataAttributeValue()
+                                    .withUuid(UUID.randomUUID())
+                                    .withName(unknownAttributeName)
+                                    .withStringContent("value")
+                                    .build()));
 
             // when
             ThrowingCallable complete = () -> clientOperationService

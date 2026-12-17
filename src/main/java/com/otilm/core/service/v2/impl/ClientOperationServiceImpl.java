@@ -4061,6 +4061,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (requestFormat == CertificateRequestFormat.CRMF) {
             throw new CertificateException("CRMF format is not supported for CSR generation");
         }
+        // Without its token profile the alternative key signs nothing, and the request would still be linked to it.
+        if (signing.altKeyUuid() != null && signing.altTokenProfileUuid() == null) {
+            throw new ValidationException(ValidationError
+                    .create("Cannot sign a certificate request with an alternative key without its token profile"));
+        }
         List<DataAttributeV3> definitions = handler.fixedRequestAttributes().orElse(null);
         if (definitions == null) {
             definitions = issuanceDefinitionResolver.resolve(raProfile);
