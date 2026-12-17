@@ -1,32 +1,28 @@
 package com.otilm.core.service.cmp.message.handler;
 
-import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.interfaces.core.cmp.error.CmpBaseException;
 import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
 import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
-import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateState;
-import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.cmp.CmpTransaction;
+import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.logging.RedactedFailure;
-import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.cmp.configurations.ConfigurationContext;
 import com.otilm.core.service.cmp.message.CmpTransactionService;
 import com.otilm.core.service.cmp.message.PkiMessageDumper;
 import com.otilm.core.service.cmp.message.builder.PkiMessageBuilder;
 import com.otilm.core.service.cmp.message.validator.impl.POPValidator;
-import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
-import java.util.LinkedList;
 import java.util.List;
+import java.util.UUID;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.cmp.CMPCertificate;
@@ -67,11 +63,11 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
                     PKIBody.TYPE_KEY_RECOVERY_REQ, // krr [9] CertReqMessages, --Key Recovery Req (not implemented)
                     PKIBody.TYPE_CROSS_CERT_REQ); // ccr [13] CertReqMessages, --Cross-Cert. Request (not implemented)
 
-    private CertificateInternalService certificateService;
+    private CaPubsBuilder caPubsBuilder;
 
     @Autowired
-    public void setCertificateService(CertificateInternalService certificateService) {
-        this.certificateService = certificateService;
+    public void setCaPubsBuilder(CaPubsBuilder caPubsBuilder) {
+        this.caPubsBuilder = caPubsBuilder;
     }
 
     private PollFeature pollFeature;
@@ -81,14 +77,9 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
         this.pollFeature = pollFeature;
     }
 
-    private CertificateValidationStatusPoller validationStatusPoller;
-
-    @Autowired
-    public void setValidationStatusPoller(CertificateValidationStatusPoller validationStatusPoller) {
-        this.validationStatusPoller = validationStatusPoller;
-    }
-
     private CmpTransactionService cmpTransactionService;
+
+    private CertificateRepository certificateRepository;
 
     @Autowired
     public void setCmpTransactionService(CmpTransactionService cmpTransactionService) {
@@ -107,6 +98,11 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
     @Autowired
     public void setKurMessageHandler(CrmfKurMessageHandler crmfKurMessageHandler) {
         this.kurMessageHandler = crmfKurMessageHandler;
+    }
+
+    @Autowired
+    public void setCertificateRepository(CertificateRepository certificateRepository) {
+        this.certificateRepository = certificateRepository;
     }
 
     /**
@@ -197,6 +193,10 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
             throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.badDataFormat,
                     "certificate was not provided");
         }
+        // Read before polling: a refused approval detaches the request from a registration.
+        UUID submittedRequestUuid = certificateRepository
+                .findCertificateRequestUuidByUuid(UUID.fromString(requestedCert.getUuid()))
+                .orElse(null);
         // -- polling against the database
         PollResult pollResult;
         try {
@@ -208,7 +208,8 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
         }
 
         if (pollResult instanceof PollResult.StillPending) {
-            return handleAsynchronousAcceptance(tid, request, configuration, msgBodyType, requestedCert, crmf);
+            return handleAsynchronousAcceptance(tid, request, configuration, msgBodyType, requestedCert,
+                    submittedRequestUuid, crmf);
         }
         if (pollResult instanceof PollResult.Diverted(CertificateState currentState)) {
             throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure, "certificate diverted to "
@@ -219,7 +220,7 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
         // -- parse polled certificate (as X509)
         X509Certificate parsedCert = parseCertificate(tid, bodyType, polledCert);
         // -- field: caPubs
-        List<CMPCertificate> listOfCaCerts = createListCaPubs(tid, bodyType, polledCert);
+        List<CMPCertificate> listOfCaCerts = caPubsBuilder.build(tid, bodyType, polledCert);
 
         // -- store as transaction (tid+uuid of cert)
         CmpTransactionState trxState = transactionStateForRequestBodyType(tid, msgBodyType,
@@ -276,13 +277,14 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
      */
     private PKIMessage handleAsynchronousAcceptance(ASN1OctetString tid, PKIMessage request,
             ConfigurationContext configuration, String msgBodyType, ClientCertificateDataResponseDto requestedCert,
-            CertRequest crmf) throws CmpBaseException {
+            UUID submittedRequestUuid, CertRequest crmf) throws CmpBaseException {
         CmpTransactionState trxState = transactionStateForRequestBodyType(tid, msgBodyType,
                 request.getBody().getType());
-        cmpTransactionService
-                .save(cmpTransactionService
-                        .createTransactionEntity(tid.toString(), configuration.getCmpProfile(), requestedCert.getUuid(),
-                                trxState, request.getBody().getType()));
+        CmpTransaction transaction = cmpTransactionService
+                .createTransactionEntity(tid.toString(), configuration.getCmpProfile(), requestedCert.getUuid(),
+                        trxState, request.getBody().getType());
+        transaction.setCertificateRequestUuid(submittedRequestUuid);
+        cmpTransactionService.save(transaction);
         try {
             LOG
                     .info("TID={} | CRMF {} still pending after poll budget (cert {}); returning response with status 'waiting'",
@@ -346,100 +348,4 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
                     "SN=" + serialNumber + " | unable to parse given certificate content");
         }
     }
-
-    /**
-     * <p>
-     * See Section 5.3.4 for CertRepMessage syntax. Note that if the PKI Message Protection is "shared secret
-     * information" (see Section 5.1.3), then any certificate transported in the caPubs field may be directly trusted as
-     * a root CA certificate by the initiator.
-     * </p>
-     * <p>
-     * Scope: ip, cp, kup, ccp
-     * </p>
-     * <p>
-     * Location: (optional) CertRepMessage.caPubs
-     * </p>
-     *
-     * <pre>
-     *     new CMPCertificate[2];
-     *             caPubs[1] = CMPCertificate.getInstance(CA_ROOT_CERT.getEncoded());
-     *             caPubs[0] = CMPCertificate.getInstance(CA_INTERMEDIATE_CERT.getEncoded());
-     * </pre>
-     *
-     * @param tid, transactionID of given flow (request/response)
-     * @param leafCertificate which is ca chain built from
-     * @return null, if ca chain is empty
-     * @see <a href="https://www.rfc-editor.org/rfc/rfc4210#section-5.3.2">...</a>
-     */
-    private List<CMPCertificate> createListCaPubs(ASN1OctetString tid, int bodyType, Certificate leafCertificate)
-            throws CmpProcessingException {
-        try {
-            List<X509Certificate> caChain = loadCaCertificateChain(tid, bodyType, leafCertificate);
-            List<CMPCertificate> converted = new LinkedList<>();
-            for (X509Certificate cr : caChain) {
-                converted.add(CertificateUtil.toCmpCertificate(cr));
-            }
-            return converted;
-        } catch (CertificateException e) {
-            LOG
-                    .error(String
-                            .format("SN=%s | problem with convert of CA: from (x509) certificates to (cmp) certificates",
-                                    leafCertificate.getSerialNumber()),
-                            e);
-            throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure, String
-                    .format("SN=%s | problem with convert of CA: from (x509) certificates to (cmp) certificates",
-                            leafCertificate.getSerialNumber()));
-        }
-    }
-
-    private List<X509Certificate> loadCaCertificateChain(ASN1OctetString tid, int bodyType, Certificate leafCertificate)
-            throws CmpProcessingException {
-        ArrayList<X509Certificate> certificateChain = new ArrayList<>();
-
-        // -- try to find CA chain from leaf certificate (can be null/empty==not found)
-        List<CertificateDetail> caChain;
-        String leafCertificateSerialNumber = leafCertificate.getSerialNumber();
-        try {
-            caChain = certificateService.getCertificateChain(leafCertificate.getSecuredUuid(), true).getCertificates();
-        } catch (NotFoundException e) {
-            LOG.error("TID={}, SN={} | CA chain is empty (not found)", tid, leafCertificateSerialNumber);
-            return certificateChain;
-        }
-
-        // -- parse found CA certificate(s)
-        String leafCertificateUuid = leafCertificate.getUuid().toString();
-        for (CertificateDetail certificate : caChain) {
-            // Only the freshly-issued leaf may legitimately be NOT_CHECKED: its async
-            // validation may not have landed yet, so wait briefly and tolerate NOT_CHECKED
-            // if it never resolves (the response must reflect issuance success, not the
-            // progress of an asynchronous validation). CA / issuer certs are long-lived and
-            // must already be VALID/EXPIRING — a NOT_CHECKED (or worse) CA cert is rejected
-            // as before, and never waited on.
-            boolean isLeaf = certificate.getUuid().equals(leafCertificateUuid);
-            CertificateValidationStatus validationStatus = isLeaf
-                    ? validationStatusPoller.resolveOrKeep(certificate)
-                    : certificate.getValidationStatus();
-            boolean acceptable = validationStatus == CertificateValidationStatus.VALID
-                    || validationStatus == CertificateValidationStatus.EXPIRING
-                    || (isLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED);
-            if (!acceptable) {
-                throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
-                        String
-                                .format("SN=%s | Certificate is not valid. UUID: %s, Fingerprint: %s, Status: %s",
-                                        leafCertificateSerialNumber, certificate.getUuid(),
-                                        certificate.getFingerprint(), validationStatus.getLabel()));
-            }
-            try {
-                certificateChain.add(CertificateUtil.parseCertificate(certificate.getCertificateContent()));
-            } catch (CertificateException e) { // This should not happen
-                throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
-                        String
-                                .format("SN=%s | Failed to parse certificate (caSN=%s); content=%s",
-                                        leafCertificateSerialNumber, certificate.getSerialNumber(),
-                                        certificate.getCertificateContent()));
-            }
-        }
-        return certificateChain;
-    }
-
 }

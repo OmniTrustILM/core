@@ -34,18 +34,17 @@ import com.otilm.core.dao.repository.FunctionGroupRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
-import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.cmp.CmpEntityUtil;
 import com.otilm.core.service.cmp.CmpTestUtil;
 import com.otilm.core.service.cmp.configurations.variants.Mobile3gppProfileContext;
 import com.otilm.core.service.cmp.message.CertificateKeyServiceImpl;
 import com.otilm.core.service.cmp.message.CmpTransactionService;
+import com.otilm.core.service.cmp.message.handler.CaPubsBuilder;
 import com.otilm.core.service.cmp.message.handler.CrmfIrCrMessageHandler;
 import com.otilm.core.service.cmp.message.handler.CrmfKurMessageHandler;
 import com.otilm.core.service.cmp.message.handler.CrmfMessageHandler;
 import com.otilm.core.service.cmp.message.handler.PollFeature;
 import com.otilm.core.service.cmp.message.handler.PollResult;
-import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
@@ -85,6 +84,9 @@ import static org.mockito.BDDMockito.given;
 public class KurMessageHandlerITest extends BaseSpringBootTest {
 
     @Autowired
+    private CaPubsBuilder caPubsBuilder;
+
+    @Autowired
     private CertificateContentRepository certificateContentRepository;
     @Autowired
     private CertificateRepository certificateRepository;
@@ -96,8 +98,6 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
     private RaProfileRepository raProfileRepository;
     @Autowired
     private CertificateKeyServiceImpl certificateKeyService;
-    @Autowired
-    private CertificateInternalService certificateService;
     @Autowired
     private CryptographicKeyRepository cryptographicKeyRepository;
     @Autowired
@@ -116,8 +116,6 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
     private FunctionGroupRepository functionGroupRepository;
     @Autowired
     private Connector2FunctionGroupRepository connector2FunctionGroupRepository;
-    @Autowired
-    private CertificateValidationStatusPoller validationStatusPoller;
 
     @Autowired
     private PollFeature pollFeature;
@@ -141,12 +139,12 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
         // -- IoC setting up
         testedHandler = new CrmfMessageHandler();
         testedHandler.setCmpTransactionService(cmpTransactionService);
-        testedHandler.setCertificateService(certificateService);
+        testedHandler.setCaPubsBuilder(caPubsBuilder);
         testedHandler.setCmpTransactionService(cmpTransactionService);
         testedHandler.setPollFeature(pollFeature);
-        testedHandler.setValidationStatusPoller(validationStatusPoller);
         testedHandler.setCrmfIrCrMessageHandler(crmfIrCrMessageHandler);
         testedHandler.setKurMessageHandler(crmfKurMessageHandler);
+        testedHandler.setCertificateRepository(certificateRepository);
 
         // -- create customer/client profile (signature-based)
         Connector connector = new Connector();

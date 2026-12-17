@@ -1,0 +1,138 @@
+package com.otilm.core.service.cmp.message.handler;
+
+import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
+import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
+import com.otilm.api.model.core.certificate.CertificateDetail;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.service.CertificateInternalService;
+import com.otilm.core.service.handler.CertificateValidationStatusPoller;
+import com.otilm.core.util.CertificateUtil;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.LinkedList;
+import java.util.List;
+import lombok.extern.slf4j.Slf4j;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.cmp.CMPCertificate;
+import org.bouncycastle.asn1.cmp.PKIFailureInfo;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+/**
+ * Builds the {@code caPubs} of an answer that delivers an issued certificate, after checking the validation status of
+ * every certificate in its chain. Used by the immediate answer and by the answer to a pollReq alike.
+ */
+@Slf4j
+@Component
+public class CaPubsBuilder {
+
+    private CertificateInternalService certificateService;
+
+    private CertificateValidationStatusPoller validationStatusPoller;
+
+    @Autowired
+    public void setCertificateService(CertificateInternalService certificateService) {
+        this.certificateService = certificateService;
+    }
+
+    @Autowired
+    public void setValidationStatusPoller(CertificateValidationStatusPoller validationStatusPoller) {
+        this.validationStatusPoller = validationStatusPoller;
+    }
+
+    /**
+     * <p>
+     * See Section 5.3.4 for CertRepMessage syntax. Note that if the PKI Message Protection is "shared secret
+     * information" (see Section 5.1.3), then any certificate transported in the caPubs field may be directly trusted as
+     * a root CA certificate by the initiator.
+     * </p>
+     * <p>
+     * Scope: ip, cp, kup, ccp
+     * </p>
+     * <p>
+     * Location: (optional) CertRepMessage.caPubs
+     * </p>
+     *
+     * <pre>
+     *     new CMPCertificate[2];
+     *             caPubs[1] = CMPCertificate.getInstance(CA_ROOT_CERT.getEncoded());
+     *             caPubs[0] = CMPCertificate.getInstance(CA_INTERMEDIATE_CERT.getEncoded());
+     * </pre>
+     *
+     * @param tid, transactionID of given flow (request/response)
+     * @param leafCertificate which is ca chain built from
+     * @return null, if ca chain is empty
+     * @see <a href="https://www.rfc-editor.org/rfc/rfc4210#section-5.3.2">...</a>
+     */
+    public List<CMPCertificate> build(ASN1OctetString tid, int bodyType, Certificate leafCertificate)
+            throws CmpProcessingException {
+        try {
+            List<X509Certificate> caChain = loadCaCertificateChain(tid, bodyType, leafCertificate);
+            List<CMPCertificate> converted = new LinkedList<>();
+            for (X509Certificate cr : caChain) {
+                converted.add(CertificateUtil.toCmpCertificate(cr));
+            }
+            return converted;
+        } catch (CertificateException e) {
+            log
+                    .error(String
+                            .format("SN=%s | problem with convert of CA: from (x509) certificates to (cmp) certificates",
+                                    leafCertificate.getSerialNumber()),
+                            e);
+            throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure, String
+                    .format("SN=%s | problem with convert of CA: from (x509) certificates to (cmp) certificates",
+                            leafCertificate.getSerialNumber()));
+        }
+    }
+
+    private List<X509Certificate> loadCaCertificateChain(ASN1OctetString tid, int bodyType, Certificate leafCertificate)
+            throws CmpProcessingException {
+        ArrayList<X509Certificate> certificateChain = new ArrayList<>();
+
+        List<CertificateDetail> caChain;
+        String leafCertificateSerialNumber = leafCertificate.getSerialNumber();
+        try {
+            caChain = certificateService.getCertificateChain(leafCertificate.getSecuredUuid(), true).getCertificates();
+        } catch (NotFoundException e) {
+            log.error("TID={}, SN={} | CA chain is empty (not found)", tid, leafCertificateSerialNumber);
+            return certificateChain;
+        }
+
+        String leafCertificateUuid = leafCertificate.getUuid().toString();
+        for (CertificateDetail certificate : caChain) {
+            // Only the freshly-issued leaf may legitimately be NOT_CHECKED: its async
+            // validation may not have landed yet, so wait briefly and tolerate NOT_CHECKED
+            // if it never resolves (the response must reflect issuance success, not the
+            // progress of an asynchronous validation). CA / issuer certs are long-lived and
+            // must already be VALID/EXPIRING — a NOT_CHECKED (or worse) CA cert is rejected
+            // and never waited on.
+            boolean isLeaf = certificate.getUuid().equals(leafCertificateUuid);
+            CertificateValidationStatus validationStatus = isLeaf
+                    ? validationStatusPoller.resolveOrKeep(certificate)
+                    : certificate.getValidationStatus();
+            boolean acceptable = validationStatus == CertificateValidationStatus.VALID
+                    || validationStatus == CertificateValidationStatus.EXPIRING
+                    || (isLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED);
+            if (!acceptable) {
+                throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
+                        String
+                                .format("SN=%s | Certificate is not valid. UUID: %s, Fingerprint: %s, Status: %s",
+                                        leafCertificateSerialNumber, certificate.getUuid(),
+                                        certificate.getFingerprint(), validationStatus.getLabel()));
+            }
+            try {
+                certificateChain.add(CertificateUtil.parseCertificate(certificate.getCertificateContent()));
+            } catch (CertificateException e) { // This should not happen
+                throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
+                        String
+                                .format("SN=%s | Failed to parse certificate (caSN=%s); content=%s",
+                                        leafCertificateSerialNumber, certificate.getSerialNumber(),
+                                        certificate.getCertificateContent()));
+            }
+        }
+        return certificateChain;
+    }
+}

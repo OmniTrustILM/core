@@ -15,6 +15,7 @@ import java.math.BigInteger;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.List;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1OctetString;
@@ -54,10 +55,16 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
 
     private CmpTransactionService cmpTransactionService;
     private CmpRegistrationResolver cmpRegistrationResolver;
+    private CaPubsBuilder caPubsBuilder;
 
     @Autowired
     public void setCmpTransactionService(CmpTransactionService cmpTransactionService) {
         this.cmpTransactionService = cmpTransactionService;
+    }
+
+    @Autowired
+    public void setCaPubsBuilder(CaPubsBuilder caPubsBuilder) {
+        this.caPubsBuilder = caPubsBuilder;
     }
 
     @Autowired
@@ -112,6 +119,13 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
             throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure,
                     "pollReq is not supported for revocation transactions; CMP polling applies "
                             + "only to issue / renew / rekey requests (RFC 4210 §5.2.6)");
+        }
+        // A refused approval restores a registration without its request, and a later attempt attaches another one.
+        UUID submittedRequestUuid = transaction.getCertificateRequestUuid();
+        if (submittedRequestUuid != null && !submittedRequestUuid.equals(certificate.getCertificateRequestUuid())) {
+            throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure,
+                    "the certificate request of this transaction is no longer pending (refused or replaced); "
+                            + "client should not poll");
         }
 
         return switch (state) {
@@ -169,11 +183,14 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
                     "failed to parse stored certificate: " + e.getMessage(), e);
         }
 
+        List<CMPCertificate> caPubs = caPubsBuilder
+                .build(tid, originalBodyType == null ? PKIBody.TYPE_CERT_REQ : originalBodyType, certificate);
         try {
             CMPCertificate cmpCert = CMPCertificate.getInstance(x509.getEncoded());
             CertResponse certResponse = new CertResponse(certReqId, new PKIStatusInfo(PKIStatus.granted),
                     new CertifiedKeyPair(new CertOrEncCert(cmpCert)), null);
-            CertRepMessage repMessage = new CertRepMessage(null, new CertResponse[]{certResponse});
+            CertRepMessage repMessage = new CertRepMessage(
+                    caPubs.isEmpty() ? null : caPubs.toArray(CMPCertificate[]::new), new CertResponse[]{certResponse});
             PKIBody body = new PKIBody(responseBodyType, repMessage);
             return new PkiMessageBuilder(configuration)
                     .addHeader(PkiMessageBuilder.buildBasicHeaderTemplate(request))

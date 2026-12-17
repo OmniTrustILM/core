@@ -65,6 +65,15 @@ public class CmpTransaction extends UniquelyIdentified {
     @Column(name = "original_request_body_type")
     private Integer originalRequestBodyType;
 
+    /**
+     * The certificate request this transaction submitted, recorded when the client is told to poll. A pollReq is
+     * refused once the certificate no longer holds it. Nullable for transactions created before this column was added.
+     */
+    @Setter
+    @Getter
+    @Column(name = "certificate_request_uuid")
+    private UUID certificateRequestUuid;
+
     @OneToOne(fetch = FetchType.LAZY)
     @JsonBackReference
     @JoinColumn(name = "cmp_profile_uuid", insertable = false, updatable = false)

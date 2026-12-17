@@ -350,6 +350,12 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     Optional<CertificateState> findStateByUuid(@Param("uuid") UUID uuid);
 
     /**
+     * Reads the UUID of the certificate request a certificate row holds; empty when it holds none.
+     */
+    @Query("SELECT c.certificateRequestUuid FROM Certificate c WHERE c.uuid = :uuid")
+    Optional<UUID> findCertificateRequestUuidByUuid(@Param("uuid") UUID uuid);
+
+    /**
      * Reads the current {@code validationStatus} of a certificate row by UUID. A scalar projection, so it reads the
      * database even when the caller's persistence context already holds the certificate.
      */

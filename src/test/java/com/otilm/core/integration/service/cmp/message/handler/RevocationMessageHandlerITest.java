@@ -74,6 +74,8 @@ import org.bouncycastle.asn1.cmp.RevRepContent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
@@ -338,50 +340,40 @@ class RevocationMessageHandlerITest extends BaseSpringBootTest {
     }
 
     /**
-     * When the authority provider connector accepts revocation asynchronously (HTTP 202), PollFeature returns null
-     * because the certificate transitions to PENDING_REVOKE. RFC 4210 section 5.2.6 limits the
-     * poll-request/poll-response loop to ip/cp/kup contexts; CMP has no in-protocol way to represent a pending
-     * revocation, so the handler must surface this as a per-certificate rejection inside the revocation response — not
-     * a successful revocationNotification on a certificate that is not yet revoked. The handler's outer per-cert catch
-     * turns the internal CmpProcessingException into a PKIStatus rejection status entry; the certificate remains in
-     * PENDING_REVOKE (no further state change at this point).
+     * A revocation still pending when polling ends, accepted asynchronously by the authority (PENDING_REVOKE) or
+     * waiting for an approval (PENDING_APPROVAL), cannot be represented in CMP: RFC 4210 section 5.2.6 limits the
+     * poll-request/poll-response loop to ip/cp/kup contexts. The handler answers a per-certificate rejection naming the
+     * state, not a revocationNotification for a certificate that is not yet revoked.
      */
-    @Test
+    @ParameterizedTest
+    @EnumSource(value = CertificateState.class, names = {"PENDING_REVOKE", "PENDING_APPROVAL"})
     @Transactional
-    void test_handle_revocation_rejectsCleanly_whenAuthorityAcceptsAsynchronously() throws Exception {
-        String trxId = "778";
+    void rejectsTheRevocationNamingTheState_whenItIsStillPendingWhenPollingEnds(CertificateState pendingIn)
+            throws Exception {
+        // given
         PKIMessage request = CmpTestUtil
-                .createSignatureBasedMessage(trxId, CmpTestUtil.generateKeyPairEC().getPrivate(),
+                .createSignatureBasedMessage("778", CmpTestUtil.generateKeyPairEC().getPrivate(),
                         CmpTestUtil.createRevocationBody(x509Certificate.getSerialNumber()))
                 .toASN1Structure();
-
-        // The shared fixture creates the cert in REVOKED state for the existing happy-path
-        // tests and does not attach an RA profile (the existing tests don't need one
-        // because their handler reaches the per-cert catch before touching cert.getRaProfile()).
-        // For the asynchronous-acceptance path the cert must be ISSUED and bound to an
-        // RA profile so revokeCertificate can read raProfile.getSecuredUuid().
+        // The shared fixture holds a REVOKED certificate without an RA profile; revokeCertificate needs an ISSUED one
+        // bound to an RA profile. ClientOperationInternalService is a mock bean, so no connector is called.
         revokedCertificate.setState(CertificateState.ISSUED);
         revokedCertificate.setRaProfile(raProfile);
         revokedCertificate.setRaProfileUuid(raProfile.getUuid());
         certificateRepository.save(revokedCertificate);
-
-        // ClientOperationInternalService is mocked at the bean level; the revoke call returns
-        // normally without hitting the connector. No WireMock stub needed.
         given(pollFeature.pollCertificate(any(), any(), any(), any()))
-                .willReturn(new PollResult.StillPending(CertificateState.PENDING_REVOKE));
+                .willReturn(new PollResult.StillPending(pendingIn));
 
+        // when
         PKIMessage response = testedHandler
                 .handle(request, new Mobile3gppProfileContext(cmpProfileSigPrt, raProfile, request,
                         certificateKeyService, null, null));
 
-        assertNotNull(response);
-        assertEquals(PKIBody.TYPE_REVOCATION_REP, response.getBody().getType());
-        RevRepContent body = (RevRepContent) response.getBody().getContent();
-        // Status must be rejection (not revocationNotification) — the inner async-rejection
-        // throw at the if-polled-is-null branch is converted by the per-cert catch.
-        // pkiStatus=2 is "rejection" per RFC 4210 §3.2.3.
-        assertEquals(2, body.getStatus()[0].getStatus().intValueExact(),
-                "expected pkiStatus=rejection when authority accepts revocation asynchronously");
+        // then
+        assertThat(response.getBody().getType()).isEqualTo(PKIBody.TYPE_REVOCATION_REP);
+        PKIStatusInfo status = ((RevRepContent) response.getBody().getContent()).getStatus()[0];
+        assertThat(status.getStatus().intValueExact()).isEqualTo(PKIStatus.REJECTION);
+        assertThat(status.getStatusString().getStringAtUTF8(0).getString()).contains(pendingIn.name());
     }
 
     @Test
