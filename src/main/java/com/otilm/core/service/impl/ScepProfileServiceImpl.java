@@ -274,9 +274,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
         }
 
         // delete old connector data attributes content
-        UUID oldConnectorUuid = scepProfile.getRaProfile() == null
-                ? null
-                : scepProfile.getRaProfile().getAuthorityInstanceReference().getConnectorUuid();
+        UUID oldConnectorUuid = connectorUuid(scepProfile.getRaProfile());
         if (oldConnectorUuid != null) {
             attributeEngine
                     .deleteOperationObjectAttributesContent(AttributeType.DATA,
@@ -314,15 +312,13 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
         dto
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.SCEP_PROFILE, scepProfile.getUuid()));
-        if (scepProfile.getRaProfile() != null) {
+        UUID raProfileConnectorUuid = connectorUuid(scepProfile.getRaProfile());
+        if (raProfileConnectorUuid != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine
                             .getObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.SCEP_PROFILE, scepProfile.getUuid())
-                                    .connector(scepProfile
-                                            .getRaProfile()
-                                            .getAuthorityInstanceReference()
-                                            .getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_ISSUE)
                                     .build()));
         }
@@ -646,5 +642,12 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
     @Autowired
     public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
         this.authorityCertificateTypes = authorityCertificateTypes;
+    }
+
+    private static UUID connectorUuid(RaProfile raProfile) {
+        if (raProfile == null || raProfile.getAuthorityInstanceReference() == null) {
+            return null;
+        }
+        return raProfile.getAuthorityInstanceReference().getConnectorUuid();
     }
 }

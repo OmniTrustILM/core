@@ -242,9 +242,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
         RaProfile raProfile = getProvidedRaProfile(request);
 
         // delete old connector data attributes content
-        UUID oldConnectorUuid = cmpProfile.getRaProfile() == null
-                ? null
-                : cmpProfile.getRaProfile().getAuthorityInstanceReference().getConnectorUuid();
+        UUID oldConnectorUuid = connectorUuid(cmpProfile.getRaProfile());
         if (oldConnectorUuid != null) {
             attributeEngine
                     .deleteOperationObjectAttributesContent(AttributeType.DATA,
@@ -585,25 +583,20 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
         dto
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.CMP_PROFILE, cmpProfile.getUuid()));
-        if (cmpProfile.getRaProfile() != null) {
+        UUID raProfileConnectorUuid = connectorUuid(cmpProfile.getRaProfile());
+        if (raProfileConnectorUuid != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine
                             .getObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.CMP_PROFILE, cmpProfile.getUuid())
-                                    .connector(cmpProfile
-                                            .getRaProfile()
-                                            .getAuthorityInstanceReference()
-                                            .getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_ISSUE)
                                     .build()));
             dto
                     .setRevokeCertificateAttributes(attributeEngine
                             .getObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.CMP_PROFILE, cmpProfile.getUuid())
-                                    .connector(cmpProfile
-                                            .getRaProfile()
-                                            .getAuthorityInstanceReference()
-                                            .getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_REVOKE)
                                     .build()));
         }
@@ -695,5 +688,12 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
     @Autowired
     public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
         this.authorityCertificateTypes = authorityCertificateTypes;
+    }
+
+    private static UUID connectorUuid(RaProfile raProfile) {
+        if (raProfile == null || raProfile.getAuthorityInstanceReference() == null) {
+            return null;
+        }
+        return raProfile.getAuthorityInstanceReference().getConnectorUuid();
     }
 }

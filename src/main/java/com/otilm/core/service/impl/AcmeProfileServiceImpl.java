@@ -266,9 +266,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         }
 
         // delete old connector data attributes content
-        UUID oldConnectorUuid = acmeProfile.getRaProfile() == null
-                ? null
-                : acmeProfile.getRaProfile().getAuthorityInstanceReference().getConnectorUuid();
+        UUID oldConnectorUuid = connectorUuid(acmeProfile.getRaProfile());
         if (oldConnectorUuid != null) {
             attributeEngine
                     .deleteOperationObjectAttributesContent(AttributeType.DATA,
@@ -471,25 +469,20 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         dto
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.ACME_PROFILE, acmeProfile.getUuid()));
-        if (acmeProfile.getRaProfile() != null) {
+        UUID raProfileConnectorUuid = connectorUuid(acmeProfile.getRaProfile());
+        if (raProfileConnectorUuid != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine
                             .getObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
-                                    .connector(acmeProfile
-                                            .getRaProfile()
-                                            .getAuthorityInstanceReference()
-                                            .getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_ISSUE)
                                     .build()));
             dto
                     .setRevokeCertificateAttributes(attributeEngine
                             .getObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
-                                    .connector(acmeProfile
-                                            .getRaProfile()
-                                            .getAuthorityInstanceReference()
-                                            .getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_REVOKE)
                                     .build()));
         }
@@ -732,5 +725,12 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @Autowired
     public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
         this.authorityCertificateTypes = authorityCertificateTypes;
+    }
+
+    private static UUID connectorUuid(RaProfile raProfile) {
+        if (raProfile == null || raProfile.getAuthorityInstanceReference() == null) {
+            return null;
+        }
+        return raProfile.getAuthorityInstanceReference().getConnectorUuid();
     }
 }

@@ -43,8 +43,10 @@ import com.otilm.core.util.BaseSpringBootTest;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -53,6 +55,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -457,5 +461,74 @@ class CmpProfileServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(cmpProfile.getUuid().toString(), messages.getFirst().getUuid());
         Assertions.assertEquals(cmpProfile.getName(), messages.getFirst().getName());
         Assertions.assertNotNull(messages.getFirst().getMessage());
+    }
+
+    // ── DefaultRaProfileWithoutAuthority ─────────────────────────────────────
+
+    @Nested
+    class DefaultRaProfileWithoutAuthority {
+
+        @Test
+        void returnsDetailWithoutConnectorAttributes() throws Exception {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.getCmpProfile(cmpProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getRaProfile().getUuid()).isEqualTo(raProfileWithoutAuthority.getUuid().toString());
+            assertThat(dto.getRaProfile().getAuthorityInstanceUuid()).isNull();
+            assertThat(dto.getIssueCertificateAttributes()).isNullOrEmpty();
+        }
+
+        @Test
+        void removesDefaultRaProfile_whenEditOmitsIt() throws Exception {
+            // given
+            setUpDefaultRaProfileWithoutAuthority();
+            CmpProfileEditRequestDto request = createEditRequest();
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(dto.getRaProfile()).isNull();
+        }
+
+        @Test
+        void rejectsEdit_whenItKeepsTheRaProfile() {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+
+            // when
+            ThrowingCallable edit = () -> cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThatThrownBy(edit)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(raProfileWithoutAuthority.getName());
+        }
+
+        // ── Helpers ──────────────────────────────────────────────────────────
+
+        private RaProfile setUpDefaultRaProfileWithoutAuthority() {
+            RaProfile raProfile = new RaProfile();
+            raProfile.setName("raProfileWithoutAuthority");
+            raProfileRepository.save(raProfile);
+            cmpProfile.setRaProfile(raProfile);
+            cmpProfileRepository.save(cmpProfile);
+            return raProfile;
+        }
+
+        private static CmpProfileEditRequestDto createEditRequest() {
+            CmpProfileEditRequestDto request = new CmpProfileEditRequestDto();
+            request.setVariant(CmpProfileVariant.V2);
+            request.setRequestProtectionMethod(ProtectionMethod.SHARED_SECRET);
+            request.setResponseProtectionMethod(ProtectionMethod.SHARED_SECRET);
+            request.setSharedSecret("secret");
+            return request;
+        }
     }
 }

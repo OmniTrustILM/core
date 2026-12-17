@@ -48,6 +48,7 @@ import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
+import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
@@ -67,8 +68,10 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -77,6 +80,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
@@ -124,6 +129,9 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
 
     @MockitoSpyBean
     private ScepProfileRepository scepProfileRepositorySpy;
+
+    @Autowired
+    private RaProfileRepository raProfileRepository;
 
     private ScepProfile scepProfile;
     private X509CertificateEntity certificate;
@@ -1049,5 +1057,71 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(scepProfile.getIntuneApplicationKey(), properties.get("AAD_APP_KEY"));
         Assertions.assertEquals(scepProfile.getIntuneTenant(), properties.get("TENANT"));
         Assertions.assertNotNull(properties.get("PROVIDER_NAME_AND_VERSION"));
+    }
+
+    // ── DefaultRaProfileWithoutAuthority ─────────────────────────────────────
+
+    @Nested
+    class DefaultRaProfileWithoutAuthority {
+
+        @Test
+        void returnsDetailWithoutConnectorAttributes() throws Exception {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getRaProfile().getUuid()).isEqualTo(raProfileWithoutAuthority.getUuid().toString());
+            assertThat(dto.getRaProfile().getAuthorityInstanceUuid()).isNull();
+            assertThat(dto.getIssueCertificateAttributes()).isNullOrEmpty();
+        }
+
+        @Test
+        void removesDefaultRaProfile_whenEditOmitsIt() throws Exception {
+            // given
+            setUpDefaultRaProfileWithoutAuthority();
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(dto.getRaProfile()).isNull();
+        }
+
+        @Test
+        void rejectsEdit_whenItKeepsTheRaProfile() {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            ScepProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+
+            // when
+            ThrowingCallable edit = () -> scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThatThrownBy(edit)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(raProfileWithoutAuthority.getName());
+        }
+
+        // ── Helpers ──────────────────────────────────────────────────────────
+
+        private RaProfile setUpDefaultRaProfileWithoutAuthority() {
+            RaProfile raProfile = new RaProfile();
+            raProfile.setName("raProfileWithoutAuthority");
+            raProfileRepository.save(raProfile);
+            scepProfile.setRaProfile(raProfile);
+            scepProfileRepository.save(scepProfile);
+            return raProfile;
+        }
+
+        private ScepProfileEditRequestDto createEditRequest() {
+            ScepProfileEditRequestDto request = new ScepProfileEditRequestDto();
+            request.setCaCertificateUuid(certificate.getUuid().toString());
+            return request;
+        }
     }
 }
