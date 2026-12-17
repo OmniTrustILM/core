@@ -687,6 +687,50 @@ class CaPubsBuilderTest {
     }
 
     @Test
+    void rejects_whenAnIssuersDirectoryNameConstraintsDoNotAllowTheSubject() throws Exception {
+        // given
+        var onlyExampleOrganization = new GeneralName(new X500Name("O=example"));
+        PkiFixtures.Ca constrained = PkiFixtures
+                .intermediateCaPermitting(ROOT_CA, "caPubs directory", onlyExampleOrganization);
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.VALID,
+                PkiFixtures.clientCertificateFor(constrained, "O=other,CN=device"));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID))
+                .thenReturn(CertificateValidationStatus.VALID);
+        CertificateDetail constrainedDto = buildCertificateDto(CertificateValidationStatus.VALID);
+        constrainedDto.setCertificateContent(encode(constrained.certificate()));
+        stubIssuers(constrainedDto, buildCertificateDto(CertificateValidationStatus.VALID));
+
+        // when
+        ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThatThrownBy(build)
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("name constraints");
+    }
+
+    @Test
+    void sendsEveryIssuer_whenTheSubjectIsWithinTheIssuersDirectoryNameConstraints() throws Exception {
+        // given
+        var onlyExampleOrganization = new GeneralName(new X500Name("O=example"));
+        PkiFixtures.Ca constrained = PkiFixtures
+                .intermediateCaPermitting(ROOT_CA, "caPubs directory", onlyExampleOrganization);
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.VALID,
+                PkiFixtures.clientCertificateFor(constrained, "O=example,CN=device"));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID))
+                .thenReturn(CertificateValidationStatus.VALID);
+        CertificateDetail constrainedDto = buildCertificateDto(CertificateValidationStatus.VALID);
+        constrainedDto.setCertificateContent(encode(constrained.certificate()));
+        stubIssuers(constrainedDto, buildCertificateDto(CertificateValidationStatus.VALID));
+
+        // when
+        List<CMPCertificate> caPubs = caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThat(caPubs).hasSize(2);
+    }
+
+    @Test
     void rejects_whenAnIssuersNameConstraintsSetSubtreeBounds() throws Exception {
         // given
         GeneralName exampleCom = new GeneralName(GeneralName.dNSName, "example.com");
