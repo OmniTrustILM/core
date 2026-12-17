@@ -2051,6 +2051,44 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
     }
 
     @Test
+    void recordsPendingNotificationOfEachProfile_whenExecutionSendsBySeveralProfiles() throws Exception {
+        // given
+        UUID firstProfileUuid = createInternalNotificationProfile("FirstPendingProfile");
+        UUID secondProfileUuid = createInternalNotificationProfile("SecondPendingProfile");
+        execution.setType(ExecutionType.SEND_NOTIFICATION);
+        executionItem.setNotificationProfileUuid(firstProfileUuid);
+        ExecutionItem secondItem = new ExecutionItem();
+        secondItem.setExecution(execution);
+        secondItem.setNotificationProfileUuid(secondProfileUuid);
+        execution.setItems(Set.of(executionItem, secondItem));
+        executionRepository.save(execution);
+        executionItemRepository.saveAll(List.of(executionItem, secondItem));
+        TriggerHistory triggerHistory = triggerService
+                .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
+
+        // when
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
+
+        // then
+        List<TriggerHistoryNotification> notifications = triggerHistoryNotificationRepository
+                .findByTriggerHistoryUuid(triggerHistory.getUuid());
+        assertThat(notifications)
+                .extracting(TriggerHistoryNotification::getNotificationProfileUuid,
+                        TriggerHistoryNotification::getExecutionUuid, TriggerHistoryNotification::getStatus)
+                .containsExactlyInAnyOrder(
+                        tuple(firstProfileUuid, execution.getUuid(), NotificationDeliveryStatus.PENDING),
+                        tuple(secondProfileUuid, execution.getUuid(), NotificationDeliveryStatus.PENDING));
+    }
+
+    private UUID createInternalNotificationProfile(String name) throws Exception {
+        NotificationProfileRequestDto requestDto = new NotificationProfileRequestDto();
+        requestDto.setName(name);
+        requestDto.setRecipientType(RecipientType.NONE);
+        requestDto.setInternalNotification(true);
+        return UUID.fromString(notificationProfileService.createNotificationProfile(requestDto).getUuid());
+    }
+
+    @Test
     void testSetCustomAttributeFromMetadata() throws AlreadyExistException, AttributeException, RuleException {
         CustomAttributeCreateRequestDto createRequestDto = new CustomAttributeCreateRequestDto();
         createRequestDto.setName("customTarget");

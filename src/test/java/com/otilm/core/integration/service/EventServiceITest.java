@@ -543,6 +543,35 @@ class EventServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void returnsExecutionOfNotification_whenOutcomeWasRecordedForAnExecution() throws Exception {
+            // given
+            ExecutionItemRequestDto item = new ExecutionItemRequestDto();
+            item.setNotificationProfileUuid(notificationProfileUuid.toString());
+            ExecutionRequestDto executionRequest = new ExecutionRequestDto();
+            executionRequest.setName("NotifyOwners");
+            executionRequest.setResource(Resource.CERTIFICATE);
+            executionRequest.setType(ExecutionType.SEND_NOTIFICATION);
+            executionRequest.setItems(List.of(item));
+            String executionUuid = actionService.createExecution(executionRequest).getUuid();
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, true);
+            triggerInternalService
+                    .recordTriggerHistoryNotificationOutcome(th.getUuid(), UUID.fromString(executionUuid),
+                            notificationProfileUuid, NotificationDeliveryStatus.DELIVERED, null);
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getNotifications())
+                    .extracting(n -> n.getExecution().getUuid(), n -> n.getExecution().getName())
+                    .containsExactly(tuple(executionUuid, "NotifyOwners"));
+        }
+
+        @Test
         void countsPendingInTotal_whenNotificationIsNotProcessedYet() throws Exception {
             // given
             TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,

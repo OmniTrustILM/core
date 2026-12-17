@@ -584,6 +584,32 @@ class NotificationListenerTest {
         }
 
         @Test
+        void notifiesNextProfile_whenOutcomeOfThePreviousOneCannotBeRecorded() throws Exception {
+            // given
+            NotificationProfileVersion first = createVersion(null, null);
+            NotificationProfileVersion second = createVersion(null, null);
+            stubFirstSend(first);
+            stubFirstSend(second);
+            NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT,
+                    Resource.CERTIFICATE, UUID.randomUUID(),
+                    List.of(first.getNotificationProfileUuid(), second.getNotificationProfileUuid()), List.of(), null,
+                    UUID.randomUUID(), null, null);
+            doThrow(new IllegalStateException("trigger history is gone"))
+                    .when(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(any(), any(), eq(first.getNotificationProfileUuid()),
+                            any(), any());
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(apiClient, times(2)).sendNotification(any(), any(), any());
+            verify(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(message.getTriggerHistoryUuid(), null,
+                            second.getNotificationProfileUuid(), NotificationDeliveryStatus.DELIVERED, null);
+        }
+
+        @Test
         void sendsReminder_whenRepetitionsRemain() throws Exception {
             // given
             NotificationProfileVersion version = createVersion(null, 2);
