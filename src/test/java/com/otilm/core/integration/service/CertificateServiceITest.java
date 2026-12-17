@@ -2214,6 +2214,47 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void linksTheIssuerValidNow_whenTheInventoryAlsoHoldsItsExpiredCertificate() throws Exception {
+            // given — the CA was renewed with the same name and key; its expired certificate was stored first
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked renewal root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=linked renewal CA");
+            storeCertificate(PkiFixtures.expiredCertificateOf(ca, root));
+            Certificate renewed = storeCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(renewed.getUuid());
+        }
+
+        @Test
+        void linksTheIssuer_whenARequestWithoutContentSharesItsSubject() throws Exception {
+            // given — a request has the issuer's subject but no certificate content to verify; the issuer is revoked,
+            // so no candidate ranks best and the lookup reads every one of them
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked placeholder root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=linked placeholder CA");
+            Certificate issuer = storeCertificate(ca.certificate());
+            issuer.setState(CertificateState.REVOKED);
+            certificateRepository.save(issuer);
+            certificateRepository
+                    .save(aCertificate()
+                            .withState(CertificateState.REQUESTED)
+                            .withSubjectDnNormalized(X509CertificateEntity.from(issuer).getSubjectDnNormalized())
+                            .build());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(issuer.getUuid());
+        }
+
+        @Test
         void linksTheIssuerTheAuthorityKeyIdentifierNames_whenReadingTheChain() throws Exception {
             // given — the leaf names the CA's first certificate, the inventory also holds its longer-lived reissue
             PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked named root");

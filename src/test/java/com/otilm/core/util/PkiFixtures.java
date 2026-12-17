@@ -188,6 +188,14 @@ public final class PkiFixtures {
         return new Ca(keyPair, certificate);
     }
 
+    /** The CA under a new key, certified by its current key under its own name: a self-issued key rollover. */
+    public static Ca selfIssuedRolloverOf(Ca ca) {
+        KeyPair newKeyPair = keyPair();
+        X509Certificate certificate = issue(subjectOf(ca), ca.keyPair(), subjectOf(ca), newKeyPair.getPublic(),
+                Usage.CA, validNow(), RevocationSources.NONE, List.of());
+        return new Ca(newKeyPair, certificate);
+    }
+
     /** A CA that the issuer certified, whose name constraints exclude names within the excluded name. */
     public static Ca intermediateCaExcluding(Ca issuer, String commonName, GeneralName excluded) {
         KeyPair keyPair = keyPair();

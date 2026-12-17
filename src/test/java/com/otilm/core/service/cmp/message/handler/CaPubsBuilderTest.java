@@ -757,6 +757,30 @@ class CaPubsBuilderTest {
     }
 
     @Test
+    void sendsEveryIssuer_whenASelfIssuedRolloverCaIsNamedOutsideItsAncestorsConstraints() throws Exception {
+        // given — RFC 5280 checks no name of a self-issued CA certificate, only the names below it
+        var onlyExampleOrganization = new GeneralName(new X500Name("O=example"));
+        PkiFixtures.Ca constrained = PkiFixtures
+                .intermediateCaPermitting(ROOT_CA, "caPubs rolled over", onlyExampleOrganization);
+        PkiFixtures.Ca rolledOver = PkiFixtures.selfIssuedRolloverOf(constrained);
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.VALID,
+                PkiFixtures.clientCertificateFor(rolledOver, "O=example,CN=device"));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID))
+                .thenReturn(CertificateValidationStatus.VALID);
+        CertificateDetail rolledOverDto = buildCertificateDto(CertificateValidationStatus.VALID);
+        rolledOverDto.setCertificateContent(encode(rolledOver.certificate()));
+        CertificateDetail constrainedDto = buildCertificateDto(CertificateValidationStatus.VALID);
+        constrainedDto.setCertificateContent(encode(constrained.certificate()));
+        stubIssuers(rolledOverDto, constrainedDto, buildCertificateDto(CertificateValidationStatus.VALID));
+
+        // when
+        List<CMPCertificate> caPubs = caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThat(caPubs).hasSize(3);
+    }
+
+    @Test
     void rejects_whenAnIssuersNameConstraintsSetSubtreeBounds() throws Exception {
         // given
         GeneralName exampleCom = new GeneralName(GeneralName.dNSName, "example.com");
