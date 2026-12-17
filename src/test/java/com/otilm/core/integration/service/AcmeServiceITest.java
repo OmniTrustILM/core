@@ -772,23 +772,32 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void acceptsNewOrderAgain_whenDisabledAccountIsEnabled() throws Exception {
+    void refusesNewOrder_whenAccountIsDisabled() throws Exception {
         // given
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/new-order");
         String requestJson = buildNewOrderRequestJSON(requestUri, BASE_URI + ACME_PROFILE_NAME);
         long ordersBefore = acmeOrderRepository.count();
         setAccountEnabled(false);
-        ThrowingCallable newOrderWhileDisabled = () -> acmeService
-                .newOrder(ACME_PROFILE_NAME, requestJson, requestUri, false);
-        assertThatThrownBy(newOrderWhileDisabled)
+
+        // when
+        ThrowingCallable newOrder = () -> acmeService.newOrder(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(newOrder)
                 .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsDisabled);
         assertThat(acmeOrderRepository.count()).isEqualTo(ordersBefore);
+    }
+
+    @Test
+    void acceptsNewOrder_whenDisabledAccountIsEnabledAgain() throws Exception {
+        // given
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/new-order");
+        String requestJson = buildNewOrderRequestJSON(requestUri, BASE_URI + ACME_PROFILE_NAME);
+        setAccountEnabled(false);
         setAccountEnabled(true);
 
         // when
-        ResponseEntity<Order> order = acmeService
-                .newOrder(ACME_PROFILE_NAME, buildNewOrderRequestJSON(requestUri, BASE_URI + ACME_PROFILE_NAME),
-                        requestUri, false);
+        ResponseEntity<Order> order = acmeService.newOrder(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         assertNewOrder(order);
