@@ -1,5 +1,6 @@
 package com.otilm.core.service.handler;
 
+import com.otilm.api.exception.PlatformException;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.dao.entity.Certificate;
@@ -78,7 +79,7 @@ public class InventoryIssuerPathFinder {
      * The inventory holds more issuer candidates than a search may read, so the search cannot tell an issuer that is
      * missing from one it did not reach.
      */
-    public static final class SearchLimitException extends RuntimeException {
+    public static final class SearchLimitException extends RuntimeException implements PlatformException {
 
         public SearchLimitException(String message) {
             super(message);

@@ -188,6 +188,15 @@ public final class PkiFixtures {
         return new Ca(keyPair, certificate);
     }
 
+    /** A CA that the issuer certified, whose name constraints exclude names within the excluded name. */
+    public static Ca intermediateCaExcluding(Ca issuer, String commonName, GeneralName excluded) {
+        KeyPair keyPair = keyPair();
+        X509Certificate certificate = issue(subjectOf(issuer), issuer.keyPair(), new X500Name("CN=" + commonName),
+                keyPair.getPublic(), Usage.CA, validNow(), RevocationSources.NONE, List.of(),
+                List.of(excludingOnly(excluded)));
+        return new Ca(keyPair, certificate);
+    }
+
     /** A CA that the issuer certified, whose name constraints permit the name with a maximum, as RFC 5280 forbids. */
     public static Ca intermediateCaWithBoundedSubtree(Ca issuer, String commonName, GeneralName permitted) {
         KeyPair keyPair = keyPair();
@@ -262,9 +271,17 @@ public final class PkiFixtures {
      * as the issuer of that certificate, the given name.
      */
     public static X509Certificate clientCertificateNamingIssuer(Ca issuer, X500Name issuersIssuer) {
+        return clientCertificateNamingIssuer(issuer, new GeneralName(issuersIssuer));
+    }
+
+    /**
+     * An end-entity certificate whose authority key identifier names the serial number of the issuer's certificate and,
+     * as the issuer of that certificate, the given general name.
+     */
+    public static X509Certificate clientCertificateNamingIssuer(Ca issuer, GeneralName issuersIssuer) {
         try {
-            AuthorityKeyIdentifier authorityKey = new AuthorityKeyIdentifier(
-                    new GeneralNames(new GeneralName(issuersIssuer)), issuer.certificate().getSerialNumber());
+            AuthorityKeyIdentifier authorityKey = new AuthorityKeyIdentifier(new GeneralNames(issuersIssuer),
+                    issuer.certificate().getSerialNumber());
             Extension namingSerial = Extension.create(Extension.authorityKeyIdentifier, false, authorityKey);
             return issue(subjectOf(issuer), issuer.keyPair(), new X500Name(CLIENT_SUBJECT), keyPair().getPublic(),
                     Usage.CLIENT, validNow(), RevocationSources.NONE, List.of(), List.of(namingSerial));
@@ -555,6 +572,16 @@ public final class PkiFixtures {
             return Extension
                     .create(Extension.nameConstraints, true,
                             new NameConstraints(new GeneralSubtree[]{new GeneralSubtree(permitted)}, null));
+        } catch (IOException e) {
+            throw new IllegalStateException("The name constraints cannot be encoded", e);
+        }
+    }
+
+    private static Extension excludingOnly(GeneralName excluded) {
+        try {
+            return Extension
+                    .create(Extension.nameConstraints, true,
+                            new NameConstraints(null, new GeneralSubtree[]{new GeneralSubtree(excluded)}));
         } catch (IOException e) {
             throw new IllegalStateException("The name constraints cannot be encoded", e);
         }

@@ -13,11 +13,11 @@ import java.util.Objects;
 import java.util.stream.Stream;
 import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.ASN1String;
 import org.bouncycastle.asn1.x500.AttributeTypeAndValue;
 import org.bouncycastle.asn1.x500.RDN;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.style.BCStyle;
-import org.bouncycastle.asn1.x500.style.IETFUtils;
 import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
@@ -192,8 +192,7 @@ public final class CaIssuerCheck {
         for (RDN rdn : subject.getRDNs(BCStyle.EmailAddress)) {
             for (AttributeTypeAndValue attribute : rdn.getTypesAndValues()) {
                 if (BCStyle.EmailAddress.equals(attribute.getType())) {
-                    String address = IETFUtils.valueToString(attribute.getValue());
-                    checkName(constraints, new GeneralName(GeneralName.rfc822Name, address));
+                    checkName(constraints, new GeneralName(GeneralName.rfc822Name, emailAddressOf(attribute)));
                 }
             }
         }
@@ -248,7 +247,7 @@ public final class CaIssuerCheck {
         }
     }
 
-    /** Whether the directory names of the authority key identifier, when it has any, include the issuer's issuer. */
+    /** Whether the authority key identifier, when it names the issuer's issuer, names it by this directory name. */
     private static boolean namesIssuersIssuer(GeneralNames authorityNames, X509Certificate issuer) {
         if (authorityNames == null) {
             return true;
@@ -264,7 +263,16 @@ public final class CaIssuerCheck {
                 }
             }
         }
-        return directoryNames.isEmpty() || directoryNames.contains(issuer.getIssuerX500Principal());
+        // an issuer named only in other forms, such as a URI, cannot be checked
+        return directoryNames.contains(issuer.getIssuerX500Principal());
+    }
+
+    /** The address as the attribute holds it: a string rendering would escape characters such as '+'. */
+    private static String emailAddressOf(AttributeTypeAndValue attribute) {
+        if (attribute.getValue() instanceof ASN1String address) {
+            return address.getString();
+        }
+        throw new IllegalArgumentException("The email address of the subject is not a string");
     }
 
     /**

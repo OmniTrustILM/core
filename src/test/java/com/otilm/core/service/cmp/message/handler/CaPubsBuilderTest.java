@@ -622,6 +622,71 @@ class CaPubsBuilderTest {
     }
 
     @Test
+    void sendsEveryIssuer_whenAnExactPermittedMailboxIsTheSubjectsEmailAddress() throws Exception {
+        // given — a '+' in the address must be compared as it is, not escaped
+        String mailbox = "ops+device@example.com";
+        GeneralName onlyThatMailbox = new GeneralName(GeneralName.rfc822Name, mailbox);
+        PkiFixtures.Ca constrained = PkiFixtures.intermediateCaPermitting(ROOT_CA, "caPubs mailbox", onlyThatMailbox);
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.VALID,
+                PkiFixtures.clientCertificateFor(constrained, "CN=device,E=ops\\+device@example.com"));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID))
+                .thenReturn(CertificateValidationStatus.VALID);
+        CertificateDetail constrainedDto = buildCertificateDto(CertificateValidationStatus.VALID);
+        constrainedDto.setCertificateContent(encode(constrained.certificate()));
+        stubIssuers(constrainedDto, buildCertificateDto(CertificateValidationStatus.VALID));
+
+        // when
+        List<CMPCertificate> caPubs = caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThat(caPubs).hasSize(2);
+    }
+
+    @Test
+    void rejects_whenAnExactExcludedMailboxIsTheSubjectsEmailAddress() throws Exception {
+        // given — a '+' in the address must be compared as it is, not escaped
+        String mailbox = "ops+device@example.com";
+        GeneralName excludedMailbox = new GeneralName(GeneralName.rfc822Name, mailbox);
+        PkiFixtures.Ca constrained = PkiFixtures.intermediateCaExcluding(ROOT_CA, "caPubs excluded", excludedMailbox);
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.VALID,
+                PkiFixtures.clientCertificateFor(constrained, "CN=device,E=ops\\+device@example.com"));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID))
+                .thenReturn(CertificateValidationStatus.VALID);
+        CertificateDetail constrainedDto = buildCertificateDto(CertificateValidationStatus.VALID);
+        constrainedDto.setCertificateContent(encode(constrained.certificate()));
+        stubIssuers(constrainedDto, buildCertificateDto(CertificateValidationStatus.VALID));
+
+        // when
+        ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThatThrownBy(build)
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("name constraints");
+    }
+
+    @Test
+    void rejects_whenTheLeafNamesItsIssuersIssuerOnlyByUri() throws Exception {
+        // given
+        PkiFixtures.Ca root = PkiFixtures.rootCa("CN=caPubs uri root");
+        PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=caPubs uri CA");
+        var issuersIssuerAsUri = new GeneralName(GeneralName.uniformResourceIdentifier, "https://ca.example.com");
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.VALID,
+                PkiFixtures.clientCertificateNamingIssuer(ca, issuersIssuerAsUri));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID))
+                .thenReturn(CertificateValidationStatus.VALID);
+        CertificateDetail issuer = buildCertificateDto(CertificateValidationStatus.VALID);
+        issuer.setCertificateContent(encode(ca.certificate()));
+        stubIssuers(issuer);
+
+        // when
+        ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThatThrownBy(build).isInstanceOf(CmpCrmfValidationException.class).hasMessageContaining("did not sign");
+    }
+
+    @Test
     void rejects_whenAnIssuersNameConstraintsSetSubtreeBounds() throws Exception {
         // given
         GeneralName exampleCom = new GeneralName(GeneralName.dNSName, "example.com");
