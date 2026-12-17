@@ -42,6 +42,12 @@ public interface CertificateChainService {
     boolean completeCertificateChain(Certificate lastCertificate, List<Certificate> certificateChain);
 
     /**
+     * Returns {@code certificate} followed by its issuers, after linking a missing X.509 issuer that the inventory
+     * holds. Unlike {@link #completeCertificateChain(Certificate, List)}, it downloads nothing.
+     */
+    List<Certificate> getCertificateChainFromInventory(Certificate certificate);
+
+    /**
      * Builds {@code certificateChain} from the local inventory using {@code certificate}as the starting point. Clears
      * the issuer reference on the deepest reachable certificate if a dangling FK is detected. Returns the deepest
      * certificate reached.

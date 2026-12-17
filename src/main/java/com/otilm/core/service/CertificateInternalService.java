@@ -116,6 +116,13 @@ public interface CertificateInternalService extends ResourceExtensionService {
             throws NotFoundException;
 
     /**
+     * Returns the issuers of the certificate, nearest first, after linking a missing issuer that the inventory holds.
+     * Unlike {@link #getCertificateChain(SecuredUUID, boolean)}, it downloads no missing issuer, and it runs outside a
+     * transaction.
+     */
+    List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
+
+    /**
      * Hot-path variant for digital signing. Best-effort (no AIA fetch, no DB writes), no authorization — must not be
      * called from REST controllers. Returns an empty list if UUID is unknown or cert has no stored content; the empty
      * list is cached under the key so a repeated miss does not hit the DB.

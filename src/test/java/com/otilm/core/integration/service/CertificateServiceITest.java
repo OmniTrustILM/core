@@ -1825,6 +1825,37 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void linksAndReturnsTheIssuerTheInventoryHolds_whenReadingTheIssuerChain() throws Exception {
+            // given — the issuer is in the inventory but not linked to the certificate yet
+            Certificate issuer = certificateService
+                    .createCertificate(Base64.getEncoder().encodeToString(loadIssuerOfX509Cert().getEncoded()),
+                            CertificateType.X509);
+            Certificate stored = certificateService
+                    .createCertificate(Base64.getEncoder().encodeToString(x509Cert.getEncoded()), CertificateType.X509);
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(issuer.getUuid().toString());
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(issuer.getUuid());
+        }
+
+        @Test
+        void returnsNoIssuer_whenTheInventoryHoldsNone() throws Exception {
+            // given
+            Certificate stored = certificateService
+                    .createCertificate(Base64.getEncoder().encodeToString(x509Cert.getEncoded()), CertificateType.X509);
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).isEmpty();
+        }
+
+        @Test
         void listsTheOperationsOfItsType_whenReadingTheDetailOfACertificate() throws Exception {
             // given
             var unsupported = CertificateOperation.REVOKE;

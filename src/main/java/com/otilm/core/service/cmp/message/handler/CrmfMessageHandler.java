@@ -8,6 +8,7 @@ import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.cmp.CmpTransaction;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.logging.RedactedFailure;
@@ -17,6 +18,8 @@ import com.otilm.core.service.cmp.message.PkiMessageDumper;
 import com.otilm.core.service.cmp.message.builder.PkiMessageBuilder;
 import com.otilm.core.service.cmp.message.validator.impl.POPValidator;
 import com.otilm.core.util.CertificateUtil;
+import java.io.IOException;
+import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
@@ -89,6 +92,11 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
     private CrmfIrCrMessageHandler crmfIrCrMessageHandler;
 
     @Autowired
+    public void setCertificateRepository(CertificateRepository certificateRepository) {
+        this.certificateRepository = certificateRepository;
+    }
+
+    @Autowired
     public void setCrmfIrCrMessageHandler(CrmfIrCrMessageHandler crmfIrCrMessageHandler) {
         this.crmfIrCrMessageHandler = crmfIrCrMessageHandler;
     }
@@ -98,11 +106,6 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
     @Autowired
     public void setKurMessageHandler(CrmfKurMessageHandler crmfKurMessageHandler) {
         this.kurMessageHandler = crmfKurMessageHandler;
-    }
-
-    @Autowired
-    public void setCertificateRepository(CertificateRepository certificateRepository) {
-        this.certificateRepository = certificateRepository;
     }
 
     /**
@@ -193,10 +196,6 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
             throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.badDataFormat,
                     "certificate was not provided");
         }
-        // Read before polling: a refused approval detaches the request from a registration.
-        UUID submittedRequestUuid = certificateRepository
-                .findCertificateRequestUuidByUuid(UUID.fromString(requestedCert.getUuid()))
-                .orElse(null);
         // -- polling against the database
         PollResult pollResult;
         try {
@@ -208,8 +207,7 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
         }
 
         if (pollResult instanceof PollResult.StillPending) {
-            return handleAsynchronousAcceptance(tid, request, configuration, msgBodyType, requestedCert,
-                    submittedRequestUuid, crmf);
+            return handleAsynchronousAcceptance(tid, request, configuration, msgBodyType, requestedCert, crmf);
         }
         if (pollResult instanceof PollResult.Diverted(CertificateState currentState)) {
             throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure, "certificate diverted to "
@@ -269,6 +267,37 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
     }
 
     /**
+     * Returns the UUID of the request the certificate holds, when it is the one this message submitted. A certificate
+     * that holds another request, or none, had it refused or replaced while the poll budget ran, so the client is told
+     * now instead of polling for it.
+     */
+    private UUID requireSubmittedRequestHeld(ASN1OctetString tid, PKIMessage request, String certificateUuid)
+            throws CmpCrmfValidationException {
+        String submittedFingerprint = fingerprintOfSubmittedRequest(tid, request);
+        return certificateRepository
+                .findCertificateRequestByCertificateUuid(UUID.fromString(certificateUuid))
+                .filter(held -> submittedFingerprint.equals(held.getFingerprint()))
+                .map(CertificateRequestEntity::getUuid)
+                .orElseThrow(() -> new CmpCrmfValidationException(tid, request.getBody().getType(),
+                        PKIFailureInfo.systemFailure,
+                        "the certificate request is no longer pending (refused or replaced)"));
+    }
+
+    /**
+     * Fingerprints the request as the stored certificate request is fingerprinted: the issuing handlers submit exactly
+     * these bytes.
+     */
+    private static String fingerprintOfSubmittedRequest(ASN1OctetString tid, PKIMessage request)
+            throws CmpCrmfValidationException {
+        try {
+            return CertificateUtil.getThumbprint(((CertReqMessages) request.getBody().getContent()).getEncoded());
+        } catch (IOException | NoSuchAlgorithmException e) {
+            throw new CmpCrmfValidationException(tid, request.getBody().getType(), PKIFailureInfo.systemFailure,
+                    "the submitted certificate request cannot be fingerprinted");
+        }
+    }
+
+    /**
      * The certificate is still pending after the poll budget: persist the transaction so a subsequent {@code pollReq}
      * can be correlated back to the in-flight cert, then answer the ir/cr/kur with an ip/cp/kup whose
      * {@code PKIStatusInfo} is {@code waiting}. Per RFC 4210 §5.3.22 the polling exchange is initiated by exactly this
@@ -277,9 +306,10 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
      */
     private PKIMessage handleAsynchronousAcceptance(ASN1OctetString tid, PKIMessage request,
             ConfigurationContext configuration, String msgBodyType, ClientCertificateDataResponseDto requestedCert,
-            UUID submittedRequestUuid, CertRequest crmf) throws CmpBaseException {
+            CertRequest crmf) throws CmpBaseException {
         CmpTransactionState trxState = transactionStateForRequestBodyType(tid, msgBodyType,
                 request.getBody().getType());
+        UUID submittedRequestUuid = requireSubmittedRequestHeld(tid, request, requestedCert.getUuid());
         CmpTransaction transaction = cmpTransactionService
                 .createTransactionEntity(tid.toString(), configuration.getCmpProfile(), requestedCert.getUuid(),
                         trxState, request.getBody().getType());

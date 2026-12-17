@@ -1,16 +1,22 @@
 package com.otilm.core.service.cmp.message.handler;
 
 import com.otilm.api.exception.ConnectorException;
+import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
 import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.cmp.CmpTransaction;
+import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.service.cmp.configurations.ConfigurationContext;
 import com.otilm.core.service.cmp.message.CmpTransactionService;
 import com.otilm.core.service.cmp.message.protection.ProtectionStrategy;
+import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.SecretLeakProbe;
 import java.math.BigInteger;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.DERBitString;
@@ -34,10 +40,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -46,14 +54,17 @@ import static org.mockito.Mockito.when;
 class CrmfMessageHandlerTest {
 
     private CrmfMessageHandler handler;
+    private CertificateRepository certificateRepository;
 
     @BeforeEach
     void createHandler() {
         handler = new CrmfMessageHandler();
+        certificateRepository = mock(CertificateRepository.class);
+        handler.setCertificateRepository(certificateRepository);
     }
 
     @Test
-    void returnsWaitingIp_whenIssuanceIsStillPending() {
+    void returnsWaitingIp_whenIssuanceIsStillPending() throws Exception {
         // given — RFC 4210 §5.3.22: the polling exchange is initiated by the server returning an
         // ip/cp/kup whose PKIStatusInfo is 'waiting' — the client then sends pollReq. A bare
         // pollRep as the direct answer to ir is out-of-state and conformant clients
@@ -70,13 +81,14 @@ class CrmfMessageHandlerTest {
         CertRequest certRequest = new CertRequest(new ASN1Integer(0),
                 new CertTemplateBuilder().setSubject(new X500Name("CN=cmp-certificate")).build(), null);
         PKIMessage request = irMessage(certRequest);
+        holdTheSubmittedRequest(request);
         ClientCertificateDataResponseDto requestedCert = new ClientCertificateDataResponseDto();
         requestedCert.setUuid(UUID.randomUUID().toString());
 
         // when
         PKIMessage response = (PKIMessage) ReflectionTestUtils
                 .invokeMethod(handler, "handleAsynchronousAcceptance", request.getHeader().getTransactionID(), request,
-                        configuration, "ir", requestedCert, UUID.randomUUID(), certRequest);
+                        configuration, "ir", requestedCert, certRequest);
 
         // then
         assertThat(response).isNotNull();
@@ -105,6 +117,7 @@ class CrmfMessageHandlerTest {
         CertRequest certRequest = new CertRequest(new ASN1Integer(0),
                 new CertTemplateBuilder().setSubject(new X500Name("CN=cmp-certificate")).build(), null);
         PKIMessage request = irMessage(certRequest);
+        holdTheSubmittedRequest(request);
         ClientCertificateDataResponseDto requestedCert = new ClientCertificateDataResponseDto();
         requestedCert.setUuid(UUID.randomUUID().toString());
 
@@ -113,12 +126,51 @@ class CrmfMessageHandlerTest {
         try (SecretLeakProbe probe = SecretLeakProbe.capture()) {
             catchThrowable(() -> ReflectionTestUtils
                     .invokeMethod(handler, "handleAsynchronousAcceptance", request.getHeader().getTransactionID(),
-                            request, configuration, "ir", requestedCert, UUID.randomUUID(), certRequest));
+                            request, configuration, "ir", requestedCert, certRequest));
             logged = probe.logged();
         }
 
         // then
         SecretLeakProbe.assertNoneReveals(logged, echoedSecret);
+    }
+
+    @Test
+    void rejectsTheRequest_whenTheCertificateNoLongerHoldsIt() {
+        // given — the approval was refused while the poll budget ran, so the registration holds no request
+        CmpTransactionService cmpTransactionService = mock(CmpTransactionService.class);
+        CrmfIrCrMessageHandler irCrMessageHandler = mock(CrmfIrCrMessageHandler.class);
+        when(irCrMessageHandler.getTransactionState()).thenReturn(CmpTransactionState.CERT_ISSUED);
+        handler.setCmpTransactionService(cmpTransactionService);
+        handler.setCrmfIrCrMessageHandler(irCrMessageHandler);
+        CertRequest certRequest = new CertRequest(new ASN1Integer(0),
+                new CertTemplateBuilder().setSubject(new X500Name("CN=cmp-certificate")).build(), null);
+        PKIMessage request = irMessage(certRequest);
+        when(certificateRepository.findCertificateRequestByCertificateUuid(any())).thenReturn(Optional.empty());
+        ClientCertificateDataResponseDto requestedCert = new ClientCertificateDataResponseDto();
+        requestedCert.setUuid(UUID.randomUUID().toString());
+
+        // when
+        ThrowingCallable answer = () -> ReflectionTestUtils
+                .invokeMethod(handler, "handleAsynchronousAcceptance", request.getHeader().getTransactionID(), request,
+                        configurationWithMockedProtection(), "ir", requestedCert, certRequest);
+
+        // then
+        assertThatThrownBy(answer)
+                .rootCause()
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("no longer pending");
+        verifyNoInteractions(cmpTransactionService);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void holdTheSubmittedRequest(PKIMessage request) throws Exception {
+        CertificateRequestEntity held = mock(CertificateRequestEntity.class);
+        when(held.getUuid()).thenReturn(UUID.randomUUID());
+        when(held.getFingerprint())
+                .thenReturn(
+                        CertificateUtil.getThumbprint(request.getBody().getContent().toASN1Primitive().getEncoded()));
+        when(certificateRepository.findCertificateRequestByCertificateUuid(any())).thenReturn(Optional.of(held));
     }
 
     private static PKIMessage irMessage(CertRequest certRequest) {

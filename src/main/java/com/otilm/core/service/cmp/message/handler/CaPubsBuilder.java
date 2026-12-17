@@ -14,6 +14,7 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.cmp.CMPCertificate;
@@ -22,8 +23,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * Builds the {@code caPubs} of an answer that delivers an issued certificate, after checking the validation status of
- * every certificate in its chain. Used by the immediate answer and by the answer to a pollReq alike.
+ * Builds the {@code caPubs} of an answer that delivers an issued certificate from the CA certificates of its stored
+ * chain, after checking the validation status of every certificate in the chain, the issued one included. The issued
+ * certificate itself travels in {@code certifiedKeyPair}, so it is not repeated in {@code caPubs}. Used by the
+ * immediate answer and by the answer to a pollReq alike.
  */
 @Slf4j
 @Component
@@ -92,37 +95,34 @@ public class CaPubsBuilder {
             throws CmpProcessingException {
         ArrayList<X509Certificate> certificateChain = new ArrayList<>();
 
-        List<CertificateDetail> caChain;
         String leafCertificateSerialNumber = leafCertificate.getSerialNumber();
+        // Only the freshly-issued leaf may legitimately be NOT_CHECKED: its async
+        // validation may not have landed yet, so wait briefly and tolerate NOT_CHECKED
+        // if it never resolves (the response must reflect issuance success, not the
+        // progress of an asynchronous validation). CA / issuer certs are long-lived and
+        // must already be VALID/EXPIRING — a NOT_CHECKED (or worse) CA cert is rejected
+        // and never waited on.
+        // A status not read yet is waited on like NOT_CHECKED, so the poller reads the stored one.
+        CertificateValidationStatus leafStatus = validationStatusPoller
+                .resolveOrKeep(leafCertificate.getUuid(),
+                        Objects
+                                .requireNonNullElse(leafCertificate.getValidationStatus(),
+                                        CertificateValidationStatus.NOT_CHECKED));
+        requireAcceptable(tid, bodyType, leafCertificateSerialNumber, leafCertificate.getUuid().toString(),
+                leafCertificate.getFingerprint(), leafStatus, leafStatus == CertificateValidationStatus.NOT_CHECKED);
+
+        // Read after the wait, so the issuers come with the statuses their validation left.
+        List<CertificateDetail> caChain;
         try {
-            caChain = certificateService.getCertificateChain(leafCertificate.getSecuredUuid(), true).getCertificates();
+            caChain = certificateService.getIssuerChainFromInventory(leafCertificate.getSecuredUuid());
         } catch (NotFoundException e) {
             log.error("TID={}, SN={} | CA chain is empty (not found)", tid, leafCertificateSerialNumber);
             return certificateChain;
         }
 
-        String leafCertificateUuid = leafCertificate.getUuid().toString();
         for (CertificateDetail certificate : caChain) {
-            // Only the freshly-issued leaf may legitimately be NOT_CHECKED: its async
-            // validation may not have landed yet, so wait briefly and tolerate NOT_CHECKED
-            // if it never resolves (the response must reflect issuance success, not the
-            // progress of an asynchronous validation). CA / issuer certs are long-lived and
-            // must already be VALID/EXPIRING — a NOT_CHECKED (or worse) CA cert is rejected
-            // and never waited on.
-            boolean isLeaf = certificate.getUuid().equals(leafCertificateUuid);
-            CertificateValidationStatus validationStatus = isLeaf
-                    ? validationStatusPoller.resolveOrKeep(certificate)
-                    : certificate.getValidationStatus();
-            boolean acceptable = validationStatus == CertificateValidationStatus.VALID
-                    || validationStatus == CertificateValidationStatus.EXPIRING
-                    || (isLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED);
-            if (!acceptable) {
-                throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
-                        String
-                                .format("SN=%s | Certificate is not valid. UUID: %s, Fingerprint: %s, Status: %s",
-                                        leafCertificateSerialNumber, certificate.getUuid(),
-                                        certificate.getFingerprint(), validationStatus.getLabel()));
-            }
+            requireAcceptable(tid, bodyType, leafCertificateSerialNumber, certificate.getUuid(),
+                    certificate.getFingerprint(), certificate.getValidationStatus(), false);
             try {
                 certificateChain.add(CertificateUtil.parseCertificate(certificate.getCertificateContent()));
             } catch (CertificateException e) { // This should not happen
@@ -134,5 +134,17 @@ public class CaPubsBuilder {
             }
         }
         return certificateChain;
+    }
+
+    private static void requireAcceptable(ASN1OctetString tid, int bodyType, String leafCertificateSerialNumber,
+            String certificateUuid, String fingerprint, CertificateValidationStatus validationStatus, boolean tolerated)
+            throws CmpCrmfValidationException {
+        boolean acceptable = tolerated || validationStatus == CertificateValidationStatus.VALID
+                || validationStatus == CertificateValidationStatus.EXPIRING;
+        if (!acceptable) {
+            throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure, String
+                    .format("SN=%s | Certificate is not valid. UUID: %s, Fingerprint: %s, Status: %s",
+                            leafCertificateSerialNumber, certificateUuid, fingerprint, validationStatus.getLabel()));
+        }
     }
 }

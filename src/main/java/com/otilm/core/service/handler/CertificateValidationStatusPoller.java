@@ -85,10 +85,23 @@ public class CertificateValidationStatusPoller {
      * suspended the caller's transaction.
      */
     CertificateValidationStatus resolveOrKeep(CertificateDetail certificate, long budgetMs) {
-        if (certificate.getValidationStatus() != CertificateValidationStatus.NOT_CHECKED) {
-            return certificate.getValidationStatus();
+        return resolveOrKeep(UUID.fromString(certificate.getUuid()), certificate.getValidationStatus(), budgetMs);
+    }
+
+    /**
+     * Variant of {@link #resolveOrKeep(CertificateDetail)} for a caller that holds only the certificate's UUID and the
+     * validation status it last read.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public CertificateValidationStatus resolveOrKeep(UUID certUuid, CertificateValidationStatus currentStatus) {
+        return resolveOrKeep(certUuid, currentStatus, DEFAULT_WAIT_MS);
+    }
+
+    private CertificateValidationStatus resolveOrKeep(UUID certUuid, CertificateValidationStatus currentStatus,
+            long budgetMs) {
+        if (currentStatus != CertificateValidationStatus.NOT_CHECKED) {
+            return currentStatus;
         }
-        UUID certUuid = UUID.fromString(certificate.getUuid());
         long deadline = System.currentTimeMillis() + budgetMs;
         try {
             Optional<CertificateValidationStatus> status = readStatus(certUuid);
@@ -103,14 +116,14 @@ public class CertificateValidationStatusPoller {
                 status = readStatus(certUuid);
             }
             if (status.isEmpty()) {
-                log.warn("UUID={} | certificate not found while waiting for validation status", certificate.getUuid());
-                return certificate.getValidationStatus();
+                log.warn("UUID={} | certificate not found while waiting for validation status", certUuid);
+                return currentStatus;
             }
             return status.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            log.debug("UUID={} | validation-status wait interrupted; keeping current status", certificate.getUuid());
-            return certificate.getValidationStatus();
+            log.debug("UUID={} | validation-status wait interrupted; keeping current status", certUuid);
+            return currentStatus;
         }
     }
 

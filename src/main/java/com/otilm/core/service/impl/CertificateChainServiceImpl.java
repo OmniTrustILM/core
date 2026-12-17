@@ -99,21 +99,7 @@ public class CertificateChainServiceImpl implements CertificateChainService {
         if (isSelfSigned(subCert, certificate.getUuid())) {
             return;
         }
-        boolean issuerInInventory = false;
-        for (Certificate issuer : x509CertificateRepository
-                .findBySubjectDnNormalized(X509CertificateEntity.from(certificate).getIssuerDnNormalized())) {
-            X509Certificate issCert = parseOrNull(issuer.getCertificateContent().getContent());
-            if (issCert != null && verifySignature(subCert, issCert)) {
-                X509CertificateEntity.from(certificate).setIssuerSerialNumber(issuer.getSerialNumber());
-                certificate.setIssuerCertificateUuid(issuer.getUuid());
-                chainWriter.applyIssuerReference(certificate.getUuid(), issuer.getSerialNumber(), issuer.getUuid());
-                issuerInInventory = true;
-                if (issuer.getIssuerCertificateUuid() == null) {
-                    updateCertificateChain(issuer);
-                }
-                break;
-            }
-        }
+        boolean issuerInInventory = linkIssuerFromInventory(certificate, subCert, true);
         if (!issuerInInventory) {
             int downloadedCertificates = 0;
             List<String> aiaChain = downloadChainFromAia(certificate, subCert);
@@ -140,6 +126,79 @@ public class CertificateChainServiceImpl implements CertificateChainService {
                 updateCertificateChain(previousCertificate);
             }
         }
+    }
+
+    @Override
+    public List<Certificate> getCertificateChainFromInventory(Certificate certificate) {
+        List<Certificate> certificateChain = getCertificateChainInternal(certificate, true);
+        if (certificateChain.isEmpty()) {
+            return certificateChain;
+        }
+        Certificate lastCertificate = certificateChain.getLast();
+        try {
+            // a chain that stopped at an issuer link ended at the depth limit, so only an unlinked end is extended
+            if (lastCertificate.getIssuerCertificateUuid() == null && linkIssuerFromInventory(lastCertificate)) {
+                List<Certificate> issuers = new ArrayList<>();
+                constructCertificateChainFromInventory(lastCertificate, issuers);
+                appendWithinLimits(certificateChain, issuers);
+            }
+        } catch (CertificateException e) {
+            logger
+                    .debug("Certificate {} cannot be checked for an issuer: {}", lastCertificate.getUuid(),
+                            e.getMessage());
+        }
+        return certificateChain;
+    }
+
+    /** Appends the issuers that are not in the chain yet, until a cycle or the depth limit ends it. */
+    private void appendWithinLimits(List<Certificate> certificateChain, List<Certificate> issuers) {
+        Set<UUID> inChain = new HashSet<>();
+        certificateChain.forEach(certificate -> inChain.add(certificate.getUuid()));
+        for (Certificate issuer : issuers) {
+            if (certificateChain.size() > certificateChainMaxDepth || !inChain.add(issuer.getUuid())) {
+                return;
+            }
+            certificateChain.add(issuer);
+        }
+    }
+
+    private boolean linkIssuerFromInventory(Certificate certificate) throws CertificateException {
+        if (certificate.getCertificateType() != CertificateType.X509) {
+            return false;
+        }
+        X509Certificate subCert = parseOrNull(certificate.getCertificateContent().getContent());
+        return subCert != null && !isSelfSigned(subCert, certificate.getUuid())
+                && linkIssuerFromInventory(certificate, subCert, false);
+    }
+
+    /**
+     * Links {@code certificate} to the issuer in the inventory whose key signed it, then that issuer up the same way;
+     * an issuer missing from the inventory is downloaded over AIA only when {@code downloadMissing} is set.
+     */
+    private boolean linkIssuerFromInventory(Certificate certificate, X509Certificate subCert, boolean downloadMissing)
+            throws CertificateException {
+        for (Certificate issuer : x509CertificateRepository
+                .findBySubjectDnNormalized(X509CertificateEntity.from(certificate).getIssuerDnNormalized())) {
+            if (issuer.getCertificateContent() == null) {
+                // a request or registration that shares the issuer's subject
+                continue;
+            }
+            X509Certificate issCert = parseOrNull(issuer.getCertificateContent().getContent());
+            if (issCert != null && verifySignature(subCert, issCert)) {
+                X509CertificateEntity.from(certificate).setIssuerSerialNumber(issuer.getSerialNumber());
+                certificate.setIssuerCertificateUuid(issuer.getUuid());
+                chainWriter.applyIssuerReference(certificate.getUuid(), issuer.getSerialNumber(), issuer.getUuid());
+                if (issuer.getIssuerCertificateUuid() == null) {
+                    if (downloadMissing) {
+                        updateCertificateChain(issuer);
+                    } else {
+                        linkIssuerFromInventory(issuer);
+                    }
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

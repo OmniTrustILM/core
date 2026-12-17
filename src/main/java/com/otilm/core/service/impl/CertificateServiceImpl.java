@@ -262,6 +262,7 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service(Resource.Codes.CERTIFICATE)
 @Transactional
@@ -1502,6 +1503,30 @@ public class CertificateServiceImpl
             certificateChainResponseDto.setCertificates(certificateChain.stream().map(this::toChainDetail).toList());
         }
         return certificateChainResponseDto;
+    }
+
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        // The permission is checked before the transaction starts, so the check holds no database connection.
+        Certificate certificate = certificateRepository
+                .findByUuid(uuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, uuid));
+        raProfileService
+                .evaluateCertificateRaProfilePermissions(uuid,
+                        SecuredParentUUID.fromUUID(certificate.getRaProfileUuid()));
+        typeHandlerRegistry.requireSupport(certificate, CertificateOperation.VALIDATE_CHAIN);
+        return new TransactionTemplate(transactionManager)
+                .execute(status -> certificateRepository
+                        .findByUuid(certificate.getUuid())
+                        .map(stored -> chainService
+                                .getCertificateChainFromInventory(stored)
+                                .stream()
+                                .skip(1)
+                                .map(this::toChainDetail)
+                                .toList())
+                        .orElse(List.of()));
     }
 
     private CertificateDetail toChainDetail(Certificate certificate) {

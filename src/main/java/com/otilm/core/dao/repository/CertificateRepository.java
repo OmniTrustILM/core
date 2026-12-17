@@ -7,6 +7,7 @@ import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.aop.CertificateRepositoryCacheEvictionAspect;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.repository.custom.CustomCertificateRepository;
 import java.time.OffsetDateTime;
 import java.util.Collection;
@@ -350,10 +351,10 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     Optional<CertificateState> findStateByUuid(@Param("uuid") UUID uuid);
 
     /**
-     * Reads the UUID of the certificate request a certificate row holds; empty when it holds none.
+     * Reads the certificate request a certificate row holds; empty when it holds none.
      */
-    @Query("SELECT c.certificateRequestUuid FROM Certificate c WHERE c.uuid = :uuid")
-    Optional<UUID> findCertificateRequestUuidByUuid(@Param("uuid") UUID uuid);
+    @Query("SELECT r FROM Certificate c JOIN c.certificateRequestEntity r WHERE c.uuid = :uuid")
+    Optional<CertificateRequestEntity> findCertificateRequestByCertificateUuid(@Param("uuid") UUID uuid);
 
     /**
      * Reads the current {@code validationStatus} of a certificate row by UUID. A scalar projection, so it reads the
