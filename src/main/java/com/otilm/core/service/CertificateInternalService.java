@@ -144,6 +144,14 @@ public interface CertificateInternalService extends ResourceExtensionService {
     void validate(Certificate certificate);
 
     /**
+     * Validates the certificate now, unless validation is disabled for it by its RA profile or the platform settings.
+     * No authorization check. Call it outside a transaction: validation may query OCSP responders and fetch CRLs.
+     *
+     * @throws NotFoundException if no certificate exists for the UUID
+     */
+    void validateIfEnabled(UUID certificateUuid) throws NotFoundException;
+
+    /**
      * Creates the Certificate entity
      *
      * @param certificateData Base64-encoded data of the certificate

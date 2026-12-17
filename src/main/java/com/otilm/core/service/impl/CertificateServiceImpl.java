@@ -1610,6 +1610,17 @@ public class CertificateServiceImpl
         performValidation(certificate);
     }
 
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void validateIfEnabled(UUID certificateUuid) throws NotFoundException {
+        Certificate certificate = certificateRepository
+                .findWithAssociationsByUuid(certificateUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+        if (CertificateUtil.isValidationEnabled(certificate, null)) {
+            validate(certificate);
+        }
+    }
+
     private void performValidation(Certificate certificate) {
         List<Certificate> certificateChain = typeHandlerRegistry
                 .supports(certificate, CertificateOperation.VALIDATE_CHAIN)

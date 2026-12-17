@@ -2313,6 +2313,26 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     "createSigningProfile must reject a certificate whose chain is incomplete");
         }
 
+        @Test
+        void rejectsStaticKeyCertificate_whenItsCaLostTrustAfterItWasValidated() throws Exception {
+            // given — the certificate's stored status is still VALID, its chain no longer is
+            TestCertificateAuthority.TrustedCa distrustedCa = testCertificateAuthority
+                    .createTrustedCa("CN=Distrusted Root CA");
+            Certificate certificateUnderDistrustedCa = distrustedCa
+                    .issueSigningCertificate(rawSigningKeyPair, "CN=Signing Under Distrusted Root");
+            distrustedCa.withdrawTrust();
+
+            // when
+            ThrowableAssert.ThrowingCallable createProfile = () -> signingProfileService
+                    .createSigningProfile(
+                            rawStaticKeyRequest("ct-distrusted-ca", certificateUnderDistrustedCa.getUuid()));
+
+            // then
+            assertThatThrownBy(createProfile)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(certificateUnderDistrustedCa.getUuid() + " is not eligible");
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
 
         private SigningProfileRequestDto managedPadesSigningRequest(String name, UUID certificateUuid) {
@@ -2347,6 +2367,28 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
     @Nested
     class UpdateTests {
+
+        @Test
+        void rejectsStaticKeyCertificate_whenItsCaLostTrustSinceTheProfileWasCreated() throws Exception {
+            // given — a profile saved while the CA was trusted; the certificate's stored status is still VALID
+            TestCertificateAuthority.TrustedCa distrustedCa = testCertificateAuthority
+                    .createTrustedCa("CN=Root CA Distrusted After Create");
+            Certificate certificateUnderDistrustedCa = distrustedCa
+                    .issueSigningCertificate(rawSigningKeyPair, "CN=Signing Under Root Distrusted After Create");
+            SigningProfileRequestDto request = rawStaticKeyRequest("ct-distrusted-after-create",
+                    certificateUnderDistrustedCa.getUuid());
+            SigningProfileDto profile = signingProfileService.createSigningProfile(request);
+            distrustedCa.withdrawTrust();
+
+            // when
+            ThrowableAssert.ThrowingCallable updateProfile = () -> signingProfileService
+                    .updateSigningProfile(SecuredUUID.fromString(profile.getUuid()), request);
+
+            // then
+            assertThatThrownBy(updateProfile)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(certificateUnderDistrustedCa.getUuid() + " is not eligible");
+        }
 
         @Test
         void clearsCertificatePurpose_whenRawProfileUpdateOmitsTheKnobs() throws Exception {
@@ -6490,6 +6532,14 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
     private void createSigningRecordFor(SigningProfileDto profile) {
         signingRecordWriter.insertBatch(List.of(aSigningRecord().withSigningProfile(profile).build()));
+    }
+
+    private static SigningProfileRequestDto rawStaticKeyRequest(String name, UUID certificateUuid) {
+        return aSigningProfileRequest()
+                .withName(name)
+                .withStaticKeyManagedSigning(certificateUuid, buildRawKeySigningAttributes())
+                .withRawSigning()
+                .build();
     }
 
     /** Uploading the certificate associates it with the key of the key pair, found by its public key. */
