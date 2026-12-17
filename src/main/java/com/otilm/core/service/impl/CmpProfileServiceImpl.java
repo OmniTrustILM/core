@@ -55,6 +55,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
 
 @Service(Resource.Codes.CMP_PROFILE)
 @Transactional
@@ -570,10 +571,8 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null && !request.getRaProfileUuid().isEmpty()) {
             raProfile = getX509RaProfile(request.getRaProfileUuid());
-            extendedAttributeService
-                    .mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
-            extendedAttributeService
-                    .mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
+            validateConnectorAttributes(raProfile, request.getIssueCertificateAttributes(),
+                    request.getRevokeCertificateAttributes());
         }
         return raProfile;
     }
@@ -620,19 +619,20 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
                 .setCustomAttributes(attributeEngine
                         .updateObjectCustomAttributesContent(Resource.CMP_PROFILE, cmpProfile.getUuid(),
                                 customAttributes));
-        if (raProfile != null) {
+        UUID raProfileConnectorUuid = connectorUuid(raProfile);
+        if (raProfileConnectorUuid != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine
                             .updateObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.CMP_PROFILE, cmpProfile.getUuid())
-                                    .connector(raProfile.getAuthorityInstanceReference().getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_ISSUE)
                                     .build(), issueCertificateAttributes));
             dto
                     .setRevokeCertificateAttributes(attributeEngine
                             .updateObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.CMP_PROFILE, cmpProfile.getUuid())
-                                    .connector(raProfile.getAuthorityInstanceReference().getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_REVOKE)
                                     .build(), revokeCertificateAttributes));
         }
@@ -688,6 +688,21 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
     @Autowired
     public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
         this.authorityCertificateTypes = authorityCertificateTypes;
+    }
+
+    /**
+     * Without a connector on the RA Profile's authority there is nothing to check the attributes against, so such an RA
+     * Profile can be the default only without them.
+     */
+    private void validateConnectorAttributes(RaProfile raProfile, List<RequestAttribute> issueAttributes,
+            List<RequestAttribute> revokeAttributes) throws ConnectorException, AttributeException, NotFoundException {
+        if (connectorUuid(raProfile) != null) {
+            extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, issueAttributes);
+            extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, revokeAttributes);
+        } else if (!CollectionUtils.isEmpty(issueAttributes) || !CollectionUtils.isEmpty(revokeAttributes)) {
+            throw new ValidationException(ValidationError
+                    .create("Issue and revoke certificate attributes need an RA Profile whose authority has a connector"));
+        }
     }
 
     private static UUID connectorUuid(RaProfile raProfile) {

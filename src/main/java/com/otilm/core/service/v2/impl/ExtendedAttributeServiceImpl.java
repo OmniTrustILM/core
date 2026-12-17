@@ -10,7 +10,6 @@ import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
-import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.Connector2FunctionGroup;
 import com.otilm.core.dao.entity.RaProfile;
@@ -87,7 +86,9 @@ public class ExtendedAttributeServiceImpl implements ExtendedAttributeService {
     @Override
     public void mergeAndValidateIssueAttributes(RaProfile raProfile, List<RequestAttribute> attributes)
             throws ConnectorException, AttributeException, NotFoundException {
-        requireAuthorityConnector(raProfile);
+        if (raProfile.getAuthorityInstanceReference().getConnector() == null) {
+            throw new ValidationException(ValidationError.create(CONNECTOR_UNAVAILABLE_MESSAGE));
+        }
         AuthorityProviderAdapter adapter = authorityProviderAdapterFactory
                 .forAuthority(raProfile.getAuthorityInstanceReference());
 
@@ -268,7 +269,9 @@ public class ExtendedAttributeServiceImpl implements ExtendedAttributeService {
     @Override
     public void mergeAndValidateRevokeAttributes(RaProfile raProfile, List<RequestAttribute> attributes)
             throws ConnectorException, AttributeException, NotFoundException {
-        requireAuthorityConnector(raProfile);
+        if (raProfile.getAuthorityInstanceReference().getConnector() == null) {
+            throw new ValidationException(ValidationError.create(CONNECTOR_UNAVAILABLE_MESSAGE));
+        }
         AuthorityProviderAdapter adapter = authorityProviderAdapterFactory
                 .forAuthority(raProfile.getAuthorityInstanceReference());
 
@@ -296,17 +299,6 @@ public class ExtendedAttributeServiceImpl implements ExtendedAttributeService {
                     .isEmpty()) {
                 throw new NotFoundException("Legacy Authority. V2 Implementation not found on the connector");
             }
-        }
-    }
-
-    private static void requireAuthorityConnector(RaProfile raProfile) {
-        AuthorityInstanceReference authority = raProfile.getAuthorityInstanceReference();
-        if (authority == null) {
-            throw new ValidationException(
-                    ValidationError.create("RA Profile '%s' has no Authority".formatted(raProfile.getName())));
-        }
-        if (authority.getConnector() == null) {
-            throw new ValidationException(ValidationError.create(CONNECTOR_UNAVAILABLE_MESSAGE));
         }
     }
 }

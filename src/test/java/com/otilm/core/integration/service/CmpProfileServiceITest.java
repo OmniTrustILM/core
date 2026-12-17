@@ -496,11 +496,26 @@ class CmpProfileServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void rejectsEdit_whenItKeepsTheRaProfile() {
+        void keepsDefaultRaProfile_whenEditNamesIt() throws Exception {
             // given
             RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
             CmpProfileEditRequestDto request = createEditRequest();
             request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(dto.getRaProfile().getUuid()).isEqualTo(raProfileWithoutAuthority.getUuid().toString());
+        }
+
+        @Test
+        void rejectsEdit_whenItSendsIssueAttributes() {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+            request.setIssueCertificateAttributes(List.of(domainAttrRequestAttribute));
 
             // when
             ThrowingCallable edit = () -> cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
@@ -508,7 +523,7 @@ class CmpProfileServiceITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(edit)
                     .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining(raProfileWithoutAuthority.getName());
+                    .hasMessageContaining("authority has a connector");
         }
 
         // ── Helpers ──────────────────────────────────────────────────────────
