@@ -55,6 +55,7 @@ class UserManagementServiceCacheEvictionITest extends BaseSpringBootTest {
     void updateUser_evictsUserCache() throws Exception {
         // given
         UUID userUuid = UUID.randomUUID();
+        when(userManagementApiClient.getUserDetail(userUuid.toString())).thenReturn(userDetailDto(userUuid.toString()));
         when(userManagementApiClient.updateUser(eq(userUuid.toString()), any()))
                 .thenReturn(userDetailDto(userUuid.toString()));
 
