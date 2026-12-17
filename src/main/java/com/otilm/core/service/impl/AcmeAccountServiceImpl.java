@@ -23,6 +23,9 @@ import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.AcmeAccountExternalService;
 import com.otilm.core.service.AcmeAccountInternalService;
+import com.otilm.core.service.writer.AcmeChallengeWriter;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
 import java.util.Date;
 import java.util.List;
@@ -43,6 +46,10 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     private AcmeAccountRepository acmeAccountRepository;
     private AcmeOrderRepository acmeOrderRepository;
     private AuthorizationEnforcer authorizationEnforcer;
+    private AcmeChallengeWriter acmeChallengeWriter;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Autowired
     public void setAuthorizationEnforcer(AuthorizationEnforcer authorizationEnforcer) {
@@ -52,6 +59,11 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     @Autowired
     public void setAcmeAccountRepository(AcmeAccountRepository acmeAccountRepository) {
         this.acmeAccountRepository = acmeAccountRepository;
+    }
+
+    @Autowired
+    public void setAcmeChallengeWriter(AcmeChallengeWriter acmeChallengeWriter) {
+        this.acmeChallengeWriter = acmeChallengeWriter;
     }
 
     @Autowired
@@ -162,11 +174,15 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
         AcmeAccount acmeAccount = getAcmeAccountEntity(uuid);
         requireUnderAcmeProfile(acmeAccount, acmeProfileUuid, uuid);
 
-        Integer invalidatedExpiredOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
-        acmeAccount.setFailedOrders(acmeAccount.getFailedOrders() + invalidatedExpiredOrders);
-        acmeAccountRepository.save(acmeAccount);
+        // Counted in the database, so that viewing the account does not write it and conflict with a concurrent
+        // change; the refresh brings the new count into the copy read above.
+        int invalidatedExpiredOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
+        if (invalidatedExpiredOrders > 0) {
+            acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), invalidatedExpiredOrders);
+            entityManager.refresh(acmeAccount);
+        }
 
-        return getAcmeAccountEntity(uuid).mapToDtoForUi();
+        return acmeAccount.mapToDtoForUi();
     }
 
     private AcmeAccount getAcmeAccountEntity(SecuredUUID uuid) throws NotFoundException {

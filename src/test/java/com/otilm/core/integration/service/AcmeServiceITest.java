@@ -69,8 +69,11 @@ import com.otilm.core.dao.repository.acme.AcmeChallengeRepository;
 import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
 import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.security.authz.SecuredParentUUID;
+import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.opa.dto.OpaRequestedResource;
 import com.otilm.core.security.authz.opa.dto.OpaResourceAccessResult;
+import com.otilm.core.service.AcmeAccountExternalService;
 import com.otilm.core.service.acme.AcmeConstants;
 import com.otilm.core.service.acme.AcmeExternalService;
 import com.otilm.core.service.acme.AcmeTestUtil;
@@ -107,6 +110,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -130,6 +134,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -223,6 +228,9 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private AcmeExternalService acmeService;
+
+    @Autowired
+    private AcmeAccountExternalService acmeAccountService;
 
     @Autowired
     private EntityManagerFactory entityManagerFactory;
@@ -3723,6 +3731,89 @@ class AcmeServiceITest extends BaseSpringBootTest {
         assertThat(orders.getBody().getOrders()).isEmpty();
     }
 
+    @Test
+    void refusesAccountUpdateAndKeepsAccountDisabled_whenAdministratorDisabledItAfterTheRequestReadIt()
+            throws Exception {
+        // given
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID);
+        String contactBefore = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow().getContact();
+        String contactUpdate = signedWithAccountKey("{\"contact\":[\"mailto:changed@test\"]}", requestUri, baseUri);
+
+        // when
+        ThrowingCallable updateOnStaleCopy = () -> callOnCopyReadBeforeAdministratorChange(
+                acmeAccountService::disableAccount, () -> acmeService
+                        .updateAccount(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, contactUpdate, requestUri, false));
+
+        // then
+        assertThatThrownBy(updateOnStaleCopy).isInstanceOf(OptimisticLockingFailureException.class);
+        AcmeAccount stored = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+        assertThat(stored.isEnabled()).isFalse();
+        assertThat(stored.getContact()).isEqualTo(contactBefore);
+    }
+
+    @Test
+    void refusesKeyChangeAndKeepsAccountDisabled_whenAdministratorDisabledItAfterTheRequestReadIt() throws Exception {
+        // given
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/key-change");
+        String accountKeyBefore = acmeAccountRepository
+                .findByAccountId(ACME_ACCOUNT_ID_VALID)
+                .orElseThrow()
+                .getPublicKey();
+        String keyChange = buildKeyRolloverRequestJSON(requestUri, baseUri);
+
+        // when
+        ThrowingCallable keyChangeOnStaleCopy = () -> callOnCopyReadBeforeAdministratorChange(
+                acmeAccountService::disableAccount,
+                () -> acmeService.keyRollover(ACME_PROFILE_NAME, keyChange, requestUri, false));
+
+        // then
+        assertThatThrownBy(keyChangeOnStaleCopy).isInstanceOf(OptimisticLockingFailureException.class);
+        AcmeAccount stored = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+        assertThat(stored.isEnabled()).isFalse();
+        assertThat(stored.getPublicKey()).isEqualTo(accountKeyBefore);
+    }
+
+    @Test
+    void refusesDeactivationAndKeepsAccountRevoked_whenAdministratorRevokedItAfterTheRequestReadIt() throws Exception {
+        // given
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID);
+        String deactivation = signedWithAccountKey("{\"status\":\"deactivated\"}", requestUri, baseUri);
+
+        // when
+        ThrowingCallable deactivateOnStaleCopy = () -> callOnCopyReadBeforeAdministratorChange(
+                acmeAccountService::revokeAccount, () -> acmeService
+                        .updateAccount(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, deactivation, requestUri, false));
+
+        // then
+        assertThatThrownBy(deactivateOnStaleCopy).isInstanceOf(OptimisticLockingFailureException.class);
+        AcmeAccount stored = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(AccountStatus.REVOKED);
+    }
+
+    @Test
+    void countsExpiredOrdersWithoutWritingTheAccount_whenListingOrders() throws Exception {
+        // given
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
+        order1.setStatus(OrderStatus.READY);
+        order1.setExpires(Date.from(Instant.now().minus(1, ChronoUnit.DAYS)));
+        acmeOrderRepository.save(order1);
+        long versionBefore = acmeAccountRepository
+                .findByAccountId(ACME_ACCOUNT_ID_VALID)
+                .orElseThrow()
+                .getVersionLock();
+
+        // when
+        acmeService.listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
+
+        // then
+        AcmeAccount stored = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+        assertThat(stored.getFailedOrders()).isEqualTo(1);
+        assertThat(stored.getVersionLock()).isEqualTo(versionBefore);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private enum SignedEndpoint {
@@ -3848,6 +3939,49 @@ class AcmeServiceITest extends BaseSpringBootTest {
     private static void assertRefusedAsNonValidAccount(AcmeProblemDocumentException refused) {
         assertThat(refused.getHttpStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED.value());
         assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.UNAUTHORIZED.getType());
+    }
+
+    /**
+     * Runs a client request the way open-in-view does, on an EntityManager bound to the thread, after that
+     * EntityManager has read the account and an administrator's change has committed on another: the request writes
+     * from a copy read before the change.
+     */
+    private <T> T callOnCopyReadBeforeAdministratorChange(AdministratorChange administratorChange,
+            Callable<T> clientRequest) throws Exception {
+        EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
+        EntityManagerHolder requestHolder = new EntityManagerHolder(requestEntityManager);
+        TransactionSynchronizationManager.bindResource(entityManagerFactory, requestHolder);
+        try {
+            AcmeAccount readByTheRequest = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+            TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+            allowAdministratorAccountChanges();
+            try {
+                administratorChange
+                        .apply(SecuredParentUUID.fromUUID(readByTheRequest.getAcmeProfileUuid()),
+                                SecuredUUID.fromUUID(readByTheRequest.getUuid()));
+            } finally {
+                TransactionSynchronizationManager.bindResource(entityManagerFactory, requestHolder);
+            }
+            return clientRequest.call();
+        } finally {
+            TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+            requestEntityManager.close();
+        }
+    }
+
+    private void allowAdministratorAccountChanges() {
+        when(opaClient
+                .checkResourceAccess(any(),
+                        argThat(req -> isRequestForResourceAction(req, Resource.ACME_ACCOUNT, ResourceAction.ENABLE)
+                                || isRequestForResourceAction(req, Resource.ACME_ACCOUNT, ResourceAction.REVOKE)),
+                        any(), any()))
+                .thenReturn(new OpaResourceAccessResult(true, List.of("AllResourcesAllowed")));
+    }
+
+    /** An administrator's change of an ACME account through the admin API. */
+    @FunctionalInterface
+    private interface AdministratorChange {
+        void apply(SecuredParentUUID acmeProfileUuid, SecuredUUID accountUuid) throws Exception;
     }
 
     private String buildNewOrderRequestJSON(URI requestUri, String baseUri) throws JOSEException {

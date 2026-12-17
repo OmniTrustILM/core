@@ -24,12 +24,14 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.MethodParameter;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
@@ -48,6 +50,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ExceptionHandlingAdviceTest {
 
     private final ExceptionHandlingAdvice advice = new ExceptionHandlingAdvice();
+
+    @Test
+    void answersConflictWithoutInternalDetail_whenAConcurrentChangeWonTheRace() throws Exception {
+        // given
+        var lostRace = new ObjectOptimisticLockingFailureException("com.otilm.core.dao.entity.acme.AcmeAccount", 42L);
+        Method handler = ExceptionHandlingAdvice.class
+                .getMethod("handleOptimisticLockingFailureException", OptimisticLockingFailureException.class);
+
+        // when
+        ErrorMessageDto answer = advice.handleOptimisticLockingFailureException(lostRace);
+
+        // then
+        assertThat(handler.getAnnotation(ResponseStatus.class).value()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(answer.getMessage()).isEqualTo(ExceptionHandlingAdvice.CONCURRENT_MODIFICATION_MESSAGE);
+    }
 
     @Test
     void answersServiceUnavailable_whenPlatformTrustIsStillBeingImported() throws Exception {

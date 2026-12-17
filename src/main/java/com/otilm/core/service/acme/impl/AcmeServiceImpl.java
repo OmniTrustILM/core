@@ -607,9 +607,10 @@ public class AcmeServiceImpl implements AcmeExternalService {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ACCOUNT_DOES_NOT_EXIST);
         }
 
-        Integer invalidatedOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
-        acmeAccount.setFailedOrders(acmeAccount.getFailedOrders() + invalidatedOrders);
-        acmeAccountRepository.save(acmeAccount);
+        // Counted in the database: a write of the entity here would make every listing a write that conflicts with
+        // an administrator's change of the account.
+        int invalidatedOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
+        acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), invalidatedOrders);
 
         logger.debug("Request to list Orders for the Account with ID: {}", accountId);
         List<String> orders = acmeAccount
@@ -1238,10 +1239,10 @@ public class AcmeServiceImpl implements AcmeExternalService {
             }
         }
         // The account is written once, after every order has been locked: writing it earlier would make a
-        // validation holding a later order wait for the account while this request waits for that order. It is
-        // then re-read so that writing it back afterwards carries this count rather than the one loaded before.
+        // validation holding a later order wait for the account while this request waits for that order. It is not
+        // re-read: the count is written in SQL and never by the entity, and the copy keeps the version this request
+        // checked the account against, so a Revoke committed meanwhile fails the request's write.
         acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), closed);
-        entityManager.refresh(acmeAccount);
     }
 
     private void validateKey(JWSObject jwsRequestObject, JWSObject jwsInnerObject) throws AcmeProblemDocumentException {
