@@ -24,6 +24,7 @@ com/otilm/core/integration/events/CommentEventHandlersITest.java
 com/otilm/core/integration/events/CommentEventITest.java
 com/otilm/core/integration/events/EventHandlersITest.java
 com/otilm/core/integration/events/EventHistoryTransactionITest.java
+com/otilm/core/integration/events/NotificationDeliveryOutcomeITest.java
 com/otilm/core/integration/events/NotificationInternalNotificationITest.java
 com/otilm/core/integration/events/NotificationObjectDataEnrichmentITest.java
 com/otilm/core/integration/events/NotificationObjectRecipientITest.java

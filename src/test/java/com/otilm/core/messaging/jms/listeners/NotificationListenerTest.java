@@ -14,6 +14,7 @@ import com.otilm.api.model.common.events.data.CryptoAssetPqcNotReadyEventData;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.other.ResourceEvent;
+import com.otilm.api.model.core.workflows.NotificationDeliveryStatus;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.client.ConnectorApiFactory;
 import com.otilm.core.dao.entity.Comment;
@@ -77,6 +78,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class NotificationListenerTest {
@@ -264,8 +266,11 @@ class NotificationListenerTest {
         verify(failingWriter)
                 .recordSent(eq(profileUuid), eq(Resource.CERTIFICATE), any(), eq(ResourceEvent.CERTIFICATE_EXPIRING),
                         eq(1), any(), any());
-        // The failed suppression write is not a delivery failure: trigger history stays untouched.
-        verifyNoInteractions(triggerService);
+        // The failed suppression write is not a delivery failure: trigger history records the delivery and no failure.
+        verify(triggerService)
+                .recordTriggerHistoryNotificationOutcome(message.getTriggerHistoryUuid(), null, profileUuid,
+                        NotificationDeliveryStatus.DELIVERED, null);
+        verifyNoMoreInteractions(triggerService);
     }
 
     @Test
@@ -540,6 +545,22 @@ class NotificationListenerTest {
 
             // then
             verifyNoInteractions(instanceRefRepository, apiClient, writer);
+        }
+
+        @Test
+        void recordsSuppressedOutcome_whenProfileSetsNoRemindersAndAlreadyNotified() {
+            // given
+            NotificationProfileVersion version = createVersion(null, null);
+            stubExistingRow(version, createPendingNotification(version, 1, OffsetDateTime.now().minusDays(30)));
+            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(message.getTriggerHistoryUuid(), null,
+                            version.getNotificationProfileUuid(), NotificationDeliveryStatus.SUPPRESSED, null);
         }
 
         @Test

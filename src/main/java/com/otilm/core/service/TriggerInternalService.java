@@ -2,6 +2,7 @@ package com.otilm.core.service;
 
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.other.ResourceEvent;
+import com.otilm.api.model.core.workflows.NotificationDeliveryStatus;
 import com.otilm.core.dao.entity.workflows.EventHistory;
 import com.otilm.core.dao.entity.workflows.TriggerAssociation;
 import com.otilm.core.dao.entity.workflows.TriggerHistory;
@@ -24,4 +25,18 @@ public interface TriggerInternalService {
             String message);
 
     void setTriggerHistoryActionsPerformedFalse(UUID triggerHistoryUuid);
+
+    /**
+     * Records one pending notification per profile a trigger run dispatches, so the run shows how many notifications it
+     * is to send before any of them has been processed.
+     */
+    void createPendingTriggerHistoryNotifications(UUID triggerHistoryUuid, UUID executionUuid,
+            List<UUID> notificationProfileUuids);
+
+    /**
+     * Resolves the pending notification of the profile, or records the outcome anew when the run dispatched the
+     * notification without recording it as pending.
+     */
+    void recordTriggerHistoryNotificationOutcome(UUID triggerHistoryUuid, UUID executionUuid,
+            UUID notificationProfileUuid, NotificationDeliveryStatus status, String message);
 }

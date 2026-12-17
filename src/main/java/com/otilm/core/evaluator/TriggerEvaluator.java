@@ -704,6 +704,9 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             notificationProfileUuids.add(executionItem.getNotificationProfileUuid());
         }
 
+        triggerService
+                .createPendingTriggerHistoryNotifications(triggerHistory.getUuid(), execution.getUuid(),
+                        notificationProfileUuids);
         NotificationMessage message = new NotificationMessage(event, resource, object.getUuid(),
                 notificationProfileUuids, null, data, triggerHistory.getUuid(), execution.getUuid(), eventTimestamp);
         applicationEventPublisher.publishEvent(message);

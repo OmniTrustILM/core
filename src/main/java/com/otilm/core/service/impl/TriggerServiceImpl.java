@@ -6,6 +6,7 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.search.FilterFieldSource;
+import com.otilm.api.model.core.workflows.NotificationDeliveryStatus;
 import com.otilm.api.model.core.workflows.TriggerDetailDto;
 import com.otilm.api.model.core.workflows.TriggerDto;
 import com.otilm.api.model.core.workflows.TriggerHistoryDto;
@@ -24,10 +25,13 @@ import com.otilm.core.dao.entity.workflows.Rule;
 import com.otilm.core.dao.entity.workflows.Trigger;
 import com.otilm.core.dao.entity.workflows.TriggerAssociation;
 import com.otilm.core.dao.entity.workflows.TriggerHistory;
+import com.otilm.core.dao.entity.workflows.TriggerHistoryNotification;
 import com.otilm.core.dao.entity.workflows.TriggerHistoryRecord;
+import com.otilm.core.dao.repository.notifications.NotificationProfileRepository;
 import com.otilm.core.dao.repository.workflows.ActionRepository;
 import com.otilm.core.dao.repository.workflows.RuleRepository;
 import com.otilm.core.dao.repository.workflows.TriggerAssociationRepository;
+import com.otilm.core.dao.repository.workflows.TriggerHistoryNotificationRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryRecordRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryRepository;
 import com.otilm.core.dao.repository.workflows.TriggerRepository;
@@ -72,6 +76,10 @@ public class TriggerServiceImpl implements TriggerExternalService, TriggerIntern
 
     private TriggerHistoryRecordRepository triggerHistoryRecordRepository;
 
+    private TriggerHistoryNotificationRepository triggerHistoryNotificationRepository;
+
+    private NotificationProfileRepository notificationProfileRepository;
+
     @Autowired
     public void setRuleRepository(RuleRepository ruleRepository) {
         this.ruleRepository = ruleRepository;
@@ -100,6 +108,17 @@ public class TriggerServiceImpl implements TriggerExternalService, TriggerIntern
     @Autowired
     public void setTriggerHistoryRecordRepository(TriggerHistoryRecordRepository triggerHistoryRecordRepository) {
         this.triggerHistoryRecordRepository = triggerHistoryRecordRepository;
+    }
+
+    @Autowired
+    public void setTriggerHistoryNotificationRepository(
+            TriggerHistoryNotificationRepository triggerHistoryNotificationRepository) {
+        this.triggerHistoryNotificationRepository = triggerHistoryNotificationRepository;
+    }
+
+    @Autowired
+    public void setNotificationProfileRepository(NotificationProfileRepository notificationProfileRepository) {
+        this.notificationProfileRepository = notificationProfileRepository;
     }
 
     // region Triggers
@@ -522,6 +541,42 @@ public class TriggerServiceImpl implements TriggerExternalService, TriggerIntern
                 triggerHistoryRepository.save(th);
             }
         });
+    }
+
+    @Override
+    public void createPendingTriggerHistoryNotifications(UUID triggerHistoryUuid, UUID executionUuid,
+            List<UUID> notificationProfileUuids) {
+        for (UUID notificationProfileUuid : notificationProfileUuids) {
+            TriggerHistoryNotification notification = new TriggerHistoryNotification();
+            notification.setTriggerHistoryUuid(triggerHistoryUuid);
+            notification.setExecutionUuid(executionUuid);
+            notification.setNotificationProfileUuid(notificationProfileUuid);
+            notification.setStatus(NotificationDeliveryStatus.PENDING);
+            triggerHistoryNotificationRepository.save(notification);
+        }
+    }
+
+    @Override
+    public void recordTriggerHistoryNotificationOutcome(UUID triggerHistoryUuid, UUID executionUuid,
+            UUID notificationProfileUuid, NotificationDeliveryStatus status, String message) {
+        TriggerHistoryNotification notification = triggerHistoryNotificationRepository
+                .findFirstByTriggerHistoryUuidAndExecutionUuidAndNotificationProfileUuidAndStatus(triggerHistoryUuid,
+                        executionUuid, notificationProfileUuid, NotificationDeliveryStatus.PENDING)
+                .orElseGet(() -> {
+                    TriggerHistoryNotification unannounced = new TriggerHistoryNotification();
+                    unannounced.setTriggerHistoryUuid(triggerHistoryUuid);
+                    unannounced.setExecutionUuid(executionUuid);
+                    // A profile deleted since the notification was dispatched cannot be referenced any more.
+                    unannounced
+                            .setNotificationProfileUuid(
+                                    notificationProfileRepository.existsById(notificationProfileUuid)
+                                            ? notificationProfileUuid
+                                            : null);
+                    return unannounced;
+                });
+        notification.setStatus(status);
+        notification.setMessage(message);
+        triggerHistoryNotificationRepository.save(notification);
     }
 
     // endregion

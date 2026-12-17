@@ -46,6 +46,7 @@ import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.workflows.ExecutionType;
+import com.otilm.api.model.core.workflows.NotificationDeliveryStatus;
 import com.otilm.api.model.core.workflows.TriggerType;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
@@ -77,6 +78,7 @@ import com.otilm.core.dao.entity.workflows.ExecutionItem;
 import com.otilm.core.dao.entity.workflows.Rule;
 import com.otilm.core.dao.entity.workflows.Trigger;
 import com.otilm.core.dao.entity.workflows.TriggerHistory;
+import com.otilm.core.dao.entity.workflows.TriggerHistoryNotification;
 import com.otilm.core.dao.repository.ApprovalRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
@@ -91,6 +93,7 @@ import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.dao.repository.workflows.ActionRepository;
 import com.otilm.core.dao.repository.workflows.ExecutionItemRepository;
 import com.otilm.core.dao.repository.workflows.ExecutionRepository;
+import com.otilm.core.dao.repository.workflows.TriggerHistoryNotificationRepository;
 import com.otilm.core.dao.repository.workflows.TriggerRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.evaluator.CertificateTriggerEvaluator;
@@ -141,12 +144,16 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 @RecordApplicationEvents
 class TriggerEvaluatorITest extends BaseSpringBootTest {
 
     @Autowired
     private ApplicationEvents applicationEvents;
+
+    @Autowired
+    private TriggerHistoryNotificationRepository triggerHistoryNotificationRepository;
 
     @Autowired
     private TriggerEvaluator<CryptographicKeyItem> cryptographicKeyTriggerEvaluator;
@@ -2014,6 +2021,33 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
                 .singleElement()
                 .extracting(NotificationMessage::getEventTimestamp)
                 .isEqualTo(eventTimestamp);
+    }
+
+    @Test
+    void recordsPendingNotificationPerProfile_whenTriggerSendsANotification() throws Exception {
+        // given
+        NotificationProfileRequestDto requestDto = new NotificationProfileRequestDto();
+        requestDto.setName("PendingOutcomeProfile");
+        requestDto.setRecipientType(RecipientType.NONE);
+        requestDto.setInternalNotification(true);
+        var profileUuid = UUID.fromString(notificationProfileService.createNotificationProfile(requestDto).getUuid());
+        execution.setType(ExecutionType.SEND_NOTIFICATION);
+        executionRepository.save(execution);
+        executionItem.setNotificationProfileUuid(profileUuid);
+        executionItemRepository.save(executionItem);
+        TriggerHistory triggerHistory = triggerService
+                .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
+
+        // when
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
+
+        // then
+        List<TriggerHistoryNotification> notifications = triggerHistoryNotificationRepository
+                .findByTriggerHistoryUuid(triggerHistory.getUuid());
+        assertThat(notifications)
+                .extracting(TriggerHistoryNotification::getNotificationProfileUuid,
+                        TriggerHistoryNotification::getExecutionUuid, TriggerHistoryNotification::getStatus)
+                .containsExactly(tuple(profileUuid, execution.getUuid(), NotificationDeliveryStatus.PENDING));
     }
 
     @Test
