@@ -66,6 +66,7 @@ class CaPubsBuilderTest {
 
     @Test
     void acceptsLeaf_whenResolveOrKeepReturnsValid() throws Exception {
+        // given
         // The leaf is resolved through the poller (its DTO may be VALID already, or NOT_CHECKED
         // that resolves during the wait — both surface here as VALID).
         UUID leafUuid = UUID.randomUUID();
@@ -75,13 +76,16 @@ class CaPubsBuilderTest {
                 .thenReturn(chainResponse(leafDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.VALID);
 
+        // when
         List<CMPCertificate> caPubs = caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
 
+        // then
         assertThat(caPubs).hasSize(1);
     }
 
     @Test
     void acceptsLeaf_whenResolveOrKeepReturnsNotChecked() throws Exception {
+        // given
         // NOT_CHECKED is a transient state for the freshly-issued leaf, not a verdict : if the poller cannot resolve it
         // within the budget, the leaf still passes.
         UUID leafUuid = UUID.randomUUID();
@@ -91,13 +95,16 @@ class CaPubsBuilderTest {
                 .thenReturn(chainResponse(leafDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.NOT_CHECKED);
 
+        // when
         List<CMPCertificate> caPubs = caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
 
+        // then
         assertThat(caPubs).hasSize(1);
     }
 
     @Test
     void rejectsLeaf_whenResolveOrKeepReturnsInvalid() throws Exception {
+        // given
         UUID leafUuid = UUID.randomUUID();
         Certificate leaf = leafCertificate(leafUuid);
         CertificateDetail leafDto = certificateDto(leafUuid.toString(), CertificateValidationStatus.NOT_CHECKED);
@@ -105,14 +112,18 @@ class CaPubsBuilderTest {
                 .thenReturn(chainResponse(leafDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.INVALID);
 
-        assertThatThrownBy(() -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf))
+        // when
+        ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThatThrownBy(build)
                 .isInstanceOf(CmpCrmfValidationException.class)
                 .hasMessageContaining("Status: Invalid");
     }
 
     @Test
     void rejectsNonLeafCaCertificate_whenNotChecked() throws Exception {
-        // Security: the NOT_CHECKED tolerance is ONLY for the freshly-issued
+        // given — security: the NOT_CHECKED tolerance is ONLY for the freshly-issued
         // leaf. A CA / issuer cert in the chain that is still NOT_CHECKED must be rejected, not
         // waited on and advertised. The leaf here is VALID; the CA entry is NOT_CHECKED.
         UUID leafUuid = UUID.randomUUID();
@@ -123,7 +134,11 @@ class CaPubsBuilderTest {
                 .thenReturn(chainResponse(leafDto, caDto));
         when(validationStatusPoller.resolveOrKeep(leafDto)).thenReturn(CertificateValidationStatus.VALID);
 
-        assertThatThrownBy(() -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf))
+        // when
+        ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThatThrownBy(build)
                 .isInstanceOf(CmpCrmfValidationException.class)
                 .hasMessageContaining("Status: Not checked");
         // The CA cert must never be resolved/waited on — only the leaf goes through the poller.
