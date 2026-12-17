@@ -15,8 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
  * Runs a scheduled job with no ambient transaction, like the platform's other listeners. A job's history rows are
  * written by {@code ScheduledJobHistoryWriter} in short transactions of their own, so a job that outlives
  * {@code spring.transaction.default-timeout} still ends with a history row, and a task that opens its own transaction
- * ({@code UpdateCertificateStatusTask}, {@code UpdateIntuneRevocationRequestsTask}) starts its clock at
- * {@code performJob} rather than at the message.
+ * ({@code UpdateCertificateStatusTask}) starts its clock at {@code performJob} rather than at the message.
  */
 @Component
 @Transactional(propagation = Propagation.NOT_SUPPORTED)

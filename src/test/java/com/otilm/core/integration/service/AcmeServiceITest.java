@@ -75,6 +75,7 @@ import com.otilm.core.service.acme.AcmeConstants;
 import com.otilm.core.service.acme.AcmeExternalService;
 import com.otilm.core.service.acme.ChallengeValidationResult;
 import com.otilm.core.service.acme.impl.AcmeServiceImpl;
+import com.otilm.core.service.v2.ClientOperationInternalService;
 import com.otilm.core.service.v2.impl.ClientOperationServiceImpl;
 import com.otilm.core.service.writer.AcmeChallengeWriter;
 import com.otilm.core.service.writer.AcmeOrderWriter;
@@ -101,6 +102,7 @@ import java.security.spec.InvalidKeySpecException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
@@ -141,6 +143,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.argThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
@@ -1208,6 +1211,23 @@ class AcmeServiceITest extends BaseSpringBootTest {
         }
     }
 
+    /**
+     * Revokes as one HTTP request does: an EntityManager stays bound to the thread throughout, as open-in-view binds
+     * one.
+     */
+    private ResponseEntity<?> revokeInRequest(String acmeProfileName, String requestJson, URI requestUri,
+            boolean isRaProfileBased) throws AcmeProblemDocumentException, ConnectorException, CertificateException {
+        EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
+        TransactionSynchronizationManager
+                .bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+        try {
+            return acmeService.revokeCertificate(acmeProfileName, requestJson, requestUri, isRaProfileBased);
+        } finally {
+            TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+            requestEntityManager.close();
+        }
+    }
+
     @Test
     void refusesAsNotFound_whenAccountRevokesUnknownCertificate() throws Exception {
         // given
@@ -1216,8 +1236,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         String requestJson = buildRevokeCertRequestJSON_unknownCertificate(requestUri, baseUri);
 
         // when
-        ThrowingCallable revoke = () -> acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         assertThatThrownBy(revoke)
@@ -1232,7 +1251,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         String requestJson = buildRevokeCertRequestJSON_unknownCertificate(requestUri, baseUri);
 
         // when
-        ThrowingCallable revoke = () -> acmeService.revokeCertificate(RA_PROFILE_NAME, requestJson, requestUri, true);
+        ThrowingCallable revoke = () -> revokeInRequest(RA_PROFILE_NAME, requestJson, requestUri, true);
 
         // then
         assertThatThrownBy(revoke)
@@ -1257,8 +1276,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
         try (MockedStatic<CertificateUtil> certificates = mockStatic(CertificateUtil.class, CALLS_REAL_METHODS)) {
             // when
-            ThrowingCallable revoke = () -> acmeService
-                    .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+            ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
             // then
             assertThatThrownBy(revoke)
@@ -1277,8 +1295,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         acmeServiceImpl.setTypeHandlerRegistry(registryWithX509Lacking(x509Handler, unsupported));
 
         // when
-        ThrowingCallable revoke = () -> acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         try {
@@ -1302,8 +1319,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
             certificates.when(() -> CertificateUtil.getThumbprint(any(byte[].class))).thenThrow(sha256Unavailable);
 
             // when
-            ThrowingCallable revoke = () -> acmeService
-                    .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+            ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
             // then
             assertThatThrownBy(revoke)
@@ -1324,8 +1340,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
                 newRsa2048Signer);
 
         // when
-        ThrowingCallable revoke = () -> acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, requestSignedByAnotherKey, requestUri, false);
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestSignedByAnotherKey, requestUri,
+                false);
 
         // then
         assertThatThrownBy(revoke)
@@ -1386,8 +1402,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         String requestJson = signedWithJwk(payload, requestUri, rsa2048PublicJWK, rsa2048Signer);
 
         // when
-        ThrowingCallable revoke = () -> acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         assertThatThrownBy(revoke).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
@@ -1812,8 +1827,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         String requestJson = buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, b64UrlCertificate);
 
         // when
-        ThrowingCallable revoke = () -> acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         assertThatThrownBy(revoke).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
@@ -1827,10 +1841,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
             ConnectorException, CertificateException {
         String baseUri = BASE_URI + ACME_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/revoke-cert");
-        ResponseEntity<?> response = acmeService
-                .revokeCertificate(ACME_PROFILE_NAME,
-                        buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, b64UrlCertificate), requestUri,
-                        false);
+        ResponseEntity<?> response = revokeInRequest(ACME_PROFILE_NAME,
+                buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, b64UrlCertificate), requestUri, false);
         assertRevokeCert_withAccountKey(response);
     }
 
@@ -1839,10 +1851,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
             AcmeProblemDocumentException, ConnectorException, CertificateException {
         String baseUri = RA_BASE_URI + RA_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/revoke-cert");
-        ResponseEntity<?> response = acmeService
-                .revokeCertificate(RA_PROFILE_NAME,
-                        buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, b64UrlCertificate), requestUri,
-                        true);
+        ResponseEntity<?> response = revokeInRequest(RA_PROFILE_NAME,
+                buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, b64UrlCertificate), requestUri, true);
         assertRevokeCert_withAccountKey(response);
     }
 
@@ -1851,10 +1861,9 @@ class AcmeServiceITest extends BaseSpringBootTest {
         String baseUri = BASE_URI + ACME_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/revoke-cert");
         AcmeProblemDocumentException thrown = Assertions
-                .assertThrows(AcmeProblemDocumentException.class,
-                        () -> acmeService
-                                .revokeCertificate(ACME_PROFILE_NAME, buildRevokeCertRequestJSON_withAccountKey(
-                                        requestUri, baseUri, nonAcmeB64UrlCertificate), requestUri, false));
+                .assertThrows(AcmeProblemDocumentException.class, () -> revokeInRequest(ACME_PROFILE_NAME,
+                        buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, nonAcmeB64UrlCertificate),
+                        requestUri, false));
         Assertions.assertEquals(thrown.getHttpStatusCode(), HttpStatus.FORBIDDEN.value());
     }
 
@@ -1863,10 +1872,9 @@ class AcmeServiceITest extends BaseSpringBootTest {
         String baseUri = RA_BASE_URI + RA_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/revoke-cert");
         AcmeProblemDocumentException thrown = Assertions
-                .assertThrows(AcmeProblemDocumentException.class,
-                        () -> acmeService
-                                .revokeCertificate(RA_PROFILE_NAME, buildRevokeCertRequestJSON_withAccountKey(
-                                        requestUri, baseUri, nonAcmeB64UrlCertificate), requestUri, true));
+                .assertThrows(AcmeProblemDocumentException.class, () -> revokeInRequest(RA_PROFILE_NAME,
+                        buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, nonAcmeB64UrlCertificate),
+                        requestUri, true));
         Assertions.assertEquals(thrown.getHttpStatusCode(), HttpStatus.FORBIDDEN.value());
     }
 
@@ -2005,19 +2013,41 @@ class AcmeServiceITest extends BaseSpringBootTest {
     public void testRevokeCert_withPrivateKey() throws URISyntaxException, JOSEException, AcmeProblemDocumentException,
             ConnectorException, CertificateException {
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/revoke-cert");
-        ResponseEntity<?> response = acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, buildRevokeCertRequestJSON_withPrivateKey(requestUri), requestUri,
-                        false);
+        ResponseEntity<?> response = revokeInRequest(ACME_PROFILE_NAME,
+                buildRevokeCertRequestJSON_withPrivateKey(requestUri), requestUri, false);
         assertRevokeCert_withPrivateKey(response);
+    }
+
+    @Test
+    void revokesOutsideATransaction() throws Exception {
+        // given
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/revoke-cert");
+        String requestJson = buildRevokeCertRequestJSON_withPrivateKey(requestUri);
+        List<Boolean> transactionActiveWhenRevoking = new ArrayList<>();
+        var revoking = mock(ClientOperationInternalService.class);
+        doAnswer(invocation -> {
+            transactionActiveWhenRevoking.add(TransactionSynchronizationManager.isActualTransactionActive());
+            return null;
+        }).when(revoking).revokeCertificate(any(), any(), any(), any());
+        acmeServiceImpl.setClientOperationService(revoking);
+
+        // when
+        try {
+            revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
+        } finally {
+            acmeServiceImpl.setClientOperationService(clientOperationServiceImpl);
+        }
+
+        // then
+        assertThat(transactionActiveWhenRevoking).containsExactly(false);
     }
 
     @Test
     void testRevokeCert_withPrivateKey_raProfileBased() throws URISyntaxException, JOSEException,
             AcmeProblemDocumentException, ConnectorException, CertificateException {
         URI requestUri = new URI(RA_BASE_URI + RA_PROFILE_NAME + "/revoke-cert");
-        ResponseEntity<?> response = acmeService
-                .revokeCertificate(RA_PROFILE_NAME, buildRevokeCertRequestJSON_withPrivateKey(requestUri), requestUri,
-                        true);
+        ResponseEntity<?> response = revokeInRequest(RA_PROFILE_NAME,
+                buildRevokeCertRequestJSON_withPrivateKey(requestUri), requestUri, true);
         assertRevokeCert_withPrivateKey(response);
     }
 

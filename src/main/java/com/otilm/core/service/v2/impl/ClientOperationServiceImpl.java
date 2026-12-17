@@ -54,6 +54,7 @@ import com.otilm.api.model.core.v2.ClientCertificateRenewRequestDto;
 import com.otilm.api.model.core.v2.ClientCertificateRequestDto;
 import com.otilm.api.model.core.v2.ClientCertificateRevocationDto;
 import com.otilm.api.model.core.v2.OperationSupport;
+import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.CertificateRequestAttributeProjector;
 import com.otilm.core.attribute.engine.AttributeContentPurpose;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -3286,9 +3287,16 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         logger.debug("Certificate rekeyed: {}", certificate);
     }
 
+    /**
+     * Validates the revocation and queues its action. Runs outside any transaction, as the other operations that queue
+     * an action do: the listener acts in a transaction of its own, so the revoke attribute definitions written here are
+     * committed before the action is queued, and no rollback can follow a queued action. A caller's transaction is
+     * suspended, so a refused revocation does not mark it rollback-only.
+     */
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.DETAIL,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    @OutsideTransaction
     public void revokeCertificate(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid, String certificateUuid,
             ClientCertificateRevocationDto request) throws ConnectorException, AttributeException, NotFoundException {
         Certificate certificate = validateOldCertificateForOperation(certificateUuid, raProfileUuid.toString(),

@@ -866,9 +866,20 @@ public class AcmeServiceImpl implements AcmeExternalService {
                 .body(byteArrayResource);
     }
 
+    /**
+     * Revokes the certificate with no transaction around the request.
+     *
+     * <p>
+     * <b>Transactions:</b> the class declares none. The revocation contacts the authority outside any transaction, so
+     * one held here would only be suspended, keeping the request's connection idle in transaction for all of it while
+     * the revocation works on a second connection.
+     *
+     * <p>
+     * <b>EntityManager:</b> not {@code NOT_SUPPORTED} either. Under it the reads of the certificate and its account run
+     * on EntityManagers of their own, so the associations read afterwards would come back detached.
+     */
     @Override
     @ProtocolEndpoint
-    @Transactional
     public ResponseEntity<?> revokeCertificate(String acmeProfileName, String requestJson, URI requestUri,
             boolean isRaProfileBased) throws AcmeProblemDocumentException, ConnectorException, CertificateException {
         if (requestJson.isEmpty()) {
@@ -1907,7 +1918,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
                         "Requested challenge is not found"));
     }
 
-    // checked here and not left to the revocation itself, whose refusal would roll back the answer to the client
+    // checked here and not left to the revocation itself, so the client is answered with an ACME malformed problem
     private void requireRevocable(Certificate certificate) throws AcmeProblemDocumentException {
         try {
             typeHandlerRegistry.requireSupport(certificate, CertificateOperation.REVOKE);
