@@ -1,6 +1,7 @@
 package com.otilm.core.service.impl;
 
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
@@ -12,6 +13,7 @@ import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.CertificateChainService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.CertificateChainWriter;
+import com.otilm.core.util.CaIssuerCheck;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LdapUtils;
 import com.otilm.core.util.OcspUtil;
@@ -26,7 +28,9 @@ import java.security.NoSuchAlgorithmException;
 import java.security.NoSuchProviderException;
 import java.security.SignatureException;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateExpiredException;
 import java.security.cert.CertificateFactory;
+import java.security.cert.CertificateNotYetValidException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -99,7 +103,16 @@ public class CertificateChainServiceImpl implements CertificateChainService {
         if (isSelfSigned(subCert, certificate.getUuid())) {
             return;
         }
-        boolean issuerInInventory = linkIssuerFromInventory(certificate, subCert, true);
+        Certificate issuer = findIssuerInInventory(certificate, subCert);
+        boolean issuerInInventory = issuer != null;
+        if (issuerInInventory) {
+            X509CertificateEntity.from(certificate).setIssuerSerialNumber(issuer.getSerialNumber());
+            certificate.setIssuerCertificateUuid(issuer.getUuid());
+            chainWriter.applyIssuerReference(certificate.getUuid(), issuer.getSerialNumber(), issuer.getUuid());
+            if (issuer.getIssuerCertificateUuid() == null) {
+                updateCertificateChain(issuer);
+            }
+        }
         if (!issuerInInventory) {
             int downloadedCertificates = 0;
             List<String> aiaChain = downloadChainFromAia(certificate, subCert);
@@ -126,79 +139,6 @@ public class CertificateChainServiceImpl implements CertificateChainService {
                 updateCertificateChain(previousCertificate);
             }
         }
-    }
-
-    @Override
-    public List<Certificate> getCertificateChainFromInventory(Certificate certificate) {
-        List<Certificate> certificateChain = getCertificateChainInternal(certificate, true);
-        if (certificateChain.isEmpty()) {
-            return certificateChain;
-        }
-        Certificate lastCertificate = certificateChain.getLast();
-        try {
-            // a chain that stopped at an issuer link ended at the depth limit, so only an unlinked end is extended
-            if (lastCertificate.getIssuerCertificateUuid() == null && linkIssuerFromInventory(lastCertificate)) {
-                List<Certificate> issuers = new ArrayList<>();
-                constructCertificateChainFromInventory(lastCertificate, issuers);
-                appendWithinLimits(certificateChain, issuers);
-            }
-        } catch (CertificateException e) {
-            logger
-                    .debug("Certificate {} cannot be checked for an issuer: {}", lastCertificate.getUuid(),
-                            e.getMessage());
-        }
-        return certificateChain;
-    }
-
-    /** Appends the issuers that are not in the chain yet, until a cycle or the depth limit ends it. */
-    private void appendWithinLimits(List<Certificate> certificateChain, List<Certificate> issuers) {
-        Set<UUID> inChain = new HashSet<>();
-        certificateChain.forEach(certificate -> inChain.add(certificate.getUuid()));
-        for (Certificate issuer : issuers) {
-            if (certificateChain.size() > certificateChainMaxDepth || !inChain.add(issuer.getUuid())) {
-                return;
-            }
-            certificateChain.add(issuer);
-        }
-    }
-
-    private boolean linkIssuerFromInventory(Certificate certificate) throws CertificateException {
-        if (certificate.getCertificateType() != CertificateType.X509) {
-            return false;
-        }
-        X509Certificate subCert = parseOrNull(certificate.getCertificateContent().getContent());
-        return subCert != null && !isSelfSigned(subCert, certificate.getUuid())
-                && linkIssuerFromInventory(certificate, subCert, false);
-    }
-
-    /**
-     * Links {@code certificate} to the issuer in the inventory whose key signed it, then that issuer up the same way;
-     * an issuer missing from the inventory is downloaded over AIA only when {@code downloadMissing} is set.
-     */
-    private boolean linkIssuerFromInventory(Certificate certificate, X509Certificate subCert, boolean downloadMissing)
-            throws CertificateException {
-        for (Certificate issuer : x509CertificateRepository
-                .findBySubjectDnNormalized(X509CertificateEntity.from(certificate).getIssuerDnNormalized())) {
-            if (issuer.getCertificateContent() == null) {
-                // a request or registration that shares the issuer's subject
-                continue;
-            }
-            X509Certificate issCert = parseOrNull(issuer.getCertificateContent().getContent());
-            if (issCert != null && verifySignature(subCert, issCert)) {
-                X509CertificateEntity.from(certificate).setIssuerSerialNumber(issuer.getSerialNumber());
-                certificate.setIssuerCertificateUuid(issuer.getUuid());
-                chainWriter.applyIssuerReference(certificate.getUuid(), issuer.getSerialNumber(), issuer.getUuid());
-                if (issuer.getIssuerCertificateUuid() == null) {
-                    if (downloadMissing) {
-                        updateCertificateChain(issuer);
-                    } else {
-                        linkIssuerFromInventory(issuer);
-                    }
-                }
-                return true;
-            }
-        }
-        return false;
     }
 
     @Override
@@ -369,6 +309,56 @@ public class CertificateChainServiceImpl implements CertificateChainService {
             return CertificateUtil.parseCertificate(content);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /**
+     * The inventory certificate whose key signed the certificate. When the inventory holds several, as after a CA
+     * renewal with the same key, the one the certificate's authority key identifier names goes first, then one that is
+     * not revoked and is valid now, then the first found; null when none signed it.
+     */
+    private Certificate findIssuerInInventory(Certificate certificate, X509Certificate subCert) {
+        Certificate chosen = null;
+        int chosenRank = -1;
+        for (Certificate issuer : x509CertificateRepository
+                .findBySubjectDnNormalized(X509CertificateEntity.from(certificate).getIssuerDnNormalized())) {
+            if (issuer.getCertificateContent() == null) {
+                // a request or registration that shares the issuer's subject
+                continue;
+            }
+            X509Certificate issCert = parseOrNull(issuer.getCertificateContent().getContent());
+            // a hybrid CA renewed with only another alternative key also verifies the conventional signature
+            if (issCert == null || !verifySignature(subCert, issCert)
+                    || !CaIssuerCheck.alternativeSignatureMatches(subCert, issCert)) {
+                continue;
+            }
+            int rank = issuerRank(subCert, issuer, issCert);
+            if (rank == BEST_ISSUER_RANK) {
+                return issuer;
+            }
+            if (rank > chosenRank) {
+                chosen = issuer;
+                chosenRank = rank;
+            }
+        }
+        return chosen;
+    }
+
+    /** The rank of an issuer that the authority key identifier names, is not revoked and is valid now. */
+    private static final int BEST_ISSUER_RANK = 3;
+
+    private static int issuerRank(X509Certificate subCert, Certificate issuer, X509Certificate issCert) {
+        int named = CaIssuerCheck.namedByAuthorityKeyIdentifier(subCert, issCert) ? 2 : 0;
+        int usable = issuer.getState() != CertificateState.REVOKED && isValidNow(issCert) ? 1 : 0;
+        return named + usable;
+    }
+
+    private static boolean isValidNow(X509Certificate certificate) {
+        try {
+            certificate.checkValidity();
+            return true;
+        } catch (CertificateExpiredException | CertificateNotYetValidException e) {
+            return false;
         }
     }
 

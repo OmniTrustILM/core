@@ -101,6 +101,15 @@ public class CmpTransaction extends UniquelyIdentified {
         return certificate;
     }
 
+    /**
+     * Whether the certificate still holds the request this transaction submitted; true for a transaction that recorded
+     * none.
+     */
+    public boolean holdsSubmittedRequest() {
+        return certificateRequestUuid == null
+                || certificate != null && certificateRequestUuid.equals(certificate.getCertificateRequestUuid());
+    }
+
     public void setCertificate(Certificate certificate) {
         this.certificate = certificate;
         if (certificate != null) {

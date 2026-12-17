@@ -116,9 +116,9 @@ public interface CertificateInternalService extends ResourceExtensionService {
             throws NotFoundException;
 
     /**
-     * Returns the issuers of the certificate, nearest first, after linking a missing issuer that the inventory holds.
-     * Unlike {@link #getCertificateChain(SecuredUUID, boolean)}, it downloads no missing issuer, and it runs outside a
-     * transaction.
+     * Returns the issuers of the certificate that the inventory holds, nearest first, for a client that may take them
+     * as trust anchors, as {@link com.otilm.core.service.handler.InventoryIssuerPathFinder#find} chooses them. Unlike
+     * {@link #getCertificateChain(SecuredUUID, boolean)}, it only reads: it links and downloads no issuer.
      */
     List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
 

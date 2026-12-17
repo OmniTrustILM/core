@@ -24,6 +24,7 @@ import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateEventHistory;
 import com.otilm.core.dao.entity.CertificateRegistrationAuthorization;
 import com.otilm.core.dao.entity.CertificateRelation;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.Connector2FunctionGroup;
 import com.otilm.core.dao.entity.CryptographicKey;
@@ -41,6 +42,7 @@ import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRequestRepository;
 import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
@@ -79,6 +81,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.cmp.CertRepMessage;
+import org.bouncycastle.asn1.cmp.CertResponse;
 import org.bouncycastle.asn1.cmp.ErrorMsgContent;
 import org.bouncycastle.asn1.cmp.PKIBody;
 import org.bouncycastle.asn1.cmp.PKIFailureInfo;
@@ -107,6 +110,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import static com.otilm.core.util.KeyMetaFixtures.keyIdMeta;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateRequestEntityBuilder.aCertificateRequest;
 import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
 import static com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec.signingPrivateKey;
 import static com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec.verifyingPublicKey;
@@ -142,6 +146,8 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
     private RaProfileRepository raProfileRepository;
     @Autowired
     private CertificateRepository certificateRepository;
+    @Autowired
+    private CertificateRequestRepository certificateRequestRepository;
     @Autowired
     private CertificateContentRepository certificateContentRepository;
     @Autowired
@@ -386,6 +392,14 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
      * by-UUID chain lookup resolves, but returns a detached twin carrying a plain (non-proxy) CertificateContent, so
      * response-building can read the content without the seeding session (the test is not transactional).
      */
+    private void attachRequest(UUID certificateUuid, UUID requestUuid) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            Certificate certificate = certificateRepository.findByUuid(certificateUuid).orElseThrow();
+            certificate.setCertificateRequestUuid(requestUuid);
+            certificateRepository.save(certificate);
+        });
+    }
+
     private Certificate seedIssuedCertificate() throws Exception {
         KeyPair keyPair = CmpTestUtil.generateKeyPairEC();
         var holder = CmpTestUtil
@@ -429,6 +443,31 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
             assertNotNull(completed.getProtocolAssociation(), "the completion is attributed to CMP");
             assertEquals(CertificateProtocol.CMP, completed.getProtocolAssociation().getProtocol());
         });
+    }
+
+    @Test
+    void rejectsTheEnrolment_whenALaterAttemptAttachedItsRequestBeforeTheIssue() throws Exception {
+        // given — while this enrolment waits, another attempt attaches its request and its certificate is issued
+        Certificate registration = seedRegistration(SUBJECT_DN, Map.of("dNSName", List.of("device-1.example")),
+                CertificateState.REGISTERED);
+        CertificateRequestEntity laterRequest = certificateRequestRepository
+                .saveAndFlush(aCertificateRequest().withContent("bGF0ZXIgcmVxdWVzdA==").build());
+        given(pollFeature.pollCertificate(any(), any(), any(), any())).willAnswer(invocation -> {
+            attachRequest(registration.getUuid(), laterRequest.getUuid());
+            return new PollResult.Reached(seedIssuedCertificate());
+        });
+
+        // when
+        ResponseEntity<byte[]> response = post(
+                irMessage(SUBJECT_DN, List.of("device-1.example"), CHALLENGE, registration.getUuid()));
+
+        // then
+        PKIMessage ip = PKIMessage.getInstance(response.getBody());
+        CertResponse certResponse = ((CertRepMessage) ip.getBody().getContent()).getResponse()[0];
+        assertThat(certResponse.getStatus().getStatus().intValue()).isEqualTo(PKIStatus.REJECTION);
+        assertThat(certResponse.getStatus().getStatusString().getStringAtUTF8(0).getString())
+                .contains("no longer pending");
+        assertThat(certResponse.getCertifiedKeyPair()).isNull();
     }
 
     @Test

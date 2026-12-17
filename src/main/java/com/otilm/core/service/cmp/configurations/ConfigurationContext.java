@@ -10,6 +10,7 @@ import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.cmp.CmpProfile;
 import com.otilm.core.service.cmp.message.protection.ProtectionStrategy;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Predicate;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.cmp.PKIMessage;
@@ -88,6 +89,14 @@ public interface ConfigurationContext {
     Certificate getProtectionCertificate();
 
     void setProtectionCertificate(Certificate protectionCertificate);
+
+    /**
+     * The certificate request a registration completion attached for this message; {@code null} when the message
+     * created a new certificate instead.
+     */
+    UUID getSubmittedRequestUuid();
+
+    void setSubmittedRequestUuid(UUID submittedRequestUuid);
 
     /**
      * Whether a signature-protected request is protected by a certificate other than {@code certificate}. A key update

@@ -29,6 +29,8 @@ import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateException;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
 
 public interface ClientOperationExternalService {
 
@@ -45,6 +47,16 @@ public interface ClientOperationExternalService {
     ClientCertificateDataResponseDto issueExistingCertificate(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid, String certificateUuid, ClientCertificateIssueRequestDto request)
             throws NotFoundException, CertificateException;
+
+    /**
+     * Issues an existing certificate like
+     * {@link #issueExistingCertificate(SecuredParentUUID, SecuredUUID, String, ClientCertificateIssueRequestDto)}, and
+     * passes the UUID of the request a registration completion attaches to {@code onRequestAttached} before its issue
+     * is queued.
+     */
+    ClientCertificateDataResponseDto issueExistingCertificate(SecuredParentUUID authorityUuid,
+            SecuredUUID raProfileUuid, String certificateUuid, ClientCertificateIssueRequestDto request,
+            Consumer<UUID> onRequestAttached) throws NotFoundException, CertificateException;
 
     ClientCertificateDataResponseDto issueCertificate(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid,
             ClientCertificateIssueRequestDto request, CertificateProtocolInfo protocolInfo)

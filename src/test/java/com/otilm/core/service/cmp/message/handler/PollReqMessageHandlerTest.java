@@ -319,7 +319,7 @@ class PollReqMessageHandlerTest {
         ThrowingCallable poll = () -> handler.handle(pollReqMessage(), configuration);
 
         // then
-        assertThatThrownBy(poll).isInstanceOf(CmpProcessingException.class).hasMessageContaining("not valid");
+        assertThatThrownBy(poll).isExactlyInstanceOf(CmpProcessingException.class).hasMessageContaining("not valid");
     }
 
     @Test

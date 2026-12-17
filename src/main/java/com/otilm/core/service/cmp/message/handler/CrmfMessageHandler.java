@@ -213,6 +213,9 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
             throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure, "certificate diverted to "
                     + currentState + " while waiting for ISSUED — operation no longer in progress");
         }
+        if (configuration.getSubmittedRequestUuid() != null) {
+            requireSubmittedRequestHeld(tid, request, configuration, requestedCert.getUuid());
+        }
         Certificate polledCert = ((PollResult.Reached) pollResult).certificate();
 
         // -- parse polled certificate (as X509)
@@ -269,14 +272,17 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
     /**
      * Returns the UUID of the request the certificate holds, when it is the one this message submitted. A certificate
      * that holds another request, or none, had it refused or replaced while the poll budget ran, so the client is told
-     * now instead of polling for it.
+     * now instead of polling for it. A completed registration is matched by the UUID of the request it attached, since
+     * a retry can attach a request with the same bytes.
      */
-    private UUID requireSubmittedRequestHeld(ASN1OctetString tid, PKIMessage request, String certificateUuid)
-            throws CmpCrmfValidationException {
+    private UUID requireSubmittedRequestHeld(ASN1OctetString tid, PKIMessage request,
+            ConfigurationContext configuration, String certificateUuid) throws CmpCrmfValidationException {
         String submittedFingerprint = fingerprintOfSubmittedRequest(tid, request);
+        UUID attachedRequestUuid = configuration.getSubmittedRequestUuid();
         return certificateRepository
                 .findCertificateRequestByCertificateUuid(UUID.fromString(certificateUuid))
                 .filter(held -> submittedFingerprint.equals(held.getFingerprint()))
+                .filter(held -> attachedRequestUuid == null || attachedRequestUuid.equals(held.getUuid()))
                 .map(CertificateRequestEntity::getUuid)
                 .orElseThrow(() -> new CmpCrmfValidationException(tid, request.getBody().getType(),
                         PKIFailureInfo.systemFailure,
@@ -309,7 +315,7 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
             CertRequest crmf) throws CmpBaseException {
         CmpTransactionState trxState = transactionStateForRequestBodyType(tid, msgBodyType,
                 request.getBody().getType());
-        UUID submittedRequestUuid = requireSubmittedRequestHeld(tid, request, requestedCert.getUuid());
+        UUID submittedRequestUuid = requireSubmittedRequestHeld(tid, request, configuration, requestedCert.getUuid());
         CmpTransaction transaction = cmpTransactionService
                 .createTransactionEntity(tid.toString(), configuration.getCmpProfile(), requestedCert.getUuid(),
                         trxState, request.getBody().getType());

@@ -39,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import static com.otilm.core.util.builders.CertificateRequestEntityBuilder.aCertificateRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -162,14 +163,74 @@ class CrmfMessageHandlerTest {
         verifyNoInteractions(cmpTransactionService);
     }
 
+    @Test
+    void rejectsTheRequest_whenARetryAttachedAnotherRequestWithTheSameBytes() throws Exception {
+        // given — the registration this message completed holds a request a later attempt attached
+        CmpTransactionService cmpTransactionService = mock(CmpTransactionService.class);
+        CrmfIrCrMessageHandler irCrMessageHandler = mock(CrmfIrCrMessageHandler.class);
+        when(irCrMessageHandler.getTransactionState()).thenReturn(CmpTransactionState.CERT_ISSUED);
+        handler.setCmpTransactionService(cmpTransactionService);
+        handler.setCrmfIrCrMessageHandler(irCrMessageHandler);
+        CertRequest certRequest = new CertRequest(new ASN1Integer(0),
+                new CertTemplateBuilder().setSubject(new X500Name("CN=cmp-certificate")).build(), null);
+        PKIMessage request = irMessage(certRequest);
+        holdTheSubmittedRequest(request);
+        ConfigurationContext configuration = configurationWithMockedProtection();
+        when(configuration.getSubmittedRequestUuid()).thenReturn(UUID.randomUUID());
+        ClientCertificateDataResponseDto requestedCert = new ClientCertificateDataResponseDto();
+        requestedCert.setUuid(UUID.randomUUID().toString());
+
+        // when
+        ThrowingCallable answer = () -> ReflectionTestUtils
+                .invokeMethod(handler, "handleAsynchronousAcceptance", request.getHeader().getTransactionID(), request,
+                        configuration, "ir", requestedCert, certRequest);
+
+        // then
+        assertThatThrownBy(answer)
+                .rootCause()
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("no longer pending");
+        verifyNoInteractions(cmpTransactionService);
+    }
+
+    @Test
+    void rejectsTheRequest_whenTheCertificateHoldsARequestWithOtherBytes() {
+        // given — a later attempt replaced the request with another one
+        CmpTransactionService cmpTransactionService = mock(CmpTransactionService.class);
+        CrmfIrCrMessageHandler irCrMessageHandler = mock(CrmfIrCrMessageHandler.class);
+        when(irCrMessageHandler.getTransactionState()).thenReturn(CmpTransactionState.CERT_ISSUED);
+        handler.setCmpTransactionService(cmpTransactionService);
+        handler.setCrmfIrCrMessageHandler(irCrMessageHandler);
+        CertRequest certRequest = new CertRequest(new ASN1Integer(0),
+                new CertTemplateBuilder().setSubject(new X500Name("CN=cmp-certificate")).build(), null);
+        PKIMessage request = irMessage(certRequest);
+        holdARequest("fingerprint-of-another-request");
+        ClientCertificateDataResponseDto requestedCert = new ClientCertificateDataResponseDto();
+        requestedCert.setUuid(UUID.randomUUID().toString());
+
+        // when
+        ThrowingCallable answer = () -> ReflectionTestUtils
+                .invokeMethod(handler, "handleAsynchronousAcceptance", request.getHeader().getTransactionID(), request,
+                        configurationWithMockedProtection(), "ir", requestedCert, certRequest);
+
+        // then
+        assertThatThrownBy(answer)
+                .rootCause()
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("no longer pending");
+        verifyNoInteractions(cmpTransactionService);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private void holdTheSubmittedRequest(PKIMessage request) throws Exception {
-        CertificateRequestEntity held = mock(CertificateRequestEntity.class);
-        when(held.getUuid()).thenReturn(UUID.randomUUID());
-        when(held.getFingerprint())
-                .thenReturn(
-                        CertificateUtil.getThumbprint(request.getBody().getContent().toASN1Primitive().getEncoded()));
+        holdARequest(CertificateUtil.getThumbprint(request.getBody().getContent().toASN1Primitive().getEncoded()));
+    }
+
+    private void holdARequest(String fingerprint) {
+        CertificateRequestEntity held = aCertificateRequest().build();
+        held.setUuid(UUID.randomUUID());
+        held.setFingerprint(fingerprint);
         when(certificateRepository.findCertificateRequestByCertificateUuid(any())).thenReturn(Optional.of(held));
     }
 

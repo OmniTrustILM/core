@@ -4,10 +4,14 @@ import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
 import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
 import com.otilm.api.model.core.certificate.CertificateDetail;
+import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.certificate.X509CertificateDetail;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
+import com.otilm.core.util.CaIssuerCheck;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
@@ -23,10 +27,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * Builds the {@code caPubs} of an answer that delivers an issued certificate from the CA certificates of its stored
- * chain, after checking the validation status of every certificate in the chain, the issued one included. The issued
- * certificate itself travels in {@code certifiedKeyPair}, so it is not repeated in {@code caPubs}. Used by the
- * immediate answer and by the answer to a pollReq alike.
+ * Builds the {@code caPubs} of an answer that delivers an issued certificate from the issuers the inventory holds for
+ * it, after checking every certificate of the path, the issued one included: a client may take these CAs as trust
+ * anchors, so an issuer that does not pass is refused, not left out. The issued certificate itself travels in
+ * {@code certifiedKeyPair}, so it is not repeated in {@code caPubs}. Used by the immediate answer and by the answer to
+ * a pollReq alike.
  */
 @Slf4j
 @Component
@@ -92,7 +97,7 @@ public class CaPubsBuilder {
     }
 
     private List<X509Certificate> loadCaCertificateChain(ASN1OctetString tid, int bodyType, Certificate leafCertificate)
-            throws CmpProcessingException {
+            throws CmpProcessingException, CertificateException {
         ArrayList<X509Certificate> certificateChain = new ArrayList<>();
 
         String leafCertificateSerialNumber = leafCertificate.getSerialNumber();
@@ -118,13 +123,31 @@ public class CaPubsBuilder {
         } catch (NotFoundException e) {
             log.error("TID={}, SN={} | CA chain is empty (not found)", tid, leafCertificateSerialNumber);
             return certificateChain;
+        } catch (InventoryIssuerPathFinder.SearchLimitException e) {
+            log.warn("TID={}, SN={} | {}", tid, leafCertificateSerialNumber, e.getMessage());
+            throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
+                    String
+                            .format("SN=%s | The issuers of the certificate could not be searched completely",
+                                    leafCertificateSerialNumber));
         }
 
+        X509Certificate signedCertificate = caChain.isEmpty()
+                ? null
+                : CertificateUtil.parseCertificate(leafCertificate.getCertificateContent().getContent());
+        X509Certificate leaf = signedCertificate;
+        int casBelow = 0;
         for (CertificateDetail certificate : caChain) {
             requireAcceptable(tid, bodyType, leafCertificateSerialNumber, certificate.getUuid(),
                     certificate.getFingerprint(), certificate.getValidationStatus(), false);
+            // a revocation is stored before the revalidation that updates the status
+            if (certificate.getState() == CertificateState.REVOKED) {
+                throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure, String
+                        .format("SN=%s | Issuer is revoked. UUID: %s, Fingerprint: %s", leafCertificateSerialNumber,
+                                certificate.getUuid(), certificate.getFingerprint()));
+            }
+            X509Certificate caCertificate;
             try {
-                certificateChain.add(CertificateUtil.parseCertificate(certificate.getCertificateContent()));
+                caCertificate = CertificateUtil.parseCertificate(certificate.getCertificateContent());
             } catch (CertificateException e) { // This should not happen
                 throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
                         String
@@ -132,6 +155,25 @@ public class CaPubsBuilder {
                                         leafCertificateSerialNumber, certificate.getSerialNumber(),
                                         certificate.getCertificateContent()));
             }
+            // the stored status may predate the end of the validity, and a client may take the CA as a trust anchor
+            String refusal = CaIssuerCheck.refusalOf(signedCertificate, caCertificate, casBelow);
+            if (refusal == null && certificate instanceof X509CertificateDetail x509Detail) {
+                refusal = CaIssuerCheck.trustRefusalOf(caCertificate, x509Detail.getTrustedCa());
+            }
+            if (refusal != null) {
+                throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
+                        String
+                                .format("SN=%s | %s. UUID: %s, Fingerprint: %s", leafCertificateSerialNumber, refusal,
+                                        certificate.getUuid(), certificate.getFingerprint()));
+            }
+            casBelow = CaIssuerCheck.casBelowNext(caCertificate, casBelow);
+            certificateChain.add(caCertificate);
+            signedCertificate = caCertificate;
+        }
+        String nameRefusal = leaf == null ? null : CaIssuerCheck.nameConstraintRefusalOf(leaf, certificateChain);
+        if (nameRefusal != null) {
+            throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
+                    String.format("SN=%s | %s", leafCertificateSerialNumber, nameRefusal));
         }
         return certificateChain;
     }

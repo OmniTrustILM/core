@@ -1,6 +1,7 @@
 package com.otilm.core.service.cmp.message.handler;
 
 import com.otilm.api.interfaces.core.cmp.error.CmpBaseException;
+import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
 import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.core.dao.entity.Certificate;
@@ -15,7 +16,6 @@ import java.math.BigInteger;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.List;
-import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1OctetString;
@@ -121,8 +121,7 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
                             + "only to issue / renew / rekey requests (RFC 4210 §5.2.6)");
         }
         // A refused approval restores a registration without its request, and a later attempt attaches another one.
-        UUID submittedRequestUuid = transaction.getCertificateRequestUuid();
-        if (submittedRequestUuid != null && !submittedRequestUuid.equals(certificate.getCertificateRequestUuid())) {
+        if (!transaction.holdsSubmittedRequest()) {
             throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure,
                     "the certificate request of this transaction is no longer pending (refused or replaced); "
                             + "client should not poll");
@@ -183,8 +182,14 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
                     "failed to parse stored certificate: " + e.getMessage(), e);
         }
 
-        List<CMPCertificate> caPubs = caPubsBuilder
-                .build(tid, originalBodyType == null ? PKIBody.TYPE_CERT_REQ : originalBodyType, certificate);
+        List<CMPCertificate> caPubs;
+        try {
+            caPubs = caPubsBuilder
+                    .build(tid, originalBodyType == null ? PKIBody.TYPE_CERT_REQ : originalBodyType, certificate);
+        } catch (CmpCrmfValidationException e) {
+            // A poll error, not a CertResponse: that would carry certReqId 0, not the polled request's.
+            throw new CmpProcessingException(tid, e.getFailureInfo(), "the issuer chain was refused", e);
+        }
         try {
             CMPCertificate cmpCert = CMPCertificate.getInstance(x509.getEncoded());
             CertResponse certResponse = new CertResponse(certReqId, new PKIStatusInfo(PKIStatus.granted),

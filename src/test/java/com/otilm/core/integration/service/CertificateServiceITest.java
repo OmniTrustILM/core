@@ -169,6 +169,7 @@ import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.AttributeExternalService;
 import com.otilm.core.service.CertificateEventHistoryExternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.service.handler.authority.lifecycle.InvalidTransitionException;
 import com.otilm.core.service.impl.CertificateServiceImpl;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
@@ -180,6 +181,7 @@ import com.otilm.core.util.CertificateTestUtil;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.WireMockPorts;
 import com.otilm.core.util.X509ObjectToString;
@@ -211,6 +213,7 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -220,6 +223,10 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
@@ -241,6 +248,7 @@ import org.springframework.cache.CacheManager;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
@@ -295,6 +303,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateRepository certificateRepository;
+
+    @Autowired
+    private InventoryIssuerPathFinder issuerPathFinder;
 
     @Autowired
     private TrustedCertificateRepository trustedCertificateRepository;
@@ -1825,21 +1836,463 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void linksAndReturnsTheIssuerTheInventoryHolds_whenReadingTheIssuerChain() throws Exception {
-            // given — the issuer is in the inventory but not linked to the certificate yet
-            Certificate issuer = certificateService
-                    .createCertificate(Base64.getEncoder().encodeToString(loadIssuerOfX509Cert().getEncoded()),
-                            CertificateType.X509);
-            Certificate stored = certificateService
-                    .createCertificate(Base64.getEncoder().encodeToString(x509Cert.getEncoded()), CertificateType.X509);
+        void returnsTheIssuersTheInventoryHolds_whenTheyWereFoundValid() throws Exception {
+            // given
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=path root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=path CA");
+            Certificate rootStored = storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
 
             // when
             List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
 
             // then
-            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(issuer.getUuid().toString());
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(caStored.getUuid().toString(), rootStored.getUuid().toString());
+        }
+
+        @Test
+        void linksNoIssuer_whenReadingTheIssuerChain() throws Exception {
+            // given
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=unlinked root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=unlinked CA");
+            storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
             assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
-                    .isEqualTo(issuer.getUuid());
+                    .isNull();
+            assertThat(certificateRepository.findByUuid(caStored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isNull();
+        }
+
+        @Test
+        void returnsTheIssuer_whenThePathEndsAtTheDepthLimit() throws Exception {
+            // given — the CA's own issuer is not in the inventory, read with a limit of one issuer
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=depth end root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=depth end CA");
+            Certificate issuer = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = readIssuersWithLimit(stored, "maxDepth", 1);
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(issuer.getUuid().toString());
+        }
+
+        @Test
+        void returnsAShorterPath_whenTheLongerLivedIssuersPathExceedsTheDepthLimit() throws Exception {
+            // given — the CA's longer-lived certificate leads to a path of three issuers, its other one to two
+            PkiFixtures.Ca deepRoot = PkiFixtures.rootCa("CN=depth sibling deep root");
+            PkiFixtures.Ca upper = PkiFixtures.intermediateCa(deepRoot, "CN=depth sibling upper");
+            PkiFixtures.Ca shortRoot = PkiFixtures.rootCa("CN=depth sibling short root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(shortRoot, "CN=depth sibling CA");
+            storeValidCertificate(deepRoot.certificate());
+            storeValidCertificate(upper.certificate());
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, upper));
+            Certificate shortCa = storeValidCertificate(ca.certificate());
+            Certificate shortRootStored = storeValidCertificate(shortRoot.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = readIssuersWithLimit(stored, "maxDepth", 2);
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(shortCa.getUuid().toString(), shortRootStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerWithTheNamedKeyIdentifier_whenALongerLivedOneHasNone() throws Exception {
+            // given — the root's name and key also come in a longer-lived certificate without a key identifier
+            PkiFixtures.Ca root = PkiFixtures.rootCaWithKeyIdentifier("CN=identified root");
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(root, root));
+            Certificate identified = storeValidCertificate(root.certificate());
+            byte[] rootKeyIdentifier = SubjectKeyIdentifier
+                    .getInstance(ASN1OctetString
+                            .getInstance(root.certificate().getExtensionValue(Extension.subjectKeyIdentifier.getId()))
+                            .getOctets())
+                    .getKeyIdentifier();
+            Certificate stored = storeCertificate(
+                    PkiFixtures.clientCertificateNamingKeyIdentifier(root, rootKeyIdentifier));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(identified.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerWhoseNameConstraintsAllowTheCertificate_whenALongerLivedOneExcludesIt() throws Exception {
+            // given — the CA's longer-lived certificate permits only example.com, the leaf is named in example.org
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=constraints root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=constraints CA");
+            storeValidCertificate(root.certificate());
+            storeValidCertificate(PkiFixtures
+                    .longerLivedCertificatePermittingOf(ca, root, new GeneralName(GeneralName.dNSName, "example.com")));
+            Certificate unconstrained = storeValidCertificate(ca.certificate());
+            GeneralName outsideTheDomain = new GeneralName(GeneralName.dNSName, "device.example.org");
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificateFor(ca, "CN=device", outsideTheDomain));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .first()
+                    .extracting(CertificateDetail::getUuid)
+                    .isEqualTo(unconstrained.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheLinkedIssuer_whenItsStoredNameDiffersFromTheIssuerNameInLetterCase() throws Exception {
+            // given — the chain is linked to the CA, whose stored subject differs from the leaf's issuer name in case
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=letter case root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=letter case CA");
+            storeValidCertificate(root.certificate());
+            Certificate linkedCa = storeValidCertificate(ca.certificate());
+            X509CertificateEntity caEntity = X509CertificateEntity.from(linkedCa);
+            caEntity.setSubjectDnNormalized(caEntity.getSubjectDnNormalized().toUpperCase(Locale.ROOT));
+            certificateRepository.save(linkedCa);
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+            stored.setIssuerCertificateUuid(linkedCa.getUuid());
+            certificateRepository.save(stored);
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(linkedCa.getUuid().toString());
+        }
+
+        @Test
+        void throwsSearchLimit_whenThePathIsLongerThanTheDepthLimit() throws Exception {
+            // given — a chain of three CAs read with a limit of one issuer
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=depth root");
+            PkiFixtures.Ca upper = PkiFixtures.intermediateCa(root, "CN=depth upper");
+            PkiFixtures.Ca lower = PkiFixtures.intermediateCa(upper, "CN=depth lower");
+            storeValidCertificate(root.certificate());
+            storeValidCertificate(upper.certificate());
+            storeValidCertificate(lower.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(lower));
+
+            // when
+            ThrowingCallable read = () -> readIssuersWithLimit(stored, "maxDepth", 1);
+
+            // then
+            assertThatThrownBy(read)
+                    .isInstanceOf(InventoryIssuerPathFinder.SearchLimitException.class)
+                    .hasMessageContaining("longer than 1");
+        }
+
+        @Test
+        void returnsTheIssuerValidNow_whenTheInventoryAlsoHoldsItsExpiredCertificate() throws Exception {
+            // given — the CA was renewed with the same name and key
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=renewal root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=renewal CA");
+            storeValidCertificate(root.certificate());
+            storeValidCertificate(PkiFixtures.expiredCertificateOf(ca, root));
+            Certificate renewed = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(renewed.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerThatMaySignCertificates_whenACertificateWithItsNameAndKeyIsNotACa() throws Exception {
+            // given
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=eligible root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=eligible CA");
+            storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            storeValidCertificate(PkiFixtures.endEntityCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(caStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerFoundValid_whenALongerLivedCertificateWithItsNameAndKeyWasNot() throws Exception {
+            // given — the longer-lived certificate's validation has not found it valid
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=validated root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=validated CA");
+            storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            storeCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(caStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerWhosePathLengthAllowsTheCasBelow_whenALongerLivedOneDoesNot() throws Exception {
+            // given — the longer-lived certificate of the upper CA allows no CA below it
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=path length root");
+            PkiFixtures.Ca upper = PkiFixtures.intermediateCa(root, "CN=path length upper");
+            PkiFixtures.Ca lower = PkiFixtures.intermediateCa(upper, "CN=path length lower");
+            storeValidCertificate(root.certificate());
+            Certificate upperStored = storeValidCertificate(upper.certificate());
+            storeValidCertificate(PkiFixtures.longerLivedLastCaCertificateOf(upper, root));
+            storeValidCertificate(lower.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(lower));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).contains(upperStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsAnotherIssuer_whenThePathPastTheLongerLivedOneEndsWithAnExpiredRoot() throws Exception {
+            // given — the longer-lived certificate of the CA was issued by a root the inventory holds only expired
+            PkiFixtures.Ca expiredRoot = PkiFixtures.rootCa("CN=backtrack expired root");
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=backtrack root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=backtrack CA");
+            storeValidCertificate(PkiFixtures.expiredCertificateOf(expiredRoot, expiredRoot));
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, expiredRoot));
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate rootStored = storeValidCertificate(root.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(caStored.getUuid().toString(), rootStored.getUuid().toString());
+        }
+
+        @Test
+        void endsWithTheRefusedIssuer_whenTheInventoryHoldsNoAcceptableOne() throws Exception {
+            // given — the only certificate of the CA has expired
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=refused root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=refused CA");
+            storeValidCertificate(root.certificate());
+            Certificate expired = storeValidCertificate(PkiFixtures.expiredCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(expired.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerTheAuthorityKeyIdentifierNames_whenALongerLivedOneHasItsNameAndKey() throws Exception {
+            // given — the leaf names the serial number of the CA's first certificate
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=named serial root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=named serial CA");
+            storeValidCertificate(root.certificate());
+            Certificate named = storeValidCertificate(ca.certificate());
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificateNamingIssuerSerial(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(named.getUuid().toString());
+        }
+
+        @Test
+        void returnsAnotherIssuer_whenTheLongerLivedOneIsRevoked() throws Exception {
+            // given — the revocation is stored, the revalidation that updates the status has not run yet
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=revoked root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=revoked CA");
+            storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate revoked = storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            revoked.setState(CertificateState.REVOKED);
+            certificateRepository.save(revoked);
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(caStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsThePathToARoot_whenTheLongerLivedIssuerLeadsToARootTheInventoryDoesNotHold() throws Exception {
+            // given — the longer-lived certificate of the CA was issued by a root the inventory does not hold
+            PkiFixtures.Ca absentRoot = PkiFixtures.rootCa("CN=complete absent root");
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=complete root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=complete CA");
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, absentRoot));
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate rootStored = storeValidCertificate(root.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(caStored.getUuid().toString(), rootStored.getUuid().toString());
+        }
+
+        @Test
+        void linksTheHybridIssuerThatSignedWithBothKeys_whenReadingTheChain() throws Exception {
+            // given — the CA's other certificate has its name and key but another alternative key
+            PkiFixtures.HybridCa hybridCa = PkiFixtures.hybridRootCa("linked hybrid CA");
+            storeCertificate(PkiFixtures.withAnotherAlternativeKey(hybridCa).ca().certificate());
+            Certificate signer = storeCertificate(hybridCa.ca().certificate());
+            Certificate stored = storeCertificate(PkiFixtures.hybridClientCertificate(hybridCa));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(signer.getUuid());
+        }
+
+        @Test
+        void endsWithTheRoot_whenItIsNoLongerMarkedAsTrusted() throws Exception {
+            // given — the trust was removed, the revalidation that updates the status has not run yet
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=untrusted root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=untrusted CA");
+            Certificate rootStored = storeValidCertificate(root.certificate());
+            X509CertificateEntity.from(rootStored).setTrustedCa(false);
+            certificateRepository.save(rootStored);
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(caStored.getUuid().toString(), rootStored.getUuid().toString());
+            assertThat(((X509CertificateDetail) issuers.getLast()).getTrustedCa()).isFalse();
+        }
+
+        @Test
+        void linksTheIssuerThatIsNotRevoked_whenReadingTheChain() throws Exception {
+            // given — the CA's first certificate in the inventory is revoked, its reissue with the same key is not
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked revoked root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=linked revoked CA");
+            Certificate revoked = storeCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            revoked.setState(CertificateState.REVOKED);
+            certificateRepository.save(revoked);
+            Certificate reissued = storeCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(reissued.getUuid());
+        }
+
+        @Test
+        void linksTheIssuerTheAuthorityKeyIdentifierNames_whenReadingTheChain() throws Exception {
+            // given — the leaf names the CA's first certificate, the inventory also holds its longer-lived reissue
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked named root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=linked named CA");
+            storeCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            Certificate named = storeCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificateNamingIssuerSerial(ca));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(named.getUuid());
+        }
+
+        @Test
+        void endsWithTheIssuerWhoseAlternativeKeyDoesNotMatch_whenItIsTheOnlyOneWithItsKey() throws Exception {
+            // given — the inventory holds the hybrid CA's name and key only with another alternative key
+            PkiFixtures.HybridCa hybridCa = PkiFixtures.hybridRootCa("path hybrid CA");
+            Certificate renewed = storeValidCertificate(
+                    PkiFixtures.withAnotherAlternativeKey(hybridCa).ca().certificate());
+            Certificate stored = storeCertificate(PkiFixtures.hybridClientCertificate(hybridCa));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(renewed.getUuid().toString());
+        }
+
+        @Test
+        void throwsSearchLimit_whenMoreCertificatesHaveTheIssuersNameThanALookupMayRead() throws Exception {
+            // given — two certificates of the CA, read with a limit of one per name
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=limited name root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=limited name CA");
+            storeValidCertificate(ca.certificate());
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            ThrowingCallable read = () -> readIssuersWithLimit(stored, "maxCandidatesPerName", 1);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(InventoryIssuerPathFinder.SearchLimitException.class);
+        }
+
+        @Test
+        void throwsSearchLimit_whenThePathNeedsMoreCandidatesThanASearchMayTry() throws Exception {
+            // given — a CA and its root, searched with one attempt
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=limited attempts root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=limited attempts CA");
+            storeValidCertificate(root.certificate());
+            storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            ThrowingCallable read = () -> readIssuersWithLimit(stored, "maxAttempts", 1);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(InventoryIssuerPathFinder.SearchLimitException.class);
+        }
+
+        @Test
+        void returnsEachCaOnce_whenTwoCasCertifiedEachOther() throws Exception {
+            // given — each CA holds only a certificate the other one issued
+            PkiFixtures.Ca first = PkiFixtures.rootCa("CN=cross first");
+            PkiFixtures.Ca second = PkiFixtures.rootCa("CN=cross second");
+            Certificate firstStored = storeValidCertificate(PkiFixtures.crossCertificateOf(first, second));
+            Certificate secondStored = storeValidCertificate(PkiFixtures.crossCertificateOf(second, first));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(first));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(firstStored.getUuid().toString(), secondStored.getUuid().toString());
         }
 
         @Test
@@ -2194,6 +2647,30 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        private Certificate storeCertificate(X509Certificate certificate) throws Exception {
+            return certificateService
+                    .createCertificate(Base64.getEncoder().encodeToString(certificate.getEncoded()),
+                            CertificateType.X509);
+        }
+
+        private List<CertificateDetail> readIssuersWithLimit(Certificate stored, String limit, int value)
+                throws Exception {
+            Object previous = ReflectionTestUtils.getField(issuerPathFinder, limit);
+            ReflectionTestUtils.setField(issuerPathFinder, limit, value);
+            try {
+                return certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+            } finally {
+                ReflectionTestUtils.setField(issuerPathFinder, limit, previous);
+            }
+        }
+
+        private Certificate storeValidCertificate(X509Certificate certificate) throws Exception {
+            Certificate stored = storeCertificate(certificate);
+            stored.setValidationStatus(CertificateValidationStatus.VALID);
+            X509CertificateEntity.from(stored).setTrustedCa(true);
+            return certificateRepository.save(stored);
+        }
 
         private static Stream<Arguments> validatedTypeSelections() {
             return Stream
