@@ -2080,14 +2080,6 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
                         tuple(secondProfileUuid, execution.getUuid(), NotificationDeliveryStatus.PENDING));
     }
 
-    private UUID createInternalNotificationProfile(String name) throws Exception {
-        NotificationProfileRequestDto requestDto = new NotificationProfileRequestDto();
-        requestDto.setName(name);
-        requestDto.setRecipientType(RecipientType.NONE);
-        requestDto.setInternalNotification(true);
-        return UUID.fromString(notificationProfileService.createNotificationProfile(requestDto).getUuid());
-    }
-
     @Test
     void testSetCustomAttributeFromMetadata() throws AlreadyExistException, AttributeException, RuleException {
         CustomAttributeCreateRequestDto createRequestDto = new CustomAttributeCreateRequestDto();
@@ -2538,4 +2530,11 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
                                         false));
     }
 
+    private UUID createInternalNotificationProfile(String name) throws Exception {
+        NotificationProfileRequestDto requestDto = new NotificationProfileRequestDto();
+        requestDto.setName(name);
+        requestDto.setRecipientType(RecipientType.NONE);
+        requestDto.setInternalNotification(true);
+        return UUID.fromString(notificationProfileService.createNotificationProfile(requestDto).getUuid());
+    }
 }
