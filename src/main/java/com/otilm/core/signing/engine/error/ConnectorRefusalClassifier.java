@@ -133,14 +133,15 @@ public final class ConnectorRefusalClassifier {
                 .requireNonNullElse(problem.getCauses(), List.<ProblemCauseDto>of())
                 .stream()
                 .filter(Objects::nonNull)
-                .map(cause -> withReason(cause, coreReason))
+                .map(cause -> forwardable(cause, coreReason))
                 .toList();
         return forwarded.isEmpty() ? List.of(new ProblemCauseDto(null, coreReason)) : forwarded;
     }
 
-    private static ProblemCauseDto withReason(ProblemCauseDto cause, String coreReason) {
+    private static ProblemCauseDto forwardable(ProblemCauseDto cause, String coreReason) {
         return cause
                 .toBuilder()
+                .name(StringUtils.isBlank(cause.getName()) ? null : cause.getName())
                 .reason(StringUtils.isBlank(cause.getReason()) ? coreReason : cause.getReason())
                 .build();
     }

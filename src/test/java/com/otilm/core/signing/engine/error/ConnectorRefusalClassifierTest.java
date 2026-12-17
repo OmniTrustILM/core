@@ -278,6 +278,20 @@ class ConnectorRefusalClassifierTest {
         }
 
         @Test
+        void forwardsACauseWithoutAName_whenTheConnectorGivesABlankName() {
+            // given
+            var blankName = new ProblemCauseDto(" ", "signatureText is blank");
+            var problem = ProblemDetailExtended.fromErrorCode(ErrorCode.ATTRIBUTES_REJECTED, null, null, null);
+            problem.setCauses(List.of(blankName));
+
+            // when
+            List<ProblemCauseDto> causes = ConnectorRefusalClassifier.forwardedCauses(problem);
+
+            // then
+            assertThat(causes).containsExactly(new ProblemCauseDto(null, blankName.getReason()));
+        }
+
+        @Test
         void givesACauseCoresFallbackReason_whenTheProblemCarriesNoCode() {
             // given
             var problem = new ProblemDetailExtended();

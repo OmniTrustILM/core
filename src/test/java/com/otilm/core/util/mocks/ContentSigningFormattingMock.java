@@ -97,10 +97,10 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
         return stubValidateProfileReporting(new SigningProfileAttributeErrorDto(attributeName, reason));
     }
 
-    /** Answers {@code validateProfile}, which Signing Profile save calls, with {@code error}. */
-    public ContentSigningFormattingMock stubValidateProfileReporting(SigningProfileAttributeErrorDto error) {
+    /** Answers {@code validateProfile}, which Signing Profile save calls, with {@code errors}. */
+    public ContentSigningFormattingMock stubValidateProfileReporting(SigningProfileAttributeErrorDto... errors) {
         return stubValidateProfile(
-                new ValidateSigningProfileResponseDto(List.of(error), Set.of(DocumentTransferMode.INLINE)));
+                new ValidateSigningProfileResponseDto(List.of(errors), Set.of(DocumentTransferMode.INLINE)));
     }
 
     /** Drops the connection on {@code validateProfile}, as an unreachable connector does to Signing Profile save. */
@@ -146,13 +146,17 @@ public class ContentSigningFormattingMock extends BaseConnectorMock {
     }
 
     /**
-     * Answers {@code computeDtbs} with a problem+json refusal carrying {@code errorCode}, a code that needs no causes.
+     * Answers {@code computeDtbs}, which document signing calls, with a problem+json refusal carrying
+     * {@code errorCode}, a code that needs no causes.
      */
     public ContentSigningFormattingMock stubComputeDtbsRefusal(ErrorCode errorCode) {
         return stubComputeDtbsRefusal(errorCode, List.of());
     }
 
-    /** Answers {@code computeDtbs} with a problem+json refusal carrying {@code errorCode} and {@code causes}. */
+    /**
+     * Answers {@code computeDtbs}, which document signing calls, with a problem+json refusal carrying {@code errorCode}
+     * and {@code causes}.
+     */
     public ContentSigningFormattingMock stubComputeDtbsRefusal(ErrorCode errorCode, List<ProblemCauseDto> causes) {
         ProblemDetailExtended problem = ProblemDetailExtended
                 .withCauses(errorCode, "refused by the mock", null, null, causes);

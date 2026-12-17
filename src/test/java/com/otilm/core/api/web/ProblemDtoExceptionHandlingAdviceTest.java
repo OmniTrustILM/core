@@ -100,8 +100,8 @@ class ProblemDtoExceptionHandlingAdviceTest {
         // then
         assertThat(extractCauses(response))
                 .containsExactly(Map
-                        .of("name", "visibleSignature", "reason", "no font is set", "rule", "required", "fillableBy",
-                                "visible_signature_font"));
+                        .of("name", missingFont.getName(), "reason", missingFont.getReason(), "rule",
+                                missingFont.getRule(), "fillableBy", missingFont.getFillableBy()));
     }
 
     @Test
@@ -180,7 +180,7 @@ class ProblemDtoExceptionHandlingAdviceTest {
         assertThat(response.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT.value());
         assertThat(read(response, "$.detail")).isEqualTo("The connector refuses 1 attribute.");
         assertThat(extractCauses(response))
-                .containsExactly(Map.of("name", "signatureText", "reason", blankText.getReason()));
+                .containsExactly(Map.of("name", blankText.getName(), "reason", blankText.getReason()));
         assertThat(response.getContentAsString()).doesNotContain(CONNECTOR_DETAIL);
     }
 

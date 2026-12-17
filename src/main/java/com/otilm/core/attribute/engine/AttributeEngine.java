@@ -1258,7 +1258,11 @@ public class AttributeEngine {
             if (definition == null || !(definition.getDefinition() instanceof DataAttributeV3 v3)) {
                 continue;
             }
-            errors.addAll(validateJsonExtensionValues(v3, requestAttribute));
+            validateJsonExtensionValues(v3, requestAttribute)
+                    .stream()
+                    .map(error -> ValidationErrorWithProblemCause
+                            .naming(v3.getName(), "{}", error.getErrorDescription()))
+                    .forEach(errors::add);
         }
         return errors;
     }

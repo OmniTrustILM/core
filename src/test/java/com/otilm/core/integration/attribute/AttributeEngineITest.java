@@ -3077,7 +3077,7 @@ class AttributeEngineITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(validate)
                     .isInstanceOfSatisfying(ValidationException.class,
-                            refusal -> assertThat(extractRefusedNames(refusal)).containsExactly("placement"))
+                            refusal -> assertThat(extractRefusedNames(refusal)).containsExactly(definition.getName()))
                     .hasMessageContaining("must be sent with");
         }
 
@@ -3095,7 +3095,8 @@ class AttributeEngineITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(validate)
                     .isInstanceOfSatisfying(ValidationException.class,
-                            refusal -> assertThat(extractRefusedNames(refusal)).containsExactly("placement"))
+                            refusal -> assertThat(extractRefusedNames(refusal))
+                                    .containsExactly(requiredDefinition.getName()))
                     .hasMessageContaining("is not provided");
         }
 
@@ -3156,6 +3157,43 @@ class AttributeEngineITest extends BaseSpringBootTest {
                                     .containsExactly(definition.getName() + ": " + definitionsMessage));
         }
 
+        @Test
+        void namesTheAttribute_whenItsExtensionValueBreaksTheExtensionsType() {
+            // given
+            var extensionOid = "1.3.6.1.4.1.99999.5.6";
+            Map<String, OidRecord> savedCache = OidHandler.getOidCache(OidCategory.CERTIFICATE_EXTENSION);
+            ensureOidCached(OidCategory.CERTIFICATE_EXTENSION, extensionOid,
+                    OidRecord
+                            .builder()
+                            .displayName("Two Integers Extension")
+                            .valueEncoding(ExtensionValueEncoding.DER)
+                            .valueSchema("""
+                                    M DEFINITIONS IMPLICIT TAGS ::= BEGIN
+                                    Ext ::= SEQUENCE { a INTEGER, b INTEGER }
+                                    END""")
+                            .build());
+            DataAttributeV3 definition = buildDefinitionMappedToExtension(extensionOid);
+            var missingMember = buildRequestWithContent(definition, "{\"a\":1}");
+            publish(null, null, definition);
+
+            try {
+                // when
+                ThrowingCallable validate = () -> attributeEngine
+                        .validateUpdateDataAttributes(null, null, List.of(definition), List.of(missingMember));
+
+                // then
+                assertThatThrownBy(validate)
+                        .isInstanceOfSatisfying(ValidationException.class,
+                                refusal -> assertThat(extractRefusedNames(refusal))
+                                        .containsExactly(definition.getName()))
+                        .hasMessageContaining("Extension value of attribute");
+            } finally {
+                OidHandler
+                        .cacheOidCategory(OidCategory.CERTIFICATE_EXTENSION,
+                                savedCache != null ? new HashMap<>(savedCache) : new HashMap<>());
+            }
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
 
         private static List<String> extractRefusedNames(ValidationException refusal) {
@@ -3170,6 +3208,18 @@ class AttributeEngineITest extends BaseSpringBootTest {
         private static DataAttributeV3 buildDefinitionRequiringSixDigits(String errorMessage) {
             DataAttributeV3 definition = aDataAttribute().withName("unicodeVersion").build();
             definition.setConstraints(List.of(new RegexpAttributeConstraint(null, errorMessage, "^[0-9]{6}$")));
+            return definition;
+        }
+
+        private static DataAttributeV3 buildDefinitionMappedToExtension(String extensionOid) {
+            ExtensionMappedField field = new ExtensionMappedField();
+            field.setFieldType(FieldType.EXTENSION);
+            field.setExtensionOid(extensionOid);
+            FieldMapping mapping = new FieldMapping();
+            mapping.setObjectType(ObjectType.X509_CERTIFICATE);
+            mapping.setFields(List.of(field));
+            DataAttributeV3 definition = aDataAttribute().withName("serviceIdentity").build();
+            definition.setFieldMapping(mapping);
             return definition;
         }
 

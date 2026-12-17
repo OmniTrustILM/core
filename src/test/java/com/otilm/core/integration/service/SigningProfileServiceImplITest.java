@@ -3328,11 +3328,12 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
-        void reportsTheErrorAsACause_whenTheConnectorRefusesTheProfile() {
+        void reportsEachErrorAsACause_whenTheConnectorRefusesTheProfile() {
             // given
             var missingPlacement = new SigningProfileAttributeErrorDto("visibleSignature", "no placement mode is set",
                     "visible_signature_placement");
-            contentSigningFormattingMock.stubValidateProfileReporting(missingPlacement);
+            var unparsableFont = new SigningProfileAttributeErrorDto("font", "The font file cannot be parsed");
+            contentSigningFormattingMock.stubValidateProfileReporting(missingPlacement, unparsableFont);
 
             // when
             ThrowableAssert.ThrowingCallable create = () -> signingProfileService
@@ -3341,11 +3342,12 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                             .build());
 
             // then
-            var expectedCause = new ProblemCauseDto(missingPlacement.getAttributeName(), missingPlacement.getReason());
-            expectedCause.setFillableBy(missingPlacement.getFillableBy());
+            var placementCause = new ProblemCauseDto(missingPlacement.getAttributeName(), missingPlacement.getReason());
+            placementCause.setFillableBy(missingPlacement.getFillableBy());
+            var fontCause = new ProblemCauseDto(unparsableFont.getAttributeName(), unparsableFont.getReason());
             assertThatThrownBy(create)
                     .isInstanceOfSatisfying(ValidationException.class,
-                            refusal -> assertThat(extractCauses(refusal)).containsExactly(expectedCause));
+                            refusal -> assertThat(extractCauses(refusal)).containsExactly(placementCause, fontCause));
         }
 
         @Test
