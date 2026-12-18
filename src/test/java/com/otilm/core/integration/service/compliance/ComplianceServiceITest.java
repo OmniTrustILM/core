@@ -5,6 +5,7 @@ import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
+import com.otilm.api.model.client.attribute.ResponseAttributeV2;
 import com.otilm.api.model.client.compliance.v2.ComplianceInternalRuleRequestDto;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.v3.content.IntegerAttributeContentV3;
@@ -63,6 +64,7 @@ import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.opa.dto.OpaRequestedResource;
 import com.otilm.core.security.authz.opa.dto.OpaResourceAccessResult;
+import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.service.ComplianceExternalService;
 import com.otilm.core.service.ComplianceInternalService;
@@ -74,6 +76,7 @@ import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.builders.CertificateBuilder;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
+import com.otilm.core.util.seeders.ComplianceProfileSeeder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.cert.X509Certificate;
@@ -87,6 +90,8 @@ import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -107,6 +112,9 @@ class ComplianceServiceITest extends BaseComplianceTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ComplianceProfileSeeder profileSeeder;
 
     @Autowired
     private ComplianceInternalService complianceService;
@@ -347,18 +355,9 @@ class ComplianceServiceITest extends BaseComplianceTest {
         key.setTokenProfileUuid(tokenProfile.getUuid());
         cryptographicKeyRepository.save(key);
 
-        WireMock
-                .stubFor(WireMock
-                        .post(WireMock.urlPathEqualTo("/v2/complianceProvider/%s/compliance".formatted(KIND_V2)))
-                        .willReturn(WireMock
-                                .aResponse()
-                                .withStatus(200)
-                                .withHeader("Content-Type", "application/json")
-                                .withBody("""
-                                        {
-                                          "rules": []
-                                        }
-                                        """)));
+        providerMock.stubCheckResponse("/v2/complianceProvider/%s/compliance".formatted(KIND_V2), 200, """
+                {"rules":[{"uuid":"%s","name":"RuleKey","status":"ok"}]}
+                """.formatted(complianceV2RuleKeyUuid));
 
         complianceService.checkCompliance(uuids, Resource.CRYPTOGRAPHIC_KEY, null);
         complianceCheckResult = complianceService
@@ -959,6 +958,304 @@ class ComplianceServiceITest extends BaseComplianceTest {
                 .anySatisfy(body -> assertThat(body)
                         .contains(cvcMemberUuid.toString())
                         .doesNotContain(complianceV1Rule2Uuid.toString()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"kindV1, 2048, 4096", "kindV1, 4096, 2048", "kindV2, 2048, 4096", "kindV2, 4096, 2048"})
+    void reportsTheFailingKeyLength_whenTwoProfilesRequireDifferentLengths(String kind, int first, int second)
+            throws Exception {
+        // given
+        var endpoint = stubKeyLengthProvider(kind);
+        associateKeyLengthProfile(1, kind, first);
+        associateKeyLengthProfile(2, kind, second);
+        var certificate = uploadCertificateWithStaleResult("CN=Conflicting-Lengths", unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.CERTIFICATE, certificate.getUuid());
+
+        // then
+        ComplianceCheckResultDto result = complianceService
+                .getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertFailedKeyLength(result, 4096);
+        verifyBothLengths(endpoint);
+    }
+
+    @Test
+    void keepsTheStoredSummaryReadableByOlderNodes_whenAProfileRuleFails() throws Exception {
+        // given
+        stubKeyLengthProvider(KIND_V2);
+        associateKeyLengthProfile(1, KIND_V2, 4096);
+        var certificate = uploadCertificateWithStaleResult("CN=Compatible-Length", unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.CERTIFICATE, certificate.getUuid());
+
+        // then — the previous JSONB reader rejects every unknown property
+        String json = jdbcTemplate
+                .queryForObject("SELECT compliance_result::text FROM certificate WHERE uuid = ?", String.class,
+                        certificate.getUuid());
+        var summary = ObjectMapperFactory.jsonColumn().readTree(json).path("providerRules").get(0);
+        assertThat(summary.fieldNames())
+                .toIterable()
+                .containsExactlyInAnyOrder("connectorUuid", "kind", "notCompliant", "notAvailable", "notApplicable");
+        assertThat(summary.path("notCompliant").get(0).asText()).isEqualTo(complianceV2RuleUuid.toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "503, '{}'",
+            "200, '{\"rules\":[]}'",
+            "200, '{\"rules\":[{\"uuid\":\"%s\",\"name\":\"cus_key_length\"}]}'"})
+    void retainsTheLastFailure_whenARecheckGetsNoRuleResult(int status, String body) throws Exception {
+        // given
+        var endpoint = stubKeyLengthProvider(KIND_V2);
+        int requiredLength = 4096;
+        var failing = associateKeyLengthProfile(1, KIND_V2, requiredLength);
+        var passing = associateKeyLengthProfile(2, KIND_V2, 2048);
+        var certificate = uploadCertificateWithStaleResult("CN=Interrupted-Length", unassociatedRaProfileUuid);
+        complianceService.checkResourceObjectCompliance(Resource.CERTIFICATE, certificate.getUuid());
+        providerMock.stubCheckResponse(endpoint, status, body.formatted(complianceV2RuleUuid));
+
+        // when
+        complianceService.checkCompliance(List.of(failing.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        assertThat(certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.FAILED);
+
+        // when
+        stubKeyLengthProvider(KIND_V2);
+        complianceService.checkCompliance(List.of(passing.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        var result = complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertFailedKeyLength(result, requiredLength);
+        assertThat(result.getMessage()).isNull();
+    }
+
+    @Test
+    void retainsAGroupMemberFailure_whenAnotherProfileDropsTheSameRule() throws Exception {
+        // given
+        var direct = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        associateX509ProviderRule(direct);
+        var grouped = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        var association = new ComplianceProfileRule();
+        association.setComplianceProfileUuid(grouped.getUuid());
+        association.setResource(Resource.CERTIFICATE);
+        association.setConnectorUuid(connectorV2.getUuid());
+        association.setKind(KIND_V2);
+        association.setComplianceGroupUuid(complianceV2Group2Uuid);
+        complianceProfileRuleRepository.save(association);
+        stubV2ComplianceCheck("nok");
+        var certificate = uploadCertificateWithStaleResult("CN=Overlapping-Group", unassociatedRaProfileUuid);
+        complianceService.checkResourceObjectCompliance(Resource.CERTIFICATE, certificate.getUuid());
+        var rule = complianceProfileRuleRepository
+                .findByComplianceProfileUuidAndConnectorUuidAndKindAndComplianceRuleUuid(direct.getUuid(),
+                        connectorV2.getUuid(), KIND_V2, complianceV2RuleUuid)
+                .orElseThrow();
+        complianceProfileRuleRepository.delete(rule);
+
+        // when
+        complianceService.checkCompliance(List.of(direct.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        var result = complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertThat(result.getStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(result.getFailedRules()).singleElement().satisfies(failure -> {
+            assertThat(failure.getUuid()).isEqualTo(complianceV2RuleUuid);
+            assertThat(failure.getStatus()).isEqualTo(ComplianceRuleStatus.NOK);
+        });
+
+        // when
+        stubV2ComplianceCheck("ok");
+        complianceService.checkCompliance(List.of(grouped.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        assertThat(complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid()).getStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
+    void sendsTwoConfigurationsSeparately_whenAProfileRepeatsARuleWithDifferentParameters() throws Exception {
+        // given
+        var endpoint = stubKeyLengthProvider(KIND_V2);
+        var profile = associateKeyLengthProfile(1, KIND_V2, 2048);
+        associateKeyLengthRule(profile, KIND_V2, 4096);
+        var certificate = uploadCertificateWithStaleResult("CN=Two-Configurations", unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.CERTIFICATE, certificate.getUuid());
+
+        // then
+        assertFailedKeyLength(complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid()),
+                4096);
+        verifyBothLengths(endpoint);
+    }
+
+    @Test
+    void omitsAmbiguousAttributes_whenALegacyFailureDoesNotIdentifyTheProfile() {
+        // given
+        stubKeyLengthProvider(KIND_V2);
+        associateKeyLengthProfile(1, KIND_V2, 2048);
+        associateKeyLengthProfile(2, KIND_V2, 4096);
+        var legacy = createStoredFailureOfProviderRule(complianceV2RuleUuid);
+
+        // when
+        ComplianceCheckResultDto result = complianceService
+                .getComplianceCheckResult(Resource.CERTIFICATE, UUID.randomUUID(), legacy);
+
+        // then
+        assertThat(result.getStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(result.getFailedRules()).singleElement().satisfies(rule -> {
+            assertThat(rule.getName()).isEqualTo("cus_key_length");
+            assertThat(rule.getStatus()).isEqualTo(ComplianceRuleStatus.NOK);
+            assertThat(rule.getAttributes()).isNullOrEmpty();
+        });
+    }
+
+    @Test
+    void listsBothFailingLengths_whenTwoConfigurationsOfTheSameRuleFail() throws Exception {
+        // given
+        stubKeyLengthProvider(KIND_V2);
+        int firstLength = 4096;
+        int secondLength = 8192;
+        var first = associateKeyLengthProfile(1, KIND_V2, firstLength);
+        var second = associateKeyLengthProfile(2, KIND_V2, secondLength);
+        var certificate = uploadCertificateWithStaleResult("CN=Both-Lengths", unassociatedRaProfileUuid);
+
+        // when
+        complianceService
+                .checkCompliance(List.of(first.getSecuredUuid(), second.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        ComplianceCheckResultDto result = complianceService
+                .getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertThat(result.getStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(result.getFailedRules())
+                .extracting(rule -> (Integer) ((ResponseAttributeV2) rule.getAttributes().getFirst())
+                        .getContent()
+                        .getFirst()
+                        .getData())
+                .containsExactlyInAnyOrder(firstLength, secondLength);
+    }
+
+    @Test
+    void keepsTheOtherProfilesFailure_whenRecheckingOnlyThePassingKeyLength() throws Exception {
+        // given
+        stubKeyLengthProvider(KIND_V2);
+        var passing = associateKeyLengthProfile(1, KIND_V2, 2048);
+        int requiredLength = 4096;
+        var failing = associateKeyLengthProfile(2, KIND_V2, requiredLength);
+        var certificate = uploadCertificateWithStaleResult("CN=Partial-Length", unassociatedRaProfileUuid);
+        complianceService.checkCompliance(List.of(failing.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // when
+        complianceService.checkCompliance(List.of(passing.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        ComplianceCheckResultDto result = complianceService
+                .getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertFailedKeyLength(result, requiredLength);
+    }
+
+    @Test
+    void sharesOneCheckButKeepsBothFailures_whenIdenticalRulesAreCorrectedSeparately() throws Exception {
+        // given
+        var endpoint = stubKeyLengthProvider(KIND_V2);
+        int sharedLength = 4096;
+        var first = associateKeyLengthProfile(1, KIND_V2, sharedLength);
+        var second = associateKeyLengthProfile(2, KIND_V2, sharedLength);
+        var certificate = uploadCertificateWithStaleResult("CN=Shared-Length", unassociatedRaProfileUuid);
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.RA_PROFILE, unassociatedRaProfileUuid);
+
+        // then
+        WireMock.verify(1, WireMock.postRequestedFor(WireMock.urlPathEqualTo(endpoint)));
+        assertFailedKeyLength(complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid()),
+                sharedLength);
+
+        // when
+        replaceKeyLengthAndRecheck(first, 2048);
+
+        // then
+        assertFailedKeyLength(complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid()),
+                sharedLength);
+
+        // when
+        replaceKeyLengthAndRecheck(second, 2048);
+
+        // then
+        ComplianceCheckResultDto corrected = complianceService
+                .getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertThat(corrected.getStatus()).isEqualTo(ComplianceStatus.OK);
+        assertThat(corrected.getFailedRules()).isEmpty();
+    }
+
+    @Test
+    void showsTheStrongestStatus_whenIdenticalRulesWereRecheckedSeparately() throws Exception {
+        // given
+        int requiredLength = 4096;
+        stubKeyLengthProvider(KIND_V2);
+        var first = associateKeyLengthProfile(1, KIND_V2, requiredLength);
+        var second = associateKeyLengthProfile(2, KIND_V2, requiredLength);
+        var certificate = uploadCertificateWithStaleResult("CN=Mixed-Statuses", unassociatedRaProfileUuid);
+        stubV2ComplianceCheck("na");
+        complianceService.checkCompliance(List.of(first.getSecuredUuid()), Resource.CERTIFICATE, null);
+        stubV2ComplianceCheck("nok");
+
+        // when
+        complianceService.checkCompliance(List.of(second.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        assertFailedKeyLength(complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid()),
+                requiredLength);
+
+        // when — editing the second profile deletes its old association
+        var failed = complianceProfileRuleRepository
+                .findByComplianceProfileUuidAndConnectorUuidAndKindAndComplianceRuleUuid(second.getUuid(),
+                        connectorV2.getUuid(), KIND_V2, complianceV2RuleUuid)
+                .orElseThrow();
+        complianceProfileRuleRepository.delete(failed);
+        var result = complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+
+        // then
+        assertThat(result.getStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(result.getFailedRules())
+                .extracting(rule -> rule.getStatus())
+                .containsExactlyInAnyOrder(ComplianceRuleStatus.NA, ComplianceRuleStatus.NOK);
+        assertThat(result.getFailedRules())
+                .filteredOn(rule -> rule.getStatus() == ComplianceRuleStatus.NOK)
+                .singleElement()
+                .satisfies(rule -> assertThat(rule.getAttributes()).isNullOrEmpty());
+    }
+
+    @Test
+    void ignoresStaleProfileDetails_whenAnOlderNodeReplacesTheSummary() throws Exception {
+        // given
+        stubKeyLengthProvider(KIND_V2);
+        associateKeyLengthProfile(1, KIND_V2, 2048);
+        associateKeyLengthProfile(2, KIND_V2, 4096);
+        var certificate = uploadCertificateWithStaleResult("CN=Newer-Summary", unassociatedRaProfileUuid);
+        complianceService.checkResourceObjectCompliance(Resource.CERTIFICATE, certificate.getUuid());
+        var legacy = createStoredFailureOfProviderRule(complianceV2RuleUuid);
+        legacy.setTimestamp(OffsetDateTime.now().plusMinutes(1));
+        jdbcTemplate
+                .update("UPDATE certificate SET compliance_result = ?::jsonb WHERE uuid = ?",
+                        ObjectMapperFactory.jsonColumn().writeValueAsString(legacy), certificate.getUuid());
+
+        // when
+        var result = complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+
+        // then
+        assertThat(result.getStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(result.getFailedRules())
+                .singleElement()
+                .satisfies(rule -> assertThat(rule.getAttributes()).isNullOrEmpty());
     }
 
     @Test
@@ -1775,6 +2072,63 @@ class ComplianceServiceITest extends BaseComplianceTest {
         association.setResource(Resource.CERTIFICATE);
         association.setInternalRuleUuid(internalRuleUuid);
         complianceProfileRuleRepository.save(association);
+    }
+
+    private static void verifyBothLengths(String endpoint) {
+        WireMock
+                .verify(2,
+                        WireMock
+                                .postRequestedFor(WireMock.urlPathEqualTo(endpoint))
+                                .withRequestBody(WireMock.matchingJsonPath("$.rules.length()", WireMock.equalTo("1"))));
+        for (int length : List.of(2048, 4096)) {
+            WireMock
+                    .verify(1,
+                            WireMock
+                                    .postRequestedFor(WireMock.urlPathEqualTo(endpoint))
+                                    .withRequestBody(WireMock
+                                            .matchingJsonPath("$.rules[0].attributes[0].content[0].data",
+                                                    WireMock.equalTo(Integer.toString(length)))));
+        }
+    }
+
+    private static void assertFailedKeyLength(ComplianceCheckResultDto result, int requiredLength) {
+        assertThat(result.getStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(result.getFailedRules()).singleElement().satisfies(rule -> {
+            assertThat(rule.getName()).isEqualTo("cus_key_length");
+            assertThat(rule.getStatus()).isEqualTo(ComplianceRuleStatus.NOK);
+            assertThat(rule.getAttributes())
+                    .singleElement()
+                    .isInstanceOfSatisfying(ResponseAttributeV2.class,
+                            attribute -> assertThat(attribute.getContent().getFirst().getData())
+                                    .isEqualTo(requiredLength));
+        });
+    }
+
+    private ComplianceProfile associateKeyLengthProfile(long id, String kind, int length) {
+        var profile = profileSeeder.associateWithRaProfile(new UUID(0, id), unassociatedRaProfileUuid);
+        associateKeyLengthRule(profile, kind, length);
+        return profile;
+    }
+
+    private void replaceKeyLengthAndRecheck(ComplianceProfile profile, int length) {
+        var previous = complianceProfileRuleRepository
+                .findByComplianceProfileUuidAndConnectorUuidAndKindAndComplianceRuleUuid(profile.getUuid(),
+                        connectorV2.getUuid(), KIND_V2, complianceV2RuleUuid)
+                .orElseThrow();
+        complianceProfileRuleRepository.delete(previous);
+        associateKeyLengthRule(profile, KIND_V2, length);
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), Resource.CERTIFICATE, null);
+    }
+
+    private void associateKeyLengthRule(ComplianceProfile profile, String kind, int length) {
+        var connector = KIND_V1.equals(kind) ? connectorV1 : connectorV2;
+        profileSeeder.addKeyLengthRule(profile, connector.getUuid(), kind, complianceV2RuleUuid, length);
+    }
+
+    private String stubKeyLengthProvider(String kind) {
+        boolean v1 = KIND_V1.equals(kind);
+        providerMock.stubKeyLengthRule(kind, v1, complianceV2RuleUuid);
+        return (v1 ? "/v1" : "/v2") + "/complianceProvider/" + kind + "/compliance";
     }
 
     private void associateX509ProviderRule(ComplianceProfile profile) {

@@ -1,5 +1,6 @@
 package com.otilm.core.model.compliance;
 
+import com.otilm.api.model.core.compliance.ComplianceRuleStatus;
 import com.otilm.core.dao.entity.ComplianceSubject;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -17,8 +18,7 @@ public class ComplianceCheckSubjectContext<T extends ComplianceSubject> {
 
     private final T complianceSubject;
     private final Set<UUID> checkedInternalRules = new HashSet<>();
-    private final Map<String, Set<UUID>> checkedProviderRulesMap = new HashMap<>();
-    private final Map<String, Set<UUID>> checkedProviderGroupsMap = new HashMap<>();
+    private final Map<ProviderRuleKey, Map<UUID, ComplianceRuleStatus>> providerOutcomes = new HashMap<>();
     private final ComplianceResultDto complianceResult;
 
     public ComplianceCheckSubjectContext(T complianceSubject, ComplianceResultDto complianceResult) {

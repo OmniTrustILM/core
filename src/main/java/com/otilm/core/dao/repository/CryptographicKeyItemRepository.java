@@ -2,6 +2,7 @@ package com.otilm.core.dao.repository;
 
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.model.crypto.CryptographicKeyItemBasicModel;
 import com.otilm.core.model.crypto.CryptographicKeyItemOperationRow;
@@ -90,9 +91,10 @@ public interface CryptographicKeyItemRepository extends ComplianceSubjectReposit
     @Override
     @Modifying
     @Query("UPDATE CryptographicKeyItem item SET item.complianceStatus = :status, item.complianceResult = :result,"
+            + " item.complianceProfileFailures = :failures,"
             + " item.updatedAt = CURRENT_TIMESTAMP WHERE item.uuid = :uuid")
     int updateComplianceResult(@Param("uuid") UUID uuid, @Param("status") ComplianceStatus status,
-            @Param("result") ComplianceResultDto result);
+            @Param("result") ComplianceResultDto result, @Param("failures") ComplianceProfileFailures failures);
 
     @Query("SELECT i.keyReferenceUuid FROM CryptographicKeyItem i WHERE i.uuid = :uuid")
     Optional<UUID> findKeyReferenceUuidByUuid(@Param("uuid") UUID uuid);

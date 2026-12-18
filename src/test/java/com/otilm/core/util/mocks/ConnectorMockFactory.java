@@ -19,6 +19,10 @@ public class ConnectorMockFactory {
     @Autowired
     private FunctionGroupSeeder functionGroupSeeder;
 
+    public ComplianceProviderConnectorMock startComplianceProvider() {
+        return new ComplianceProviderConnectorMock();
+    }
+
     public CryptographyProviderConnectorMock startCryptographyProvider() {
         return new CryptographyProviderConnectorMock(functionGroupSeeder);
     }

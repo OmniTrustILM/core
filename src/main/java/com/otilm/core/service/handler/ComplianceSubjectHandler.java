@@ -9,17 +9,17 @@ import com.otilm.core.dao.entity.ComplianceSubject;
 import com.otilm.core.dao.repository.ComplianceSubjectRepository;
 import com.otilm.core.evaluator.TriggerEvaluator;
 import com.otilm.core.model.compliance.ComplianceCheckSubjectContext;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto;
+import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto.ProfileRuleFailure;
 import com.otilm.core.model.compliance.ComplianceResultRulesDto;
 import com.otilm.core.service.writer.ComplianceSubjectWriter;
 import jakarta.persistence.EntityManager;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
 import org.slf4j.Logger;
@@ -30,10 +30,7 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
 
     private static final Logger logger = LoggerFactory.getLogger(ComplianceSubjectHandler.class);
 
-    // If compliance is checked by profiles, the compliance result fro subject is being updated and not built from
-    // scratch
-    // This means only rules of chosen compliance profiles that are reevaluated will be partially updated and new
-    // compliance status will be calculated
+    // Tracked failures are replaced by profile. Legacy results identify only the rule UUID.
     private final boolean checkByProfiles;
     private final Resource resource;
     private final TriggerEvaluator<T> triggerEvaluator;
@@ -54,11 +51,18 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
         this.entityManager = entityManager;
     }
 
+    public void clearProfileFailures(UUID subjectUuid, UUID profileUuid) {
+        ComplianceResultDto result = subjectContexts.get(subjectUuid).getComplianceResult();
+        if (checkByProfiles && result.getProviderRules() != null) {
+            result.getProviderRules().forEach(provider -> provider.clearProfile(profileUuid));
+        }
+    }
+
     public void initSubjectComplianceResult(ComplianceSubject subject) {
         subjectContexts.computeIfAbsent(subject.getUuid(), uuid -> {
             T typedSubject = (T) subject;
             ComplianceResultDto initialComplianceResult = checkByProfiles && subject.getComplianceResult() != null
-                    ? subject.getComplianceResult()
+                    ? ComplianceProfileFailures.readResult(subject)
                     : new ComplianceResultDto();
             return new ComplianceCheckSubjectContext<>(typedSubject, initialComplianceResult);
         });
@@ -72,7 +76,7 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
      * @param profileRule the profile rule containing the internal rule to be evaluated
      */
     public void evaluateInternalRule(UUID subjectUuid, ComplianceProfileRule profileRule) throws RuleException {
-        if (wasAlreadyChecked(subjectUuid, null, profileRule)) {
+        if (subjectContexts.get(subjectUuid).getCheckedInternalRules().contains(profileRule.getInternalRuleUuid())) {
             return;
         }
 
@@ -112,110 +116,43 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
         subjectContext.getCheckedInternalRules().add(internalRuleUuid);
     }
 
-    /**
-     * Checks whether a given profile rule was already evaluated for the specified subject.
-     *
-     * @param subjectUuid UUID of the subject being evaluated
-     * @param providerKey provider identifier (may be null for internal rules)
-     * @param profileRule the profile rule to check
-     * @return true if the rule (internal, provider rule or provider group) was already checked for the subject
-     */
-    public boolean wasAlreadyChecked(UUID subjectUuid, String providerKey, ComplianceProfileRule profileRule) {
-        UUID checkedUuid;
-        Set<UUID> checkedSet;
-        ComplianceCheckSubjectContext<T> subjectContext = subjectContexts.get(subjectUuid);
-        if (profileRule.getInternalRuleUuid() != null) {
-            checkedUuid = profileRule.getInternalRuleUuid();
-            checkedSet = subjectContext.getCheckedInternalRules();
-        } else if (profileRule.getComplianceRuleUuid() != null) {
-            checkedUuid = profileRule.getComplianceRuleUuid();
-            checkedSet = subjectContext.getCheckedProviderRulesMap().computeIfAbsent(providerKey, k -> new HashSet<>());
-        } else {
-            checkedUuid = profileRule.getComplianceGroupUuid();
-            checkedSet = subjectContext
-                    .getCheckedProviderGroupsMap()
-                    .computeIfAbsent(providerKey, k -> new HashSet<>());
+    /** A group member has no direct configuration, but its failure still belongs to the checked profile. */
+    public void recordProviderRule(UUID subjectUuid, ComplianceProfileRule rule, UUID resultUuid,
+            ComplianceRuleStatus status) {
+        var result = subjectContexts.get(subjectUuid).getComplianceResult();
+        if (checkByProfiles) {
+            removeProviderOutcome(result, rule.getConnectorUuid(), rule.getKind(), resultUuid);
         }
-
-        return checkedSet.contains(checkedUuid);
+        if (status != ComplianceRuleStatus.OK) {
+            UUID association = rule.getComplianceGroupUuid() == null ? rule.getUuid() : null;
+            providerResult(result, rule.getConnectorUuid(), rule.getKind())
+                    .addFailure(resultUuid,
+                            new ProfileRuleFailure(rule.getComplianceProfileUuid(), association, status));
+        }
     }
 
-    /**
-     * Records the result of a provider rule evaluation for a subject and updates the in-memory compliance result. If
-     * {@code groupUuid} is provided, the group is marked as checked and its status is recorded under its UUID
-     *
-     * @param subjectUuid UUID of the subject the result belongs to
-     * @param providerKey key of the provider
-     * @param connectorUuid UUID identifying the provider connector
-     * @param kind kind identifier
-     * @param ruleUUid UUID of the evaluated rule (may be null when groupUuid is provided)
-     * @param groupUuid UUID of the evaluated rule group (may be null)
-     * @param ruleStatus status returned by the provider for the evaluated rule
-     */
-    public void addProviderRuleResult(UUID subjectUuid, String providerKey, UUID connectorUuid, String kind,
-            UUID ruleUUid, UUID groupUuid, ComplianceRuleStatus ruleStatus) {
-        ComplianceCheckSubjectContext<T> subjectContext = subjectContexts.get(subjectUuid);
-        UUID resultUuid = ruleUUid;
-        if (groupUuid != null) {
-            subjectContext
-                    .getCheckedProviderGroupsMap()
-                    .computeIfAbsent(providerKey, k -> new HashSet<>())
-                    .add(groupUuid);
-            resultUuid = groupUuid;
-        } else {
-            subjectContext
-                    .getCheckedProviderRulesMap()
-                    .computeIfAbsent(providerKey, k -> new HashSet<>())
-                    .add(ruleUUid);
+    private static ComplianceResultProviderRulesDto providerResult(ComplianceResultDto result, UUID connectorUuid,
+            String kind) {
+        if (result.getProviderRules() == null) {
+            result.setProviderRules(new ArrayList<>());
         }
-        if (ruleStatus == null && groupUuid != null && checkByProfiles) {
-            // a group the provider lists again no longer holds the outcome stored while it was missing
-            removeProviderOutcome(subjectContext.getComplianceResult(), connectorUuid, kind, groupUuid);
-        }
-        if (ruleStatus == null || (ruleStatus == ComplianceRuleStatus.OK && !checkByProfiles)) {
-            // rule will be checked by the provider, do not update compliance result
-            return;
-        }
-
-        // update compliance result
-        ComplianceResultDto complianceResultDto = subjectContext.getComplianceResult();
-        if (complianceResultDto.getProviderRules() == null) {
-            complianceResultDto.setProviderRules(new ArrayList<>());
-        }
-        ComplianceResultProviderRulesDto providerResult = complianceResultDto
-                .getProviderRules()
-                .stream()
-                .filter(provider -> provider.getConnectorUuid().equals(connectorUuid)
-                        && provider.getKind().equals(kind))
-                .findFirst()
-                .orElse(null);
-        if (providerResult == null) {
-            providerResult = new ComplianceResultProviderRulesDto();
-            providerResult.setConnectorUuid(connectorUuid);
-            providerResult.setKind(kind);
-            complianceResultDto.getProviderRules().add(providerResult);
-        } else if (checkByProfiles) {
-            // remove if compliance rule result exists to avoid duplicates and be rewritten by current result
-            providerResult.getNotCompliant().remove(resultUuid);
-            providerResult.getNotApplicable().remove(resultUuid);
-            providerResult.getNotAvailable().remove(resultUuid);
-        }
-
-        switch (ruleStatus) {
-            case ComplianceRuleStatus.NOK -> providerResult.getNotCompliant().add(resultUuid);
-            case ComplianceRuleStatus.OK -> {
-                // a passing rule is recorded by leaving it out of the other lists
+        for (var provider : result.getProviderRules()) {
+            if (provider.getConnectorUuid().equals(connectorUuid) && provider.getKind().equals(kind)) {
+                return provider;
             }
-            case ComplianceRuleStatus.NA -> providerResult.getNotApplicable().add(resultUuid);
-            default -> providerResult.getNotAvailable().add(resultUuid);
         }
+        var provider = new ComplianceResultProviderRulesDto();
+        provider.setConnectorUuid(connectorUuid);
+        provider.setKind(kind);
+        result.getProviderRules().add(provider);
+        return provider;
     }
 
     /**
      * Drops the outcome an earlier check stored for a rule that does not apply to the subject, so a check by profile
      * does not keep it. An outcome recorded in this check, and the outcomes other checks stored, stay.
      */
-    public void removeStoredOutcome(UUID subjectUuid, String providerKey, ComplianceProfileRule profileRule) {
+    public void removeStoredOutcome(UUID subjectUuid, ComplianceProfileRule profileRule) {
         if (!checkByProfiles) {
             return;
         }
@@ -227,10 +164,7 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
             removeOutcome(complianceResultDto.getInternalRules(), internalRuleUuid);
         }
         UUID providerRuleUuid = profileRule.getComplianceRuleUuid();
-        Set<UUID> checkedProviderRules = subjectContext
-                .getCheckedProviderRulesMap()
-                .getOrDefault(providerKey, Set.of());
-        if (providerRuleUuid != null && !checkedProviderRules.contains(providerRuleUuid)) {
+        if (providerRuleUuid != null) {
             removeProviderOutcome(complianceResultDto, profileRule.getConnectorUuid(), profileRule.getKind(),
                     providerRuleUuid);
         }
@@ -246,6 +180,7 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
                 .stream()
                 .filter(provider -> provider.getConnectorUuid().equals(connectorUuid)
                         && provider.getKind().equals(kind))
+                .filter(provider -> !provider.getProfileRuleFailures().containsKey(ruleUuid))
                 .forEach(provider -> removeOutcome(provider, ruleUuid));
     }
 
@@ -277,8 +212,8 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
 
         ComplianceResultDto complianceResultDto = subjectContext.getComplianceResult();
         complianceResultDto.setTimestamp(OffsetDateTime.now());
+        complianceResultDto.setMessage(errorMessage);
         if (errorMessage != null) {
-            complianceResultDto.setMessage(errorMessage);
             complianceResultDto.setStatus(ComplianceStatus.FAILED);
         } else {
             complianceResultDto.setStatus(calculateComplianceStatus(complianceResultDto));

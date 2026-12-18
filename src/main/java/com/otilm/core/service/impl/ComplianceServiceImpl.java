@@ -3,7 +3,6 @@ package com.otilm.core.service.impl;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.common.enums.IPlatformEnum;
-import com.otilm.api.model.connector.compliance.v2.ComplianceRuleResponseDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.compliance.ComplianceRuleStatus;
@@ -37,6 +36,7 @@ import com.otilm.core.evaluator.TriggerEvaluator;
 import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.compliance.ComplianceCheckContext;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto;
 import com.otilm.core.model.compliance.ComplianceResultRulesDto;
@@ -286,7 +286,7 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
                             .formatted(resource.getLabel()));
         };
 
-        return getComplianceCheckResult(resource, objectUuid, complianceSubject.getComplianceResult());
+        return getComplianceCheckResult(resource, objectUuid, ComplianceProfileFailures.readResult(complianceSubject));
     }
 
     @Override
@@ -339,13 +339,11 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
 
             for (UUID failedRuleUuid : failedProviderRulesUuids) {
                 ComplianceRuleStatus status = getFailedRuleStatus(providerRules, failedRuleUuid);
-                ComplianceRuleResponseDto providerRule = batchDto.getRules().get(failedRuleUuid);
+                var failures = providerRules.getProfileRuleFailures().getOrDefault(failedRuleUuid, List.of());
                 resultDto
                         .getFailedRules()
-                        .add(ruleHandler
-                                .mapComplianceCheckProviderRuleDto(batchDto.getConnectorUuid(),
-                                        batchDto.getConnectorName(), batchDto.getKind(), failedRuleUuid, status,
-                                        providerRule));
+                        .addAll(ruleHandler
+                                .mapComplianceCheckProviderRules(batchDto, failedRuleUuid, status, failures));
             }
         }
 
@@ -683,12 +681,10 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
     private ComplianceRuleStatus getFailedRuleStatus(ComplianceResultRulesDto complianceResultRules, UUID ruleUuid) {
         if (complianceResultRules.getNotCompliant().contains(ruleUuid)) {
             return ComplianceRuleStatus.NOK;
-        } else if (complianceResultRules.getNotApplicable().contains(ruleUuid)) {
-            return ComplianceRuleStatus.NA;
-        } else if (complianceResultRules.getNotAvailable().contains(ruleUuid)) {
-            return ComplianceRuleStatus.NOT_AVAILABLE;
         }
-        return ComplianceRuleStatus.NOT_AVAILABLE;
+        return complianceResultRules.getNotAvailable().contains(ruleUuid)
+                ? ComplianceRuleStatus.NOT_AVAILABLE
+                : ComplianceRuleStatus.NA;
     }
 
     /**

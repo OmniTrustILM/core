@@ -2,6 +2,7 @@ package com.otilm.core.dao.repository;
 
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.core.dao.entity.ComplianceSubject;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Modifying;
@@ -20,7 +21,7 @@ public interface ComplianceSubjectRepository<T extends ComplianceSubject> extend
      */
     @Modifying
     @Query("UPDATE #{#entityName} s SET s.complianceStatus = :status, s.complianceResult = :result,"
-            + " s.updated = CURRENT_TIMESTAMP WHERE s.uuid = :uuid")
+            + " s.complianceProfileFailures = :failures," + " s.updated = CURRENT_TIMESTAMP WHERE s.uuid = :uuid")
     int updateComplianceResult(@Param("uuid") UUID uuid, @Param("status") ComplianceStatus status,
-            @Param("result") ComplianceResultDto result);
+            @Param("result") ComplianceResultDto result, @Param("failures") ComplianceProfileFailures failures);
 }

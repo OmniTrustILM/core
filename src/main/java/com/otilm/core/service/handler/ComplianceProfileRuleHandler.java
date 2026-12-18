@@ -37,7 +37,9 @@ import com.otilm.core.dao.repository.ComplianceInternalRuleRepository;
 import com.otilm.core.dao.repository.ComplianceProfileRepository;
 import com.otilm.core.dao.repository.ComplianceProfileRuleRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
+import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto.ProfileRuleFailure;
 import com.otilm.core.model.compliance.ComplianceRulesGroupsBatchDto;
+import com.otilm.core.model.compliance.ProviderRuleKey;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.util.NullUtil;
 import java.util.ArrayList;
@@ -184,32 +186,72 @@ public class ComplianceProfileRuleHandler {
         return dto;
     }
 
-    public ComplianceCheckRuleDto mapComplianceCheckProviderRuleDto(UUID connectorUuid, String connectorName,
-            String kind, UUID providerRuleUuid, ComplianceRuleStatus status, ComplianceRuleResponseDto providerRule) {
-        ComplianceCheckRuleDto dto = new ComplianceCheckRuleDto();
-        dto.setUuid(providerRuleUuid);
-        dto.setConnectorUuid(connectorUuid);
-        dto.setConnectorName(connectorName);
-        dto.setKind(kind);
-        dto.setStatus(status);
+    public List<ComplianceCheckRuleDto> mapComplianceCheckProviderRules(ComplianceRulesGroupsBatchDto batch,
+            UUID ruleUuid, ComplianceRuleStatus status, List<ProfileRuleFailure> failures) {
+        ComplianceRuleResponseDto providerRule = batch.getRules().get(ruleUuid);
+        List<BaseAttribute> attributes = providerRule == null ? null : providerRule.getAttributes();
+        if (providerRule != null && (attributes == null || attributes.isEmpty())) {
+            return List.of(providerRuleDetail(batch, ruleUuid, status));
+        }
+        if (failures.isEmpty()) {
+            // Previous results and group members do not identify a profile rule.
+            var detail = providerRuleDetail(batch, ruleUuid, status);
+            mapFromProfileRule(batch.getConnectorUuid(), batch.getKind(), ruleUuid, attributes, detail);
+            return List.of(detail);
+        }
 
+        var associationIds = failures
+                .stream()
+                .map(ProfileRuleFailure::profileRuleUuid)
+                .filter(Objects::nonNull)
+                .toList();
+        var rules = complianceProfileRuleRepository
+                .findByUuidIn(associationIds)
+                .stream()
+                .collect(Collectors.toMap(ComplianceProfileRule::getUuid, rule -> rule));
+
+        Map<ProviderRuleKey, ComplianceCheckRuleDto> details = new HashMap<>();
+        Set<ComplianceRuleStatus> unresolved = new HashSet<>();
+        for (ProfileRuleFailure failure : failures) {
+            var rule = rules.get(failure.profileRuleUuid());
+            if (rule == null) {
+                // A group member or a replaced association has no attributes we can safely display.
+                unresolved.add(failure.status());
+                continue;
+            }
+            var detail = details.computeIfAbsent(ProviderRuleKey.of(rule), ignored -> {
+                var dto = providerRuleDetail(batch, ruleUuid, failure.status());
+                dto.setResource(rule.getResource());
+                dto.setAttributes(attributeEngine.getRequestDataAttributesContent(attributes, rule.getAttributes()));
+                return dto;
+            });
+            if (failure.status() == ComplianceRuleStatus.NOK || detail.getStatus() == ComplianceRuleStatus.NA) {
+                detail.setStatus(failure.status());
+            }
+        }
+        List<ComplianceCheckRuleDto> result = new ArrayList<>(details.values());
+        result.forEach(detail -> unresolved.remove(detail.getStatus()));
+        unresolved.forEach(missing -> result.add(providerRuleDetail(batch, ruleUuid, missing)));
+        return result;
+    }
+
+    private static ComplianceCheckRuleDto providerRuleDetail(ComplianceRulesGroupsBatchDto batch, UUID ruleUuid,
+            ComplianceRuleStatus status) {
+        ComplianceCheckRuleDto dto = new ComplianceCheckRuleDto();
+        dto.setUuid(ruleUuid);
+        dto.setConnectorUuid(batch.getConnectorUuid());
+        dto.setConnectorName(batch.getConnectorName());
+        dto.setKind(batch.getKind());
+        dto.setStatus(status);
+        ComplianceRuleResponseDto providerRule = batch.getRules().get(ruleUuid);
         if (providerRule != null) {
             dto.setName(providerRule.getName());
             dto.setDescription(providerRule.getDescription());
             dto.setResource(providerRule.getResource());
-            if (providerRule.getAttributes() != null && !providerRule.getAttributes().isEmpty()) {
-                mapFromProfileRule(connectorUuid, kind, providerRuleUuid, providerRule.getAttributes(), dto);
-            }
-
-            return dto;
-        }
-
-        mapFromProfileRule(connectorUuid, kind, providerRuleUuid, null, dto);
-        dto.setName(NOT_AVAILABLE_RULE_NAME);
-        if (dto.getResource() == null) {
+        } else {
+            dto.setName(NOT_AVAILABLE_RULE_NAME);
             dto.setResource(Resource.NONE);
         }
-
         return dto;
     }
 
@@ -217,25 +259,13 @@ public class ComplianceProfileRuleHandler {
             List<BaseAttribute> attributes, ComplianceCheckRuleDto ruleDto) {
         List<ComplianceProfileRule> profileRules = complianceProfileRuleRepository
                 .findByConnectorUuidAndKindAndComplianceRuleUuid(connectorUuid, kind, providerRuleUuid);
-        if (profileRules.isEmpty()) {
+        // The old format records no association ID. Attribute definitions validate the shape of the
+        // request, so even two conflicting values can both match. Only show an unambiguous configuration.
+        if (profileRules.stream().map(ProviderRuleKey::of).distinct().limit(2).count() != 1) {
             return;
         }
 
         ComplianceProfileRule matchedProfileRule = profileRules.getFirst();
-        if (attributes != null && !attributes.isEmpty()) {
-            for (ComplianceProfileRule profileRule : profileRules) {
-                if (profileRule.getAttributes() != null && !profileRule.getAttributes().isEmpty()) {
-                    try {
-                        AttributeEngine.validateRequestDataAttributes(attributes, profileRule.getAttributes(), true);
-                        matchedProfileRule = profileRule;
-                        break;
-                    } catch (ValidationException ignored) {
-                        // continue to next rule if attributes do not match
-                    }
-                }
-            }
-        }
-
         ruleDto.setResource(matchedProfileRule.getResource());
         ruleDto
                 .setAttributes(attributeEngine
