@@ -58,6 +58,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -221,50 +222,39 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
      * Happy-path end-to-end flow: account → order → challenge → finalize → download.
      */
     @Test
-    public void acmeFullCertificateLifecycleFlow() throws Exception {
-
-        // ── Step 1: Infrastructure ────────────────────────────────────────────
+    public void downloadsTheIssuedCertificate_whenTheOrderIsFinalized() throws Exception {
+        // given
         AuthorityFixtures.Fixture fixture = createAuthorityFixture();
         RaProfileDto raProfile = fixture.raProfile().mapToDtoSimple();
         createAcmeProfile(raProfile, fixture);
-
-        // ── Step 2: Account creation ──────────────────────────────────────────
         String acmeAccountId = createAcmeAccount();
-
-        // ── Step 3: Order creation ────────────────────────────────────────────
         OrderAndId order = createAcmeOrder(acmeAccountId);
-
-        // ── Step 4: Challenge authorisation ───────────────────────────────────
         validateChallenge(order, acmeAccountId);
-
-        // ── Step 5: Order finalisation ────────────────────────────────────────
         finalizeOrder(order.orderId, acmeAccountId);
-
-        // ── Step 6: Wait for async certificate issuance ───────────────────────
         // finalizeOrder hands the issuance to the ActionProducer doAnswer, which calls
         // issueCertificateAction; poll until the order reaches VALID.
-        awaitOrderStatus(order.orderId, OrderStatus.VALID);
+        awaitOrderStatus(order.orderId, acmeAccountId, OrderStatus.VALID);
 
-        // Verify the issue call was routed to the exact authority instance (not just any authority).
+        // when
+        String orderPath = "/acme/" + ACME_PROFILE_NAME + "/order/" + order.orderId;
+        ResponseEntity<com.otilm.api.model.core.acme.Order> orderResponse = acmeService
+                .getOrder(ACME_PROFILE_NAME, order.orderId, createJws(null, orderPath, acmeAccountId),
+                        new URI(orderPath), false);
+        String certUrl = Objects.requireNonNull(orderResponse.getBody()).getCertificate();
+        String certificateId = certUrl.substring(certUrl.lastIndexOf('/') + 1);
+        String certificatePath = "/acme/" + ACME_PROFILE_NAME + "/cert/" + certificateId;
+        ResponseEntity<org.springframework.core.io.Resource> downloadResponse = acmeService
+                .downloadCertificate(ACME_PROFILE_NAME, certificateId, createJws(null, certificatePath, acmeAccountId),
+                        new URI(certificatePath), false);
+
+        // then
+        // The issue call was routed to the exact authority instance (not just any authority).
         wireMockServer
                 .verify(postRequestedFor(urlMatching("/v2/authorityProvider/authorities/"
                         + Pattern.quote(fixture.authority().getAuthorityInstanceUuid()) + "/certificates/issue")));
-
-        // ── Step 7: Verify order status ───────────────────────────────────────
-        ResponseEntity<com.otilm.api.model.core.acme.Order> orderResponse = acmeService
-                .getOrder(ACME_PROFILE_NAME, order.orderId,
-                        new URI("/acme/" + ACME_PROFILE_NAME + "/order/" + order.orderId), false);
-        Assertions.assertNotNull(orderResponse.getBody());
-        Assertions.assertEquals(OrderStatus.VALID, orderResponse.getBody().getStatus());
-
-        // ── Step 8: Certificate download ──────────────────────────────────────
-        String certUrl = orderResponse.getBody().getCertificate();
-        String certificateId = certUrl.substring(certUrl.lastIndexOf('/') + 1);
-        ResponseEntity<org.springframework.core.io.Resource> downloadResponse = acmeService
-                .downloadCertificate(ACME_PROFILE_NAME, certificateId,
-                        new URI("/acme/" + ACME_PROFILE_NAME + "/cert/" + certificateId), false);
-        Assertions.assertEquals(200, downloadResponse.getStatusCode().value());
-        Assertions.assertNotNull(downloadResponse.getBody());
+        assertThat(orderResponse.getBody().getStatus()).isEqualTo(OrderStatus.VALID);
+        assertThat(downloadResponse.getStatusCode().value()).isEqualTo(200);
+        assertThat(downloadResponse.getBody()).isNotNull();
     }
 
     /**
@@ -281,53 +271,40 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
      * a new order finalized on the existing account results in a certificate associated with that updated RA profile.
      */
     @Test
-    public void acmeRaProfileChangeReflectedInExistingAccount() throws Exception {
-
-        // ── Step 1: Infrastructure with raProfile1 ────────────────────────────
+    public void issuesCertificateUnderTheNewRaProfile_whenTheAcmeProfileSwitchesRaProfile() throws Exception {
+        // given
         AuthorityFixtures.Fixture fixture = createAuthorityFixture();
         RaProfileDto raProfile1 = fixture.raProfile().mapToDtoSimple();
         AcmeProfileDto acmeProfile = createAcmeProfile(raProfile1, fixture);
-
-        // ── Step 2: Create an ACME account – raProfile1 is snapshotted ──────────
         String acmeAccountId = createAcmeAccount();
-
-        // ── Step 3: Place a new order on the existing account ─────────────────
         OrderAndId order1 = createAcmeOrder(acmeAccountId);
-
-        // ── Step 4: Challenge and finalization ────────────────────────────────
         validateChallenge(order1, acmeAccountId);
         finalizeOrder(order1.orderId, acmeAccountId);
-        awaitOrderStatus(order1.orderId, OrderStatus.VALID);
-
-        // ── Step 5: Create raProfile2 and update the ACME Profile to use it ──
+        awaitOrderStatus(order1.orderId, acmeAccountId, OrderStatus.VALID);
         RaProfileDto raProfile2 = createSecondRaProfile(fixture);
-        acmeProfileService.updateRaProfile(SecuredUUID.fromString(acmeProfile.getUuid()), raProfile2.getUuid());
 
-        // ── Step 6: Assert that the ACME Profile's RA Profile was persisted correctly ──
+        // when
+        acmeProfileService.updateRaProfile(SecuredUUID.fromString(acmeProfile.getUuid()), raProfile2.getUuid());
+        OrderAndId order2 = createAcmeOrder(acmeAccountId);
+        validateChallenge(order2, acmeAccountId);
+        finalizeOrder(order2.orderId, acmeAccountId);
+        awaitOrderStatus(order2.orderId, acmeAccountId, OrderStatus.VALID);
+
+        // then
         AcmeProfile reloadedAcmeProfile = acmeProfileRepository
                 .findByUuid(UUID.fromString(acmeProfile.getUuid()))
                 .orElseThrow();
-        Assertions
-                .assertEquals(UUID.fromString(raProfile2.getUuid()), reloadedAcmeProfile.getRaProfileUuid(),
-                        "ACME Profile ra_profile_uuid must be persisted to the database after updateRaProfile");
-
-        // ── Step 7: Place a new order on the same ACME account ─────────────────
-        OrderAndId order2 = createAcmeOrder(acmeAccountId);
-
-        // ── Step 8: Challenge, finalize, and await the new order ──────────────
-        validateChallenge(order2, acmeAccountId);
-        finalizeOrder(order2.orderId, acmeAccountId);
-        awaitOrderStatus(order2.orderId, OrderStatus.VALID);
-
-        // ── Step 9: Assert certificate reflects the updated RA Profile ────────
+        assertThat(reloadedAcmeProfile.getRaProfileUuid())
+                .as("ACME Profile ra_profile_uuid must be persisted to the database after updateRaProfile")
+                .isEqualTo(UUID.fromString(raProfile2.getUuid()));
         AcmeOrder acmeOrder = acmeOrderRepository.findByOrderId(order2.orderId).orElseThrow();
-        Assertions.assertNotNull(acmeOrder.getCertificateReferenceUuid(), "Issued certificate must not be null");
+        assertThat(acmeOrder.getCertificateReferenceUuid()).as("Issued certificate must not be null").isNotNull();
         Certificate certificate = certificateRepository
                 .findByUuid(acmeOrder.getCertificateReferenceUuid())
                 .orElseThrow();
-        Assertions
-                .assertEquals(UUID.fromString(raProfile2.getUuid()), certificate.getRaProfileUuid(),
-                        "Certificate should be issued under the updated RA Profile (" + RA_PROFILE_NAME_2 + ")");
+        assertThat(certificate.getRaProfileUuid())
+                .as("Certificate should be issued under the updated RA Profile (" + RA_PROFILE_NAME_2 + ")")
+                .isEqualTo(UUID.fromString(raProfile2.getUuid()));
     }
 
     @Test
@@ -455,7 +432,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
      * state in the database.
      */
     private void validateChallenge(OrderAndId order, String accountId) throws Exception {
-        Assertions.assertNotNull(order.order.getAuthorizations());
+        assertThat(order.order.getAuthorizations()).isNotNull();
         String authzUrl = order.order.getAuthorizations().getFirst();
         String authzId = authzUrl.substring(authzUrl.lastIndexOf('/') + 1);
 
@@ -464,7 +441,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
                 .getAuthorization(ACME_PROFILE_NAME, authzId, jws,
                         new URI("/acme/" + ACME_PROFILE_NAME + "/authz/" + authzId), false);
         Authorization authz = authzResponse.getBody();
-        Assertions.assertNotNull(authz);
+        assertThat(authz).isNotNull();
 
         Challenge httpChallenge = authz
                 .getChallenges()
@@ -490,11 +467,12 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         acmeAuthorizationRepository.save(acmeAuthorization);
         acmeOrderRepository.save(acmeOrder);
 
+        String orderPath = "/acme/" + ACME_PROFILE_NAME + "/order/" + order.orderId;
         ResponseEntity<com.otilm.api.model.core.acme.Order> updatedOrder = acmeService
-                .getOrder(ACME_PROFILE_NAME, order.orderId,
-                        new URI("/acme/" + ACME_PROFILE_NAME + "/order/" + order.orderId), false);
-        Assertions.assertNotNull(updatedOrder.getBody());
-        Assertions.assertEquals(OrderStatus.READY, updatedOrder.getBody().getStatus());
+                .getOrder(ACME_PROFILE_NAME, order.orderId, createJws(null, orderPath, accountId), new URI(orderPath),
+                        false);
+        assertThat(updatedOrder.getBody()).isNotNull();
+        assertThat(updatedOrder.getBody().getStatus()).isEqualTo(OrderStatus.READY);
     }
 
     /**
@@ -554,7 +532,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
      * call) until the expected status is reached or a terminal failure state is detected, failing the test if the
      * timeout (10 s) is exceeded.
      */
-    private void awaitOrderStatus(String orderId, OrderStatus expected) throws Exception {
+    private void awaitOrderStatus(String orderId, String accountId, OrderStatus expected) throws Exception {
         URI orderUri = new URI("/acme/" + ACME_PROFILE_NAME + "/order/" + orderId);
         Awaitility
                 .await("Order " + orderId + " reaches " + expected)
@@ -563,12 +541,14 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
                 .pollInSameThread()
                 .failFast("Order reached INVALID status", () -> {
                     ResponseEntity<com.otilm.api.model.core.acme.Order> r = acmeService
-                            .getOrder(ACME_PROFILE_NAME, orderId, orderUri, false);
+                            .getOrder(ACME_PROFILE_NAME, orderId, createJws(null, orderUri.getPath(), accountId),
+                                    orderUri, false);
                     return r.getBody() != null && r.getBody().getStatus() == OrderStatus.INVALID;
                 })
                 .until(() -> {
                     ResponseEntity<com.otilm.api.model.core.acme.Order> r = acmeService
-                            .getOrder(ACME_PROFILE_NAME, orderId, orderUri, false);
+                            .getOrder(ACME_PROFILE_NAME, orderId, createJws(null, orderUri.getPath(), accountId),
+                                    orderUri, false);
                     return r.getBody() != null && r.getBody().getStatus() == expected;
                 });
     }
