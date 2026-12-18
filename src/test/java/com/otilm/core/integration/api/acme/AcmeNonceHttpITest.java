@@ -100,42 +100,9 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
     }
 
     @BeforeEach
-    void startAuthService() {
-        authenticationCache.evictAll();
-        authService = AuthServiceWireMockStubs.startImpersonating(UUID.randomUUID(), AuthHelper.ACME_USERNAME);
-    }
-
-    @BeforeEach
-    void seedAccountWithPendingOrder() throws JOSEException {
-        RaProfile raProfile = new RaProfile();
-        raProfile.setName("nonceRaProfile");
-        raProfile.setEnabled(true);
-        raProfileRepository.save(raProfile);
-
-        AcmeProfile acmeProfile = new AcmeProfile();
-        acmeProfile.setName(PROFILE_NAME);
-        acmeProfile.setEnabled(true);
-        acmeProfile.setDisableNewOrders(false);
-        acmeProfile.setRaProfile(raProfile);
-        acmeProfileRepository.save(acmeProfile);
-        raProfile.setAcmeProfile(acmeProfile);
-        raProfileRepository.save(raProfile);
-
-        AcmeAccount account = new AcmeAccount();
-        account.setAccountId(ACCOUNT_ID);
-        account.setStatus(AccountStatus.VALID);
-        account.setEnabled(true);
-        account.setTermsOfServiceAgreed(true);
-        account.setAcmeProfile(acmeProfile);
-        account.setRaProfile(raProfile);
-        account.setPublicKey(Base64.getEncoder().encodeToString(accountKey.toPublicKey().getEncoded()));
-        acmeAccountRepository.save(account);
-
-        AcmeOrder order = new AcmeOrder();
-        order.setOrderId(ORDER_ID);
-        order.setStatus(OrderStatus.PENDING);
-        order.setAcmeAccount(account);
-        acmeOrderRepository.save(order);
+    void startAuthServiceAndSeedAccountWithPendingOrder() throws JOSEException {
+        startAuthService();
+        seedAccountWithPendingOrder();
     }
 
     @AfterEach
@@ -319,6 +286,43 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void startAuthService() {
+        authenticationCache.evictAll();
+        authService = AuthServiceWireMockStubs.startImpersonating(UUID.randomUUID(), AuthHelper.ACME_USERNAME);
+    }
+
+    private void seedAccountWithPendingOrder() throws JOSEException {
+        RaProfile raProfile = new RaProfile();
+        raProfile.setName("nonceRaProfile");
+        raProfile.setEnabled(true);
+        raProfileRepository.save(raProfile);
+
+        AcmeProfile acmeProfile = new AcmeProfile();
+        acmeProfile.setName(PROFILE_NAME);
+        acmeProfile.setEnabled(true);
+        acmeProfile.setDisableNewOrders(false);
+        acmeProfile.setRaProfile(raProfile);
+        acmeProfileRepository.save(acmeProfile);
+        raProfile.setAcmeProfile(acmeProfile);
+        raProfileRepository.save(raProfile);
+
+        AcmeAccount account = new AcmeAccount();
+        account.setAccountId(ACCOUNT_ID);
+        account.setStatus(AccountStatus.VALID);
+        account.setEnabled(true);
+        account.setTermsOfServiceAgreed(true);
+        account.setAcmeProfile(acmeProfile);
+        account.setRaProfile(raProfile);
+        account.setPublicKey(Base64.getEncoder().encodeToString(accountKey.toPublicKey().getEncoded()));
+        acmeAccountRepository.save(account);
+
+        AcmeOrder order = new AcmeOrder();
+        order.setOrderId(ORDER_ID);
+        order.setStatus(OrderStatus.PENDING);
+        order.setAcmeAccount(account);
+        acmeOrderRepository.save(order);
+    }
 
     private MockHttpServletResponse postSigned(String path, Object nonce) throws Exception {
         return mockMvc.perform(signedRequest(path, nonce)).andReturn().getResponse();

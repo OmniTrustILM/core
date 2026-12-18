@@ -95,7 +95,7 @@ public class AcmeNonceRequestBodyAdvice extends RequestBodyAdviceAdapter {
             JWSHeader header = JWSHeader.parse(new Base64URL(jwsBody.getProtected()));
             boolean hasJwk = header.getJWK() != null;
             boolean hasKid = header.getKeyID() != null;
-            return hasJwk != hasKid ? header : null;
+            return hasJwk == hasKid ? null : header;
         } catch (ParseException | JsonProcessingException | RuntimeException notAJws) {
             return null;
         }
