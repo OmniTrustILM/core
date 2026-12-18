@@ -288,13 +288,17 @@ class ClientOperationServiceImplRegisterBoundIssueTest {
     // Any non-issuable state observed under the lock is rejected before any connector call.
     @ParameterizedTest
     @EnumSource(value = CertificateState.class, names = {"FAILED", "PENDING_ISSUE"})
-    void racedStateIsRejectedWithoutConnectorCall(CertificateState racedState) {
+    void rejectsIssueBeforeCallingTheConnector_whenTheLockedStateHasChanged(CertificateState racedState) {
+        // given
         RegisterCapability adapter = registerCapableAdapter();
         X509CertificateEntity racedRead = aCertificate().withState(racedState).build();
-        when(certificateRepository.findAndLockWithAssociationsByUuid(certUuid)).thenReturn(Optional.of(racedRead));
+        when(certificateRepository.findAndLockFreshByUuid(certUuid)).thenReturn(Optional.of(racedRead));
 
-        assertThatThrownBy(this::issue).isInstanceOf(CertificateOperationException.class).hasMessageContaining("raced");
+        // when
+        ThrowingCallable issue = this::issue;
 
+        // then
+        assertThatThrownBy(issue).isInstanceOf(CertificateOperationException.class).hasMessageContaining("raced");
         Mockito.verifyNoInteractions(adapter);
     }
 
