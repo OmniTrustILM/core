@@ -1,9 +1,9 @@
 package com.otilm.core.service.cmp.message.handler;
 
 import com.otilm.api.interfaces.core.cmp.error.CmpBaseException;
+import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
 import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
 import com.otilm.api.model.core.certificate.CertificateState;
-import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.cmp.CmpTransaction;
@@ -12,7 +12,6 @@ import com.otilm.core.service.cmp.configurations.ConfigurationContext;
 import com.otilm.core.service.cmp.message.CmpTransactionService;
 import com.otilm.core.service.cmp.message.builder.PkiMessageBuilder;
 import com.otilm.core.service.cmp.registration.CmpRegistrationResolver;
-import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.util.CertificateUtil;
 import java.math.BigInteger;
 import java.security.cert.CertificateException;
@@ -57,16 +56,16 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
 
     private CmpTransactionService cmpTransactionService;
     private CmpRegistrationResolver cmpRegistrationResolver;
-    private CertificateValidationStatusPoller validationStatusPoller;
-
-    @Autowired
-    public void setValidationStatusPoller(CertificateValidationStatusPoller validationStatusPoller) {
-        this.validationStatusPoller = validationStatusPoller;
-    }
+    private CaPubsBuilder caPubsBuilder;
 
     @Autowired
     public void setCmpTransactionService(CmpTransactionService cmpTransactionService) {
         this.cmpTransactionService = cmpTransactionService;
+    }
+
+    @Autowired
+    public void setCaPubsBuilder(CaPubsBuilder caPubsBuilder) {
+        this.caPubsBuilder = caPubsBuilder;
     }
 
     @Autowired
@@ -125,6 +124,12 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
                     "pollReq is not supported for revocation transactions; CMP polling applies "
                             + "only to issue / renew / rekey requests (RFC 4210 §5.2.6)");
         }
+        // A refused approval restores a registration without its request, and a later attempt attaches another one.
+        if (!transaction.holdsSubmittedRequest()) {
+            throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure,
+                    "the certificate request of this transaction is no longer pending (refused or replaced); "
+                            + "client should not poll");
+        }
 
         return switch (state) {
             case PENDING_ISSUE -> buildPollRep(request, configuration, certReqId,
@@ -167,11 +172,6 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
         Integer originalBodyType = transaction.getOriginalRequestBodyType();
         int responseBodyType = mapRequestBodyTypeToResponseBodyType(originalBodyType);
 
-        if (certificate.getValidationStatus() == CertificateValidationStatus.FAILED
-                && !validationStatusPoller.hasOnlyRevocationFailure(certificate.getUuid())) {
-            throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure, "Issued certificate validation failed");
-        }
-
         X509Certificate x509;
         try {
             if (certificate.getCertificateContent() == null
@@ -186,11 +186,20 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
                     "failed to parse stored certificate: " + e.getMessage(), e);
         }
 
+        List<CMPCertificate> caPubs;
+        try {
+            caPubs = caPubsBuilder
+                    .build(tid, originalBodyType == null ? PKIBody.TYPE_CERT_REQ : originalBodyType, certificate);
+        } catch (CmpCrmfValidationException e) {
+            // A poll error, not a CertResponse: that would carry certReqId 0, not the polled request's.
+            throw new CmpProcessingException(tid, e.getFailureInfo(), "the issuer chain was refused", e);
+        }
         try {
             CMPCertificate cmpCert = CMPCertificate.getInstance(x509.getEncoded());
             CertResponse certResponse = new CertResponse(certReqId, new PKIStatusInfo(PKIStatus.granted),
                     new CertifiedKeyPair(new CertOrEncCert(cmpCert)), null);
-            CertRepMessage repMessage = new CertRepMessage(null, new CertResponse[]{certResponse});
+            CertRepMessage repMessage = new CertRepMessage(
+                    caPubs.isEmpty() ? null : caPubs.toArray(CMPCertificate[]::new), new CertResponse[]{certResponse});
             PKIBody body = new PKIBody(responseBodyType, repMessage);
             return new PkiMessageBuilder(configuration)
                     .addHeader(PkiMessageBuilder.buildBasicHeaderTemplate(request))

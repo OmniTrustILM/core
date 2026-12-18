@@ -10,11 +10,11 @@ import com.otilm.api.model.core.acme.Authorization;
 import com.otilm.api.model.core.acme.Challenge;
 import com.otilm.api.model.core.acme.Directory;
 import com.otilm.api.model.core.acme.Order;
+import com.otilm.api.model.core.acme.OrderList;
 import java.net.URI;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateException;
 import java.security.spec.InvalidKeySpecException;
-import java.util.List;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
 
@@ -36,25 +36,26 @@ public interface AcmeExternalService {
     ResponseEntity<Order> newOrder(String acmeProfileName, String requestJson, URI requestUri, boolean isRaProfileBased)
             throws AcmeProblemDocumentException, NotFoundException;
 
-    ResponseEntity<List<Order>> listOrders(String acmeProfileName, String accountId, URI requestUri,
+    ResponseEntity<OrderList> listOrders(String acmeProfileName, String accountId, String requestJson, URI requestUri,
             boolean isRaProfileBased) throws NotFoundException, AcmeProblemDocumentException;
 
     ResponseEntity<Authorization> getAuthorization(String acmeProfileName, String authorizationId, String jwsBody,
             URI requestUri, boolean isRaProfileBased) throws NotFoundException, AcmeProblemDocumentException;
 
-    ResponseEntity<Challenge> validateChallenge(String acmeProfileName, String challengeId, URI requestUri,
-            boolean isRaProfileBased)
+    ResponseEntity<Challenge> validateChallenge(String acmeProfileName, String challengeId, String requestJson,
+            URI requestUri, boolean isRaProfileBased)
             throws NotFoundException, NoSuchAlgorithmException, InvalidKeySpecException, AcmeProblemDocumentException;
 
     ResponseEntity<Order> finalizeOrder(String acmeProfileName, String orderId, String jwsBody, URI requestUri,
             boolean isRaProfileBased) throws AcmeProblemDocumentException, ConnectorException, JsonProcessingException,
             CertificateException, AlreadyExistException;
 
-    ResponseEntity<Order> getOrder(String acmeProfileName, String orderId, URI requestUri, boolean isRaProfileBased)
-            throws NotFoundException, AcmeProblemDocumentException;
+    ResponseEntity<Order> getOrder(String acmeProfileName, String orderId, String requestJson, URI requestUri,
+            boolean isRaProfileBased) throws NotFoundException, AcmeProblemDocumentException;
 
-    ResponseEntity<Resource> downloadCertificate(String acmeProfileName, String certificateId, URI requestUri,
-            boolean isRaProfileBased) throws NotFoundException, CertificateException;
+    ResponseEntity<Resource> downloadCertificate(String acmeProfileName, String certificateId, String requestJson,
+            URI requestUri, boolean isRaProfileBased)
+            throws NotFoundException, CertificateException, AcmeProblemDocumentException;
 
     ResponseEntity<?> revokeCertificate(String acmeProfileName, String jwsBody, URI requestUri,
             boolean isRaProfileBased) throws AcmeProblemDocumentException, ConnectorException, CertificateException;

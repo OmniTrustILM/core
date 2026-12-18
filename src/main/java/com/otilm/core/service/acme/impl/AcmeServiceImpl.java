@@ -28,6 +28,7 @@ import com.otilm.api.model.core.acme.DirectoryMeta;
 import com.otilm.api.model.core.acme.Identifier;
 import com.otilm.api.model.core.acme.NewAccountRequest;
 import com.otilm.api.model.core.acme.Order;
+import com.otilm.api.model.core.acme.OrderList;
 import com.otilm.api.model.core.acme.OrderStatus;
 import com.otilm.api.model.core.acme.Problem;
 import com.otilm.api.model.core.acme.ProblemDocument;
@@ -56,7 +57,6 @@ import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeAuthorization;
 import com.otilm.core.dao.entity.acme.AcmeChallenge;
-import com.otilm.core.dao.entity.acme.AcmeNonce;
 import com.otilm.core.dao.entity.acme.AcmeOrder;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.repository.AcmeProfileRepository;
@@ -64,7 +64,6 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
 import com.otilm.core.dao.repository.acme.AcmeAuthorizationRepository;
 import com.otilm.core.dao.repository.acme.AcmeChallengeRepository;
-import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
 import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.logging.LoggingHelper;
 import com.otilm.core.model.auth.CertificateProtocolInfo;
@@ -88,6 +87,7 @@ import com.otilm.core.service.acme.identifier.AcmeIdentifierPolicy;
 import com.otilm.core.service.acme.message.AcmeJwsRequest;
 import com.otilm.core.service.v2.ClientOperationInternalService;
 import com.otilm.core.service.writer.AcmeChallengeWriter;
+import com.otilm.core.service.writer.AcmeNonceWriter;
 import com.otilm.core.util.AcmeCommonHelper;
 import com.otilm.core.util.AcmeJsonProcessor;
 import com.otilm.core.util.AcmePublicKeyProcessor;
@@ -162,7 +162,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
     private static final AcmeHttpChallengeValidator HTTP_CHALLENGE_VALIDATOR = new AcmeHttpChallengeValidator();
 
-    private AcmeNonceRepository acmeNonceRepository;
+    private AcmeNonceWriter acmeNonceWriter;
     private RaProfileRepository raProfileRepository;
     private AcmeProfileRepository acmeProfileRepository;
     private AcmeAccountRepository acmeAccountRepository;
@@ -216,8 +216,8 @@ public class AcmeServiceImpl implements AcmeExternalService {
     }
 
     @Autowired
-    public void setAcmeNonceRepository(AcmeNonceRepository acmeNonceRepository) {
-        this.acmeNonceRepository = acmeNonceRepository;
+    public void setAcmeNonceWriter(AcmeNonceWriter acmeNonceWriter) {
+        this.acmeNonceWriter = acmeNonceWriter;
     }
 
     @Autowired
@@ -384,6 +384,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
 
         Account accountDto = account.mapToDto();
+        accountDto.setOrders(ordersUrl(acmeProfileName, account.getAccountId(), isRaProfileBased));
         String baseUri = getAcmeBaseUri();
         LoggingHelper
                 .putLogResourceInfo(com.otilm.api.model.core.auth.Resource.ACME_ACCOUNT, false,
@@ -391,9 +392,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         ResponseEntity.BodyBuilder responseBuilder;
         if (isRaProfileBased) {
-            accountDto
-                    .setOrders("%s/raProfile/%s/acct/%s/orders"
-                            .formatted(baseUri, acmeProfileName, account.getAccountId()));
             if (accountRequest.isOnlyReturnExisting()) {
                 responseBuilder = ResponseEntity
                         .ok()
@@ -407,7 +405,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
                                         .formatted(baseUri, acmeProfileName, account.getAccountId())));
             }
         } else {
-            accountDto.setOrders("%s/%s/acct/%s/orders".formatted(baseUri, acmeProfileName, account.getAccountId()));
             if (accountRequest.isOnlyReturnExisting()) {
                 responseBuilder = ResponseEntity
                         .ok()
@@ -472,16 +469,16 @@ public class AcmeServiceImpl implements AcmeExternalService {
             account.setStatus(AccountStatus.DEACTIVATED);
         }
         acmeAccountRepository.save(account);
-        if (logger.isDebugEnabled()) {
-            logger.debug("Updated Account: {}", account.mapToDto().toString());
-        }
+        Account accountDto = account.mapToDto();
+        accountDto.setOrders(ordersUrl(acmeProfileName, account.getAccountId(), isRaProfileBased));
+        logger.debug("Updated Account: {}", accountDto);
 
         return ResponseEntity
                 .ok()
                 .header(AcmeConstants.NONCE_HEADER_NAME, generateNonce())
                 .header(AcmeConstants.RETRY_HEADER_NAME, retryIntervalHeader(account))
                 .header(AcmeConstants.LINK_HEADER_NAME, generateLinkHeader(acmeProfileName, isRaProfileBased))
-                .body(account.mapToDto());
+                .body(accountDto);
     }
 
     @Override
@@ -500,7 +497,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         AcmeJwsRequest innerJws = new AcmeJwsRequest(jwsRequest.getJsonStringPayload());
         validateKey(jwsRequest.getJwsObject(), innerJws.getJwsObject());
-        validateRequestNoNonce(innerJws, acmeProfileName, requestUri, isRaProfileBased);
+        validateRequest(innerJws, acmeProfileName, requestUri, isRaProfileBased, false);
         KeyChange keyChange = AcmeJsonProcessor.getPayloadAsRequestObject(innerJws.getJwsObject(), KeyChange.class);
         if (keyChange.account() == null || keyChange.oldKey() == null) {
             throw AcmeJsonProcessor.malformedPayload();
@@ -596,8 +593,10 @@ public class AcmeServiceImpl implements AcmeExternalService {
     @Override
     @ProtocolEndpoint
     @Transactional
-    public ResponseEntity<List<Order>> listOrders(String acmeProfileName, String accountId, URI requestUri,
-            boolean isRaProfileBased) throws AcmeProblemDocumentException {
+    public ResponseEntity<OrderList> listOrders(String acmeProfileName, String accountId, String requestJson,
+            URI requestUri, boolean isRaProfileBased) throws AcmeProblemDocumentException {
+        AcmeJwsRequest jwsRequest = readPostAsGet(requestJson, acmeProfileName, requestUri, isRaProfileBased);
+        requireOwnership(jwsRequest, accountId);
         AcmeAccount acmeAccount;
         try {
             acmeAccount = getAcmeAccountEntity(accountId);
@@ -613,14 +612,19 @@ public class AcmeServiceImpl implements AcmeExternalService {
         acmeAccountRepository.save(acmeAccount);
 
         logger.debug("Request to list Orders for the Account with ID: {}", accountId);
-        List<Order> orders = acmeAccount.getOrders().stream().map(AcmeOrder::mapToDto).collect(Collectors.toList());
+        List<String> orders = acmeAccount
+                .getOrders()
+                .stream()
+                .filter(order -> order.getStatus() != OrderStatus.INVALID)
+                .map(AcmeOrder::getUrl)
+                .toList();
         logger.debug("Number of Orders: {}", orders.size());
 
         return ResponseEntity
                 .ok()
                 .header(AcmeConstants.NONCE_HEADER_NAME, generateNonce())
                 .header(AcmeConstants.LINK_HEADER_NAME, generateLinkHeader(acmeProfileName, isRaProfileBased))
-                .body(orders);
+                .body(new OrderList(orders));
     }
 
     @Override
@@ -635,7 +639,8 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         // Parse and check the JWS request
         AcmeJwsRequest jwsRequest = new AcmeJwsRequest(requestJson);
-        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased);
+        // a POST-as-GET only reads the authorization, so the profile's ban on new orders does not stop it
+        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased, isPostAsGet(jwsRequest));
         boolean isDeactivateRequest = isDeactivationRequest(jwsRequest);
         AcmeAuthorization authorization = loadAuthorization(authorizationId);
         requireOwnership(jwsRequest, authorization.getOrder().getAcmeAccount());
@@ -669,12 +674,24 @@ public class AcmeServiceImpl implements AcmeExternalService {
     // Spring's, and the rollback attribute is what those rules require of a method declaring a checked exception.
     @org.springframework.transaction.annotation.Transactional(propagation = Propagation.NOT_SUPPORTED,
             noRollbackFor = AcmeProblemDocumentException.class)
-    public ResponseEntity<Challenge> validateChallenge(String acmeProfileName, String challengeId, URI requestUri,
-            boolean isRaProfileBased) throws AcmeProblemDocumentException {
+    public ResponseEntity<Challenge> validateChallenge(String acmeProfileName, String challengeId, String requestJson,
+            URI requestUri, boolean isRaProfileBased) throws AcmeProblemDocumentException {
         logger.debug("Validating Challenge with ID {}:", challengeId);
+        AcmeJwsRequest jwsRequest = parseSignedRequest(requestJson, acmeProfileName);
+        // a fetch only reads the challenge, so the profile's ban on new orders does not stop it
+        boolean fetch = isPostAsGet(jwsRequest);
+        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased, fetch);
         AcmeChallenge challenge = loadChallenge(challengeId);
         AcmeOrder order = challenge.getAuthorization().getOrder();
+        requireOwnership(jwsRequest, order.getAcmeAccount());
         validateAccount(order.getAcmeAccount());
+        if (fetch) {
+            logger
+                    .debug("Challenge {} is fetched with a POST-as-GET request, returning its current state",
+                            challengeId);
+            return challengeResponse(acmeProfileName, challenge, isRaProfileBased);
+        }
+        requireObjectPayload(jwsRequest);
         logger.debug("Authorization corresponding to the Order: {}", challenge.getAuthorization().toString());
         logger.debug("Order corresponding to the Challenge: {}", order.toString());
         LoggingHelper
@@ -822,9 +839,12 @@ public class AcmeServiceImpl implements AcmeExternalService {
     @Override
     @ProtocolEndpoint
     @Transactional
-    public ResponseEntity<Order> getOrder(String acmeProfileName, String orderId, URI requestUri,
+    public ResponseEntity<Order> getOrder(String acmeProfileName, String orderId, String requestJson, URI requestUri,
             boolean isRaProfileBased) throws AcmeProblemDocumentException {
-        AcmeOrder order = validateOrder(orderId);
+        AcmeJwsRequest jwsRequest = readPostAsGet(requestJson, acmeProfileName, requestUri, isRaProfileBased);
+        AcmeOrder order = loadOrder(orderId);
+        requireOwnership(jwsRequest, order.getAcmeAccount());
+        order = settleOrder(order);
         LoggingHelper
                 .putLogResourceInfo(com.otilm.api.model.core.auth.Resource.ACME_ORDER, false,
                         order.getUuid().toString(), order.getOrderId());
@@ -853,10 +873,16 @@ public class AcmeServiceImpl implements AcmeExternalService {
     @Override
     @ProtocolEndpoint
     @Transactional
-    public ResponseEntity<Resource> downloadCertificate(String acmeProfileName, String certificateId, URI requestUri,
-            boolean isRaProfileBased) throws NotFoundException, CertificateException {
+    public ResponseEntity<Resource> downloadCertificate(String acmeProfileName, String certificateId,
+            String requestJson, URI requestUri, boolean isRaProfileBased)
+            throws NotFoundException, CertificateException, AcmeProblemDocumentException {
         logger.debug("Downloading the Certificate with ID: {}", certificateId);
-        ByteArrayResource byteArrayResource = getCertificateResource(certificateId);
+        AcmeJwsRequest jwsRequest = readPostAsGet(requestJson, acmeProfileName, requestUri, isRaProfileBased);
+        AcmeOrder order = acmeOrderRepository
+                .findByCertificateId(certificateId)
+                .orElseThrow(() -> new NotFoundException(Order.class, certificateId));
+        requireOwnership(jwsRequest, order.getAcmeAccount());
+        ByteArrayResource byteArrayResource = getCertificateResource(order);
 
         return ResponseEntity
                 .ok()
@@ -891,15 +917,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         LoggingHelper
                 .putLogResourceInfo(com.otilm.api.model.core.auth.Resource.CERTIFICATE, false,
                         cert.getUuid().toString(), X509CertificateEntity.subjectDnOrNull(cert));
-        if (cert.isArchived()) {
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ARCHIVED);
-        }
-        if (cert.getState().equals(CertificateState.REVOKED)) {
-            logger
-                    .error("Certificate is already revoked. Serial number: {}, Fingerprint: {}", cert.getSerialNumber(),
-                            cert.getFingerprint());
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ALREADY_REVOKED);
-        }
 
         if (jwsRequest.isJwkPresent()) { // signed with the key pair of the certificate
             logger.debug("Validating revocation request signed with the key pair of the certificate");
@@ -936,6 +953,17 @@ public class AcmeServiceImpl implements AcmeExternalService {
                 throw new AcmeProblemDocumentException(HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED,
                         "Account does not match the certificate associated ACME Account");
             }
+        }
+
+        // The state of the certificate is told only to a requester entitled to revoke it (RFC 8555, section 7.6).
+        if (cert.isArchived()) {
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ARCHIVED);
+        }
+        if (cert.getState().equals(CertificateState.REVOKED)) {
+            logger
+                    .error("Certificate is already revoked. Serial number: {}, Fingerprint: {}", cert.getSerialNumber(),
+                            cert.getFingerprint());
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ALREADY_REVOKED);
         }
 
         // if the revocation reason is null, set it to UNSPECIFIED, otherwise get the code from the request
@@ -997,6 +1025,12 @@ public class AcmeServiceImpl implements AcmeExternalService {
         return acmeProfile;
     }
 
+    /** The URL of the account's orders list (RFC 8555, section 7.1.2.1). */
+    private String ordersUrl(String profileName, String accountId, boolean isRaProfileBased) {
+        String profileUri = isRaProfileBased ? "%s/raProfile/%s" : "%s/%s";
+        return profileUri.formatted(getAcmeBaseUri(), profileName) + "/orders/" + accountId;
+    }
+
     private DirectoryMeta frameDirectoryMeta(AcmeProfile acmeProfile) {
         DirectoryMeta meta = new DirectoryMeta();
         meta.setCaaIdentities(new String[0]);
@@ -1008,14 +1042,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
     }
 
     private String generateNonce() {
-        String nonceString = AcmeRandomGeneratorAndValidator.generateNonce();
-        Date expires = AcmeCommonHelper.addSeconds(new Date(), AcmeConstants.NONCE_VALIDITY);
-        AcmeNonce acmeNonce = new AcmeNonce();
-        acmeNonce.setCreated(new Date());
-        acmeNonce.setNonce(nonceString);
-        acmeNonce.setExpires(expires);
-        acmeNonceRepository.save(acmeNonce);
-        return nonceString;
+        return acmeNonceWriter.issue();
     }
 
     // RFC 8555 Section 7.1
@@ -1186,11 +1213,11 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
     private void validateAccount(AcmeAccount acmeAccount) throws AcmeProblemDocumentException {
         if (!acmeAccount.getStatus().equals(AccountStatus.VALID)) {
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.UNAUTHORIZED,
+            throw new AcmeProblemDocumentException(HttpStatus.UNAUTHORIZED, Problem.UNAUTHORIZED,
                     "The requested account has been deactivated");
         }
         if (!acmeAccount.isEnabled()) {
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.UNAUTHORIZED,
+            throw new AcmeProblemDocumentException(HttpStatus.UNAUTHORIZED, Problem.UNAUTHORIZED,
                     "The requested account is disabled");
         }
     }
@@ -1658,11 +1685,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
     }
 
-    protected ByteArrayResource getCertificateResource(String certificateId)
-            throws NotFoundException, CertificateException {
-        AcmeOrder order = acmeOrderRepository
-                .findByCertificateId(certificateId)
-                .orElseThrow(() -> new NotFoundException(Order.class, certificateId));
+    protected ByteArrayResource getCertificateResource(AcmeOrder order) throws NotFoundException, CertificateException {
         LoggingHelper
                 .putLogResourceInfo(com.otilm.api.model.core.auth.Resource.ACME_ORDER, true, order.getUuid().toString(),
                         order.getOrderId());
@@ -1737,14 +1760,18 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
     private void validateRequest(AcmeJwsRequest acmeJwsRequest, String acmeProfileName, URI requestUri,
             boolean isRaProfileBased) throws AcmeProblemDocumentException {
-        validateRequestNoNonce(acmeJwsRequest, acmeProfileName, requestUri, isRaProfileBased);
-
-        // Validate JWS Header for Nonce if it has the correct value
-        validateNonce(acmeJwsRequest.getJwsHeader().getCustomParam("nonce"));
+        validateRequest(acmeJwsRequest, acmeProfileName, requestUri, isRaProfileBased, false);
     }
 
-    private void validateRequestNoNonce(AcmeJwsRequest acmeJwsRequest, String acmeProfileName, URI requestUri,
-            boolean isRaProfileBased) throws AcmeProblemDocumentException {
+    /**
+     * Checks the URL, the signature and the profile of a request. Its nonce is used up before the endpoint is called,
+     * by {@code AcmeNonceRequestBodyAdvice}.
+     *
+     * @param readOnly whether the request only reads what the account already has; such a request is not stopped by the
+     * profile's ban on new orders
+     */
+    private void validateRequest(AcmeJwsRequest acmeJwsRequest, String acmeProfileName, URI requestUri,
+            boolean isRaProfileBased, boolean readOnly) throws AcmeProblemDocumentException {
         if (acmeJwsRequest.getJwsHeader() == null) {
             logger.error("JWS header is missing or malformed");
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED);
@@ -1752,34 +1779,56 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         acmeJwsRequest.validateUrl(requestUri.toString());
 
-        validateSignature(acmeJwsRequest);
+        AcmeAccount signer = validateSignature(acmeJwsRequest);
 
         if (isRaProfileBased) {
-            validateRaBasedAcme(acmeProfileName);
+            RaProfile raProfile = validateRaBasedAcme(acmeProfileName, readOnly);
+            if (signer != null) {
+                requireAccountOfRaProfile(signer, raProfile);
+            }
         } else {
-            validateAcme(acmeProfileName);
+            validateAcme(acmeProfileName, readOnly);
+            if (signer != null) {
+                requireAccountOfAcmeProfile(signer, acmeProfileName);
+            }
         }
     }
 
-    private void validateNonce(Object nonce) throws AcmeProblemDocumentException {
-        if (nonce == null) {
-            logger.error("Nonce is not found in the request");
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.BAD_NONCE);
-        }
-
-        AcmeNonce acmeNonce = acmeNonceRepository
-                .findByNonce(nonce.toString())
-                .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.BAD_NONCE));
-        if (acmeNonce.getExpires().after(AcmeCommonHelper.addSeconds(new Date(), AcmeConstants.NONCE_VALIDITY))) {
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.BAD_NONCE);
+    /** An account is used through a profile URL only when it was registered with that ACME profile. */
+    private static void requireAccountOfAcmeProfile(AcmeAccount account, String acmeProfileName)
+            throws AcmeProblemDocumentException {
+        if (!acmeProfileName.equals(account.getAcmeProfile().getName())) {
+            throw accountOfAnotherProfile();
         }
     }
 
-    private void validateSignature(AcmeJwsRequest acmeJwsRequest) throws AcmeProblemDocumentException {
+    /**
+     * An account is used through an RA profile URL only when it was registered with that RA profile, and the RA profile
+     * still belongs to the account's ACME profile: an account admitted under one ACME profile's rules is not carried
+     * over to another one the RA profile has moved to.
+     */
+    private static void requireAccountOfRaProfile(AcmeAccount account, RaProfile raProfile)
+            throws AcmeProblemDocumentException {
+        if (!raProfile.getUuid().equals(account.getRaProfileUuid())
+                || !raProfile.getAcmeProfile().getUuid().equals(account.getAcmeProfileUuid())) {
+            throw accountOfAnotherProfile();
+        }
+    }
+
+    private static AcmeProblemDocumentException accountOfAnotherProfile() {
+        return new AcmeProblemDocumentException(HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED,
+                "The account does not belong to the profile in the request URL");
+    }
+
+    /**
+     * @return the account that signed the request, or {@code null} for a request signed with a key given inline
+     */
+    private AcmeAccount validateSignature(AcmeJwsRequest acmeJwsRequest) throws AcmeProblemDocumentException {
         if (acmeJwsRequest.isJwkPresent()) {
             if (!acmeJwsRequest.checkSignature(acmeJwsRequest.getPublicKey())) {
                 throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.UNAUTHORIZED);
             }
+            return null;
         } else {
             String kid = acmeJwsRequest.getKid();
             AcmeAccount account = acmeAccountRepository
@@ -1796,10 +1845,12 @@ public class AcmeServiceImpl implements AcmeExternalService {
                 logger.error(e.getMessage());
                 throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.BAD_PUBLIC_KEY);
             }
+            validateAccount(account);
+            return account;
         }
     }
 
-    public void validateRaBasedAcme(String raProfileName) throws AcmeProblemDocumentException {
+    public RaProfile validateRaBasedAcme(String raProfileName, boolean readOnly) throws AcmeProblemDocumentException {
         RaProfile raProfile = raProfileRepository
                 .findByName(raProfileName)
                 .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
@@ -1817,9 +1868,13 @@ public class AcmeServiceImpl implements AcmeExternalService {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                     "ACME Profile is not enabled");
         }
+        if (!readOnly) {
+            rejectWhenNewOrdersAreDisabled(raProfile.getAcmeProfile());
+        }
+        return raProfile;
     }
 
-    private void validateAcme(String acmeProfileName) throws AcmeProblemDocumentException {
+    private void validateAcme(String acmeProfileName, boolean readOnly) throws AcmeProblemDocumentException {
         AcmeProfile acmeProfile = acmeProfileRepository.findByName(acmeProfileName).orElse(null);
         if (acmeProfile == null) {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
@@ -1838,6 +1893,12 @@ public class AcmeServiceImpl implements AcmeExternalService {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                     "RA Profile is not enabled");
         }
+        if (!readOnly) {
+            rejectWhenNewOrdersAreDisabled(acmeProfile);
+        }
+    }
+
+    private static void rejectWhenNewOrdersAreDisabled(AcmeProfile acmeProfile) throws AcmeProblemDocumentException {
         if (Boolean.TRUE.equals(acmeProfile.isDisableNewOrders())) {
             ProblemDocument problemDocument = new ProblemDocument(Problem.USER_ACTION_REQUIRED);
             problemDocument.setInstance(acmeProfile.getTermsOfServiceUrl());
@@ -1850,11 +1911,17 @@ public class AcmeServiceImpl implements AcmeExternalService {
     }
 
     private AcmeOrder validateOrder(String orderId) throws AcmeProblemDocumentException {
-        AcmeOrder order = acmeOrderRepository
+        return settleOrder(loadOrder(orderId));
+    }
+
+    private AcmeOrder loadOrder(String orderId) throws AcmeProblemDocumentException {
+        return acmeOrderRepository
                 .findByOrderId(orderId)
                 .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.SERVER_INTERNAL,
                         "Requested order is not found"));
+    }
 
+    private AcmeOrder settleOrder(AcmeOrder order) throws AcmeProblemDocumentException {
         // An order that has requested or received a certificate takes its status from the certificate, decided
         // under the order lock, before a status left open behind it could be settled as a failure.
         order = acmeChallengeWriter.reconcileCertificateStatus(order.getUuid());
@@ -1868,19 +1935,59 @@ public class AcmeServiceImpl implements AcmeExternalService {
         return order;
     }
 
+    private AcmeJwsRequest readSignedRequest(String requestJson, String acmeProfileName, URI requestUri,
+            boolean isRaProfileBased, boolean readOnly) throws AcmeProblemDocumentException {
+        AcmeJwsRequest jwsRequest = parseSignedRequest(requestJson, acmeProfileName);
+        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased, readOnly);
+        return jwsRequest;
+    }
+
+    private static AcmeJwsRequest parseSignedRequest(String requestJson, String acmeProfileName)
+            throws AcmeProblemDocumentException {
+        if (requestJson == null || requestJson.isEmpty()) {
+            logger.error("Request has no JWS body for profile: {}", acmeProfileName);
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED);
+        }
+        return new AcmeJwsRequest(requestJson);
+    }
+
+    /** A POST-as-GET request is signed like any other and carries an empty payload (RFC 8555 section 6.3). */
+    private AcmeJwsRequest readPostAsGet(String requestJson, String acmeProfileName, URI requestUri,
+            boolean isRaProfileBased) throws AcmeProblemDocumentException {
+        AcmeJwsRequest jwsRequest = readSignedRequest(requestJson, acmeProfileName, requestUri, isRaProfileBased, true);
+        if (!isPostAsGet(jwsRequest)) {
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                    "A POST-as-GET request must have an empty payload");
+        }
+        return jwsRequest;
+    }
+
+    private static boolean isPostAsGet(AcmeJwsRequest jwsRequest) {
+        return jwsRequest.hasEmptyPayload();
+    }
+
+    private static void requireObjectPayload(AcmeJwsRequest jwsRequest) throws AcmeProblemDocumentException {
+        AcmeJsonProcessor.getPayloadAsJsonObject(jwsRequest.getJwsObject());
+    }
+
     /**
      * The account that signed the request must be the one the object belongs to. A request about an existing object has
      * to name its account with {@code kid} (RFC 8555 section 6.2); a key supplied inline proves only possession of that
      * key, not an account.
      */
     private void requireOwnership(AcmeJwsRequest jwsRequest, AcmeAccount owner) throws AcmeProblemDocumentException {
+        requireOwnership(jwsRequest, owner.getAccountId());
+    }
+
+    private void requireOwnership(AcmeJwsRequest jwsRequest, String ownerAccountId)
+            throws AcmeProblemDocumentException {
         if (jwsRequest.isJwkPresent()) {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                     "The request must be signed with the account key and name the account");
         }
         String kid = jwsRequest.getKid();
         String requestAccountId = kid.substring(kid.lastIndexOf('/') + 1);
-        if (!owner.getAccountId().equals(requestAccountId)) {
+        if (!ownerAccountId.equals(requestAccountId)) {
             throw new AcmeProblemDocumentException(HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED,
                     "The requested object belongs to a different account");
         }

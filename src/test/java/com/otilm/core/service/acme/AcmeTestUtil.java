@@ -58,14 +58,7 @@ public final class AcmeTestUtil {
         JWSHeader.Builder headerBuilder = new JWSHeader.Builder(JWSAlgorithm.RS256);
         headerBuilder.customParam("url", url);
 
-        String nonce = "test-nonce-" + UUID.randomUUID();
-        headerBuilder.customParam("nonce", nonce);
-
-        AcmeNonce acmeNonce = new AcmeNonce();
-        acmeNonce.setNonce(nonce);
-        acmeNonce.setCreated(new Date());
-        acmeNonce.setExpires(new Date(System.currentTimeMillis() + 3_600_000));
-        acmeNonceRepository.save(acmeNonce);
+        headerBuilder.customParam("nonce", saveFreshNonce(acmeNonceRepository));
 
         if (accountId == null) {
             headerBuilder.jwk(new RSAKey.Builder((RSAPublicKey) acmeKeyPair.getPublic()).build());
@@ -78,6 +71,22 @@ public final class AcmeTestUtil {
         jwsObject.sign(headerBuilder.build(), new RSASSASigner(acmeKeyPair.getPrivate()));
 
         return jwsObject.serializeFlattened();
+    }
+
+    /**
+     * Persists a nonce valid for an hour. A nonce is accepted once, so every signed request needs its own.
+     *
+     * @param acmeNonceRepository repository used to register the nonce
+     * @return the nonce
+     */
+    public static String saveFreshNonce(AcmeNonceRepository acmeNonceRepository) {
+        String nonce = "test-nonce-" + UUID.randomUUID();
+        AcmeNonce acmeNonce = new AcmeNonce();
+        acmeNonce.setNonce(nonce);
+        acmeNonce.setCreated(new Date());
+        acmeNonce.setExpires(new Date(System.currentTimeMillis() + 3_600_000));
+        acmeNonceRepository.save(acmeNonce);
+        return nonce;
     }
 
     /**

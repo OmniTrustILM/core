@@ -102,6 +102,21 @@ class CertificateValidationStatusPollerTest {
     }
 
     @Test
+    void readsTheStatusByUuid_whenGivenOnlyTheUuidOfANotCheckedCertificate() {
+        // given
+        UUID certificateUuid = UUID.randomUUID();
+        when(certificateRepository.findValidationStatusByUuid(certificateUuid))
+                .thenReturn(Optional.of(CertificateValidationStatus.VALID));
+
+        // when
+        CertificateValidationStatus resolved = poller
+                .resolveOrKeep(certificateUuid, CertificateValidationStatus.NOT_CHECKED);
+
+        // then
+        assertThat(resolved).isEqualTo(CertificateValidationStatus.VALID);
+    }
+
+    @Test
     void returnsValid_whenValidationLandsDuringTheWait() {
         // given
         CertificateDetail notYetChecked = detail(CertificateValidationStatus.NOT_CHECKED);

@@ -170,7 +170,8 @@ public class CrmfIrCrMessageHandler implements MessageHandler<ClientCertificateD
             RaProfile raProfile = configuration.getRaProfile();
             ClientCertificateDataResponseDto response = clientOperationExternalService
                     .issueExistingCertificate(SecuredParentUUID.fromUUID(raProfile.getAuthorityInstanceReferenceUuid()),
-                            raProfile.getSecuredUuid(), matched.getUuid().toString(), dto);
+                            raProfile.getSecuredUuid(), matched.getUuid().toString(), dto,
+                            configuration::setSubmittedRequestUuid);
             applyProtocolAssociationBestEffort(matched, configuration);
             return response;
         } catch (RequestAttributePolicyViolationException e) {

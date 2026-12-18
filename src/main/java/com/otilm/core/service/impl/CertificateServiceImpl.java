@@ -176,6 +176,7 @@ import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.TrustedCertificateInternalService;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.service.handler.KeystoreAvailability;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
@@ -239,6 +240,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -262,6 +264,7 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service(Resource.Codes.CERTIFICATE)
 @Transactional
@@ -308,6 +311,8 @@ public class CertificateServiceImpl
     private CertificateTypeHandlerRegistry typeHandlerRegistry;
     private AuthorityCertificateTypes authorityCertificateTypes;
     private CertificateChainService chainService;
+
+    private InventoryIssuerPathFinder issuerPathFinder;
     private CertificateValidationWriter validationWriter;
     private CertificateRequestRepository certificateRequestRepository;
     private RaProfileRepository raProfileRepository;
@@ -504,6 +509,11 @@ public class CertificateServiceImpl
     @Autowired
     public void setCvcCertificateRepository(CvcCertificateRepository cvcCertificateRepository) {
         this.cvcCertificateRepository = cvcCertificateRepository;
+    }
+
+    @Autowired
+    public void setIssuerPathFinder(InventoryIssuerPathFinder issuerPathFinder) {
+        this.issuerPathFinder = issuerPathFinder;
     }
 
     @Autowired
@@ -1504,6 +1514,37 @@ public class CertificateServiceImpl
         return certificateChainResponseDto;
     }
 
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        // The permission is checked before the transaction starts, so the check holds no database connection.
+        Certificate certificate = certificateRepository
+                .findByUuid(uuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, uuid));
+        raProfileService
+                .evaluateCertificateRaProfilePermissions(uuid,
+                        SecuredParentUUID.fromUUID(certificate.getRaProfileUuid()));
+        typeHandlerRegistry.requireSupport(certificate, CertificateOperation.VALIDATE_CHAIN);
+        TransactionTemplate readOnly = new TransactionTemplate(transactionManager);
+        readOnly.setReadOnly(true);
+        return readOnly
+                .execute(status -> certificateRepository
+                        .findByUuid(certificate.getUuid())
+                        .map(stored -> toChainDetails(issuerPathFinder.find(stored)))
+                        .orElse(List.of()));
+    }
+
+    /** Maps the issuers in order, loading the associations {@link Certificate#mapToChainDto()} reads in one query. */
+    private List<CertificateDetail> toChainDetails(List<Certificate> issuers) {
+        List<UUID> issuerUuids = issuers.stream().map(Certificate::getUuid).toList();
+        Map<UUID, Certificate> loaded = certificateRepository
+                .findChainWithAssociationsByUuidIn(issuerUuids)
+                .stream()
+                .collect(Collectors.toMap(Certificate::getUuid, Function.identity()));
+        return issuers.stream().map(issuer -> toChainDetail(loaded.getOrDefault(issuer.getUuid(), issuer))).toList();
+    }
+
     private CertificateDetail toChainDetail(Certificate certificate) {
         CertificateDetail detail = certificate.mapToChainDto();
         typeHandlerRegistry.declareSupportedOperations(detail);
@@ -1769,7 +1810,22 @@ public class CertificateServiceImpl
     @Transactional(rollbackFor = Exception.class)
     public UUID addCertificateRequestToExisting(UUID certificateUuid, ClientCertificateIssueRequestDto issueRequest)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
-        if (issueRequest == null || issueRequest.getRequest() == null || issueRequest.getRequest().isBlank()) {
+        String certificateRequest = issueRequest == null ? null : issueRequest.getRequest();
+        return attachCertificateRequest(certificateUuid, certificateRequest, issueRequest, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public UUID addSignedCertificateRequestToExisting(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest)
+            throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
+        return attachCertificateRequest(certificateUuid, certificateRequest, issueRequest, true);
+    }
+
+    private UUID attachCertificateRequest(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest, boolean signedWithNamedKeys)
+            throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
+        if (issueRequest == null || certificateRequest == null || certificateRequest.isBlank()) {
             throw new CertificateRequestException(
                     "A certificate signing request is required to complete a registered certificate");
         }
@@ -1819,7 +1875,7 @@ public class CertificateServiceImpl
         CertificateTypeHandler handler = typeHandlerRegistry.require(certificate.getCertificateType().getCode());
         ParsedRequest request;
         try {
-            request = handler.readRequest(issueRequest.getRequest(), issueRequest.getFormat());
+            request = handler.readRequest(certificateRequest, issueRequest.getFormat());
         } catch (IllegalArgumentException | CertificateRequestException e) {
             throw new CertificateRequestException(
                     "Error when creating a Certificate Request from provided content for certificate with UUID "
@@ -1847,12 +1903,21 @@ public class CertificateServiceImpl
         certificateRequestEntity.setContent(Base64.getEncoder().encodeToString(encoded));
         certificateRequestRepository.save(certificateRequestEntity);
 
+        // A request signed here belongs to the keys it names; an uploaded one is matched to the inventory by its
+        // public keys, whatever keys the completion names beside it.
+        UUID altKeyUuid = null;
+        if (signedWithNamedKeys) {
+            certificateRequestEntity.setKeyUuid(issueRequest.getKeyUuid());
+            altKeyUuid = issueRequest.getAltKeyUuid();
+            storeSignatureAttributes(certificateRequestEntity.getUuid(), issueRequest);
+        }
         certificate.setCertificateRequest(certificateRequestEntity);
         certificate.setCertificateRequestUuid(certificateRequestEntity.getUuid());
         certificate.setKeyUuid(getCertificateRequestKey(certificateRequestEntity, request.publicKey()));
         // Preserve the hybrid/PQC alternative key's inventory linkage, mirroring the canonical
         // CSR-attach path; the request entity is managed here, so its alt-key fields flush at commit.
-        setCertificateRequestAltKey(null, certificateRequestEntity, handler.alternativePublicKey(request).orElse(null));
+        setCertificateRequestAltKey(altKeyUuid, certificateRequestEntity,
+                handler.alternativePublicKey(request).orElse(null));
         certificateRepository.save(certificate);
         // The issue attributes commit with the request they were sent for; replacing them drops those of a completion
         // whose approval was refused.
@@ -1865,6 +1930,24 @@ public class CertificateServiceImpl
         // Completion request-attribute values are persisted by the caller (issueExistingCertificate) outside this
         // locked transaction; return the request entity so it can key the write.
         return certificateRequestEntity.getUuid();
+    }
+
+    /** Stores a completion's signature attributes under the connector of the key each belongs to. */
+    private void storeSignatureAttributes(UUID certificateRequestUuid, ClientCertificateIssueRequestDto issueRequest)
+            throws AttributeException {
+        attributeEngine
+                .createObjectDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(Resource.CERTIFICATE_REQUEST, certificateRequestUuid)
+                        .connector(cryptographicKeyService.getSignAttributeOwner(issueRequest.getKeyUuid()))
+                        .operation(AttributeOperation.SIGN)
+                        .build(), issueRequest.getSignatureAttributes());
+        attributeEngine
+                .createObjectDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(Resource.CERTIFICATE_REQUEST, certificateRequestUuid)
+                        .connector(cryptographicKeyService.getSignAttributeOwner(issueRequest.getAltKeyUuid()))
+                        .operation(AttributeOperation.SIGN)
+                        .purpose(AttributeContentPurpose.CERTIFICATE_REQUEST_ALT_KEY)
+                        .build(), issueRequest.getAltSignatureAttributes());
     }
 
     private void uploadCertificateKey(PublicKey publicKey, Certificate certificate, byte[] altPublicKeyEncoded) {

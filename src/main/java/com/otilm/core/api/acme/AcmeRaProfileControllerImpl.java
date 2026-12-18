@@ -11,6 +11,7 @@ import com.otilm.api.model.core.acme.Authorization;
 import com.otilm.api.model.core.acme.Challenge;
 import com.otilm.api.model.core.acme.Directory;
 import com.otilm.api.model.core.acme.Order;
+import com.otilm.api.model.core.acme.OrderList;
 import com.otilm.api.model.core.acme.RenewalInfo;
 import com.otilm.api.model.core.logging.enums.Module;
 import com.otilm.api.model.core.logging.enums.Operation;
@@ -22,7 +23,6 @@ import java.net.URI;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateException;
 import java.security.spec.InvalidKeySpecException;
-import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
@@ -115,10 +115,10 @@ public class AcmeRaProfileControllerImpl implements AcmeRaProfileController {
     @Override
     @AuditLogged(module = Module.PROTOCOLS, resource = com.otilm.api.model.core.auth.Resource.ACME_ORDER,
             affiliatedResource = com.otilm.api.model.core.auth.Resource.ACME_ACCOUNT, operation = Operation.LIST)
-    public ResponseEntity<List<Order>> listOrders(String raProfileName,
-            @LogResource(name = true, affiliated = true) String accountId)
+    public ResponseEntity<OrderList> listOrders(String raProfileName,
+            @LogResource(name = true, affiliated = true) String accountId, String jwsBody)
             throws NotFoundException, AcmeProblemDocumentException {
-        return acmeService.listOrders(raProfileName, accountId, getRequestUri(), true);
+        return acmeService.listOrders(raProfileName, accountId, jwsBody, getRequestUri(), true);
     }
 
     @Override
@@ -134,17 +134,17 @@ public class AcmeRaProfileControllerImpl implements AcmeRaProfileController {
     @AuditLogged(module = Module.PROTOCOLS, resource = com.otilm.api.model.core.auth.Resource.ACME_CHALLENGE,
             affiliatedResource = com.otilm.api.model.core.auth.Resource.ACME_ORDER, operation = Operation.ACME_VALIDATE)
     public ResponseEntity<Challenge> validateChallenge(String raProfileName,
-            @LogResource(name = true) String challengeId)
+            @LogResource(name = true) String challengeId, String jwsBody)
             throws NotFoundException, NoSuchAlgorithmException, InvalidKeySpecException, AcmeProblemDocumentException {
-        return acmeService.validateChallenge(raProfileName, challengeId, getRequestUri(), true);
+        return acmeService.validateChallenge(raProfileName, challengeId, jwsBody, getRequestUri(), true);
     }
 
     @Override
     @AuditLogged(module = Module.PROTOCOLS, resource = com.otilm.api.model.core.auth.Resource.ACME_ORDER,
             affiliatedResource = com.otilm.api.model.core.auth.Resource.ACME_ACCOUNT, operation = Operation.DETAIL)
-    public ResponseEntity<Order> getOrder(String raProfileName, @LogResource(name = true) String orderId)
-            throws NotFoundException, AcmeProblemDocumentException {
-        return acmeService.getOrder(raProfileName, orderId, getRequestUri(), true);
+    public ResponseEntity<Order> getOrder(String raProfileName, @LogResource(name = true) String orderId,
+            String jwsBody) throws NotFoundException, AcmeProblemDocumentException {
+        return acmeService.getOrder(raProfileName, orderId, jwsBody, getRequestUri(), true);
     }
 
     @Override
@@ -160,9 +160,9 @@ public class AcmeRaProfileControllerImpl implements AcmeRaProfileController {
     @Override
     @AuditLogged(module = Module.PROTOCOLS, resource = com.otilm.api.model.core.auth.Resource.CERTIFICATE,
             affiliatedResource = com.otilm.api.model.core.auth.Resource.ACME_ORDER, operation = Operation.DOWNLOAD)
-    public ResponseEntity<Resource> downloadCertificate(String raProfileName, String certificateId)
-            throws NotFoundException, CertificateException {
-        return acmeService.downloadCertificate(raProfileName, certificateId, getRequestUri(), true);
+    public ResponseEntity<Resource> downloadCertificate(String raProfileName, String certificateId, String jwsBody)
+            throws NotFoundException, CertificateException, AcmeProblemDocumentException {
+        return acmeService.downloadCertificate(raProfileName, certificateId, jwsBody, getRequestUri(), true);
     }
 
     @Override

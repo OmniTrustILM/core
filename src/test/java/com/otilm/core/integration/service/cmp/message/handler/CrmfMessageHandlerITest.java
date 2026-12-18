@@ -25,6 +25,7 @@ import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.cmp.CmpProfile;
+import com.otilm.core.dao.entity.cmp.CmpTransaction;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
@@ -42,12 +43,12 @@ import com.otilm.core.service.cmp.CmpTestUtil;
 import com.otilm.core.service.cmp.configurations.variants.Mobile3gppProfileContext;
 import com.otilm.core.service.cmp.message.CertificateKeyServiceImpl;
 import com.otilm.core.service.cmp.message.CmpTransactionService;
+import com.otilm.core.service.cmp.message.handler.CaPubsBuilder;
 import com.otilm.core.service.cmp.message.handler.CrmfIrCrMessageHandler;
 import com.otilm.core.service.cmp.message.handler.CrmfKurMessageHandler;
 import com.otilm.core.service.cmp.message.handler.CrmfMessageHandler;
 import com.otilm.core.service.cmp.message.handler.PollFeature;
 import com.otilm.core.service.cmp.message.handler.PollResult;
-import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
@@ -102,6 +103,9 @@ import static org.mockito.BDDMockito.given;
 class CrmfMessageHandlerITest extends BaseSpringBootTest {
 
     @Autowired
+    private CaPubsBuilder caPubsBuilder;
+
+    @Autowired
     private CertificateContentRepository certificateContentRepository;
     @Autowired
     private CertificateRepository certificateRepository;
@@ -133,8 +137,6 @@ class CrmfMessageHandlerITest extends BaseSpringBootTest {
     private FunctionGroupRepository functionGroupRepository;
     @Autowired
     private Connector2FunctionGroupRepository connector2FunctionGroupRepository;
-    @Autowired
-    private CertificateValidationStatusPoller validationStatusPoller;
 
     @Autowired
     private PollFeature pollFeature;
@@ -151,19 +153,19 @@ class CrmfMessageHandlerITest extends BaseSpringBootTest {
     private X509Certificate x509Certificate;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void createCmpFixture() throws Exception {
         // -- GIVEN --
         mockServer = CmpTestUtil.createIssuingPlatform();
 
         // -- IoC setting up
         testedHandler = new CrmfMessageHandler();
         testedHandler.setCmpTransactionService(cmpTransactionService);
-        testedHandler.setCertificateService(certificateService);
+        testedHandler.setCaPubsBuilder(caPubsBuilder);
         testedHandler.setCmpTransactionService(cmpTransactionService);
         testedHandler.setPollFeature(pollFeature);
-        testedHandler.setValidationStatusPoller(validationStatusPoller);
         testedHandler.setCrmfIrCrMessageHandler(crmfIrCrMessageHandler);
         testedHandler.setKurMessageHandler(crmfKurMessageHandler);
+        testedHandler.setCertificateRepository(certificateRepository);
 
         // -- create customer/client profile (signature-based)
         Connector connector = new Connector();
@@ -458,6 +460,34 @@ class CrmfMessageHandlerITest extends BaseSpringBootTest {
         assertEquals(PKIStatus.WAITING, certResponse.getStatus().getStatus().intValue(),
                 "pending response must carry PKIStatus 'waiting'");
         assertNull(certResponse.getCertifiedKeyPair(), "pending response must not carry a certificate yet");
+    }
+
+    @Test
+    void recordsTheSubmittedRequest_whenTheClientIsToldToWait() throws Exception {
+        // given
+        KeyPair keyPair = CmpTestUtil.generateKeyPairEC();
+        PKIMessage request = CmpTestUtil
+                .createSignatureBasedMessage("781", keyPair.getPrivate(),
+                        CmpTestUtil.createCrmfBody(keyPair, 987654322L))
+                .toASN1Structure();
+        given(pollFeature.pollCertificate(any(), any(), any(), any()))
+                .willReturn(new PollResult.StillPending(CertificateState.PENDING_APPROVAL));
+
+        // when
+        PKIMessage response = testedHandler
+                .handle(request, new Mobile3gppProfileContext(cmpProfileSigPrt, raProfile, request,
+                        certificateKeyService, null, null));
+
+        // then
+        CmpTransaction transaction = cmpTransactionService
+                .findByTransactionId(response.getHeader().getTransactionID().toString())
+                .getFirst();
+        UUID submittedRequest = certificateRepository
+                .findById(transaction.getCertificateUuid())
+                .orElseThrow()
+                .getCertificateRequestUuid();
+        assertThat(submittedRequest).isNotNull();
+        assertThat(transaction.getCertificateRequestUuid()).isEqualTo(submittedRequest);
     }
 
     /**

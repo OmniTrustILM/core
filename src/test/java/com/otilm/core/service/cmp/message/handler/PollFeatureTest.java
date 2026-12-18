@@ -172,19 +172,6 @@ class PollFeatureTest {
     }
 
     @Test
-    void throwsTimeout_whenCertificateStaysPendingApproval() {
-        // given
-        stubStates(CertificateState.PENDING_APPROVAL);
-
-        // when
-        ThrowingCallable poll = () -> pollFeature
-                .pollCertificate(TID, "01", certUuid.toString(), CertificateState.ISSUED);
-
-        // then
-        assertThatThrownBy(poll).isInstanceOf(CmpProcessingException.class).hasMessageContaining("polling timed out");
-    }
-
-    @Test
     void throwsTimeout_whenRevocationNeverLeavesIssued() {
         // given
         stubStates(CertificateState.ISSUED);
@@ -305,6 +292,8 @@ class PollFeatureTest {
                 .of(Arguments.of(CertificateState.REQUESTED, CertificateState.ISSUED),
                         Arguments.of(CertificateState.REGISTERED, CertificateState.ISSUED),
                         Arguments.of(CertificateState.PENDING_ISSUE, CertificateState.ISSUED),
+                        Arguments.of(CertificateState.PENDING_APPROVAL, CertificateState.ISSUED),
+                        Arguments.of(CertificateState.PENDING_APPROVAL, CertificateState.REVOKED),
                         Arguments.of(CertificateState.PENDING_REVOKE, CertificateState.REVOKED));
     }
 
