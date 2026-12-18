@@ -96,7 +96,7 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
                                     actionMessage.getResourceUuid(),
                                     NotificationRecipient.buildUserNotificationRecipient(actionMessage.getUserUuid()),
                                     errorMessage, e.getMessage());
-                    throw actionFailure(FailedStep.REQUESTING_APPROVAL, actionMessage, e);
+                    throw actionFailure(FailedStep.REQUESTING_APPROVAL, actionMessage, e.getMessage());
                 }
                 return;
             }
@@ -115,7 +115,7 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
                             NotificationRecipient.buildUserNotificationRecipient(actionMessage.getUserUuid()),
                             errorMessage, e.getMessage());
             FailedStep failedStep = !hasApproval || isApproved ? FailedStep.PROCESSING : FailedStep.REJECTING;
-            throw actionFailure(failedStep, actionMessage, e);
+            throw actionFailure(failedStep, actionMessage, e.getMessage());
         }
     }
 
@@ -156,11 +156,10 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
     }
 
     private MessageHandlingException actionFailure(final FailedStep failedStep, final ActionMessage actionMessage,
-            final Exception cause) {
+            final String causeMessage) {
         String failure = "%s the %s %s action on %s failed: %s"
                 .formatted(failedStep.phrase, actionMessage.getResource().getLabel(),
-                        actionMessage.getResourceAction().getCode(), actionMessage.getResourceUuid(),
-                        cause.getMessage());
+                        actionMessage.getResourceAction().getCode(), actionMessage.getResourceUuid(), causeMessage);
         return new MessageHandlingException(messagingProperties.routingKey().actions(), actionMessage, failure);
     }
 

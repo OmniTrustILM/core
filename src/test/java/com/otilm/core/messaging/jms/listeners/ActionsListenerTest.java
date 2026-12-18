@@ -314,7 +314,7 @@ class ActionsListenerTest {
     // ==================== Authentication failure ====================
 
     @Test
-    void rejectsTheMessageWithANotification_whenAuthenticatingAsTheRequesterFails() throws Exception {
+    void rejectsTheMessageWithANotification_whenAuthenticatingAsTheRequesterFails() {
         // given
         UUID resourceUuid = UUID.randomUUID();
         UUID userUuid = UUID.randomUUID();
@@ -337,7 +337,7 @@ class ActionsListenerTest {
     }
 
     @Test
-    void namesTheProcessing_whenAnActionWithoutApprovalFails() throws Exception {
+    void throwsProcessingFailure_whenAnActionWithoutApprovalFails() throws Exception {
         // given — no approval profile for the resource
         UUID resourceUuid = UUID.randomUUID();
         ActionMessage msg = newMessage(Resource.CERTIFICATE, ResourceAction.ISSUE, resourceUuid, UUID.randomUUID(),
@@ -358,7 +358,7 @@ class ActionsListenerTest {
     }
 
     @Test
-    void namesTheRejection_whenUndoingARejectedActionFails() throws Exception {
+    void throwsRejectionFailure_whenUndoingARejectedActionFails() throws Exception {
         // given
         UUID resourceUuid = UUID.randomUUID();
         ActionMessage msg = newMessage(Resource.CERTIFICATE, ResourceAction.REVOKE, resourceUuid, UUID.randomUUID(),

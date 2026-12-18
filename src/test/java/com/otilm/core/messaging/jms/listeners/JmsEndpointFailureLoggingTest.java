@@ -13,14 +13,17 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
 import org.springframework.jms.config.SimpleJmsListenerEndpoint;
 import org.springframework.retry.support.RetryTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 class JmsEndpointFailureLoggingTest {
 
     private static final String ENDPOINT_ID = "testListener";
@@ -28,6 +31,12 @@ class JmsEndpointFailureLoggingTest {
 
     private final Logger endpointLogger = (Logger) LoggerFactory.getLogger(AbstractJmsEndpointConfig.class);
     private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
+
+    @Mock
+    private MessagingProperties messagingProperties;
+
+    @Mock
+    private TextMessage textMessage;
 
     @BeforeEach
     void captureEndpointLogs() {
@@ -45,15 +54,15 @@ class JmsEndpointFailureLoggingTest {
         // given
         var failure = "Processing the Secret create action failed";
         var secretPayload = "secret-payload";
-        SimpleJmsListenerEndpoint endpoint = endpointWithProcessor(message -> {
+        SimpleJmsListenerEndpoint endpoint = createEndpointWithProcessor(message -> {
             throw new MessageHandlingException("action", Map.of("encryptedContent", secretPayload), failure);
         });
 
         // when
-        endpoint.getMessageListener().onMessage(textMessage("\"first\""));
+        endpoint.getMessageListener().onMessage(stubTextMessage("\"first\""));
 
         // then
-        assertThat(errorsLogged()).singleElement().satisfies(event -> {
+        assertThat(collectErrorEvents()).singleElement().satisfies(event -> {
             assertThat(event.getFormattedMessage())
                     .contains(DESTINATION, ENDPOINT_ID, failure)
                     .doesNotContain(secretPayload);
@@ -63,16 +72,15 @@ class JmsEndpointFailureLoggingTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private List<ILoggingEvent> errorsLogged() {
+    private List<ILoggingEvent> collectErrorEvents() {
         return logged.list.stream().filter(event -> event.getLevel() == Level.ERROR).toList();
     }
 
-    private static SimpleJmsListenerEndpoint endpointWithProcessor(MessageProcessor<String> processor) {
-        MessagingProperties properties = mock(MessagingProperties.class);
-        when(properties.brokerType()).thenReturn(MessagingProperties.BrokerType.RABBITMQ);
+    private SimpleJmsListenerEndpoint createEndpointWithProcessor(MessageProcessor<String> processor) {
+        when(messagingProperties.brokerType()).thenReturn(MessagingProperties.BrokerType.RABBITMQ);
 
         AbstractJmsEndpointConfig<String> config = new AbstractJmsEndpointConfig<>(new ObjectMapper(), processor,
-                new RetryTemplate(), properties) {
+                new RetryTemplate(), messagingProperties) {
             @Override
             public SimpleJmsListenerEndpoint listenerEndpoint() {
                 return listenerEndpointInternal(ENDPOINT_ID, DESTINATION, "test", null, "1", String.class);
@@ -82,9 +90,8 @@ class JmsEndpointFailureLoggingTest {
         return config.listenerEndpoint();
     }
 
-    private static TextMessage textMessage(String json) throws Exception {
-        TextMessage message = mock(TextMessage.class);
-        when(message.getText()).thenReturn(json);
-        return message;
+    private TextMessage stubTextMessage(String json) throws Exception {
+        when(textMessage.getText()).thenReturn(json);
+        return textMessage;
     }
 }
