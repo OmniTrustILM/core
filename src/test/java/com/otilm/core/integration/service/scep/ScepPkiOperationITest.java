@@ -433,8 +433,6 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         scepProfile.setIncludeCaCertificateChain(false);
         scepProfileRepository.save(scepProfile);
         Certificate leaf = storeIssuedLeafWithUnavailableOcsp(PkiFixtures.rootCa("SCEP issuer"));
-
-        // when
         certificateService.validate(leaf);
         X509CertificateEntity issuer = X509CertificateEntity
                 .from(certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow());
@@ -444,12 +442,15 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
             issuer.setTrustedCa(false);
         }
         certificateRepository.save(issuer);
+
+        // when
         ResponseEntity<Object> response = scepService
                 .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
                         ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
 
         // then
-        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
+        assertThat(certificateRepository.findValidationStatusByUuid(leaf.getUuid()))
+                .contains(CertificateValidationStatus.FAILED);
         assertScepFormatted(response);
         assertThat(attribute(response, ScepConstants.id_pkiStatus))
                 .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
@@ -463,18 +464,19 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         scepProfileRepository.save(scepProfile);
         Ca issuer = PkiFixtures.rootCa("SCEP issuer");
         Certificate leaf = storeIssuedLeafWithUnavailableOcsp(issuer);
-
-        // when
         certificateService.validate(leaf);
         Certificate failedIssuer = certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow();
         failedIssuer.setValidationStatus(CertificateValidationStatus.FAILED);
         certificateRepository.save(failedIssuer);
+
+        // when
         ResponseEntity<Object> response = scepService
                 .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
                         ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
 
         // then
-        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
+        assertThat(certificateRepository.findValidationStatusByUuid(leaf.getUuid()))
+                .contains(CertificateValidationStatus.FAILED);
         assertScepFormatted(response);
         assertThat(attribute(response, ScepConstants.id_pkiStatus))
                 .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
@@ -493,8 +495,6 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         Ca intermediate = PkiFixtures.intermediateCa(root, "SCEP intermediate");
         Certificate leaf = storeIssuedLeafWithUnavailableOcsp(intermediate);
         byte[] request = ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD);
-
-        // when
         certificateService.validate(leaf);
         ResponseEntity<Object> complete = scepService
                 .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION, request);
@@ -502,14 +502,18 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         issuer.setIssuerCertificateUuid(null);
         certificateRepository.saveAndFlush(issuer);
         certificateRepository.deleteById(anchor.getUuid());
+
+        // when
         ResponseEntity<Object> response = scepService
                 .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION, request);
 
         // then
         assertThat(attribute(complete, ScepConstants.id_pkiStatus))
                 .isEqualTo(String.valueOf(PkiStatus.SUCCESS.getValue()));
-        assertThat(issuer.getValidationStatus()).isEqualTo(CertificateValidationStatus.VALID);
-        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
+        assertThat(certificateRepository.findValidationStatusByUuid(issuer.getUuid()))
+                .contains(CertificateValidationStatus.VALID);
+        assertThat(certificateRepository.findValidationStatusByUuid(leaf.getUuid()))
+                .contains(CertificateValidationStatus.FAILED);
         assertScepFormatted(response);
         assertThat(attribute(response, ScepConstants.id_pkiStatus))
                 .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
