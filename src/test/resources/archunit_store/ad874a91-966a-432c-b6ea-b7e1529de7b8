@@ -1,0 +1,19 @@
+com.otilm.core.service.scep.impl.ScepRegistrationTrackingWriter.discardPollMapping(java.lang.String, java.util.UUID) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.scep.impl.ScepRegistrationTrackingWriter.recordPollMapping(java.lang.String, java.util.UUID, java.util.UUID) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.CertificatePendingIssueClaimWriter.clear(java.util.UUID) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.KeyImportRetentionWriter.deleteFinishedBefore(java.time.OffsetDateTime, int) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.cbom.CbomSyncSkipRetentionWriter.deleteWrittenOffBatch(java.time.OffsetDateTime, int) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.cbom.CryptoAssetPqcVerdictWriter.applyStaleBatch(java.util.List) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.cbom.CryptoAssetPqcVerdictWriter.applyStaleRow(com.otilm.core.cbom.pqc.PqcVerdictWrite) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.cbom.InventoryCustomAttributeWriter.updateAttributeContent(com.otilm.api.model.core.auth.Resource, java.util.UUID, java.lang.String, java.util.List, com.otilm.core.security.authz.SecurityResourceFilter) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.cbom.InventoryCustomAttributeWriter.updateAttributesContent(com.otilm.api.model.core.auth.Resource, java.util.UUID, java.util.List, com.otilm.core.security.authz.SecurityResourceFilter) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.discovery.DiscoveryWorkWriter.resetAttempt(java.util.UUID, com.otilm.core.model.discovery.DiscoveryWorkType, int) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.signingrecord.SigningRecordWriter.deleteByUuid(java.util.UUID) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.signingrecord.SigningRecordWriter.deleteExpiredBatch(int) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.signingrecord.SigningRecordWriter.deleteRetrievedAndFlaggedBatch(int) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.signingrecord.SigningRecordWriter.persistBatchAndDeleteOutbox(java.util.List) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.signingrecord.SigningRecordWriter.recordFailure(java.util.UUID, java.lang.String) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.signingrecord.SigningRecordWriter.saveRecordAndDeleteOutbox(com.otilm.core.dao.entity.signing.SigningRecord) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.statuspoll.CertificateStatusPollWriter.delete(java.util.UUID) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.statuspoll.CertificateStatusPollWriter.resetAttempt(java.util.UUID, int) has propagation REQUIRES_NEW where its role requires REQUIRED
+com.otilm.core.service.writer.statuspoll.CertificateStatusPollWriter.schedule(java.util.UUID, com.otilm.core.service.handler.authority.CertificateOperation, java.time.OffsetDateTime) has propagation REQUIRES_NEW where its role requires REQUIRED

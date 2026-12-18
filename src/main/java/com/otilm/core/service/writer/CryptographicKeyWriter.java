@@ -20,6 +20,7 @@ import com.otilm.api.model.core.cryptography.key.KeyEvent;
 import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.CryptographicKey;
@@ -70,12 +71,11 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import static java.util.function.Predicate.not;
 
-@Service
+@Writer
 public class CryptographicKeyWriter {
 
     private static final Logger logger = LoggerFactory.getLogger(CryptographicKeyWriter.class);
@@ -145,9 +145,9 @@ public class CryptographicKeyWriter {
      * @throws AttributeException if any item's metadata cannot be stored
      */
     @Transactional(rollbackFor = Exception.class)
-    public CryptographicKeyBasicModel createKeyWithItems(KeyRequestDto request, TokenProfileBasicModel tokenProfile,
-            TokenInstanceBasicModel tokenInstance, List<ProviderKeyItem> items, boolean isDiscovered, boolean enabled)
-            throws AttributeException {
+    public CryptographicKeyBasicModel createKeyWithItems(@Sensitive KeyRequestDto request,
+            TokenProfileBasicModel tokenProfile, TokenInstanceBasicModel tokenInstance, List<ProviderKeyItem> items,
+            boolean isDiscovered, boolean enabled) throws AttributeException {
         UUID tokenProfileUuid = tokenProfile == null ? null : tokenProfile.uuid();
         CryptographicKeyBasicModel savedKey = save(request.getName(), request.getDescription(), tokenProfileUuid,
                 tokenInstance.uuid(), privateKeyHandleDigestOf(items));
@@ -177,8 +177,8 @@ public class CryptographicKeyWriter {
      */
     @Transactional(rollbackFor = Exception.class)
     public Optional<CryptographicKeyBasicModel> onboardUnlessImporting(String name, TokenProfileFullModel profile,
-            String spkiFingerprint, List<ProviderKeyItem> items, List<RequestAttribute> keyAttributes,
-            List<RequestAttribute> customAttributes, SecurityResourceFilter customAttributePermissions)
+            String spkiFingerprint, List<ProviderKeyItem> items, @Sensitive List<RequestAttribute> keyAttributes,
+            @Sensitive List<RequestAttribute> customAttributes, SecurityResourceFilter customAttributePermissions)
             throws AttributeException, NotFoundException {
         if (!lockUnsettledImportsThatMayHold(spkiFingerprint, profile.tokenInstanceReferenceUuid()).isEmpty()) {
             return Optional.empty();
@@ -217,7 +217,7 @@ public class CryptographicKeyWriter {
     @Transactional(rollbackFor = Exception.class)
     public Optional<CryptographicKeyBasicModel> onboardIntoRecordUnlessImporting(UUID recordUuid,
             TokenProfileFullModel profile, String spkiFingerprint, List<ProviderKeyItem> items,
-            List<RequestAttribute> keyAttributes) throws AttributeException {
+            @Sensitive List<RequestAttribute> keyAttributes) throws AttributeException {
         if (!lockUnsettledImportsOf(spkiFingerprint).isEmpty()) {
             return Optional.empty();
         }
@@ -353,7 +353,6 @@ public class CryptographicKeyWriter {
      *
      * @return the record, or nothing when no such record holds the public key
      */
-    @Transactional
     public Optional<UUID> adoptableRecord(String spkiFingerprint) {
         return publicKeyItem(spkiFingerprint)
                 .map(CryptographicKeyItem::getKey)
@@ -368,7 +367,6 @@ public class CryptographicKeyWriter {
      * @return the key, or nothing for a public key the platform does not hold
      * @throws ValidationException when the key is no longer active
      */
-    @Transactional
     public Optional<PublicKeyHolder> publicKeyHolder(String spkiFingerprint) {
         Optional<CryptographicKeyItem> held = publicKeyItem(spkiFingerprint);
         held.ifPresent(publicKey -> requireActive(publicKey.getKey()));
@@ -622,7 +620,6 @@ public class CryptographicKeyWriter {
      *
      * @param key model identifying the parent key to delete
      */
-    @Transactional
     public void deleteKeyWithAssociations(CryptographicKeyBasicModel key) {
         removeKeyWithAssociations(key.uuid());
     }
@@ -636,7 +633,6 @@ public class CryptographicKeyWriter {
      * @param itemsRead the key's items as the caller read them
      * @throws ValidationException when the key holds an item the caller did not read
      */
-    @Transactional
     public void deleteKeyWithAssociations(CryptographicKeyBasicModel key, Set<UUID> itemsRead) {
         Optional<CryptographicKey> locked = cryptographicKeyRepository.findForUpdateByUuid(key.uuid());
         if (locked.isPresent()) {
@@ -658,7 +654,6 @@ public class CryptographicKeyWriter {
      * @param itemStatesRead the state of each of the key's items as the caller read it
      * @throws ValidationException when an item was added, removed or changed its state since
      */
-    @Transactional
     public void removeFromInventoryAsRead(CryptographicKeyBasicModel key, Map<UUID, KeyState> itemStatesRead) {
         Optional<CryptographicKey> locked = cryptographicKeyRepository.findForUpdateByUuid(key.uuid());
         if (locked.isEmpty()) {
@@ -699,7 +694,6 @@ public class CryptographicKeyWriter {
      *
      * @param key model identifying the parent key to check
      */
-    @Transactional
     public void deleteKeyIfEmpty(CryptographicKeyBasicModel key) {
         Optional<CryptographicKey> lockedKey = cryptographicKeyRepository.findForUpdateByUuid(key.uuid());
         if (lockedKey.isPresent() && !cryptographicKeyItemRepository.existsByKeyUuid(key.uuid())) {
@@ -723,7 +717,6 @@ public class CryptographicKeyWriter {
      * @return number of existing items deleted, counting duplicate UUIDs only once
      * @throws ValidationException when a parent gained a token since the caller read it
      */
-    @Transactional
     public int deleteKeyItemsWithAssociations(List<UUID> keyItemUuids,
             List<? extends CryptographicKeyBasicModel> parentsRead) {
         if (keyItemUuids.isEmpty()) {
@@ -782,7 +775,6 @@ public class CryptographicKeyWriter {
      * @return {@code true} if the item was deleted; {@code false} if it did not exist
      * @throws ValidationException when the key gained a token since the caller read it
      */
-    @Transactional
     public boolean deleteKeyItem(CryptographicKeyBasicModel keyRead, UUID keyItemUuid) {
         requireTokenAsRead(keyRead);
         attributeEngine.deleteObjectAttributeContent(Resource.CRYPTOGRAPHIC_KEY, keyItemUuid);
@@ -803,7 +795,6 @@ public class CryptographicKeyWriter {
      * @param enabled requested enabled state
      * @return {@code true} if the item changed; {@code false} if it does not exist or already has the requested state
      */
-    @Transactional
     public boolean setKeyItemEnabled(UUID uuid, boolean enabled) {
         boolean hasChanged = cryptographicKeyItemRepository.updateEnabledIfChanged(uuid, enabled) > 0;
         if (hasChanged) {
@@ -820,7 +811,6 @@ public class CryptographicKeyWriter {
      * @param keyItemUuid UUID of the key item
      * @return {@code true} if the item was exportable and is no longer
      */
-    @Transactional
     public boolean disableKeyItemExport(UUID keyItemUuid) {
         boolean hasChanged = cryptographicKeyItemRepository.clearExportableIfSet(keyItemUuid) > 0;
         if (hasChanged) {
@@ -999,7 +989,7 @@ public class CryptographicKeyWriter {
      * @throws AttributeException if custom attribute processing fails
      */
     @Transactional(rollbackFor = Exception.class)
-    public CryptographicKeyFullModel update(UUID uuid, EditKeyRequestDto request, NameAndUuidDto owner,
+    public CryptographicKeyFullModel update(UUID uuid, @Sensitive EditKeyRequestDto request, NameAndUuidDto owner,
             SecurityResourceFilter customAttributePermissions) throws NotFoundException, AttributeException {
         CryptographicKey key = cryptographicKeyRepository
                 .findByUuid(uuid)

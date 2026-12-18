@@ -2,9 +2,8 @@ package com.otilm.core.service.scep.impl;
 
 import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
+import com.otilm.core.service.writer.Writer;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,13 +18,12 @@ import org.springframework.transaction.annotation.Transactional;
  * published) discards it again. A separate bean is required because {@code REQUIRES_NEW} advice is skipped on
  * self-invocation within the completing service.
  */
-@Component
+@Writer
 public class ScepRegistrationTrackingWriter {
 
-    private ScepTransactionRepository scepTransactionRepository;
+    private final ScepTransactionRepository scepTransactionRepository;
 
-    @Autowired
-    public void setScepTransactionRepository(ScepTransactionRepository scepTransactionRepository) {
+    public ScepRegistrationTrackingWriter(ScepTransactionRepository scepTransactionRepository) {
         this.scepTransactionRepository = scepTransactionRepository;
     }
 

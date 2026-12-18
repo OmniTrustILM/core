@@ -1,9 +1,9 @@
 package com.otilm.core.service.writer;
 
 import com.otilm.api.model.core.auth.Resource;
-import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.CommentRepository;
-import com.otilm.core.service.ResourceInternalService;
+import com.otilm.core.service.store.AdvisoryLocks;
+import com.otilm.core.service.store.ObjectExistenceStore;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,17 +20,21 @@ class CommentWriterTest {
     private CommentRepository commentRepository;
 
     @Mock
-    private ResourceInternalService resourceService;
+    private AdvisoryLocks advisoryLocks;
 
     @Mock
-    private ClusterOperationSynchronizer synchronizer;
+    private ObjectExistenceStore existenceStore;
 
     @Test
-    void purgingNoHostsTakesNoLockAndRunsNoStatement() {
-        CommentWriter writer = new CommentWriter(commentRepository, resourceService, synchronizer);
+    void takesNoLockAndRunsNoStatement_whenNoHostsArePurged() {
+        // given
+        CommentWriter writer = new CommentWriter(commentRepository, advisoryLocks, existenceStore);
 
-        assertThat(writer.deleteAllForObjects(Resource.CERTIFICATE, List.of())).isZero();
+        // when
+        int purged = writer.deleteAllForObjects(Resource.CERTIFICATE, List.of());
 
-        verifyNoInteractions(synchronizer, commentRepository);
+        // then
+        assertThat(purged).isZero();
+        verifyNoInteractions(advisoryLocks, commentRepository);
     }
 }

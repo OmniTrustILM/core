@@ -2,7 +2,6 @@ package com.otilm.core.service.writer;
 
 import com.otilm.core.dao.repository.KeyImportRepository;
 import java.time.OffsetDateTime;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -11,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
  * its rows only while it runs. It is a component of its own because the methods of {@link KeyImportWriter} join their
  * caller's transaction, and a batch must not.
  */
-@Component
+@Writer
 public class KeyImportRetentionWriter {
 
     private final KeyImportRepository keyImportRepository;

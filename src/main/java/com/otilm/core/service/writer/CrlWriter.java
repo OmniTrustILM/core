@@ -18,8 +18,6 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import org.hibernate.query.NativeQuery;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer bean for CRL and CRL-entry inserts.
@@ -37,7 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * @see CrlService
  */
-@Service
+@Writer
 public class CrlWriter {
 
     /** Rows one statement writes; at four parameters a row this stays far below PostgreSQL's parameter limit. */
@@ -84,7 +82,6 @@ public class CrlWriter {
      * The returned {@link CrlWrite#crlUuid()} is the row's, which for a new CRL differs from {@code crl.getUuid()} when
      * a concurrent writer inserted the row. Callers that need a fresh entity must refetch from the repository.
      */
-    @Transactional
     public CrlWrite persistCrlAndEntries(Crl crl, boolean isNewCrl, Iterable<CrlEntryData> entries,
             Date lastRevocationDate) {
         StoredCrlNumbers stored;
@@ -118,7 +115,6 @@ public class CrlWriter {
      *
      * @return whether the changes were applied
      */
-    @Transactional
     public boolean applyDeltaCrl(UUID crlUuid, String baseCrlNumber, Iterable<String> removeSerials,
             Iterable<CrlEntryData> upserts, String crlNumberDelta, Date nextUpdateDelta, Date lastRevocationDate) {
         StoredCrlNumbers stored = lockCrl(crlUuid);

@@ -1,4 +1,7 @@
 #
-#Fri Jun 05 18:13:24 CEST 2026
-methods\ that\ are\ annotated\ with\ @Modifying\ should\ only\ be\ called\ from\ classes\ in\ ..service.writer..=73ede010-447b-4223-95de-15077e7d1715
+#Fri Dec 18 07:56:06 CET 2026
+classes\ that\ are\ annotated\ with\ @Writer\ should\ depend\ on\ no\ Spring\ bean\ other\ than\ a\ @Store\ or\ a\ repository=a690b6e2-6815-4110-b5d1-a424e7cee7a7
+classes\ that\ reside\ in\ a\ package\ '..service.writer..'\ and\ are\ meta-annotated\ with\ @Component\ and\ are\ not\ annotations\ should\ be\ annotated\ with\ @Writer=d5fc4173-634c-44b3-8159-39b476ee32aa
+methods\ that\ are\ annotated\ with\ @Modifying\ should\ only\ be\ called\ from\ a\ @Writer\ or\ a\ @Store=8dbd0c6f-42fe-4223-b647-bccf50b3415d
+methods\ that\ are\ declared\ in\ classes\ that\ are\ annotated\ with\ @Writer\ and\ are\ public\ should\ be\ effectively\ @Transactional(REQUIRED)=ad874a91-966a-432c-b6ea-b7e1529de7b8
 no\ methods\ that\ are\ declared\ in\ classes\ that\ implement\ an\ *ExternalService\ interface\ should\ be\ annotated\ with\ @ExternalAuthorizationMissing=dc319b8f-4aa8-4995-960d-775b2144f2a2

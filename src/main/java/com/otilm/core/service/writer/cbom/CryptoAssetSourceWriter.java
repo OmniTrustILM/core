@@ -9,13 +9,12 @@ import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection.Observation
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.model.cbom.CertificateFactFields;
+import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Short transactional writes against {@code crypto_asset_source}, each of which also re-derives the owning asset's
@@ -50,7 +49,7 @@ import org.springframework.transaction.annotation.Transactional;
  * transaction, so acquiring it early costs a later acquisition nothing. {@code CbomAssetIngestService} is where that
  * wiring lives, and a unit test asserts the order rather than leaving it to an intermittent deadlock.
  */
-@Service
+@Writer
 public class CryptoAssetSourceWriter {
 
     private final CryptoAssetSourceRepository sourceRepository;
@@ -63,7 +62,6 @@ public class CryptoAssetSourceWriter {
     }
 
     /** Reads distinct certificate facts from current sources during the ingest's alias decision transaction. */
-    @Transactional
     public List<CertificateFactFields> retainedCertificateFacts(UUID assetUuid) {
         return sourceRepository.findCertificateFactsByAssetUuid(assetUuid);
     }
@@ -88,7 +86,6 @@ public class CryptoAssetSourceWriter {
      * @param occurrences every occurrence the CBOM reported; the unclipped count is stored, so the gap against the
      * retained evidence is the visible record that capping happened
      */
-    @Transactional
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             List<Map<String, Object>> occurrences, OffsetDateTime seenAt) {
         writeSource(assetUuid, cbomUuid, cryptoProperties,
@@ -107,7 +104,6 @@ public class CryptoAssetSourceWriter {
      * storable and capped ({@code ExtractedAsset.storedBomRefs}); stored whole under the same recency rule as the
      * payload, so a re-sync of an unchanged document rewrites rather than accumulates them
      */
-    @Transactional
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             List<Map<String, Object>> occurrences, int reportedOccurrences, List<String> bomRefs,
             OffsetDateTime seenAt) {
@@ -116,7 +112,6 @@ public class CryptoAssetSourceWriter {
     }
 
     /** Records the extracted source facts under the same observation recency rule as the retained evidence. */
-    @Transactional
     public void upsertSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             SourceObservation observation, List<String> bomRefs, OffsetDateTime seenAt) {
         writeSource(assetUuid, cbomUuid, cryptoProperties, observation, bomRefs, seenAt, null);
@@ -128,7 +123,6 @@ public class CryptoAssetSourceWriter {
     }
 
     /** Stores the digest's combined certificate facts with the same observation as the elected payload. */
-    @Transactional
     public void upsertCertificateSource(UUID assetUuid, UUID cbomUuid, Map<String, Object> cryptoProperties,
             ExtractedAsset source, OffsetDateTime seenAt) {
         writeSource(
@@ -188,7 +182,6 @@ public class CryptoAssetSourceWriter {
      *
      * @return 1 if a source row was removed, 0 if there was none
      */
-    @Transactional
     public int detachCbom(UUID assetUuid, UUID cbomUuid) {
         assetRepository.lockForSourceChange(assetUuid);
         int removed = sourceRepository.deleteForAssetAndCbom(assetUuid, cbomUuid);

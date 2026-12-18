@@ -8,8 +8,6 @@ import com.otilm.core.validation.certificate.X509CertificateValidator;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer bean for validation-result and OCSP-/CRL-driven state transitions on {@link Certificate}.
@@ -21,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
  * @see CertificateInternalService#validate(Certificate)
  * @see X509CertificateValidator
  */
-@Service
+@Writer
 public class CertificateValidationWriter {
 
     private final CertificateRepository certificateRepository;
@@ -31,13 +29,11 @@ public class CertificateValidationWriter {
         this.certificateRepository = certificateRepository;
     }
 
-    @Transactional
     public void applyValidationResult(UUID uuid, CertificateValidationStatus status, OffsetDateTime timestamp,
             String validationResultJson) {
         certificateRepository.updateValidationResult(uuid, status, timestamp, validationResultJson);
     }
 
-    @Transactional
     public int markRevokedIfStillIssued(UUID uuid) {
         return certificateRepository.transitionIssuedToRevoked(uuid);
     }
@@ -50,7 +46,6 @@ public class CertificateValidationWriter {
      * @return the number of rows updated by the revoke transition (1 if it happened, 0 if not), or 0 if
      * {@code attemptRevoke} is {@code false}
      */
-    @Transactional
     public int applyValidationResultAndMaybeRevoke(UUID uuid, CertificateValidationStatus status,
             OffsetDateTime timestamp, String validationResultJson, boolean attemptRevoke) {
         certificateRepository.updateValidationResult(uuid, status, timestamp, validationResultJson);

@@ -3,10 +3,8 @@ package com.otilm.core.service.writer;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-@Service
+@Writer
 public class SigningProfileWriter {
 
     private final SigningProfileVersionRepository signingProfileVersionRepository;
@@ -16,7 +14,6 @@ public class SigningProfileWriter {
         this.signingProfileVersionRepository = signingProfileVersionRepository;
     }
 
-    @Transactional
     public void deleteAllVersionsBySigningProfileUuid(UUID signingProfileUuid) {
         signingProfileVersionRepository.deleteAllBySigningProfileUuid(signingProfileUuid);
     }

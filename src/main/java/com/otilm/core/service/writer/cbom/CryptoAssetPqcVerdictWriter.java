@@ -1,33 +1,24 @@
 package com.otilm.core.service.writer.cbom;
 
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.cbom.asset.JsonColumnText;
 import com.otilm.core.cbom.pqc.PqcVerdictTransition;
 import com.otilm.core.cbom.pqc.PqcVerdictWrite;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.events.handlers.CryptoAssetPqcNotReadyEventHandler;
+import com.otilm.core.service.writer.Writer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * The sweep's batch write: one short transaction per batch.
- *
- * <p>
- * A separate bean because {@code TransactionalBoundaryArchTest} Rule D requires every public method of a
- * {@code @Service} in this package to be {@code REQUIRED}, and this one must not be. {@code SigningRecordWriter}
- * escapes Rule D only by being a {@code @Component}, so this is one too. It was also kept off {@code CryptoAssetWriter}
- * by {@code IdentityRulesetStampArchTest}, the tripwire that forced {@code IdentityRuleset.VERSION} to move when ingest
- * was wired; that tripwire fired in core#2073 and is gone.
- *
- * <p>
- * {@code REQUIRES_NEW} because a {@code REQUIRED} write would join the sweep's lock transaction and hold every row lock
- * until the sweep ended.
+ * The sweep's batch write, one transaction per batch. Each batch commits on its own, so its row locks are released
+ * while the sweep keeps its lock transaction open.
  */
-@Component
+@Writer
 public class CryptoAssetPqcVerdictWriter {
 
     private final CryptoAssetRepository assetRepository;
@@ -45,7 +36,7 @@ public class CryptoAssetPqcVerdictWriter {
      * whether the row it stamped as unevaluable is the one that landed before it can report having recorded it.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public List<UUID> applyStaleBatch(List<PqcVerdictWrite> batch) {
+    public List<UUID> applyStaleBatch(@Sensitive List<PqcVerdictWrite> batch) {
         List<UUID> written = new ArrayList<>(batch.size());
         for (PqcVerdictWrite write : batch) {
             if (apply(write) == 1) {
@@ -64,7 +55,7 @@ public class CryptoAssetPqcVerdictWriter {
      * @return true if the row was written, false if the guard refused it
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean applyStaleRow(PqcVerdictWrite write) {
+    public boolean applyStaleRow(@Sensitive PqcVerdictWrite write) {
         return apply(write) == 1;
     }
 

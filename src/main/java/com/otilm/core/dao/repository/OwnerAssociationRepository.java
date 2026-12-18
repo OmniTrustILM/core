@@ -20,6 +20,8 @@ public interface OwnerAssociationRepository extends JpaRepository<OwnerAssociati
 
     Long deleteByResourceAndObjectUuidInAndOwnerUuidNotNull(Resource resource, List<UUID> objectUuids);
 
+    Long deleteByResourceAndObjectUuidIn(Resource resource, List<UUID> objectUuids);
+
     /**
      * Returns those of {@code resources} with at least one object owned by {@code ownerUuid}, or assigned to one of
      * {@code groupUuids} (to any group when {@code allGroups}) and to none of {@code deniedGroupUuids}, since
