@@ -8,6 +8,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.scep.ScepProfile;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
+import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.util.PkiFixtures;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
@@ -31,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -103,7 +106,7 @@ class ScepServiceImplValidationStatusTest {
         // given
         CertificateDetail leaf = certificateDto(CertificateValidationStatus.FAILED);
         CertificateRepository repository = mock(CertificateRepository.class);
-        when(repository.findIssuedLeafValidation(UUID.fromString(leaf.getUuid())))
+        when(repository.findIssuedLeafValidation(eq(UUID.fromString(leaf.getUuid())), any()))
                 .thenReturn(Optional.of(new IssuedLeafValidation(recovered, null)));
         CertificateValidationStatusPoller poller = new CertificateValidationStatusPoller();
         poller.setCertificateRepository(repository);
@@ -129,14 +132,16 @@ class ScepServiceImplValidationStatusTest {
         PkiFixtures.Ca root = PkiFixtures.rootCa("CN=SCEP root");
         PkiFixtures.Ca issuer = PkiFixtures.intermediateCa(root, "CN=SCEP issuer");
         X509Certificate issued = PkiFixtures.clientCertificate(issuer);
-        Certificate leaf = storedCertificate(issued);
+        Certificate leaf = buildStoredCertificate(issued);
+        service.setCertificateService(mock(CertificateInternalService.class));
         when(validationStatusPoller.resolveOrKeep(any(CertificateDetail.class)))
                 .thenReturn(CertificateValidationStatus.FAILED);
         when(validationStatusPoller.resolveFailedLeafForDelivery(leaf.getUuid()))
                 .thenReturn(Optional.of(CertificateValidationStatus.FAILED));
         InventoryIssuerPathFinder finder = mock(InventoryIssuerPathFinder.class);
         when(finder.findCompleteIssuerPath(leaf))
-                .thenReturn(List.of(storedCertificate(issuer.certificate()), storedCertificate(root.certificate())));
+                .thenReturn(List
+                        .of(buildStoredCertificate(issuer.certificate()), buildStoredCertificate(root.certificate())));
         service.setIssuerPathFinder(finder);
 
         // when
@@ -145,6 +150,32 @@ class ScepServiceImplValidationStatusTest {
         // then
         assertThat(chain)
                 .containsExactlyElementsOf(List.of(issued, issuer.certificate(), root.certificate()).subList(0, size));
+    }
+
+    @Test
+    void refusesCaInclusiveDelivery_whenCertificateAccessIsDenied() throws Exception {
+        // given
+        ScepProfile profile = new ScepProfile();
+        profile.setIncludeCaCertificate(true);
+        ReflectionTestUtils.setField(service, "scepProfile", profile);
+        PkiFixtures.Ca root = PkiFixtures.rootCa("CN=SCEP root");
+        Certificate leaf = buildStoredCertificate(PkiFixtures.clientCertificate(root));
+        when(validationStatusPoller.resolveOrKeep(any(CertificateDetail.class)))
+                .thenReturn(CertificateValidationStatus.FAILED);
+        when(validationStatusPoller.resolveFailedLeafForDelivery(leaf.getUuid()))
+                .thenReturn(Optional.of(CertificateValidationStatus.FAILED));
+        InventoryIssuerPathFinder finder = mock(InventoryIssuerPathFinder.class);
+        when(finder.findCompleteIssuerPath(leaf)).thenReturn(List.of(buildStoredCertificate(root.certificate())));
+        service.setIssuerPathFinder(finder);
+        CertificateInternalService certificates = mock(CertificateInternalService.class);
+        when(certificates.getCertificateEntity(leaf.getSecuredUuid())).thenThrow(new AccessDeniedException("Denied"));
+        service.setCertificateService(certificates);
+
+        // when
+        ThrowingCallable deliver = () -> ReflectionTestUtils.invokeMethod(service, "getIssuedCertificateChain", leaf);
+
+        // then
+        assertThatThrownBy(deliver).isInstanceOf(AccessDeniedException.class);
     }
 
     @Test
@@ -210,7 +241,7 @@ class ScepServiceImplValidationStatusTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static Certificate storedCertificate(X509Certificate certificate) throws Exception {
+    private static Certificate buildStoredCertificate(X509Certificate certificate) throws Exception {
         String content = Base64.getEncoder().encodeToString(certificate.getEncoded());
         return aCertificate()
                 .withUuid(UUID.randomUUID())

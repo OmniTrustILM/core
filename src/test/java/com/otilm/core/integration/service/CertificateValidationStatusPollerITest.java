@@ -6,15 +6,22 @@ import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.certificate.X509CertificateDetail;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
+import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.PkiFixtures;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -50,6 +57,10 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
     @Autowired
     private CertificateValidationStatusPoller poller;
     @Autowired
+    private InventoryIssuerPathFinder issuerPathFinder;
+    @Autowired
+    private CertificateInternalService certificateService;
+    @Autowired
     private CertificateRepository certificateRepository;
     @Autowired
     private EntityManagerFactory entityManagerFactory;
@@ -71,6 +82,51 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
     void unbindRequestEntityManager() {
         TransactionSynchronizationManager.unbindResource(entityManagerFactory);
         requestEntityManager.close();
+    }
+
+    @Test
+    void rejectsDelivery_whenIssuerRevalidationCommitsAfterTheRequestLoadedIt() throws Exception {
+        // given
+        var root = PkiFixtures.rootCa("CN=Revalidated issuer");
+        var issuer = X509CertificateEntity.from(certificateService.createCertificateEntity(root.certificate()));
+        issuer.setTrustedCa(true);
+        issuer.setValidationStatus(CertificateValidationStatus.VALID);
+        UUID issuerUuid = certificateRepository.save(issuer).getUuid();
+        Certificate leaf = certificateService.createCertificateEntity(PkiFixtures.clientCertificate(root));
+        Certificate loaded = requestEntityManager.find(Certificate.class, issuerUuid);
+
+        // when
+        List<Certificate> original = issuerPathFinder.findCompleteIssuerPath(leaf);
+        CompletableFuture
+                .runAsync(() -> new TransactionTemplate(transactionManager)
+                        .executeWithoutResult(status -> certificateRepository
+                                .findByUuid(issuerUuid)
+                                .orElseThrow()
+                                .setValidationStatus(CertificateValidationStatus.FAILED)))
+                .join();
+        List<Certificate> current = issuerPathFinder.findCompleteIssuerPath(leaf);
+
+        // then
+        assertThat(original).containsExactly(loaded);
+        assertThat(loaded.getValidationStatus()).isEqualTo(CertificateValidationStatus.VALID);
+        assertThat(current).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-120, -60", "60, 120"})
+    void rejectsDelivery_whenStoredValidityResultIsOutsideCurrentWindow(long startSeconds, long endSeconds) {
+        // given
+        Certificate leaf = storeFailedLeaf(false, CertificateState.ISSUED, CertificateSubjectType.END_ENTITY);
+        Instant now = Instant.now();
+        leaf.setNotBefore(Date.from(now.plusSeconds(startSeconds)));
+        leaf.setNotAfter(Date.from(now.plusSeconds(endSeconds)));
+        certificateRepository.saveAndFlush(leaf);
+
+        // when
+        Optional<CertificateValidationStatus> delivery = poller.resolveFailedLeafForDelivery(leaf.getUuid());
+
+        // then
+        assertThat(delivery).isEmpty();
     }
 
     @Test
@@ -184,7 +240,8 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
         Certificate ineligible = storeFailedLeaf(archived, state, subjectType);
 
         // when
-        Optional<IssuedLeafValidation> snapshot = certificateRepository.findIssuedLeafValidation(ineligible.getUuid());
+        Optional<IssuedLeafValidation> snapshot = certificateRepository
+                .findIssuedLeafValidation(ineligible.getUuid(), new Date());
 
         // then
         assertThat(snapshot).isEmpty();
@@ -210,6 +267,8 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
                         .withState(state)
                         .withSubjectType(subjectType)
                         .withArchived(archived)
+                        .withNotBefore(Date.from(Instant.now().minusSeconds(60)))
+                        .withNotAfter(Date.from(Instant.now().plusSeconds(3600)))
                         .withValidationStatus(CertificateValidationStatus.FAILED)
                         .withCertificateValidationResult(onlyRevocationFailed)
                         .build());

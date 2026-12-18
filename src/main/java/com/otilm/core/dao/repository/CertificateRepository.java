@@ -11,6 +11,7 @@ import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.repository.custom.CustomCertificateRepository;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -374,8 +375,9 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
             WHERE c.uuid = :uuid AND c.archived = false
               AND c.state = com.otilm.api.model.core.certificate.CertificateState.ISSUED
               AND c.subjectType = com.otilm.api.model.core.certificate.CertificateSubjectType.END_ENTITY
+              AND :now BETWEEN c.notBefore AND c.notAfter
             """)
-    Optional<IssuedLeafValidation> findIssuedLeafValidation(@Param("uuid") UUID uuid);
+    Optional<IssuedLeafValidation> findIssuedLeafValidation(@Param("uuid") UUID uuid, @Param("now") Date now);
 
     /**
      * Reads the base64 content of the certificate by UUID while its request has the given fingerprint, without loading

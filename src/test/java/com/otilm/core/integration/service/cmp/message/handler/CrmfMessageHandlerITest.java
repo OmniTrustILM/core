@@ -282,21 +282,21 @@ class CrmfMessageHandlerITest extends BaseSpringBootTest {
         String unavailableCrl = LoopbackWireMock.url(mockServer) + "/unavailable.crl";
         X509Certificate certificate = PkiFixtures.clientCertificate(issuer, RevocationSources.crl(unavailableCrl));
         Certificate leaf = certificateRepository.save(certificateService.createCertificateEntity(certificate));
-        TestTransaction.flagForCommit();
-        TestTransaction.end();
-        certificateService.validate(leaf);
-        TestTransaction.start();
-        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
         PKIBody body = CmpTestUtil.createCrmfBody(CmpTestUtil.generateKeyPairEC(), 123456789L);
         PKIMessage request = CmpTestUtil.createMacBasedMessage("782", sharedSecret, body).toASN1Structure();
         given(pollFeature.pollCertificate(any(), any(), any(), any())).willReturn(new PollResult.Reached(leaf));
 
         // when
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        certificateService.validate(leaf);
+        TestTransaction.start();
         PKIMessage response = testedHandler
                 .handle(request, new Mobile3gppProfileContext(cmpProfileMacPrt, raProfile, request,
                         certificateKeyService, null, null));
 
         // then
+        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
         CertRepMessage reply = (CertRepMessage) response.getBody().getContent();
         assertThat(reply.getResponse()[0]
                 .getCertifiedKeyPair()

@@ -348,8 +348,9 @@ class X509RevocationResultITest extends BaseSpringBootTest {
         // then
         assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(INVALID);
         assertThat(result.getResultStatus()).isEqualTo(INVALID);
-        assertThat(repository.findByUuid(storedRoot.getUuid()).orElseThrow().getState())
-                .isEqualTo(CertificateState.REVOKED);
+        Certificate afterChildValidation = repository.findByUuid(storedRoot.getUuid()).orElseThrow();
+        assertThat(afterChildValidation.getState()).isEqualTo(CertificateState.REVOKED);
+        assertThat(afterChildValidation.getValidationStatus()).isEqualTo(VALID);
     }
 
     @Test

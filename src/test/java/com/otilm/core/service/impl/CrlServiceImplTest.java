@@ -188,6 +188,25 @@ class CrlServiceImplTest {
     class StoredCrlFallback {
 
         @Test
+        void failsCrlCheck_whenExpiredBaseCannotBeRefreshedWithoutAUrl() throws Exception {
+            // given
+            GeneralName directory = new GeneralName(new X500Name(ISSUER_DN));
+            DistributionPoint point = new DistributionPoint(new DistributionPointName(new GeneralNames(directory)),
+                    null, null);
+            X509Certificate certificate = selfSignedCertificateWithPoints(null,
+                    new CRLDistPoint(new DistributionPoint[]{point}));
+            Crl expired = currentBaseCrl();
+            expired.setNextUpdate(Date.from(Instant.now().minus(Duration.ofDays(1))));
+            storedRow.set(expired);
+
+            // when
+            ThrowingCallable check = () -> crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThatThrownBy(check).isInstanceOf(IOException.class).hasMessageContaining("expired");
+        }
+
+        @Test
         void keepsCertificateRevoked_whenPermitWaitTimesOutAndStoredCrlListsIt() throws Exception {
             // given
             X509Certificate certificate = selfSignedCertificate(true);
@@ -895,10 +914,15 @@ class CrlServiceImplTest {
     /** Names the delta CRL at {@code deltaCrlUrl} unless it is {@code null}. */
     private static X509Certificate selfSignedCertificateWithDeltaCrl(String deltaCrlUrl, String... crlUrls)
             throws Exception {
+        return selfSignedCertificateWithPoints(deltaCrlUrl, distributionPoints(crlUrls));
+    }
+
+    private static X509Certificate selfSignedCertificateWithPoints(String deltaCrlUrl, CRLDistPoint points)
+            throws Exception {
         X500Name name = new X500Name(ISSUER_DN);
         X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(name, BigInteger.ONE, new Date(0),
                 Date.from(Instant.parse("9999-12-31T23:59:59Z")), name, issuerKeyPair.getPublic());
-        builder.addExtension(Extension.cRLDistributionPoints, false, distributionPoints(crlUrls));
+        builder.addExtension(Extension.cRLDistributionPoints, false, points);
         if (deltaCrlUrl != null) {
             builder.addExtension(Extension.freshestCRL, false, distributionPoints(deltaCrlUrl));
         }

@@ -203,6 +203,9 @@ public class CrlServiceImpl implements CrlService {
         } else if (isBaseCrlDue(crl)) {
             refreshExistingCrl(crl, crlDistributionPoints, issuerDn, issuerSerialNumber, caCertificateUuid, read,
                     BigInteger.ZERO);
+            if (isBaseCrlDue(crl)) {
+                throw new IOException("The cached base CRL is still expired after refresh");
+            }
         }
 
         if (crl != null && certificate.getExtensionValue(Extension.freshestCRL.getId()) != null && isDeltaCrlDue(crl)) {

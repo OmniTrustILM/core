@@ -951,6 +951,10 @@ public class ScepServiceImpl implements ScepExternalService {
         List<X509Certificate> chain = new ArrayList<>();
         chain.add(parseResponseCertificate(certificate.getCertificateContent().getContent()));
         if (status == CertificateValidationStatus.FAILED) {
+            if (includeCa) {
+                // Apply the same certificate and RA profile authorization as getCertificateChain.
+                certificateService.getCertificateEntity(certificate.getSecuredUuid());
+            }
             // The profile CA and the actual issuer can differ. Check the entire path even for a leaf-only response.
             List<Certificate> issuers;
             try {

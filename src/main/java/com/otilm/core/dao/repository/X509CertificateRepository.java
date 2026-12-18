@@ -1,5 +1,7 @@
 package com.otilm.core.dao.repository;
 
+import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import java.util.List;
 import java.util.Optional;
@@ -17,6 +19,17 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public interface X509CertificateRepository extends CertificateBaseRepository<X509CertificateEntity> {
+
+    /** Read mutable issuer attributes together, even if the request has already loaded the profile CA. */
+    record IssuerEligibility(CertificateValidationStatus status, CertificateState state, Boolean trustedCa) {
+    }
+
+    @Query("""
+            SELECT new com.otilm.core.dao.repository.X509CertificateRepository$IssuerEligibility(
+                c.validationStatus, c.state, c.trustedCa)
+            FROM X509CertificateEntity c WHERE c.uuid = :uuid
+            """)
+    Optional<IssuerEligibility> findIssuerEligibility(@Param("uuid") UUID uuid);
 
     @EntityGraph(attributePaths = {"certificateContent"})
     List<X509CertificateEntity> findBySubjectDnNormalized(String subjectDnNormalized);

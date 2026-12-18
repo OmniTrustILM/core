@@ -61,6 +61,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -144,9 +145,8 @@ class PollReqMessageHandlerTest {
         configuration = configurationWithMockedProtection();
         Certificate certificate = certificateInState(CertificateState.ISSUED);
         PkiFixtures.Ca root = PkiFixtures.rootCa("CN=Poll issuer");
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(PkiFixtures.clientCertificate(root).getEncoded()));
-        certificate.setCertificateContent(content);
+        String encodedLeaf = Base64.getEncoder().encodeToString(PkiFixtures.clientCertificate(root).getEncoded());
+        certificate.setCertificateContent(aCertificateContent().withContent(encodedLeaf).build());
         certificate.setValidationStatus(CertificateValidationStatus.FAILED);
         X509CertificateDetail issuer = new X509CertificateDetail();
         issuer.setUuid(UUID.randomUUID().toString());

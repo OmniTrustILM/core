@@ -7,6 +7,7 @@ import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
 import com.otilm.core.util.MetaDefinitions;
+import java.util.Date;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Optional;
@@ -141,7 +142,7 @@ public class CertificateValidationStatusPoller {
     @Transactional(readOnly = true)
     public Optional<CertificateValidationStatus> resolveFailedLeafForDelivery(UUID uuid) {
         return certificateRepository
-                .findIssuedLeafValidation(uuid)
+                .findIssuedLeafValidation(uuid, new Date())
                 .filter(leaf -> leaf.status() == CertificateValidationStatus.VALID
                         || leaf.status() == CertificateValidationStatus.EXPIRING
                         || (leaf.status() == CertificateValidationStatus.FAILED && leaf.checks() != null

@@ -89,10 +89,6 @@ public class X509CertificateValidator implements ICertificateValidator {
             CertificateValidationStatus revocation = combineRevocationStatus(
                     validationOutput.get(CertificateValidationCheck.OCSP_VERIFICATION).getStatus(),
                     validationOutput.get(CertificateValidationCheck.CRL_VERIFICATION).getStatus());
-            // An unavailable responder cannot clear an issuer's recorded revocation.
-            if (i > 0 && current.getState() == CertificateState.REVOKED) {
-                revocation = CertificateValidationStatus.REVOKED;
-            }
             CertificateValidationStatus pathStatus = calculatePathStatus(validationOutput, revocation, trustedRoot);
             CertificateValidationStatus validity = validationOutput
                     .get(CertificateValidationCheck.CERTIFICATE_VALIDITY)
@@ -105,6 +101,10 @@ public class X509CertificateValidator implements ICertificateValidator {
                     revocation == CertificateValidationStatus.REVOKED);
 
             previousCertStatus = i == 0 ? resultStatus : pathStatus;
+            // A recorded revocation disqualifies this issuer without changing the result of its own checks.
+            if (i > 0 && current.getState() == CertificateState.REVOKED) {
+                previousCertStatus = CertificateValidationStatus.REVOKED;
+            }
             x509IssuerCertificate = x509Certificate;
         }
 

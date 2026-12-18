@@ -213,18 +213,19 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
             throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure, "certificate diverted to "
                     + currentState + " while waiting for ISSUED — operation no longer in progress");
         }
-        if (configuration.getSubmittedRequestUuid() != null) {
-            requireSubmittedRequestHeld(tid, request, configuration, requestedCert.getUuid());
-        }
         Certificate polledCert = ((PollResult.Reached) pollResult).certificate();
+        UUID submittedRequestUuid = configuration.getSubmittedRequestUuid() == null
+                ? polledCert.getCertificateRequestUuid()
+                : requireSubmittedRequestHeld(tid, request, configuration, requestedCert.getUuid());
 
         // Record issuance before building the response so a delivery error still has a transaction.
         CmpTransactionState trxState = transactionStateForRequestBodyType(tid, msgBodyType,
                 request.getBody().getType());
-        cmpTransactionService
-                .save(cmpTransactionService
-                        .createTransactionEntity(tid.toString(), configuration.getCmpProfile(),
-                                polledCert.getUuid().toString(), trxState, request.getBody().getType()));
+        CmpTransaction transaction = cmpTransactionService
+                .createTransactionEntity(tid.toString(), configuration.getCmpProfile(), polledCert.getUuid().toString(),
+                        trxState, request.getBody().getType());
+        transaction.setCertificateRequestUuid(submittedRequestUuid);
+        cmpTransactionService.save(transaction);
 
         // -- parse polled certificate (as X509)
         X509Certificate parsedCert = parseCertificate(tid, bodyType, polledCert);

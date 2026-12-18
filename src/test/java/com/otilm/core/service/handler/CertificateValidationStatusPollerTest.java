@@ -19,6 +19,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -67,7 +68,7 @@ class CertificateValidationStatusPollerTest {
                 }
                 """.formatted(chain, ocsp, crl);
         var failed = new IssuedLeafValidation(CertificateValidationStatus.FAILED, checks);
-        when(certificateRepository.findIssuedLeafValidation(uuid)).thenReturn(Optional.of(failed));
+        when(certificateRepository.findIssuedLeafValidation(eq(uuid), any())).thenReturn(Optional.of(failed));
 
         // when
         Optional<CertificateValidationStatus> delivery = poller.resolveFailedLeafForDelivery(uuid);
@@ -82,7 +83,7 @@ class CertificateValidationStatusPollerTest {
         // given
         UUID uuid = UUID.randomUUID();
         var failed = new IssuedLeafValidation(CertificateValidationStatus.FAILED, json);
-        when(certificateRepository.findIssuedLeafValidation(uuid)).thenReturn(Optional.of(failed));
+        when(certificateRepository.findIssuedLeafValidation(eq(uuid), any())).thenReturn(Optional.of(failed));
 
         // when
         Optional<CertificateValidationStatus> delivery = poller.resolveFailedLeafForDelivery(uuid);

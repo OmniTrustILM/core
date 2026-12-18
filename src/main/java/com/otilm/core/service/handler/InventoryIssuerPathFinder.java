@@ -244,12 +244,14 @@ public class InventoryIssuerPathFinder {
      * Whether the stored record lets the signer be sent as an issuer: not revoked, found valid, and trusted as
      * {@link CaIssuerCheck#trustRefusalOf} reads its mark.
      */
-    private static boolean isUsable(Signer signer) {
-        Certificate certificate = signer.certificate();
-        boolean foundValid = certificate.getValidationStatus() == CertificateValidationStatus.VALID
-                || certificate.getValidationStatus() == CertificateValidationStatus.EXPIRING;
-        return foundValid && certificate.getState() != CertificateState.REVOKED && CaIssuerCheck
-                .trustRefusalOf(signer.x509(), X509CertificateEntity.from(certificate).getTrustedCa()) == null;
+    private boolean isUsable(Signer signer) {
+        return x509CertificateRepository
+                .findIssuerEligibility(signer.certificate().getUuid())
+                .filter(issuer -> issuer.state() != CertificateState.REVOKED)
+                .filter(issuer -> issuer.status() == CertificateValidationStatus.VALID
+                        || issuer.status() == CertificateValidationStatus.EXPIRING)
+                .filter(issuer -> CaIssuerCheck.trustRefusalOf(signer.x509(), issuer.trustedCa()) == null)
+                .isPresent();
     }
 
     private static X509Certificate parseOrNull(Certificate certificate) {
