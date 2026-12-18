@@ -44,6 +44,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class AcmeAccountServiceITest extends BaseSpringBootTest {
 
@@ -152,6 +153,23 @@ class AcmeAccountServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(1, dto.getFailedOrders());
         Assertions.assertEquals(1, dto.getValidOrders());
 
+    }
+
+    @Test
+    void countsExpiredOrdersWithoutWritingTheAccount_whenAccountIsViewed() throws Exception {
+        // given
+        createExpiredOrder(OrderStatus.PENDING);
+        long versionBefore = acmeAccountRepository.findByUuid(acmeAccount.getUuid()).orElseThrow().getVersionLock();
+
+        // when
+        AcmeAccountResponseDto viewed = acmeAccountService
+                .getAcmeAccount(acmeAccount.getAcmeProfile().getSecuredParentUuid(), acmeAccount.getSecuredUuid());
+
+        // then
+        assertThat(viewed.getFailedOrders()).isEqualTo(1);
+        AcmeAccount stored = acmeAccountRepository.findByUuid(acmeAccount.getUuid()).orElseThrow();
+        assertThat(stored.getFailedOrders()).isEqualTo(1);
+        assertThat(stored.getVersionLock()).isEqualTo(versionBefore);
     }
 
     private void createExpiredOrder(OrderStatus status) {
