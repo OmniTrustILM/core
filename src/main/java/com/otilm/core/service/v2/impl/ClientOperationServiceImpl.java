@@ -2989,7 +2989,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!isApproved) {
             certificateService.checkRenewPermissions();
         }
-        Certificate certificate = validateNewCertificateForOperation(certificateUuid);
+        if (!claimSuccessor(certificateUuid, CertificateEvent.RENEW, "renew")) {
+            return;
+        }
+        Certificate certificate = certificateRepository
+                .findWithAssociationsByUuid(certificateUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
         CertificateRelation certificateRelation = certificateRelationRepository
                 .findFirstByIdSuccessorCertificateUuidAndRelationTypeOrderByCreatedAtAsc(certificateUuid,
                         CertificateRelationType.PENDING)
@@ -3008,14 +3013,6 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         additionalInformation.put(NEW_CERTIFICATE_UUID_DETAIL, certificate.getUuid());
         boolean connectorAccepted = false;
         try {
-            // Move the new certificate to PENDING_ISSUE before calling the connector so every path
-            // (sync 200 or async 202) reaches issueRequestedCertificate / the poll cycle from a
-            // uniform PENDING_ISSUE state via the state machine.
-            certificate.setPendingIssueClaimedAt(OffsetDateTime.now(ZoneOffset.UTC));
-            stateMachine
-                    .transition(certificate, CertificateState.PENDING_ISSUE, CertificateEvent.ISSUE,
-                            CERTIFICATE_REQUESTED_EVENT_MESSAGE);
-
             AuthorityProviderAdapter adapter = adapterFactory.forAuthority(raProfile.getAuthorityInstanceReference());
             AdapterOperationResult renewResult = adapter.renew(oldCertificate, certificate, request);
             connectorAccepted = true;
@@ -3260,7 +3257,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!isApproved) {
             certificateService.checkRenewPermissions();
         }
-        Certificate certificate = validateNewCertificateForOperation(certificateUuid);
+        if (!claimSuccessor(certificateUuid, CertificateEvent.REKEY, "rekey")) {
+            return;
+        }
+        Certificate certificate = certificateRepository
+                .findWithAssociationsByUuid(certificateUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
 
         CertificateRelation certificateRelation = certificateRelationRepository
                 .findFirstByIdSuccessorCertificateUuidAndRelationTypeOrderByCreatedAtAsc(certificateUuid,
@@ -3279,14 +3281,6 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         additionalInformation.put(NEW_CERTIFICATE_UUID_DETAIL, certificate.getUuid());
         boolean connectorAccepted = false;
         try {
-            // Move the new certificate to PENDING_ISSUE before calling the connector so every path
-            // (sync 200 or async 202) reaches issueRequestedCertificate / the poll cycle from a
-            // uniform PENDING_ISSUE state via the state machine.
-            certificate.setPendingIssueClaimedAt(OffsetDateTime.now(ZoneOffset.UTC));
-            stateMachine
-                    .transition(certificate, CertificateState.PENDING_ISSUE, CertificateEvent.ISSUE,
-                            CERTIFICATE_REQUESTED_EVENT_MESSAGE);
-
             AuthorityProviderAdapter adapter = adapterFactory.forAuthority(raProfile.getAuthorityInstanceReference());
             // Rekey reaches the connector as a renew. An uploaded CSR is the operator's own statement of identity,
             // so it has to travel with the call; a CSR regenerated from the predecessor carries none.
@@ -3746,37 +3740,113 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         return oldCertificate;
     }
 
-    private Certificate validateNewCertificateForOperation(UUID certificateUuid) throws NotFoundException {
-        final Certificate certificate = certificateRepository
-                .findWithAssociationsByUuid(certificateUuid)
-                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
-        if (certificate.isArchived()) {
-            throw new ValidationException(ValidationError
-                    .create(String
-                            .format("Cannot issue requested certificate that has been archived. Certificate: %s",
-                                    certificate.toStringShort())));
-        }
-        if (certificate.getState() != CertificateState.REQUESTED
-                && certificate.getState() != CertificateState.PENDING_APPROVAL) {
-            throw new ValidationException(ValidationError
-                    .create(String
-                            .format("Cannot issue requested certificate in state %s. Certificate: %s",
-                                    certificate.getState().getLabel(), certificate)));
-        }
-        if (certificate.getRaProfile() == null) {
-            throw new ValidationException(ValidationError
-                    .create(String
-                            .format("Cannot issue requested certificate with no RA Profile associated. Certificate: %s",
-                                    certificate)));
-        }
-        if (certificate.getCertificateRequest() == null) {
-            throw new ValidationException(ValidationError
-                    .create(String
-                            .format("Cannot issue requested certificate with no certificate request set. Certificate: %s",
-                                    certificate)));
-        }
+    /**
+     * Claims the successor of a renewal or rekey for its action: under the successor's row lock, in a transaction that
+     * commits before the authority is called, it moves the successor to PENDING_ISSUE. Of several deliveries of one
+     * action only the first finds the successor claimable. A predecessor that since the request was archived or is no
+     * longer issued (revoked, or with a revocation pending) fails the successor instead.
+     *
+     * @param operation how the operation is called in the claim's log lines and failure messages
+     * @return false when the successor is no longer claimable, which leaves this action nothing to do
+     * @throws CertificateOperationException when the predecessor can no longer be replaced, or the claim failed
+     * unexpectedly, whose cause stays out of the message
+     */
+    private boolean claimSuccessor(UUID successorUuid, CertificateEvent event, String operation)
+            throws NotFoundException, CertificateOperationException {
+        String refusal;
+        TransactionStatus tx = transactionManager.getTransaction(new DefaultTransactionDefinition());
+        try {
+            Certificate successor = certificateRepository
+                    .findAndLockWithAssociationsByUuid(successorUuid)
+                    .orElseThrow(() -> new NotFoundException(Certificate.class, successorUuid));
+            if (successor.isArchived()) {
+                throw new ValidationException(ValidationError
+                        .create(String
+                                .format("Cannot issue requested certificate that has been archived. Certificate: %s",
+                                        successor.toStringShort())));
+            }
+            if (successor.getState() != CertificateState.REQUESTED
+                    && successor.getState() != CertificateState.PENDING_APPROVAL) {
+                logger
+                        .info("Certificate {} in state {} is not claimable for its {}; another delivery of the action claimed it or it was closed — skipping",
+                                successorUuid, successor.getState().getLabel(), operation);
+                transactionManager.commit(tx);
+                return false;
+            }
+            if (successor.getRaProfile() == null) {
+                throw new ValidationException(ValidationError
+                        .create(String
+                                .format("Cannot issue requested certificate with no RA Profile associated. Certificate: %s",
+                                        successor)));
+            }
+            if (successor.getCertificateRequest() == null) {
+                throw new ValidationException(ValidationError
+                        .create(String
+                                .format("Cannot issue requested certificate with no certificate request set. Certificate: %s",
+                                        successor)));
+            }
+            UUID predecessorUuid = certificateRelationRepository
+                    .findFirstByIdSuccessorCertificateUuidAndRelationTypeOrderByCreatedAtAsc(successorUuid,
+                            CertificateRelationType.PENDING)
+                    .orElseThrow(() -> new NotFoundException(
+                            "No certificate renewal relation has been found for certificate with UUID %s"
+                                    .formatted(successorUuid)))
+                    .getId()
+                    .getPredecessorCertificateUuid();
+            Certificate predecessor = certificateRepository
+                    .findByUuid(predecessorUuid)
+                    .orElseThrow(() -> new NotFoundException(Certificate.class, predecessorUuid));
 
-        return certificate;
+            refusal = refusalToReplace(predecessor);
+            if (refusal == null) {
+                successor.setPendingIssueClaimedAt(OffsetDateTime.now(ZoneOffset.UTC));
+                stateMachine
+                        .transition(successor, CertificateState.PENDING_ISSUE, CertificateEvent.ISSUE,
+                                CERTIFICATE_REQUESTED_EVENT_MESSAGE);
+            } else {
+                handleFailedOrRejectedEvent(successor, predecessorUuid, CertificateState.FAILED, event,
+                        successorDetails(successorUuid), refusal);
+            }
+            transactionManager.commit(tx);
+        } catch (NotFoundException | ValidationException e) {
+            rollbackClaim(tx, successorUuid);
+            throw e;
+        } catch (RuntimeException e) {
+            rollbackClaim(tx, successorUuid);
+            logger
+                    .error("Failed to claim certificate {} for its {}", successorUuid, operation,
+                            RedactedFailure.forLog(e));
+            throw new CertificateOperationException("Failed to %s certificate with UUID %s: %s"
+                    .formatted(operation, successorUuid, propagatedReason(e, INTERNAL_ERROR)));
+        }
+        if (refusal != null) {
+            throw new CertificateOperationException(
+                    "Failed to %s certificate with UUID %s: %s".formatted(operation, successorUuid, refusal));
+        }
+        return true;
+    }
+
+    /** Rolls a failed claim back; a failing rollback is logged, so the claim's own failure is the one reported. */
+    private void rollbackClaim(TransactionStatus tx, UUID successorUuid) {
+        if (tx.isCompleted()) {
+            return;
+        }
+        try {
+            transactionManager.rollback(tx);
+        } catch (RuntimeException rollbackFailure) {
+            logger.error("Failed to roll back the claim of certificate {}", successorUuid, rollbackFailure);
+        }
+    }
+
+    /** Why the certificate can no longer be renewed or rekeyed, or null when it still can. */
+    private static String refusalToReplace(Certificate predecessor) {
+        if (predecessor.isArchived()) {
+            return "The certificate to replace is archived";
+        }
+        if (predecessor.getState() != CertificateState.ISSUED) {
+            return "The certificate to replace is no longer issued";
+        }
+        return null;
     }
 
     @Override
