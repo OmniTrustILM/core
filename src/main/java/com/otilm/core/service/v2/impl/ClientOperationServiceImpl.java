@@ -54,6 +54,7 @@ import com.otilm.api.model.core.v2.ClientCertificateRenewRequestDto;
 import com.otilm.api.model.core.v2.ClientCertificateRequestDto;
 import com.otilm.api.model.core.v2.ClientCertificateRevocationDto;
 import com.otilm.api.model.core.v2.OperationSupport;
+import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.CertificateRequestAttributeProjector;
 import com.otilm.core.attribute.engine.AttributeContentPurpose;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -214,6 +215,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * wording must fit all of them.
      */
     private static final String CERTIFICATE_REQUESTED_EVENT_MESSAGE = "Certificate requested";
+    private static final String REQUEST_NOT_COMPLIANT = "Certificate request is not compliant";
     private static final String NEW_CERTIFICATE_UUID_DETAIL = "New Certificate UUID";
     private static final String CANCEL_PROCEEDED_LOCALLY_SUFFIX = "); proceeded with local cancel";
     private static final String INTERNAL_ERROR = "internal error";
@@ -890,13 +892,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     /**
-     * Checks the new request's compliance. A check that fails fails the certificate if it is still REQUESTED and is
-     * rethrown: only a publish can have handed the certificate to its issue action.
+     * If checking compliance throws, mark the certificate FAILED while it is still REQUESTED and rethrow.
      */
     private boolean isRequestNotCompliantOrFail(UUID certificateUuid, UUID certificateRequestUuid)
             throws NotFoundException {
         try {
-            return isRequestNotCompliant(certificateUuid, certificateRequestUuid, CertificateEvent.ISSUE);
+            return rejectNonCompliantRequest(certificateUuid, certificateRequestUuid, CertificateEvent.ISSUE);
         } catch (NotFoundException | RuntimeException e) {
             failIfStillRequested(certificateUuid, Issuance.ISSUE, e, "checking the compliance of the request failed");
             throw e;
@@ -2332,26 +2333,46 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         };
     }
 
-    private boolean isRequestNotCompliant(UUID certificateUuid, UUID certificateRequestUuid,
-            CertificateEvent certificateEvent) throws NotFoundException {
-        // check for compliance of certificate request
+    private boolean requestFailsCompliance(UUID certificateUuid, UUID certificateRequestUuid) throws NotFoundException {
         logger.debug("Checking compliance of certificate request for certificate {}", certificateUuid);
         complianceService
                 .checkResourceObjectsComplianceValidationAsSystem(Resource.CERTIFICATE, List.of(certificateUuid));
         complianceService.checkResourceObjectComplianceAsSystem(Resource.CERTIFICATE, certificateUuid);
         ComplianceCheckResultDto complianceResult = complianceService
                 .getComplianceCheckResult(Resource.CERTIFICATE_REQUEST, certificateRequestUuid);
-        if (complianceResult.getStatus() == ComplianceStatus.NOK
-                || complianceResult.getStatus() == ComplianceStatus.FAILED) {
-            Certificate newCertificate = certificateRepository
-                    .findByUuid(certificateUuid)
-                    .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
-            handleFailedOrRejectedEvent(newCertificate, null, CertificateState.REJECTED, certificateEvent, null,
-                    "Certificate request is not compliant");
-            return true;
+        return complianceResult.getStatus() == ComplianceStatus.NOK
+                || complianceResult.getStatus() == ComplianceStatus.FAILED;
+    }
+
+    private boolean rejectNonCompliantRequest(UUID certificateUuid, UUID certificateRequestUuid,
+            CertificateEvent certificateEvent) throws NotFoundException {
+        if (!requestFailsCompliance(certificateUuid, certificateRequestUuid)) {
+            return false;
         }
 
-        return false;
+        // A second issue can finish its check after an earlier one has already reached approval or the authority.
+        // Reject only the request we checked, while it is still awaiting issue. Location cleanup can call a connector.
+        List<CertificateLocation> locations = List.of();
+        TransactionStatus tx = transactionManager.getTransaction(new DefaultTransactionDefinition());
+        try {
+            Certificate current = certificateRepository
+                    .findAndLockFreshByUuid(certificateUuid)
+                    .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+            if (current.getState() == CertificateState.REQUESTED
+                    && certificateRequestUuid.equals(current.getCertificateRequestUuid())) {
+                locations = List.copyOf(current.getLocations());
+                recordFailedOrRejectedEvent(current, null, CertificateState.REJECTED, certificateEvent, null,
+                        REQUEST_NOT_COMPLIANT);
+            }
+            transactionManager.commit(tx);
+        } catch (NotFoundException | RuntimeException e) {
+            if (!tx.isCompleted()) {
+                transactionManager.rollback(tx);
+            }
+            throw e;
+        }
+        removeFromLocations(certificateUuid, locations);
+        return true;
     }
 
     private void handleFailedOrRejectedEvent(Certificate certificate, UUID oldCertificateUuid, CertificateState state,
@@ -2366,15 +2387,24 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                             certificate.getUuid(), certificate.getState().getLabel(), state.getLabel());
             return;
         }
-        for (CertificateLocation location : certificate.getLocations()) {
+        removeFromLocations(certificate.getUuid(), certificate.getLocations());
+        recordFailedOrRejectedEvent(certificate, oldCertificateUuid, state, event, additionalInformation, message);
+    }
+
+    private void removeFromLocations(UUID certificateUuid, Iterable<CertificateLocation> locations) {
+        for (CertificateLocation location : locations) {
             try {
                 locationInternalService.removeRejectedOrFailedCertificateFromLocationAction(location.getId());
             } catch (ConnectorException | NotFoundException | ValidationException ex) {
                 logger
-                        .error("Failed to remove certificate with UUID {} from location with UUID {}",
-                                certificate.getUuid(), location.getId().getLocationUuid(), RedactedFailure.forLog(ex));
+                        .error("Failed to remove certificate with UUID {} from location with UUID {}", certificateUuid,
+                                location.getId().getLocationUuid(), RedactedFailure.forLog(ex));
             }
         }
+    }
+
+    private void recordFailedOrRejectedEvent(Certificate certificate, UUID oldCertificateUuid, CertificateState state,
+            CertificateEvent event, Map<String, Object> additionalInformation, String message) {
         CertificateState oldState = certificate.getState();
 
         // The SM writes the state-change audit; its status comes from the transition row (FAILED
@@ -2456,7 +2486,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     @Override
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @OutsideTransaction
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.DETAIL,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
     public ClientCertificateDataResponseDto issueExistingCertificate(final SecuredParentUUID authorityUuid,
@@ -2467,7 +2497,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     @Override
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @OutsideTransaction
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.DETAIL,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
     public ClientCertificateDataResponseDto issueExistingCertificate(final SecuredParentUUID authorityUuid,
@@ -2480,8 +2510,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private ClientCertificateDataResponseDto issueExisting(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid,
             String certificateUuid, ClientCertificateIssueRequestDto request, Consumer<UUID> onRequestAttached)
             throws NotFoundException, CertificateException {
-        // NOT_SUPPORTED so the CSR attach below commits in its own transaction before the ISSUE action is
-        // enqueued; otherwise the async consumer could read the placeholder before the CSR is visible and fail it.
+        // The attach must commit before compliance and dispatch. A protocol may already hold the placeholder
+        // without its CSR in the request's EntityManager, so both entry points set that context aside.
         RaProfile raProfile = raProfileRepository
                 .findByUuid(raProfileUuid.getValue())
                 .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
@@ -2543,9 +2573,14 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             requestAttributeWarnings = completeRegistration(handlerOf(certificate.getCertificateType()), raProfile,
                     certificate.getUuid(), request, challengeAuthorized, onRequestAttached);
         } else {
-            // a request stored earlier was not checked when it was stored; a registration is completed without asking
             authorityCertificateTypes.requireSupport(certificate.getCertificateType(), raProfile);
-            queueIssue(raProfileUuid.getValue(), certificate.getUuid(), certificate.getCertificateRequestUuid());
+            UUID requestUuid = certificate.getCertificateRequestUuid();
+            if (requestUuid == null) {
+                throw new ValidationException("Cannot issue a requested certificate with no certificate request.");
+            }
+            if (!isRequestNotCompliantOrFail(certificate.getUuid(), requestUuid)) {
+                queueIssue(raProfileUuid.getValue(), certificate.getUuid(), requestUuid);
+            }
         }
 
         final ClientCertificateDataResponseDto response = new ClientCertificateDataResponseDto();
@@ -2578,10 +2613,14 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         UUID certificateRequestUuid = attachCompletionRequest(certificateUuid, request);
         try {
             onRequestAttached.accept(certificateRequestUuid);
-            // Persist the completion request-attribute values outside the CSR-attach transaction and its row lock
-            // (issueExistingCertificate is NOT_SUPPORTED), so the resolve and the attribute-engine writes run in their
-            // own transactions and cannot mark the completed certificate's transaction rollback-only.
+            // Attribute resolution and compliance can call connectors, so neither runs under the attach lock.
             persistCompletionRequestValues(raProfile, certificateRequestUuid, request);
+            checkCompletionCompliance(certificateUuid, certificateRequestUuid);
+        } catch (CertificateException | RuntimeException e) {
+            undoCompletionUnlessPickedUp(certificateUuid, certificateRequestUuid);
+            throw e;
+        }
+        try {
             queueIssue(raProfile.getUuid(), certificateUuid, certificateRequestUuid);
         } catch (RuntimeException e) {
             boolean pickedUp = undoCompletionUnlessPickedUp(certificateUuid, certificateRequestUuid);
@@ -2593,6 +2632,26 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                             certificateUuid);
         }
         return requestAttributeWarnings;
+    }
+
+    /** A refusal must reach the protocol caller so it does not start polling a registration that can be retried. */
+    private void checkCompletionCompliance(UUID certificateUuid, UUID certificateRequestUuid)
+            throws CertificateException {
+        boolean refused;
+        try {
+            refused = requestFailsCompliance(certificateUuid, certificateRequestUuid);
+        } catch (NotFoundException | RuntimeException e) {
+            logger
+                    .error("Could not check request compliance for registration {}: {}", certificateUuid,
+                            RedactedFailure.forLog(e));
+            throw new CertificateException("Could not check certificate request compliance");
+        }
+        if (refused) {
+            certificateEventHistoryService
+                    .addEventHistory(certificateUuid, CertificateEvent.ISSUE, CertificateEventStatus.FAILED,
+                            REQUEST_NOT_COMPLIANT, "");
+            throw new ValidationException(REQUEST_NOT_COMPLIANT);
+        }
     }
 
     /**
@@ -2873,7 +2932,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         UUID predecessorUuid = issuance.predecessorUuid();
         try {
             persistRenewAttributes(raProfile, successorUuid, renewAttributes);
-            if (isRequestNotCompliant(successorUuid, successor.getCertificateRequest().getUuid(), issuance.event())) {
+            if (rejectNonCompliantRequest(successorUuid, successor.getCertificateRequest().getUuid(),
+                    issuance.event())) {
                 logger
                         .warn("Certificate request is not compliant, not issuing certificate {} as {} of certificate {}",
                                 successorUuid, issuance.name(), predecessorUuid);
