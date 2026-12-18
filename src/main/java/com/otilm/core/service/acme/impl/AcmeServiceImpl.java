@@ -875,8 +875,8 @@ public class AcmeServiceImpl implements AcmeExternalService {
      * the revocation works on a second connection.
      *
      * <p>
-     * <b>EntityManager:</b> not {@code NOT_SUPPORTED} either. Under it the reads of the certificate and its account run
-     * on EntityManagers of their own, so the associations read afterwards would come back detached.
+     * <b>EntityManager:</b> not {@code NOT_SUPPORTED} either. The associations of the certificate and its account are
+     * read lazily after they load, so they need the EntityManager of the request.
      */
     @Override
     @ProtocolEndpoint
@@ -965,7 +965,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         revokeRequest.setReason(reason);
         revokeRequest.setAttributes(getClientOperationAttributes(true, acmeAccount, isRaProfileBased));
-        requireRevocable(cert);
+        requireTypeSupportsRevocation(cert);
 
         // a query, not the RA profile association: a lazy load here would keep the request's connection through the
         // revocation, which takes connections of its own
@@ -974,7 +974,10 @@ public class AcmeServiceImpl implements AcmeExternalService {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                     "Certificate has no RA profile to revoke it through");
         }
-        UUID authorityUuid = raProfileRepository.findAuthorityInstanceReferenceUuidByUuid(raProfileUuid).orElse(null);
+        UUID authorityUuid = raProfileRepository
+                .findAuthorityInstanceReferenceUuidByUuid(raProfileUuid)
+                .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                        "The RA profile of the certificate has no authority to revoke it through"));
         try {
             clientOperationService
                     .revokeCertificate(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
@@ -1930,7 +1933,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
     }
 
     // checked here and not left to the revocation itself, so the client is answered with an ACME malformed problem
-    private void requireRevocable(Certificate certificate) throws AcmeProblemDocumentException {
+    private void requireTypeSupportsRevocation(Certificate certificate) throws AcmeProblemDocumentException {
         try {
             typeHandlerRegistry.requireSupport(certificate, CertificateOperation.REVOKE);
         } catch (UnsupportedCertificateTypeException e) {

@@ -3,6 +3,7 @@ package com.otilm.core.integration.tasks;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.otilm.api.exception.ConnectorClientException;
+import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
@@ -35,11 +36,13 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.PlatformX500NameStyle;
 import com.otilm.core.util.builders.AuthorityFixtures;
+import jakarta.persistence.EntityManagerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.asn1.x500.X500Name;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,6 +52,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.MessagePostProcessor;
+import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -56,9 +60,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -79,6 +85,8 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     private ClientOperationInternalService clientOperationService;
     @Autowired
     private PlatformTransactionManager transactionManager;
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
     @Autowired
     private JmsTemplate jmsTemplate;
     @Autowired
@@ -295,10 +303,10 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     @Test
-    void reportsTheRefusalToIntune_whenThePlatformRefusesTheRevocation() throws Exception {
-        // given
-        var refusal = "Cannot perform operation revoke on certificate with a pending operation";
-        failRevocationsWith(new ValidationException(refusal));
+    void reportsAFixedRetryableFailureToIntune_whenAValidationRefusesTheRevocation() throws Exception {
+        // given — a connector's 422 arrives as the same exception type as the platform's own refusal
+        var connectorWords = "attribute 'token' rejected by https://ca.internal:8443";
+        failRevocationsWith(new ValidationException(connectorWords));
 
         // when
         List<CARevocationResult> uploaded;
@@ -310,8 +318,78 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         // then
         assertThat(uploaded).singleElement().satisfies(revocation -> {
             assertThat(revocation.errorCode).isEqualTo(CARequestErrorCodes.RetryableServiceException.Value);
-            assertThat(revocation.errorMessage).isEqualTo(refusal);
+            assertThat(revocation.errorMessage)
+                    .isEqualTo("Failed to revoke certificate")
+                    .doesNotContain(connectorWords);
         });
+    }
+
+    @Test
+    void reportsARetryableFailureToIntune_whenTheRevocationRaisesNotFound() throws Exception {
+        // given — the certificate is in the inventory; something the revocation needs is not
+        failRevocationsWith(new NotFoundException("Legacy authority connector not found"));
+
+        // when
+        List<CARevocationResult> uploaded;
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
+            performJobAsTheSchedulerRunsIt();
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
+        }
+
+        // then
+        assertThat(uploaded)
+                .singleElement()
+                .satisfies(revocation -> assertThat(revocation.errorCode)
+                        .isEqualTo(CARequestErrorCodes.RetryableServiceException.Value));
+    }
+
+    @Test
+    void revokesTheNextCertificate_whenAnEarlierOneIsNotInTheInventory() throws Exception {
+        // given
+        var notInInventory = new CARevocationRequest("unknown-context", "ffff", ISSUER_DN, null);
+        var inInventory = new CARevocationRequest("known-context", SERIAL_NUMBER, ISSUER_DN, null);
+        var revoking = mock(ClientOperationInternalService.class);
+        task.setClientOperationService(revoking);
+
+        // when
+        List<CARevocationResult> uploaded;
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOf(notInInventory,
+                inInventory)) {
+            performJobAsTheSchedulerRunsIt();
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
+        }
+
+        // then
+        assertThat(uploaded)
+                .extracting(revocation -> revocation.requestContext, revocation -> revocation.errorCode)
+                .containsExactly(tuple("unknown-context", CARequestErrorCodes.CertificateNotFoundError.Value),
+                        tuple("known-context", CARequestErrorCodes.None.Value));
+        verify(revoking).revokeCertificate(any(), any(), eq(certificate.getUuid().toString()), any());
+    }
+
+    @Test
+    void holdsNoConnectionOfTheRun_whenItUploadsTheResults() throws Exception {
+        // given
+        var revokedBeforeTheRequest = CertificateState.REVOKED;
+        certificate.setState(revokedBeforeTheRequest);
+        certificateRepository.save(certificate);
+        var revocationRequest = new CARevocationRequest("request-context", SERIAL_NUMBER, ISSUER_DN, null);
+        List<Boolean> runConnectedWhileUploading = new ArrayList<>();
+
+        // when
+        try (MockedConstruction<IntuneRevocationClient> ignored = mockConstruction(IntuneRevocationClient.class,
+                (client, context) -> {
+                    when(client.DownloadCARevocationRequests(anyString(), anyInt(), any()))
+                            .thenReturn(List.of(revocationRequest));
+                    doAnswer(invocation -> runConnectedWhileUploading.add(isRunEntityManagerConnected()))
+                            .when(client)
+                            .UploadRevocationResults(anyString(), any());
+                })) {
+            performJobAsTheSchedulerRunsIt();
+        }
+
+        // then
+        assertThat(runConnectedWhileUploading).containsExactly(false);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -322,6 +400,18 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         schedulerScope.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
         return schedulerScope
                 .execute(status -> task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null));
+    }
+
+    /** Whether the run's EntityManager, if it bound one, holds a pooled connection. */
+    private boolean isRunEntityManagerConnected() {
+        var runEntityManager = (EntityManagerHolder) TransactionSynchronizationManager
+                .getResource(entityManagerFactory);
+        return runEntityManager != null && runEntityManager
+                .getEntityManager()
+                .unwrap(SessionImplementor.class)
+                .getJdbcCoordinator()
+                .getLogicalConnection()
+                .isPhysicallyConnected();
     }
 
     private void failRevocationsWith(Exception failure) throws Exception {
@@ -348,10 +438,15 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     private static MockedConstruction<IntuneRevocationClient> mockIntuneRequestingRevocationOfTheCertificate() {
-        var revocationRequest = new CARevocationRequest("request-context", SERIAL_NUMBER, ISSUER_DN, null);
+        return mockIntuneRequestingRevocationOf(
+                new CARevocationRequest("request-context", SERIAL_NUMBER, ISSUER_DN, null));
+    }
+
+    private static MockedConstruction<IntuneRevocationClient> mockIntuneRequestingRevocationOf(
+            CARevocationRequest... revocationRequests) {
         return mockConstruction(IntuneRevocationClient.class,
                 (client, context) -> when(client.DownloadCARevocationRequests(anyString(), anyInt(), any()))
-                        .thenReturn(List.of(revocationRequest)));
+                        .thenReturn(List.of(revocationRequests)));
     }
 
     @SuppressWarnings("unchecked")

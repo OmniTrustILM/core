@@ -1,15 +1,12 @@
 package com.otilm.core.tasks;
 
 import com.otilm.api.exception.ConnectorException;
-import com.otilm.api.exception.NotFoundException;
-import com.otilm.api.exception.PlatformException;
 import com.otilm.api.model.core.authority.CertificateRevocationReason;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.v2.ClientCertificateRevocationDto;
 import com.otilm.api.model.scheduler.SchedulerJobExecutionStatus;
 import com.otilm.core.aop.OutsideTransaction;
-import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.scep.ScepProfile;
@@ -30,6 +27,7 @@ import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.PlatformX500NameStyle;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import javax.security.auth.x500.X500Principal;
@@ -113,10 +111,9 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
     }
 
     /**
-     * Processes the revocation requests of every Intune enabled SCEP profile with no transaction around the run: it
-     * calls Intune and revokes each certificate, which contacts its authority outside any transaction, so one held here
-     * would keep a connection idle in transaction for the whole run. Each certificate is read in a transaction of its
-     * own.
+     * Runs with no transaction around the run: it calls Intune and queues revocations, which contact the authority
+     * outside any transaction, so one held here would keep a connection idle in transaction for the whole run. Each
+     * certificate is read in a transaction of its own.
      */
     @OutsideTransaction
     public ScheduledTaskResult performJob(final ScheduledJobInfo scheduledJobInfo, final Object taskData) {
@@ -187,7 +184,19 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                                 new X500Principal(revocationRequest.issuerName, OidHandler.getCodeToOidMap())
                                         .getEncoded())
                         .toString();
-                RevocationTarget target = readRevocationTarget(issuerName, revocationRequest.serialNumber);
+                Optional<RevocationTarget> found = readRevocationTarget(issuerName, revocationRequest.serialNumber);
+                if (found.isEmpty()) {
+                    logger
+                            .debug(MarkerFactory.getMarker("scheduleInfo"),
+                                    "Certificate for Intune revocation not found in inventory: issuerDN={}, serialNumber={}",
+                                    revocationRequest.issuerName, revocationRequest.serialNumber);
+                    revocationResults
+                            .add(new CARevocationResult(revocationRequest.requestContext, false,
+                                    CARequestErrorCodes.CertificateNotFoundError,
+                                    "Certificate not found in inventory"));
+                    continue;
+                }
+                RevocationTarget target = found.get();
                 // TODO: Improve handling of certificate status and revocation reason
                 // there may be different certificate status we need to handle
                 // when the certificate is already revoked, we just need to send the message to Intune
@@ -238,14 +247,6 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                         .debug(MarkerFactory.getMarker("scheduleInfo"),
                                 "Certificate for Intune revocation processed successfully: UUID={}, serialNumber={}, fingerprint={}",
                                 target.uuid(), target.serialNumber(), target.fingerprint());
-            } catch (NotFoundException e) {
-                logger
-                        .debug(MarkerFactory.getMarker("scheduleInfo"),
-                                "Certificate for Intune revocation not found in inventory: issuerDN={}, serialNumber={}",
-                                revocationRequest.issuerName, revocationRequest.serialNumber);
-                revocationResults
-                        .add(new CARevocationResult(revocationRequest.requestContext, false,
-                                CARequestErrorCodes.CertificateNotFoundError, "Certificate not found in inventory"));
             } catch (Exception e) {
                 logger
                         .debug(MarkerFactory.getMarker("scheduleInfo"),
@@ -261,25 +262,21 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
     }
 
     /**
-     * Only the platform's own refusals are worded for others. A connector's text is its own words and may name hosts or
-     * URLs, and any other failure may carry SQL or internal names. A connector's 422 reaches here as a
-     * {@code ValidationException} built from its body, which cannot be told from the platform's own refusals; the task
-     * sends no attributes, which is all that 422 validates.
+     * Intune is an outside party, so it gets fixed text only. A connector's words may name hosts, URLs or the secrets
+     * the call carried, and a connector's 422 arrives as the same {@code ValidationException} the platform refuses
+     * with, so no exception's own text is safe to forward; the log keeps it.
      */
     private static String messageForIntune(Exception failure) {
-        if (failure instanceof ConnectorException) {
-            return "The authority could not revoke the certificate";
-        }
-        return PlatformException.safeMessage(failure, "Failed to revoke certificate");
+        return failure instanceof ConnectorException
+                ? "The authority could not revoke the certificate"
+                : "Failed to revoke certificate";
     }
 
-    private RevocationTarget readRevocationTarget(String issuerDnNormalized, String serialNumber)
-            throws NotFoundException {
+    private Optional<RevocationTarget> readRevocationTarget(String issuerDnNormalized, String serialNumber) {
         return transactionHandler
                 .runInTransaction(() -> certificateRepository
                         .findByIssuerDnNormalizedAndSerialNumber(issuerDnNormalized, serialNumber)
-                        .map(RevocationTarget::of))
-                .orElseThrow(() -> new NotFoundException(Certificate.class, issuerDnNormalized + " " + serialNumber));
+                        .map(RevocationTarget::of));
     }
 
     private void uploadRevocationResults(IntuneRevocationClient intuneRevocationClient,
@@ -307,6 +304,9 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
             CertificateValidationStatus validationStatus, String serialNumber, String fingerprint) {
 
         static RevocationTarget of(X509CertificateEntity certificate) {
+            // Rarely, an RA profile deleted between the certificate query and this lazy load fails the load, and the
+            // request is answered as retryable even when the certificate is already revoked; the next run reads the
+            // certificate without the RA profile and answers it as usual.
             RaProfile raProfile = certificate.getRaProfile();
             UUID authorityUuid = raProfile == null ? null : raProfile.getAuthorityInstanceReferenceUuid();
             return new RevocationTarget(certificate.getUuid(), certificate.getRaProfileUuid(), authorityUuid,

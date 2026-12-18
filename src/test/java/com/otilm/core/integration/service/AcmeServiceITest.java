@@ -69,6 +69,8 @@ import com.otilm.core.dao.repository.acme.AcmeChallengeRepository;
 import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
 import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.security.authz.SecuredParentUUID;
+import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.opa.dto.OpaRequestedResource;
 import com.otilm.core.security.authz.opa.dto.OpaResourceAccessResult;
 import com.otilm.core.service.acme.AcmeConstants;
@@ -127,6 +129,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -149,6 +152,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -2098,6 +2102,59 @@ class AcmeServiceITest extends BaseSpringBootTest {
             assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.MALFORMED.getType());
         }).hasMessageContaining("no RA profile");
         verifyNoInteractions(revoking);
+    }
+
+    @Test
+    void refusesAsMalformedWithoutRevoking_whenTheRaProfileOfTheCertificateHasNoAuthority() throws Exception {
+        // given
+        var raProfileWithoutAuthority = new RaProfile();
+        raProfileWithoutAuthority.setName("raProfileWithoutAuthority");
+        raProfileWithoutAuthority.setEnabled(true);
+        certificate.setRaProfile(raProfileRepository.save(raProfileWithoutAuthority));
+        certificateRepository.save(certificate);
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/revoke-cert");
+        String requestJson = buildRevokeCertRequestJSON_withPrivateKey(requestUri);
+        var revoking = mock(ClientOperationInternalService.class);
+        acmeServiceImpl.setClientOperationService(revoking);
+
+        // when
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(revoke).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
+            assertThat(refused.getHttpStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value());
+            assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.MALFORMED.getType());
+        }).hasMessageContaining("no authority");
+        verifyNoInteractions(revoking);
+    }
+
+    @Test
+    void revokesThroughTheCertificatesOwnRaProfileAndAuthority_whenTheyDifferFromTheAcmeProfiles() throws Exception {
+        // given
+        var anotherAuthority = new AuthorityInstanceReference();
+        anotherAuthority.setAuthorityInstanceUuid("another-authority");
+        anotherAuthority = authorityInstanceReferenceRepository.save(anotherAuthority);
+        var raProfileOfAnotherAuthority = new RaProfile();
+        raProfileOfAnotherAuthority.setName("raProfileOfAnotherAuthority");
+        raProfileOfAnotherAuthority.setEnabled(true);
+        raProfileOfAnotherAuthority.setAuthorityInstanceReference(anotherAuthority);
+        raProfileOfAnotherAuthority = raProfileRepository.save(raProfileOfAnotherAuthority);
+        certificate.setRaProfile(raProfileOfAnotherAuthority);
+        certificateRepository.save(certificate);
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/revoke-cert");
+        String requestJson = buildRevokeCertRequestJSON_withPrivateKey(requestUri);
+        var revoking = mock(ClientOperationInternalService.class);
+        acmeServiceImpl.setClientOperationService(revoking);
+
+        // when
+        revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        var authority = ArgumentCaptor.forClass(SecuredParentUUID.class);
+        var raProfile = ArgumentCaptor.forClass(SecuredUUID.class);
+        verify(revoking).revokeCertificate(authority.capture(), raProfile.capture(), any(), any());
+        assertThat(authority.getValue().getValue()).isEqualTo(anotherAuthority.getUuid());
+        assertThat(raProfile.getValue().getValue()).isEqualTo(raProfileOfAnotherAuthority.getUuid());
     }
 
     @Test

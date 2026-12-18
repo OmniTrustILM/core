@@ -163,6 +163,7 @@ import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
+import com.otilm.core.util.builders.V3ConnectorStubs;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
@@ -233,6 +234,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.mockito.stubbing.Answer;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -3431,6 +3433,34 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsTheCertificateRevoked_whenTheAuthorityAcceptsAsynchronouslyAfterAConcurrentRevocation() throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(202));
+
+        // when
+        revokeWhileAConcurrentActionRevokesFirst();
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(stored.getState()).isEqualTo(CertificateState.REVOKED);
+    }
+
+    @Test
+    void recordsNoSecondRevocation_whenTheAuthorityRevokesAfterAConcurrentRevocation() throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(204));
+
+        // when
+        revokeWhileAConcurrentActionRevokesFirst();
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(stored))
+                .noneMatch(entry -> entry.getEvent() == CertificateEvent.REVOKE
+                        && entry.getStatus() == CertificateEventStatus.SUCCESS);
+    }
+
+    @Test
     void revokeCertificateAction_keepsAComplianceResultStoredWhileTheConnectorWasCalled() throws Exception {
         String revokePath = "/v2/authorityProvider/authorities/[^/]+/certificates/revoke";
         stubRevokeResponse(WireMock.aResponse().withStatus(204));
@@ -3601,6 +3631,35 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         Assertions
                 .assertTrue(events.stream().noneMatch(event -> event.contains(sentinel)),
                         "the connector's answer must not reach the log: " + events);
+    }
+
+    /**
+     * Runs one revoke action and, while the authority's answer is held back, revokes the certificate as a concurrent
+     * action that finished first would.
+     */
+    private void revokeWhileAConcurrentActionRevokesFirst() throws Exception {
+        String revokePath = "/v2/authorityProvider/authorities/[^/]+/certificates/revoke";
+        ClientCertificateRevocationDto request = new ClientCertificateRevocationDto();
+        request.setAttributes(List.of());
+        CountDownLatch release = responseGate.hold();
+        try (ExecutorService revoker = new DelegatingSecurityContextExecutorService(
+                Executors.newSingleThreadExecutor())) {
+            Future<?> revoke = revoker.submit(() -> {
+                clientOperationInternalService.revokeCertificateAction(certificate.getUuid(), request, true);
+                return null;
+            });
+            await()
+                    .atMost(5, TimeUnit.SECONDS)
+                    .until(() -> mockServer
+                            .countRequestsMatching(
+                                    WireMock.postRequestedFor(WireMock.urlPathMatching(revokePath)).build())
+                            .getCount() == 1);
+            Certificate revokedConcurrently = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+            revokedConcurrently.setState(CertificateState.REVOKED);
+            certificateRepository.save(revokedConcurrently);
+            release.countDown();
+            revoke.get(10, TimeUnit.SECONDS);
+        }
     }
 
     private void stubRevokeResponse(ResponseDefinitionBuilder response) {
@@ -5568,6 +5627,62 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
+        void holdsNoConnection_whenAnAuthorityWithAConnectorInterfaceListsTheRevokeAttributes() throws Exception {
+            // given
+            WireMockServer authorityWithInterface = new WireMockServer(
+                    LoopbackWireMock.options().extensions(responseGate));
+            authorityWithInterface.start();
+            try {
+                V3ConnectorStubs.stubAttributesAndValidate(authorityWithInterface);
+                var v3 = AuthorityFixtures
+                        .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
+                                connector2FunctionGroupRepository, authorityInstanceReferenceRepository,
+                                raProfileRepository, connectorInterfaceRepository), authorityWithInterface);
+                X509CertificateEntity revoked = certificateRepository
+                        .save(aCertificate()
+                                .withSerialNumber("v3-revoke")
+                                .withState(CertificateState.ISSUED)
+                                .withValidationStatus(CertificateValidationStatus.VALID)
+                                .withRaProfile(v3.raProfile())
+                                .build());
+                AtomicReference<SessionImplementor> revokingSession = new AtomicReference<>();
+                doAnswer(invocation -> {
+                    var scopeEntityManager = (EntityManagerHolder) TransactionSynchronizationManager
+                            .getResource(entityManagerFactory);
+                    revokingSession.set(scopeEntityManager.getEntityManager().unwrap(SessionImplementor.class));
+                    return invocation.callRealMethod();
+                }).when(extendedAttributeService).mergeAndValidateRevokeAttributes(any(), any());
+                CountDownLatch release = responseGate.hold();
+
+                // when
+                boolean connectedWhileTheAuthorityAnswers;
+                try (ExecutorService revoker = new DelegatingSecurityContextExecutorService(
+                        Executors.newSingleThreadExecutor())) {
+                    Future<?> revoke = revoker.submit(() -> {
+                        clientOperationService
+                                .revokeCertificate(v3.authority().getSecuredParentUuid(),
+                                        v3.raProfile().getSecuredUuid(), revoked.getUuid().toString(),
+                                        createRevocationRequest());
+                        return null;
+                    });
+                    responseGate.awaitHeld();
+                    connectedWhileTheAuthorityAnswers = revokingSession
+                            .get()
+                            .getJdbcCoordinator()
+                            .getLogicalConnection()
+                            .isPhysicallyConnected();
+                    release.countDown();
+                    revoke.get(10, TimeUnit.SECONDS);
+                }
+
+                // then
+                assertThat(connectedWhileTheAuthorityAnswers).isFalse();
+            } finally {
+                authorityWithInterface.stop();
+            }
+        }
+
+        @Test
         void commitsTheRevokeAttributeDefinitionsBeforeQueuingTheRevoke() throws Exception {
             // given
             var definitionTheAuthorityReports = "revokeComment";
@@ -5683,6 +5798,94 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             ClientCertificateRevocationDto request = new ClientCertificateRevocationDto();
             request.setAttributes(List.of());
             return request;
+        }
+    }
+
+    // ── RevokeAttributeEndpoints ──────────────────────────────────────────────
+
+    @Nested
+    class RevokeAttributeEndpoints {
+
+        @Test
+        void holdsNoConnection_whenAnAuthorityWithAConnectorInterfaceListsTheRevokeAttributes() throws Exception {
+            // given
+            WireMockServer authorityWithInterface = new WireMockServer(
+                    LoopbackWireMock.options().extensions(responseGate));
+            authorityWithInterface.start();
+            try {
+                V3ConnectorStubs.stubAttributesAndValidate(authorityWithInterface);
+                var v3 = AuthorityFixtures
+                        .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
+                                connector2FunctionGroupRepository, authorityInstanceReferenceRepository,
+                                raProfileRepository, connectorInterfaceRepository), authorityWithInterface);
+                AtomicReference<SessionImplementor> listingSession = new AtomicReference<>();
+                doAnswer(recordingTheBoundSessionIn(listingSession))
+                        .when(extendedAttributeService)
+                        .listRevokeCertificateAttributes(any());
+
+                // when
+                boolean connectedWhileTheAuthorityAnswers = whileTheAuthorityAnswers(listingSession,
+                        () -> clientOperationService
+                                .listRevokeCertificateAttributes(v3.authority().getSecuredParentUuid(),
+                                        v3.raProfile().getSecuredUuid()));
+
+                // then
+                assertThat(connectedWhileTheAuthorityAnswers).isFalse();
+            } finally {
+                authorityWithInterface.stop();
+            }
+        }
+
+        @Test
+        void holdsNoConnection_whenTheAuthorityValidatesTheRevokeAttributes() throws Exception {
+            // given
+            mockServer
+                    .stubFor(WireMock
+                            .post(WireMock
+                                    .urlPathMatching(
+                                            "/v2/authorityProvider/authorities/[^/]+/certificates/revoke/attributes/validate"))
+                            .willReturn(WireMock.okJson("true")));
+            AtomicReference<SessionImplementor> validatingSession = new AtomicReference<>();
+            doAnswer(recordingTheBoundSessionIn(validatingSession))
+                    .when(extendedAttributeService)
+                    .validateRevokeCertificateAttributes(any(), any());
+
+            // when
+            boolean connectedWhileTheAuthorityAnswers = whileTheAuthorityAnswers(validatingSession, () -> {
+                clientOperationService
+                        .validateRevokeCertificateAttributes(authorityInstanceReference.getSecuredParentUuid(),
+                                raProfile.getSecuredUuid(), List.of());
+                return null;
+            });
+
+            // then
+            assertThat(connectedWhileTheAuthorityAnswers).isFalse();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        /** Records the session of the EntityManager bound when the call starts, then lets the real method run. */
+        private Answer<Object> recordingTheBoundSessionIn(AtomicReference<SessionImplementor> session) {
+            return invocation -> {
+                var bound = (EntityManagerHolder) TransactionSynchronizationManager.getResource(entityManagerFactory);
+                session.set(bound.getEntityManager().unwrap(SessionImplementor.class));
+                return invocation.callRealMethod();
+            };
+        }
+
+        /** Whether the captured session holds a pooled connection while the authority's answer is held back. */
+        private boolean whileTheAuthorityAnswers(AtomicReference<SessionImplementor> session, Callable<?> call)
+                throws Exception {
+            CountDownLatch release = responseGate.hold();
+            try (ExecutorService caller = new DelegatingSecurityContextExecutorService(
+                    Executors.newSingleThreadExecutor())) {
+                Future<?> answered = caller.submit(call);
+                responseGate.awaitHeld();
+                boolean connected = session.get().getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected();
+                release.countDown();
+                answered.get(10, TimeUnit.SECONDS);
+                return connected;
+            }
         }
     }
 
