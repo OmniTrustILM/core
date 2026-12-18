@@ -191,6 +191,12 @@ public final class PkiFixtures {
         return issueEndEntity(issuer, Usage.CLIENT, validNow(), sources);
     }
 
+    /** A TLS client certificate with the given revocation sources and validity period. */
+    public static X509Certificate clientCertificate(Ca issuer, RevocationSources sources, Instant notBefore,
+            Instant notAfter) {
+        return issueEndEntity(issuer, Usage.CLIENT, new Validity(notBefore, notAfter), sources);
+    }
+
     /**
      * A certificate for TLS client authentication of the subject, with the names as its subject alternative names when
      * there are any. The subject is written as {@link X500Name} reads it, so a value with a separator is escaped.

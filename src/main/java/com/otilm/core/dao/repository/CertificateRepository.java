@@ -380,12 +380,16 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("SELECT c.raProfileUuid FROM Certificate c WHERE c.uuid = :uuid")
     Optional<UUID> findRaProfileUuidByUuid(@Param("uuid") UUID uuid);
 
+    /** Inconclusive revocation can mask an expiring validity period in the overall result. */
     @Query("""
              SELECT c.uuid
                 FROM Certificate c
                 LEFT JOIN CertificateRelation cr
                     ON cr.id.predecessorCertificateUuid = c.uuid
-                WHERE c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).EXPIRING}
+                WHERE (c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).EXPIRING}
+                    OR (c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).FAILED}
+                        AND function('jsonb_extract_path_text', text_to_jsonb(c.certificateValidationResult),
+                            'certificate_validity', 'status') = 'expiring'))
                   AND c.archived = false
                   AND (
                       cr.id.predecessorCertificateUuid IS NULL

@@ -95,6 +95,7 @@ com/otilm/core/integration/service/TimeQualityConfigurationServiceImplITest.java
 com/otilm/core/integration/service/TokenInstanceServiceITest.java
 com/otilm/core/integration/service/VaultProfileServiceITest.java
 com/otilm/core/integration/service/X509CertificateRepositoryITest.java
+com/otilm/core/integration/service/X509RevocationResultITest.java
 com/otilm/core/integration/service/acme/AcmeEabAccountITest.java
 com/otilm/core/integration/service/acme/AcmeEabAuthorizationITest.java
 com/otilm/core/integration/service/acme/AcmeFinalizeRequestAttributeValidationITest.java
