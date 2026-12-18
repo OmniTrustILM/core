@@ -1936,15 +1936,17 @@ public class AttributeEngine {
             attributeNames.add(requestAttribute.getName());
         }
 
-        Map<UUID, AttributeDefinition> definitionsMapping = attributeDefinitionRepository
+        Map<DefinitionReference, AttributeDefinition> definitionsMapping = attributeDefinitionRepository
                 .findByTypeAndConnectorUuidAndAttributeUuidInAndNameIn(attributeType, connectorUuid, attributeUuids,
                         attributeNames)
                 .stream()
-                .collect(Collectors.toMap(AttributeDefinition::getAttributeUuid, d -> d));
+                .collect(Collectors
+                        .toMap(definition -> new DefinitionReference(definition.getAttributeUuid(),
+                                definition.getName()), definition -> definition));
 
         List<ResponseAttribute> responseAttributes = new ArrayList<>();
         for (RequestAttribute requestAttribute : requestAttributes) {
-            AttributeDefinition attributeDefinition = definitionsMapping.get(requestAttribute.getUuid());
+            AttributeDefinition attributeDefinition = definitionsMapping.get(DefinitionReference.of(requestAttribute));
             if (attributeDefinition == null) {
                 continue;
             }

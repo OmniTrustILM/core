@@ -1339,6 +1339,21 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void returnsBothAttributes_whenTwoDefinitionsShareTheAttributeUuid() throws Exception {
+            // given
+            RequestAttributeV3 twinAttribute = defineCustomAttributeSharingTheDomainUuid("domainTwin");
+            saveAssociationWithAttributes(List.of(domainAttrRequestAttribute, twinAttribute));
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(domainAttrRequestAttribute.getName(), twinAttribute.getName());
+        }
+
+        @Test
         void dropsAttributeWithoutADefinition_whenCallerWithRestrictedAccessEdits() throws Exception {
             // given
             RequestAttributeV3 attributeWithoutDefinition = aCustomAttribute()
