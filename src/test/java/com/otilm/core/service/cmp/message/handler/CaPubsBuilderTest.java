@@ -42,6 +42,7 @@ import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificat
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.argThat;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -124,11 +125,9 @@ class CaPubsBuilderTest {
                 .thenReturn(Optional.of(CertificateValidationStatus.FAILED));
         CertificateDetail issuer = buildCertificateDto(CertificateValidationStatus.VALID);
         issuer.setCertificateContent(encode(intermediate.certificate()));
-        if (partial) {
-            stubIssuers(issuer);
-        } else {
-            stubIssuers();
-        }
+        when(certificateService
+                .getCompleteIssuerChainFromInventory(argThat(id -> leaf.getUuid().equals(id.getValue()))))
+                .thenReturn(partial ? List.of(issuer) : List.of());
 
         // when
         ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
@@ -146,7 +145,9 @@ class CaPubsBuilderTest {
         when(validationStatusPoller.resolveFailedLeafForDelivery(leaf.getUuid()))
                 .thenReturn(Optional.of(CertificateValidationStatus.FAILED));
         CertificateDetail issuer = buildCertificateDto(CertificateValidationStatus.FAILED);
-        stubIssuers(issuer);
+        when(certificateService
+                .getCompleteIssuerChainFromInventory(argThat(id -> leaf.getUuid().equals(id.getValue()))))
+                .thenReturn(List.of(issuer));
 
         // when
         ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);

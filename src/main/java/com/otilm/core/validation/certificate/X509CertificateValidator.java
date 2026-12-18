@@ -28,6 +28,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.bouncycastle.asn1.x509.Extension;
@@ -101,9 +102,14 @@ public class X509CertificateValidator implements ICertificateValidator {
                     revocation == CertificateValidationStatus.REVOKED);
 
             previousCertStatus = i == 0 ? resultStatus : pathStatus;
-            // A recorded revocation disqualifies this issuer without changing the result of its own checks.
-            if (i > 0 && current.getState() == CertificateState.REVOKED) {
-                previousCertStatus = CertificateValidationStatus.REVOKED;
+            if (i > 0) {
+                // Revocation may have committed during the responder calls. Keep the issuer's own diagnostics.
+                Optional<CertificateState> issuerState = certificateRepository.findStateByUuid(current.getUuid());
+                if (issuerState.isEmpty()) {
+                    previousCertStatus = CertificateValidationStatus.INVALID;
+                } else if (issuerState.get() == CertificateState.REVOKED) {
+                    previousCertStatus = CertificateValidationStatus.REVOKED;
+                }
             }
             x509IssuerCertificate = x509Certificate;
         }
@@ -316,19 +322,12 @@ public class X509CertificateValidator implements ICertificateValidator {
             CertificateValidationStatus ocspStatus;
             try {
                 ocspStatus = OcspUtil.checkOcsp(certificate, issuerCertificate, ocspUrl);
-                if (ocspStatus == CertificateValidationStatus.VALID) {
-                    ocspMessage.append("OCSP verification successful from URL ");
-                    ocspMessage.append(ocspUrl);
-                    ocspMessage.append(". ");
-                } else if (ocspStatus == CertificateValidationStatus.REVOKED) {
-                    ocspMessage.append("Certificate was revoked according to information from OCSP URL ");
-                    ocspMessage.append(ocspUrl);
-                    ocspMessage.append(". ");
-                } else {
-                    ocspMessage.append("OCSP Check result is unknown from URL ");
-                    ocspMessage.append(ocspUrl);
-                    ocspMessage.append(". ");
-                }
+                String prefix = switch (ocspStatus) {
+                    case VALID -> "OCSP verification successful from URL ";
+                    case REVOKED -> "Certificate was revoked according to information from OCSP URL ";
+                    default -> "OCSP Check result is unknown from URL ";
+                };
+                ocspMessage.append(prefix).append(ocspUrl).append(". ");
             } catch (Exception e) {
                 logger.debug("Not able to check OCSP: {}", e.getMessage());
                 ocspStatus = CertificateValidationStatus.FAILED;

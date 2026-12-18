@@ -204,7 +204,9 @@ public class CrlServiceImpl implements CrlService {
             refreshExistingCrl(crl, crlDistributionPoints, issuerDn, issuerSerialNumber, caCertificateUuid, read,
                     BigInteger.ZERO);
             if (isBaseCrlDue(crl)) {
-                throw new IOException("The cached base CRL is still expired after refresh");
+                throwUnlessStoredCrlLists(certificate, crl,
+                        new IOException("The cached base CRL is still expired after refresh"));
+                return crl.getUuid();
             }
         }
 
@@ -247,19 +249,18 @@ public class CrlServiceImpl implements CrlService {
     }
 
     /**
-     * Without a current delta CRL the revocation status of a certificate that the stored CRL does not list is unknown,
-     * so the failure stands. A certificate that it lists stays revoked: a delta CRL takes a certificate off only when
-     * its hold is released or it expired, which cannot be assumed without seeing it.
+     * An unavailable update cannot establish a clean result or release an existing hold. Only a serial already listed
+     * as revoked can use the stored CRL without a current base or delta.
      */
-    private void throwUnlessStoredCrlLists(X509Certificate certificate, Crl crl, IOException deltaCrlFailure)
+    private void throwUnlessStoredCrlLists(X509Certificate certificate, Crl crl, IOException refreshFailure)
             throws IOException {
         String serialNumber = certificate.getSerialNumber().toString(16);
         if (findCrlEntryForCertificate(serialNumber, crl.getUuid()) == null) {
-            throw deltaCrlFailure;
+            throw refreshFailure;
         }
         logger
-                .debug("Serial number {} stays revoked as the stored CRL lists it, though no delta CRL applies",
-                        serialNumber, deltaCrlFailure);
+                .debug("Serial number {} stays revoked as the stored CRL lists it despite the failed refresh",
+                        serialNumber, refreshFailure);
     }
 
     /**

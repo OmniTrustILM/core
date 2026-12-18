@@ -85,6 +85,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -188,15 +189,29 @@ class CrlServiceImplTest {
     class StoredCrlFallback {
 
         @Test
+        void keepsListedSerialRevoked_whenExpiredBaseCannotBeRefreshedWithoutAUrl() throws Exception {
+            // given
+            X509Certificate certificate = buildCertificateWithoutDownloadUrl();
+            Crl expired = buildExpiredBaseCrl();
+            storedRow.set(expired);
+            String serial = certificate.getSerialNumber().toString(16);
+            when(crlEntryRepository
+                    .findById(argThat((CrlEntryId id) -> expired.getUuid().equals(id.getCrlUuid())
+                            && serial.equals(id.getSerialNumber()))))
+                    .thenReturn(Optional.of(new CrlEntry()));
+
+            // when
+            UUID crlUuid = crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThat(crlUuid).isEqualTo(expired.getUuid());
+        }
+
+        @Test
         void failsCrlCheck_whenExpiredBaseCannotBeRefreshedWithoutAUrl() throws Exception {
             // given
-            GeneralName directory = new GeneralName(new X500Name(ISSUER_DN));
-            DistributionPoint point = new DistributionPoint(new DistributionPointName(new GeneralNames(directory)),
-                    null, null);
-            X509Certificate certificate = selfSignedCertificateWithPoints(null,
-                    new CRLDistPoint(new DistributionPoint[]{point}));
-            Crl expired = currentBaseCrl();
-            expired.setNextUpdate(Date.from(Instant.now().minus(Duration.ofDays(1))));
+            X509Certificate certificate = buildCertificateWithoutDownloadUrl();
+            Crl expired = buildExpiredBaseCrl();
             storedRow.set(expired);
 
             // when
@@ -268,6 +283,19 @@ class CrlServiceImplTest {
         }
 
         // ── Helpers ──────────────────────────────────────────────────────────
+
+        private static X509Certificate buildCertificateWithoutDownloadUrl() throws Exception {
+            GeneralName directory = new GeneralName(new X500Name(ISSUER_DN));
+            DistributionPoint point = new DistributionPoint(new DistributionPointName(new GeneralNames(directory)),
+                    null, null);
+            return selfSignedCertificateWithPoints(null, new CRLDistPoint(new DistributionPoint[]{point}));
+        }
+
+        private static Crl buildExpiredBaseCrl() {
+            Crl expired = currentBaseCrl();
+            expired.setNextUpdate(Date.from(Instant.now().minus(Duration.ofDays(1))));
+            return expired;
+        }
 
         /** Holds the issuer lock and the only download permit in a download that lasts until the test ends. */
         private void startAnotherValidationDownloadingTheCrl(X509Certificate certificate) throws Exception {

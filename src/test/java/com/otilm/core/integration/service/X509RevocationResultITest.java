@@ -13,6 +13,7 @@ import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.PkiFixtures.Ca;
 import com.otilm.core.util.PkiFixtures.RevocationSources;
+import com.otilm.core.validation.certificate.X509CertificateValidator;
 import java.io.IOException;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
@@ -56,6 +57,9 @@ class X509RevocationResultITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateRepository repository;
+
+    @Autowired
+    private X509CertificateValidator validator;
 
     private WireMockServer server;
     private String baseUrl;
@@ -329,6 +333,26 @@ class X509RevocationResultITest extends BaseSpringBootTest {
         assertThat(repository.findByUuid(storedRoot.getUuid()).orElseThrow().getValidationStatus()).isEqualTo(VALID);
         assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(VALID);
         assertThat(result.getResultStatus()).isEqualTo(VALID);
+    }
+
+    @Test
+    void rejectsChain_whenRootRevocationCommitsAfterChainLoad() throws Exception {
+        // given
+        Ca root = PkiFixtures.rootCa("Revalidated root", RevocationSources.crl(baseUrl + "/unavailable"));
+        Certificate loadedRoot = trust(root);
+        Certificate leaf = store(PkiFixtures.clientCertificate(root));
+        Certificate updated = repository.findByUuid(loadedRoot.getUuid()).orElseThrow();
+        updated.setState(CertificateState.REVOKED);
+        repository.save(updated);
+
+        // when
+        CertificateValidationStatus status = validator.validateCertificate(List.of(leaf, loadedRoot), true);
+
+        // then
+        assertThat(status).isEqualTo(INVALID);
+        Certificate persisted = repository.findByUuid(loadedRoot.getUuid()).orElseThrow();
+        assertThat(persisted.getState()).isEqualTo(CertificateState.REVOKED);
+        assertThat(persisted.getValidationStatus()).isEqualTo(VALID);
     }
 
     @Test

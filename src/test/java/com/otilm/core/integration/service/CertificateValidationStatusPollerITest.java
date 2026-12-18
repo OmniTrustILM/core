@@ -1,5 +1,6 @@
 package com.otilm.core.integration.service;
 
+import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
@@ -10,10 +11,12 @@ import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
 import com.otilm.core.service.CertificateInternalService;
+import com.otilm.core.service.cmp.message.handler.CaPubsBuilder;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.PkiFixtures;
+import com.otilm.core.util.SqlCapture;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
 import jakarta.persistence.EntityManager;
@@ -32,6 +35,9 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.asn1.DEROctetString;
+import org.bouncycastle.asn1.cmp.PKIBody;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * CMP waits for a fresh certificate's validation with no transaction, while the request's open-in-view EntityManager
@@ -53,11 +60,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
 
     private static final long VALIDATION_DELAY_MS = 300L;
+    private static final String REVOCATION_ONLY_FAILURE = """
+            {
+              "certificate_chain": {"status": "valid"},
+              "signature": {"status": "valid"},
+              "basic_constraints": {"status": "valid"},
+              "key_usage": {"status": "not_checked"},
+              "certificate_validity": {"status": "valid"},
+              "ocsp_verification": {"status": "failed"},
+              "crl_verification": {"status": "not_checked"}
+            }
+            """;
 
     @Autowired
     private CertificateValidationStatusPoller poller;
     @Autowired
     private InventoryIssuerPathFinder issuerPathFinder;
+    @Autowired
+    private CaPubsBuilder caPubsBuilder;
     @Autowired
     private CertificateInternalService certificateService;
     @Autowired
@@ -85,25 +105,62 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
     }
 
     @Test
-    void rejectsDelivery_whenIssuerRevalidationCommitsAfterTheRequestLoadedIt() throws Exception {
+    void rejectsCmpDelivery_whenRequestStillHoldsPreviouslyValidRoot() {
+        // given
+        var root = PkiFixtures.rootCa("CN=Revalidated CMP issuer");
+        UUID issuerUuid = storeValidRoot(root);
+        Certificate leaf = certificateService.createCertificateEntity(PkiFixtures.clientCertificate(root));
+        leaf.setValidationStatus(CertificateValidationStatus.FAILED);
+        leaf.setCertificateValidationResult(REVOCATION_ONLY_FAILURE);
+        Certificate stored = certificateRepository.save(leaf);
+        Certificate loaded = requestEntityManager.find(Certificate.class, issuerUuid);
+        failIssuerInAnotherTransaction(issuerUuid);
+
+        // when
+        ThrowingCallable deliver = () -> caPubsBuilder
+                .build(new DEROctetString(new byte[]{1}), PKIBody.TYPE_INIT_REQ, stored);
+
+        // then
+        assertThat(loaded.getValidationStatus()).isEqualTo(CertificateValidationStatus.VALID);
+        assertThatThrownBy(deliver)
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("no complete issuer chain");
+    }
+
+    @Test
+    void batchesEligibility_whenSeveralCrossCertificatesAreRefused() throws Exception {
+        // given
+        var signer = PkiFixtures.rootCa("CN=Cross-signed issuer");
+        Certificate leaf = certificateService.createCertificateEntity(PkiFixtures.clientCertificate(signer));
+        for (String name : List.of("CN=First", "CN=Second", "CN=Third")) {
+            var cross = PkiFixtures.crossCertificateOf(signer, PkiFixtures.rootCa(name));
+            Certificate refused = certificateService.createCertificateEntity(cross);
+            refused.setValidationStatus(CertificateValidationStatus.FAILED);
+            certificateRepository.save(refused);
+        }
+
+        // when
+        SqlCapture.Captured<List<Certificate>> search = SqlCapture.during(() -> issuerPathFinder.find(leaf));
+
+        // then
+        assertThat(search.result()).hasSize(1);
+        // One candidate lookup and one eligibility query, regardless of how many signers are tried.
+        assertThat(search.statements())
+                .filteredOn(sql -> sql.contains("validation_status") && sql.contains("trusted_ca"))
+                .hasSize(2);
+    }
+
+    @Test
+    void rejectsDelivery_whenIssuerRevalidationCommitsAfterTheRequestLoadedIt() {
         // given
         var root = PkiFixtures.rootCa("CN=Revalidated issuer");
-        var issuer = X509CertificateEntity.from(certificateService.createCertificateEntity(root.certificate()));
-        issuer.setTrustedCa(true);
-        issuer.setValidationStatus(CertificateValidationStatus.VALID);
-        UUID issuerUuid = certificateRepository.save(issuer).getUuid();
+        UUID issuerUuid = storeValidRoot(root);
         Certificate leaf = certificateService.createCertificateEntity(PkiFixtures.clientCertificate(root));
         Certificate loaded = requestEntityManager.find(Certificate.class, issuerUuid);
 
         // when
         List<Certificate> original = issuerPathFinder.findCompleteIssuerPath(leaf);
-        CompletableFuture
-                .runAsync(() -> new TransactionTemplate(transactionManager)
-                        .executeWithoutResult(status -> certificateRepository
-                                .findByUuid(issuerUuid)
-                                .orElseThrow()
-                                .setValidationStatus(CertificateValidationStatus.FAILED)))
-                .join();
+        failIssuerInAnotherTransaction(issuerUuid);
         List<Certificate> current = issuerPathFinder.findCompleteIssuerPath(leaf);
 
         // then
@@ -249,18 +306,24 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
+    private UUID storeValidRoot(PkiFixtures.Ca root) {
+        var issuer = X509CertificateEntity.from(certificateService.createCertificateEntity(root.certificate()));
+        issuer.setTrustedCa(true);
+        issuer.setValidationStatus(CertificateValidationStatus.VALID);
+        return certificateRepository.save(issuer).getUuid();
+    }
+
+    private void failIssuerInAnotherTransaction(UUID issuerUuid) {
+        CompletableFuture
+                .runAsync(() -> new TransactionTemplate(transactionManager)
+                        .executeWithoutResult(status -> certificateRepository
+                                .findByUuid(issuerUuid)
+                                .orElseThrow()
+                                .setValidationStatus(CertificateValidationStatus.FAILED)))
+                .join();
+    }
+
     private Certificate storeFailedLeaf(boolean archived, CertificateState state, CertificateSubjectType subjectType) {
-        String onlyRevocationFailed = """
-                {
-                  "certificate_chain": {"status": "valid"},
-                  "signature": {"status": "valid"},
-                  "basic_constraints": {"status": "valid"},
-                  "key_usage": {"status": "not_checked"},
-                  "certificate_validity": {"status": "valid"},
-                  "ocsp_verification": {"status": "failed"},
-                  "crl_verification": {"status": "not_checked"}
-                }
-                """;
         return certificateRepository
                 .save(aCertificate()
                         .withUuid(UUID.randomUUID())
@@ -270,7 +333,7 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
                         .withNotBefore(Date.from(Instant.now().minusSeconds(60)))
                         .withNotAfter(Date.from(Instant.now().plusSeconds(3600)))
                         .withValidationStatus(CertificateValidationStatus.FAILED)
-                        .withCertificateValidationResult(onlyRevocationFailed)
+                        .withCertificateValidationResult(REVOCATION_ONLY_FAILURE)
                         .build());
     }
 

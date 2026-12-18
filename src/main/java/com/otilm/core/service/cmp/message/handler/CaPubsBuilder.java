@@ -127,7 +127,9 @@ public class CaPubsBuilder {
         // Read after the wait, so the issuers come with the statuses their validation left.
         List<CertificateDetail> caChain;
         try {
-            caChain = certificateService.getIssuerChainFromInventory(leafCertificate.getSecuredUuid());
+            caChain = leafStatus == CertificateValidationStatus.FAILED
+                    ? certificateService.getCompleteIssuerChainFromInventory(leafCertificate.getSecuredUuid())
+                    : certificateService.getIssuerChainFromInventory(leafCertificate.getSecuredUuid());
         } catch (NotFoundException e) {
             log.error("TID={}, SN={} | CA chain is empty (not found)", tid, leafCertificateSerialNumber);
             caChain = List.of();

@@ -156,7 +156,7 @@ class PollReqMessageHandlerTest {
         CertificateInternalService inventory = wireFailedLeafValidation(certificate, true);
         Mockito
                 .when(inventory
-                        .getIssuerChainFromInventory(
+                        .getCompleteIssuerChainFromInventory(
                                 Mockito.argThat(id -> certificate.getUuid().equals(id.getValue()))))
                 .thenReturn(List.of(issuer));
         UUID submittedRequest = UUID.randomUUID();
