@@ -437,7 +437,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
         // Parse and check the JWS request
         AcmeJwsRequest jwsRequest = new AcmeJwsRequest(requestJson);
         validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased);
-        validateAccount(accountId);
+        requireOwnership(jwsRequest, accountId);
 
         logger.debug("Request to update the ACME Account with ID: {}", accountId);
         AcmeAccount account;
@@ -451,7 +451,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
 
         validateAccount(account);
-        requireOwnership(jwsRequest, account);
 
         Account request = AcmeJsonProcessor.getPayloadAsRequestObject(jwsRequest.getJwsObject(), Account.class);
         logger.debug("Account Update request: {}", request.toString());
@@ -508,6 +507,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         String account = keyChange.account();
         String accountId = account.substring(account.lastIndexOf('/') + 1);
+        requireOwnership(jwsRequest, accountId);
 
         AcmeAccount acmeAccount;
         try {
@@ -520,7 +520,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
 
         validateAccount(acmeAccount);
-        requireOwnership(jwsRequest, acmeAccount);
 
         if (!acmeAccount.getPublicKey().equals(AcmePublicKeyProcessor.publicKeyPemStringFromObject(oldKey))) {
             logger.error("Public key of the Account with ID: {} does not match with old key in request", accountId);
@@ -753,7 +752,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
      *
      * <p>
      * <b>EntityManager:</b> not {@code NOT_SUPPORTED} either. Once the request has read outside a transaction, the
-     * transactions started under it run on EntityManagers of their own, so the order {@code validateOrder} reconciles
+     * transactions started under it run on EntityManagers of their own, so the order {@code settleOrder} reconciles
      * would come back detached.
      *
      * <p>
@@ -779,7 +778,9 @@ public class AcmeServiceImpl implements AcmeExternalService {
         byte[] csr = decodeBase64Url(request.getCsr(), "CSR");
 
         logger.debug("Request to finalize the Order with ID: {}", orderId);
-        AcmeOrder order = validateOrder(orderId);
+        AcmeOrder order = loadOrder(orderId);
+        requireOwnership(jwsRequest, order.getAcmeAccount());
+        order = settleOrder(order);
         LoggingHelper
                 .putLogResourceInfo(com.otilm.api.model.core.auth.Resource.ACME_ORDER, false,
                         order.getUuid().toString(), order.getOrderId());
@@ -790,7 +791,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
 
         validateAccount(order.getAcmeAccount());
-        requireOwnership(jwsRequest, order.getAcmeAccount());
         logger.debug("Order found : {}", order);
 
         if (!order.getStatus().equals(OrderStatus.READY)) { // A request to finalize an order will result in error if
@@ -1911,10 +1911,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
     }
 
-    private AcmeOrder validateOrder(String orderId) throws AcmeProblemDocumentException {
-        return settleOrder(loadOrder(orderId));
-    }
-
     private AcmeOrder loadOrder(String orderId) throws AcmeProblemDocumentException {
         return acmeOrderRepository
                 .findByOrderId(orderId)
@@ -2095,14 +2091,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
     /** The payload of a request to update an authorization (RFC 8555 section 7.5.2). */
     private record AuthorizationUpdate(String status) {
-    }
-
-    private void validateAccount(String accountId) throws AcmeProblemDocumentException {
-        AcmeAccount acmeAccount = acmeAccountRepository
-                .findByAccountId(accountId)
-                .orElseThrow(
-                        () -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ACCOUNT_DOES_NOT_EXIST));
-        validateAccount(acmeAccount);
     }
 
 }
