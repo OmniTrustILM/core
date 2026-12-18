@@ -31,12 +31,14 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyFilter;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Integration tests for NATIVE_ARRAY filter operators.
@@ -306,6 +308,24 @@ class NativeArrayFilterSearchITest extends BaseSpringBootTest {
             saveConnector(NAME_STATELESS, List.of(FeatureFlag.STATELESS));
             saveConnector(NAME_MULTI_FLAG, List.of(FeatureFlag.STATELESS, FeatureFlag.OPEN_METRICS));
             saveConnector(NAME_NO_FLAG, new ArrayList<>());
+        }
+
+        @Test
+        void excludesConnectorFromEmpty_whenAnotherInterfaceHasFeatures() {
+            // given
+            var connector = connectorRepository.findByName(NAME_STATELESS).orElseThrow();
+            var metrics = new ConnectorInterfaceEntity();
+            metrics.setConnectorUuid(connector.getUuid());
+            metrics.setInterfaceCode(ConnectorInterface.METRICS);
+            metrics.setVersion("v2");
+            metrics.setFeatures(List.of());
+            connectorInterfaceRepository.save(metrics);
+
+            // when
+            Set<String> empty = searchConnectorNames(FilterConditionOperator.EMPTY, null);
+
+            // then
+            assertThat(empty).containsExactly(NAME_NO_FLAG);
         }
 
         // ─────────────────────────────────────────────

@@ -641,11 +641,12 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
      * Populates almost all of the {@link CertificateDto} properties for the page of certificates the uuid list names.
      *
      * <p>
-     * Groups need to be retrieved separately and set to the DTO.
+     * Groups are retrieved separately. The owner table permits several rows per object, so take one stable row for both
+     * the username and the owner uuid.
      *
      * <p>
-     * Carries no ORDER BY: the ordering the listing asked for lives in the rank of that list, and an ORDER BY here
-     * would replace it. Callers rank the result with {@code SortOrderBuilder.rankBy}.
+     * The ordering of the page lives in the rank of the uuid list. Callers restore it with
+     * {@code SortOrderBuilder.rankBy}.
      */
     @Query("""
             SELECT new com.otilm.api.model.core.certificate.CertificateDto(
@@ -665,7 +666,11 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                 c.trustedCa, c.archived
             )
             FROM Certificate c
-            LEFT JOIN OwnerAssociation oa ON oa.objectUuid = c.uuid
+            LEFT JOIN OwnerAssociation oa ON oa.uuid = (
+                SELECT o.uuid FROM OwnerAssociation o
+                WHERE o.objectUuid = c.uuid AND o.resource = com.otilm.api.model.core.auth.Resource.CERTIFICATE
+                ORDER BY o.uuid LIMIT 1
+            )
             LEFT JOIN RaProfile ra ON ra.uuid = c.raProfileUuid
             WHERE c.uuid IN ?1
             """)

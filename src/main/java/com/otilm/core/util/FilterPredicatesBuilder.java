@@ -26,8 +26,8 @@ import com.otilm.core.dao.entity.Certificate_;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.CryptographicKeyItem_;
 import com.otilm.core.dao.entity.CvcCertificateEntity_;
-import com.otilm.core.dao.entity.GroupAssociation;
-import com.otilm.core.dao.entity.GroupAssociation_;
+import com.otilm.core.dao.entity.OwnerAssociation;
+import com.otilm.core.dao.entity.OwnerAssociation_;
 import com.otilm.core.dao.entity.ResourceObjectAssociation_;
 import com.otilm.core.dao.entity.ScheduledJobHistory;
 import com.otilm.core.dao.entity.UniquelyIdentified_;
@@ -57,7 +57,6 @@ import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 import jakarta.persistence.metamodel.Attribute;
-import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
 import java.io.Serializable;
 import java.math.BigDecimal;
@@ -69,6 +68,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +76,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.StringTokenizer;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -482,16 +483,31 @@ public class FilterPredicatesBuilder {
             Root<? extends Certificate> certificateRoot = (Root<? extends Certificate>) root;
             return getHasPrivateKeyPredicate(criteriaBuilder, query, certificateRoot, filterDto);
         }
-        From from = getJoinedAssociation(root, joinedAssociations, filterField, filterDto.getCondition());
-
-        // prepare filter values, expression and set filter characteristics
+        FilterConditionOperator condition = filterDto.getCondition();
+        boolean presence = condition == FilterConditionOperator.EMPTY || condition == FilterConditionOperator.NOT_EMPTY;
         List<Object> filterValues = preparePropertyFilterValues(filterDto, filterField);
-        if (filterValues.isEmpty() && filterDto.getCondition() != FilterConditionOperator.EMPTY
-                && filterDto.getCondition() != FilterConditionOperator.NOT_EMPTY) {
-            throw new ValidationException("Filter for field " + filterField + " with operator "
-                    + filterDto.getCondition() + " requires at least one value.");
+        if (filterValues.isEmpty() && !presence) {
+            throw new ValidationException("Filter for field " + filterField + " with operator " + condition
+                    + " requires at least one value.");
         }
 
+        if (isCountOperator(condition)) {
+            return collectionCount(criteriaBuilder, root, filterField.getJoinAttributes(), condition,
+                    parseCountFilterValue(filterValues.getFirst()));
+        }
+        if (filterField.getJoinAttributes().stream().anyMatch(Attribute::isCollection)) {
+            return collectionPredicate(criteriaBuilder, query, root, filterField, condition, filterValues);
+        }
+        if (filterField.getFieldAttribute() != null
+                && filterField.getFieldAttribute().getDeclaringType().getJavaType() == OwnerAssociation.class) {
+            Predicate owned = hasOwner(criteriaBuilder, query, root, filterField.getRootResource(),
+                    presence ? criteriaBuilder::isNotNull : name -> name.in(filterValues));
+            return condition == FilterConditionOperator.NOT_EQUALS || condition == FilterConditionOperator.EMPTY
+                    ? owned.not()
+                    : owned;
+        }
+
+        From from = getJoinedAssociation(root, joinedAssociations, filterField);
         // FREE_TEXT has no single fieldAttribute (it spans several columns) and CBOM_ASSET_SOURCE_CBOM's
         // fieldAttribute declares on Cbom, not on the crypto-asset root, so the generic from.get(...) below would
         // throw for it. Both are therefore built by dedicated branches before that generic resolution runs.
@@ -528,7 +544,7 @@ public class FilterPredicatesBuilder {
         }
 
         Expression expression = null;
-        if (filterField.getFieldAttribute() != null && !isCountOperator(filterDto.getCondition())) {
+        if (filterField.getFieldAttribute() != null) {
             expression = resolveFieldPath(from, filterField.getFieldAttribute());
         }
 
@@ -572,20 +588,9 @@ public class FilterPredicatesBuilder {
         }
 
         boolean multipleValues = filterValues.size() > 1;
-        boolean hasParent = !filterField.getJoinAttributes().isEmpty()
-                && filterField.getFieldResource() != Resource.USER; // workaround for owner => fieldResource = USER
-        boolean isParentCollection = hasParent && filterField.getJoinAttributes().getLast().isCollection();
-        PluralAttribute.CollectionType parentCollectionType = hasParent && isParentCollection
-                ? ((PluralAttribute) filterField.getJoinAttributes().getLast()).getCollectionType()
-                : null;
-
-        // workaround for set attributes associations
-        if (parentCollectionType == PluralAttribute.CollectionType.SET) {
-            hasParent = false;
-        }
-
+        boolean hasParent = !filterField.getJoinAttributes().isEmpty();
         Predicate predicate = null;
-        FilterConditionOperator conditionOperator = filterDto.getCondition();
+        FilterConditionOperator conditionOperator = condition;
 
         // update condition operator if filter is based on comparing field to expected value
         if (filterField.getExpectedValue() != null) {
@@ -599,7 +604,7 @@ public class FilterPredicatesBuilder {
         final LocalDateTime now = LocalDateTime.now();
         boolean bitEnumProperty = filterField.getEnumClass() != null
                 && BitMaskEnum.class.isAssignableFrom(filterField.getEnumClass());
-        if (expression == null && !isCountOperator(conditionOperator)) {
+        if (expression == null) {
             throw new ValidationException("Invalid filter configuration: no expression for field " + filterField
                     + " with operator " + conditionOperator);
         }
@@ -644,22 +649,15 @@ public class FilterPredicatesBuilder {
                                                     value.toString())))
                                     .toArray(Predicate[]::new));
                 } else if (filterField.isNativeArrayField()) {
-                    predicate = filterField.getJoinAttributes().isEmpty()
-                            ? getNativeArrayNotEqualsExpression(criteriaBuilder, filterValues, finalExpression,
-                                    expression)
-                            : buildNativeArrayNotExistsPredicate(criteriaBuilder, query, root, filterField,
-                                    filterValues, ARRAY_CONTAINS_FUNCTION_NAME);
+                    predicate = getNativeArrayNotEqualsExpression(criteriaBuilder, filterValues, finalExpression,
+                            expression);
                 } else {
-                    predicate = filterField.getFieldResource() == Resource.GROUP
-                            ? getGroupNotExistPredicate(criteriaBuilder, query, root, filterField.getFieldAttribute(),
-                                    filterValues, filterField.getRootResource())
-                            : criteriaBuilder
-                                    .or(getNotPresentPredicate(criteriaBuilder, from, expression, hasParent,
-                                            isParentCollection, false, isJsonArray),
-                                            multipleValues
-                                                    ? criteriaBuilder.not(expression.in(equalityOperands))
-                                                    : criteriaBuilder
-                                                            .notEqual(expression, equalityOperands.getFirst()));
+                    predicate = criteriaBuilder
+                            .or(getNotPresentPredicate(criteriaBuilder, from, expression, hasParent, false,
+                                    isJsonArray),
+                                    multipleValues
+                                            ? criteriaBuilder.not(expression.in(equalityOperands))
+                                            : criteriaBuilder.notEqual(expression, equalityOperands.getFirst()));
                 }
             }
             case STARTS_WITH -> predicate = criteriaBuilder.like(expression, filterValues.getFirst() + "%");
@@ -673,15 +671,12 @@ public class FilterPredicatesBuilder {
             }
             case NOT_CONTAINS -> {
                 if (filterField.isNativeArrayField()) {
-                    predicate = filterField.getJoinAttributes().isEmpty()
-                            ? getNativeArrayNotContainsExpression(criteriaBuilder, filterValues, finalExpression,
-                                    expression)
-                            : buildNativeArrayNotExistsPredicate(criteriaBuilder, query, root, filterField,
-                                    filterValues, ARRAY_ITEM_CONTAINS_FUNCTION_NAME);
+                    predicate = getNativeArrayNotContainsExpression(criteriaBuilder, filterValues, finalExpression,
+                            expression);
                 } else {
                     predicate = criteriaBuilder
-                            .or(getNotPresentPredicate(criteriaBuilder, from, expression, hasParent, isParentCollection,
-                                    false, isJsonArray),
+                            .or(getNotPresentPredicate(criteriaBuilder, from, expression, hasParent, false,
+                                    isJsonArray),
                                     criteriaBuilder.notLike(expression, "%" + filterValues.getFirst() + "%"));
                 }
             }
@@ -691,8 +686,8 @@ public class FilterPredicatesBuilder {
                             .or(criteriaBuilder.isNull(expression), criteriaBuilder
                                     .equal(criteriaBuilder.function("cardinality", Integer.class, expression), 0));
                 } else {
-                    predicate = getNotPresentPredicate(criteriaBuilder, from, expression, hasParent, isParentCollection,
-                            bitEnumProperty, isJsonArray);
+                    predicate = getNotPresentPredicate(criteriaBuilder, from, expression, hasParent, bitEnumProperty,
+                            isJsonArray);
                 }
             }
             case NOT_EMPTY -> {
@@ -703,8 +698,8 @@ public class FilterPredicatesBuilder {
                                             0));
                 } else {
                     predicate = criteriaBuilder
-                            .not(getNotPresentPredicate(criteriaBuilder, from, expression, hasParent,
-                                    isParentCollection, bitEnumProperty, isJsonArray));
+                            .not(getNotPresentPredicate(criteriaBuilder, from, expression, hasParent, bitEnumProperty,
+                                    isJsonArray));
                 }
             }
             case GREATER -> predicate = criteriaBuilder
@@ -752,18 +747,6 @@ public class FilterPredicatesBuilder {
                                         criteriaBuilder.literal(filterValues.getFirst())),
                                 false);
             }
-            case COUNT_EQUAL -> predicate = criteriaBuilder
-                    .equal(criteriaBuilder.size(from), parseCountFilterValue(filterValues.getFirst()));
-            case COUNT_NOT_EQUAL -> predicate = criteriaBuilder
-                    .not(criteriaBuilder
-                            .equal(criteriaBuilder.size(from), parseCountFilterValue(filterValues.getFirst())));
-            case COUNT_GREATER_THAN -> predicate = criteriaBuilder
-                    .greaterThan(criteriaBuilder.size(from),
-                            (Expression) criteriaBuilder.literal(parseCountFilterValue(filterValues.getFirst())));
-            case COUNT_LESS_THAN -> predicate = criteriaBuilder
-                    .lessThan(criteriaBuilder.size(from),
-                            (Expression) criteriaBuilder.literal(parseCountFilterValue(filterValues.getFirst())));
-
             default -> throw new ValidationException("Unexpected value: " + conditionOperator);
         }
 
@@ -978,29 +961,71 @@ public class FilterPredicatesBuilder {
                 .or(criteriaBuilder.isNull(expression), criteriaBuilder.and(nativeArrayNotContainsPredicates));
     }
 
-    // NOT EXISTS subquery is required here instead of a per-row predicate because the array field is accessed
-    // through a collection join (e.g. connector → connector_interface), producing multiple rows per root entity.
-    // A per-row check would incorrectly include an entity if any of its joined rows has a null/non-matching
-    // array, even when another row does contain the value. NOT EXISTS ensures the entity is excluded whenever
-    // any of its joined rows satisfies the positive condition.
-    private static <T> Predicate buildNativeArrayNotExistsPredicate(CriteriaBuilder criteriaBuilder,
-            CommonAbstractCriteria query, Root<T> root, FilterField filterField, List<Object> filterValues,
-            String functionName) {
-        Predicate[] notExistsPredicates = filterValues.stream().map(value -> {
-            Subquery<Integer> subquery = query.subquery(Integer.class);
-            From subFrom = subquery.correlate(root);
-            for (Attribute attr : filterField.getJoinAttributes()) {
-                subFrom = subFrom.join(attr.getName(), JoinType.INNER);
-            }
-            subquery
-                    .select(criteriaBuilder.literal(1))
-                    .where(criteriaBuilder
-                            .isTrue(criteriaBuilder
-                                    .function(functionName, Boolean.class, criteriaBuilder.literal(value.toString()),
-                                            resolveFieldPath(subFrom, filterField.getFieldAttribute()))));
-            return criteriaBuilder.not(criteriaBuilder.exists(subquery));
-        }).toArray(Predicate[]::new);
-        return notExistsPredicates.length == 1 ? notExistsPredicates[0] : criteriaBuilder.and(notExistsPredicates);
+    /**
+     * Each filter tests its own related rows. A join on the page query would give each matching membership a place on
+     * the page. Sharing a join would require a single row to satisfy every filter on the collection.
+     */
+    private static Predicate collectionPredicate(CriteriaBuilder cb, CommonAbstractCriteria query, Root<?> root,
+            FilterField field, FilterConditionOperator condition, List<Object> values) {
+        Subquery<Integer> related = query.subquery(Integer.class);
+        From<?, ?> from = related.correlate(root);
+        for (Attribute<?, ?> step : field.getJoinAttributes()) {
+            from = from.join(step.getName());
+        }
+        Path<?> value = resolveFieldPath(from, field.getFieldAttribute());
+        Predicate match = switch (condition) {
+            case EQUALS, NOT_EQUALS ->
+                field.isNativeArrayField() ? getNativeArrayEqualsExpression(cb, values, value) : value.in(values);
+            case CONTAINS, NOT_CONTAINS -> getNativeArrayContainsExpression(cb, values, value);
+            case EMPTY,
+                    NOT_EMPTY ->
+                field.isNativeArrayField()
+                        ? cb.greaterThan(cb.function("cardinality", Integer.class, value), 0)
+                        : cb.isNotNull(value);
+            default -> throw new ValidationException("Unexpected collection condition: " + condition);
+        };
+        Predicate exists = cb.exists(related.select(cb.literal(1)).where(match));
+        return switch (condition) {
+            case NOT_EQUALS, NOT_CONTAINS, EMPTY -> exists.not();
+            default -> exists;
+        };
+    }
+
+    /** Hibernate translates size on the collection path into a correlated count, including zero for an empty set. */
+    private static Predicate collectionCount(CriteriaBuilder cb, Root<?> root, List<Attribute> path,
+            FilterConditionOperator condition, int expected) {
+        int collection = getLastCollectionIndex(path, path.size()) - 1;
+        Path<?> parent = root;
+        for (int i = 0; i < collection; i++) {
+            parent = parent.get(path.get(i).getName());
+        }
+        Expression<Integer> count = cb.size(parent.<Collection<Object>>get(path.get(collection).getName()));
+        return switch (condition) {
+            case COUNT_EQUAL -> cb.equal(count, expected);
+            case COUNT_NOT_EQUAL -> cb.notEqual(count, expected);
+            case COUNT_GREATER_THAN -> cb.gt(count, expected);
+            case COUNT_LESS_THAN -> cb.lt(count, expected);
+            default -> throw new IllegalArgumentException("Unexpected count condition: " + condition);
+        };
+    }
+
+    /**
+     * Match an owner of this object and resource. Several rows can describe the same object, so both the access check
+     * and the property filter test existence.
+     */
+    public static Predicate hasOwner(CriteriaBuilder cb, CommonAbstractCriteria query, Root<?> root, Resource resource,
+            Function<Path<String>, Predicate> matchesName) {
+        Path<UUID> objectUuid = root.getJavaType() == CryptographicKeyItem.class
+                ? root.get(CryptographicKeyItem_.KEY_UUID)
+                : root.get(UniquelyIdentified_.UUID);
+        Subquery<Integer> owned = query.subquery(Integer.class);
+        Root<OwnerAssociation> owner = owned.from(OwnerAssociation.class);
+        owned
+                .select(cb.literal(1))
+                .where(cb.equal(owner.get(ResourceObjectAssociation_.objectUuid), objectUuid),
+                        cb.equal(owner.get(ResourceObjectAssociation_.resource), resource),
+                        matchesName.apply(owner.get(OwnerAssociation_.ownerUsername)));
+        return cb.exists(owned);
     }
 
     private static Expression<?> getBitwiseEqualExpression(Object bit, Expression expression,
@@ -1048,21 +1073,11 @@ public class FilterPredicatesBuilder {
     }
 
     private static <T> From getJoinedAssociation(Root<T> root, Map<String, From> joinedAssociations,
-            FilterField filterField, FilterConditionOperator condition) {
+            FilterField filterField) {
         From from = root;
         From joinedAssociation;
         String associationFullPath = null;
-        List<Attribute> joinAttributes = filterField.getJoinAttributes();
-        int lastIndex = joinAttributes.size();
-
-        // If count operator, find last collection attribute index
-        if (isCountOperator(condition)) {
-            lastIndex = getLastCollectionIndex(joinAttributes, lastIndex);
-        }
-
-        for (int i = 0; i < lastIndex; i++) {
-            Attribute joinAttribute = joinAttributes.get(i);
-
+        for (Attribute<?, ?> joinAttribute : filterField.getJoinAttributes()) {
             associationFullPath = associationFullPath == null
                     ? joinAttribute.getName()
                     : associationFullPath + "." + joinAttribute.getName();
@@ -1254,28 +1269,8 @@ public class FilterPredicatesBuilder {
         return Boolean.parseBoolean(rawValue.toString());
     }
 
-    private static Predicate getGroupNotExistPredicate(final CriteriaBuilder criteriaBuilder,
-            final CommonAbstractCriteria query, Root originalRoot, Attribute fieldAttribute, List<Object> filterValues,
-            Resource resource) {
-        final Subquery<Integer> subquery = query.subquery(Integer.class);
-        final Root<GroupAssociation> subqueryRoot = subquery.from(GroupAssociation.class);
-        final Join joinGroup = subqueryRoot.join(GroupAssociation_.group);
-        subquery
-                .select(criteriaBuilder.literal(1))
-                .where(criteriaBuilder.equal(subqueryRoot.get(ResourceObjectAssociation_.resource), resource),
-                        criteriaBuilder
-                                .equal(subqueryRoot.get(ResourceObjectAssociation_.objectUuid),
-                                        resource == Resource.CRYPTOGRAPHIC_KEY
-                                                ? originalRoot.get(CryptographicKeyItem_.keyUuid)
-                                                : originalRoot.get(UniquelyIdentified_.uuid)),
-                        resolveFieldPath(joinGroup, fieldAttribute).in(filterValues));
-
-        return criteriaBuilder.not(criteriaBuilder.exists(subquery));
-    }
-
     private static Predicate getNotPresentPredicate(final CriteriaBuilder criteriaBuilder, From from,
-            Expression expression, boolean hasParent, boolean isParentCollection, boolean isEnumList,
-            boolean isJsonArray) {
+            Expression expression, boolean hasParent, boolean isEnumList, boolean isJsonArray) {
         if (isEnumList) {
             return criteriaBuilder.equal(expression, 0);
         }
@@ -1286,14 +1281,7 @@ public class FilterPredicatesBuilder {
                             criteriaBuilder.isNull(expression),
                             criteriaBuilder.equal(expression, criteriaBuilder.literal(NULL_JSON_ARRAY)));
         }
-        if (!hasParent) {
-            return criteriaBuilder.isNull(expression);
-        }
-        if (!isParentCollection) {
-            return criteriaBuilder.isNull(from);
-        }
-
-        return criteriaBuilder.isEmpty(from);
+        return criteriaBuilder.isNull(hasParent ? from : expression);
     }
 
     /**

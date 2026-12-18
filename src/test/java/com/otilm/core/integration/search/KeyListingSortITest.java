@@ -5,16 +5,19 @@ import com.otilm.api.model.client.certificate.SearchSortRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
+import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.cryptography.key.KeyItemDto;
+import com.otilm.api.model.core.cryptography.key.KeyItemListDto;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.SortDirection;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
@@ -22,10 +25,13 @@ import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
+import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
+import com.otilm.core.enums.FilterField;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.CryptographicKeyExternalService;
+import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
 import com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec;
@@ -41,6 +47,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEqualsFilter;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The key listing fetches in two phases - a page of uuids in the requested order, then the items by {@code uuid IN
@@ -56,6 +64,12 @@ class KeyListingSortITest extends BaseSpringBootTest {
 
     @Autowired
     private CryptographicKeySeeder keySeeder;
+
+    @Autowired
+    private GroupRepository groups;
+
+    @Autowired
+    private ResourceObjectAssociationService associations;
 
     @Autowired
     private ConnectorRepository connectorRepository;
@@ -166,6 +180,32 @@ class KeyListingSortITest extends BaseSpringBootTest {
 
     private static SearchSortRequestDto sortByName(SortDirection direction) {
         return new SearchSortRequestDto(FilterFieldSource.PROPERTY, "CKI_NAME", direction);
+    }
+
+    @Test
+    void fillsThePage_whenAKeyHasTwoMatchingGroups() throws Exception {
+        // given
+        for (String name : List.of("A", "B")) {
+            var group = new Group();
+            group.setName(name);
+            UUID groupUuid = groups.save(group).getUuid();
+            associations.addGroup(Resource.CRYPTOGRAPHIC_KEY, seededKeyUuids.get("alpha"), groupUuid);
+            if (name.equals("B")) {
+                associations.addGroup(Resource.CRYPTOGRAPHIC_KEY, seededKeyUuids.get("bravo"), groupUuid);
+            }
+        }
+        var request = new SearchRequestDto();
+        request.setSort(sortByName(SortDirection.ASC));
+        request.setItemsPerPage(2);
+        request.setFilters(List.of(aPropertyEqualsFilter(FilterField.CK_GROUP, new ArrayList<>(List.of("A", "B")))));
+
+        // when
+        List<KeyItemListDto> items = cryptographicKeyService
+                .listCryptographicKeys(SecurityFilter.create(), request)
+                .getCryptographicKeys();
+
+        // then
+        assertThat(items).extracting(KeyItemDto::getName).containsExactly("alpha", "bravo");
     }
 
     @Test

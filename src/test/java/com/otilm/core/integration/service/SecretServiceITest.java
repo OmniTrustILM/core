@@ -678,6 +678,10 @@ class SecretServiceITest extends BaseSpringBootTest {
         newVaultProfile.setName("newVaultProfile");
         newVaultProfile.setVaultInstance(vaultInstance1);
         vaultProfileRepository.save(newVaultProfile);
+        linkSyncProfile(secret, newVaultProfile);
+    }
+
+    private void linkSyncProfile(Secret secret, VaultProfile newVaultProfile) {
         Secret2SyncVaultProfile secret2SyncVaultProfile = new Secret2SyncVaultProfile();
         secret2SyncVaultProfile.setId(new Secret2SyncVaultProfileId(secret.getUuid(), newVaultProfile.getUuid()));
         secret2SyncVaultProfile.setSecret(secret);
@@ -1058,6 +1062,27 @@ class SecretServiceITest extends BaseSpringBootTest {
         } finally {
             mockServerUpdateUser.stop();
         }
+    }
+
+    @Test
+    void excludesSecret_whenOneOfSeveralSyncProfilesIsExcluded() {
+        // given
+        addSyncVaultProfile(secret);
+        var excluded = persistVaultProfileOnAnotherVault();
+        linkSyncProfile(secret, excluded);
+        var request = new SearchRequestDto();
+        request
+                .setFilters(List
+                        .of(new SearchFilterRequestDto(FilterFieldSource.PROPERTY,
+                                FilterField.SECRET_SYNC_VAULT_PROFILE.name(), FilterConditionOperator.NOT_EQUALS,
+                                excluded.getName())));
+
+        // when
+        PaginationResponseDto<SecretDto> result = secretService.listSecrets(request, SecurityFilter.create());
+
+        // then
+        assertThat(result.getItems()).isEmpty();
+        assertThat(result.getTotalItems()).isZero();
     }
 
     @Test

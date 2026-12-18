@@ -1,0 +1,300 @@
+package com.otilm.core.integration.search;
+
+import com.otilm.api.model.client.certificate.CertificateResponseDto;
+import com.otilm.api.model.client.certificate.CertificateSearchRequestDto;
+import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
+import com.otilm.api.model.client.certificate.SearchSortRequestDto;
+import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.CertificateDto;
+import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.search.FilterConditionOperator;
+import com.otilm.api.model.core.search.FilterFieldSource;
+import com.otilm.api.model.core.search.SortDirection;
+import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateContent;
+import com.otilm.core.dao.entity.CertificateLocation;
+import com.otilm.core.dao.entity.Group;
+import com.otilm.core.dao.entity.GroupAssociation;
+import com.otilm.core.dao.entity.Location;
+import com.otilm.core.dao.entity.OwnerAssociation;
+import com.otilm.core.dao.repository.CertificateContentRepository;
+import com.otilm.core.dao.repository.CertificateLocationRepository;
+import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.GroupAssociationRepository;
+import com.otilm.core.dao.repository.GroupRepository;
+import com.otilm.core.dao.repository.LocationRepository;
+import com.otilm.core.dao.repository.OwnerAssociationRepository;
+import com.otilm.core.enums.FilterField;
+import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.service.impl.CertificateServiceImpl;
+import com.otilm.core.util.BaseSpringBootTest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEmptyFilter;
+import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEqualsFilter;
+import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyFilter;
+import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyNotEqualsFilter;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class CollectionFilterPagingITest extends BaseSpringBootTest {
+
+    @Autowired
+    private CertificateServiceImpl service;
+    @Autowired
+    private CertificateRepository certificates;
+    @Autowired
+    private CertificateContentRepository contents;
+    @Autowired
+    private GroupRepository groups;
+    @Autowired
+    private GroupAssociationRepository memberships;
+    @Autowired
+    private LocationRepository locations;
+    @Autowired
+    private CertificateLocationRepository placements;
+    @Autowired
+    private OwnerAssociationRepository owners;
+
+    @ParameterizedTest
+    @CsvSource({"false,alpha", "false,bravo", "true,alpha", "true,bravo"})
+    void fillsBothPages_whenTwoGroupsMatchWithinOrAcrossPages(boolean restricted, String inBoth) {
+        // given
+        Group a = group("A");
+        Group b = group("B");
+        for (String name : List.of("alpha", "bravo", "charlie", "delta")) {
+            Certificate certificate = certificate(name);
+            assign(certificate, a, Resource.CERTIFICATE);
+            if (name.equals(inBoth)) {
+                assign(certificate, b, Resource.CERTIFICATE);
+            }
+        }
+        assign(certificate("outside"), group("C"), Resource.CERTIFICATE);
+        var matches = new ArrayList<>(List.of("A", "B"));
+        if (restricted) {
+            restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST, List.of());
+            restrictObjectAccess(Resource.GROUP, ResourceAction.MEMBERS, List.of(a.getUuid(), b.getUuid()));
+            matches.add("C");
+        }
+        var filter = aPropertyEqualsFilter(FilterField.GROUP_NAME, matches);
+
+        // when
+        CertificateResponseDto first = page(1, filter);
+        CertificateResponseDto second = page(2, filter);
+        CertificateResponseDto overflow = page(3, filter);
+
+        // then
+        assertThat(first.getTotalItems()).isEqualTo(4L);
+        assertThat(first.getTotalPages()).isEqualTo(2);
+        assertThat(first.getCertificates()).extracting(CertificateDto::getCommonName).containsExactly("alpha", "bravo");
+        assertThat(second.getCertificates())
+                .extracting(CertificateDto::getCommonName)
+                .containsExactly("charlie", "delta");
+        assertThat(overflow.getCertificates()).isEmpty();
+    }
+
+    @Test
+    void matchesBothGroups_whenEachHasItsOwnFilter() {
+        // given
+        Group a = group("A");
+        Group b = group("B");
+        Certificate both = certificate("both");
+        assign(both, a, Resource.CERTIFICATE);
+        assign(both, b, Resource.CERTIFICATE);
+        assign(certificate("only-a"), a, Resource.CERTIFICATE);
+
+        // when
+        CertificateResponseDto result = page(1, aPropertyEqualsFilter(FilterField.GROUP_NAME, "A"),
+                aPropertyEqualsFilter(FilterField.GROUP_NAME, "B"));
+
+        // then
+        assertThat(result.getCertificates())
+                .extracting(CertificateDto::getUuid)
+                .containsExactly(both.getUuid().toString());
+        assertThat(result.getTotalItems()).isOne();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "COUNT_GREATER_THAN,0",
+            "COUNT_EQUAL,2",
+            "COUNT_NOT_EQUAL,0",
+            "COUNT_LESS_THAN,3",
+            "NOT_EQUALS,absent",
+            "NOT_EMPTY,"})
+    void listsEachCertificateOnce_whenTheGroupConditionMatchesMultipleRows(FilterConditionOperator condition,
+            String value) {
+        // given
+        Certificate both = certificate("both");
+        assign(both, group("A"), Resource.CERTIFICATE);
+        assign(both, group("B"), Resource.CERTIFICATE);
+        var filter = aPropertyFilter(FilterField.GROUP_NAME, condition, value);
+
+        // when
+        List<String> uuids = service
+                .listResourceObjects(SecurityFilter.create(), List.of(filter), null)
+                .stream()
+                .map(object -> object.getUuid())
+                .toList();
+
+        // then
+        assertThat(uuids).containsExactly(both.getUuid().toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"COUNT_EQUAL,0", "EMPTY,", "NOT_EQUALS,A"})
+    void ignoresUnrelatedGroups_whenAnotherResourceSharesTheUuid(FilterConditionOperator condition, String value) {
+        // given
+        Certificate ungrouped = certificate("ungrouped");
+        assign(ungrouped, group("A"), Resource.SECRET);
+
+        // when
+        CertificateResponseDto result = page(1, aPropertyFilter(FilterField.GROUP_NAME, condition, value));
+
+        // then
+        assertThat(result.getCertificates()).extracting(CertificateDto::getCommonName).containsExactly("ungrouped");
+    }
+
+    @Test
+    void excludesTheWholeCertificate_whenOneOfItsLocationsIsExcluded() {
+        // given
+        Certificate both = certificate("both");
+        locate(both, "excluded");
+        locate(both, "other");
+        locate(certificate("included"), "third");
+        certificate("nowhere");
+
+        // when
+        CertificateResponseDto result = page(1, aPropertyNotEqualsFilter(FilterField.CERT_LOCATION_NAME, "excluded"));
+
+        // then
+        assertThat(result.getCertificates())
+                .extracting(CertificateDto::getCommonName)
+                .containsExactly("included", "nowhere");
+    }
+
+    @Test
+    void excludesNamedLocationsFromEmpty_whenAnotherLocationHasNoName() {
+        // given
+        Certificate both = certificate("both");
+        locate(both, "named");
+        locate(both, null);
+        locate(certificate("unnamed"), null);
+        certificate("nowhere");
+
+        // when
+        CertificateResponseDto result = page(1, aPropertyEmptyFilter(FilterField.CERT_LOCATION_NAME));
+
+        // then
+        assertThat(result.getCertificates())
+                .extracting(CertificateDto::getCommonName)
+                .containsExactly("nowhere", "unnamed");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void keepsOneRowPerCertificate_whenTheOwnerIsStoredTwice(boolean restricted) {
+        // given
+        Certificate first = certificate("alpha");
+        own(first, Resource.CERTIFICATE);
+        own(first, Resource.CERTIFICATE);
+        own(certificate("bravo"), Resource.CERTIFICATE);
+        certificate("unowned");
+        if (restricted) {
+            restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST, List.of());
+            restrictObjectAccess(Resource.GROUP, ResourceAction.MEMBERS, List.of());
+        }
+        SearchFilterRequestDto[] filters = restricted
+                ? new SearchFilterRequestDto[0]
+                : new SearchFilterRequestDto[]{aPropertyEqualsFilter(FilterField.OWNER, "tst-user")};
+
+        // when
+        CertificateResponseDto result = page(1, filters);
+
+        // then
+        assertThat(result.getTotalItems()).isEqualTo(2L);
+        assertThat(result.getCertificates())
+                .extracting(CertificateDto::getCommonName)
+                .containsExactly("alpha", "bravo");
+        assertThat(result.getCertificates()).extracting(CertificateDto::getOwner).containsOnly("tst-user");
+    }
+
+    @Test
+    void omitsAnUnrelatedOwner_whenAnotherResourceSharesTheUuid() {
+        // given
+        own(certificate("unowned"), Resource.SECRET);
+
+        // when
+        CertificateResponseDto result = page(1, aPropertyEmptyFilter(FilterField.OWNER));
+
+        // then
+        assertThat(result.getCertificates()).singleElement().extracting(CertificateDto::getOwner).isNull();
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private CertificateResponseDto page(int number, SearchFilterRequestDto... filters) {
+        var request = new CertificateSearchRequestDto();
+        request.setPageNumber(number);
+        request.setItemsPerPage(2);
+        request.setSort(new SearchSortRequestDto(FilterFieldSource.PROPERTY, "COMMON_NAME", SortDirection.ASC));
+        request.setFilters(List.of(filters));
+        return service.listCertificates(SecurityFilter.create(), request);
+    }
+
+    private Certificate certificate(String name) {
+        var content = new CertificateContent();
+        content.setContent("content-" + name);
+        return certificates
+                .save(aCertificate()
+                        .withCommonName(name)
+                        .withSubjectDn("CN=" + name)
+                        .withIssuerDn("CN=issuer")
+                        .withSerialNumber(UUID.randomUUID().toString().replace("-", ""))
+                        .withState(CertificateState.ISSUED)
+                        .withValidationStatus(CertificateValidationStatus.VALID)
+                        .withCertificateContentId(contents.save(content).getId())
+                        .build());
+    }
+
+    private Group group(String name) {
+        var group = new Group();
+        group.setName(name);
+        return groups.save(group);
+    }
+
+    private void assign(Certificate certificate, Group group, Resource resource) {
+        var link = new GroupAssociation();
+        link.setResource(resource);
+        link.setGroupUuid(group.getUuid());
+        link.setObjectUuid(certificate.getUuid());
+        memberships.save(link);
+    }
+
+    private void locate(Certificate certificate, String name) {
+        var location = new Location();
+        location.setName(name);
+        var link = new CertificateLocation();
+        link.setCertificate(certificate);
+        link.setLocation(locations.save(location));
+        placements.save(link);
+    }
+
+    private void own(Certificate certificate, Resource resource) {
+        var owner = new OwnerAssociation();
+        owner.setResource(resource);
+        owner.setObjectUuid(certificate.getUuid());
+        owner.setOwnerUsername("tst-user");
+        owner.setOwnerUuid(UUID.randomUUID());
+        owners.save(owner);
+    }
+}
