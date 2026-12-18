@@ -1,10 +1,10 @@
 package com.otilm.core.tasks;
 
 import com.otilm.api.model.scheduler.SchedulerJobExecutionStatus;
-import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
 import com.otilm.core.model.ScheduledTaskResult;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateInternalService;
+import com.otilm.core.service.writer.AcmeNonceWriter;
 import jakarta.transaction.Transactional;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -27,7 +27,7 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
 
     private ApprovalInternalService approvalService;
     private CertificateInternalService certificateService;
-    private AcmeNonceRepository acmeNonceRepository;
+    private AcmeNonceWriter acmeNonceWriter;
     private Clock clock = Clock.systemDefaultZone();
 
     public String getDefaultJobName() {
@@ -71,7 +71,7 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
         }
 
         // clean up of ACME nonces
-        Long deletedAcmeNonces = acmeNonceRepository.deleteByExpiresBefore(new Date());
+        long deletedAcmeNonces = acmeNonceWriter.deleteExpired(new Date());
         if (deletedAcmeNonces > 0) {
             message += " Deleted %d expired ACME nonces.".formatted(deletedAcmeNonces);
         }
@@ -94,8 +94,8 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
     }
 
     @Autowired
-    public void setAcmeNonceRepository(AcmeNonceRepository acmeNonceRepository) {
-        this.acmeNonceRepository = acmeNonceRepository;
+    public void setAcmeNonceWriter(AcmeNonceWriter acmeNonceWriter) {
+        this.acmeNonceWriter = acmeNonceWriter;
     }
 
     /** Replaces the clock the run timestamp is read from, for tests. */
