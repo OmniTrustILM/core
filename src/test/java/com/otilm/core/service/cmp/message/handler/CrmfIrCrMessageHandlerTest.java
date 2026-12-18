@@ -24,6 +24,7 @@ import com.otilm.core.service.v2.ClientOperationExternalService;
 import com.otilm.core.service.v2.ClientOperationInternalService;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.DEROctetString;
@@ -178,7 +179,7 @@ class CrmfIrCrMessageHandlerTest {
         when(configuration.getClientOperationAttributes(false)).thenReturn(profileIssueAttributes);
         when(clientOperationExternalService
                 .issueExistingCertificate(any(SecuredParentUUID.class), any(SecuredUUID.class), any(String.class),
-                        any(ClientCertificateIssueRequestDto.class)))
+                        any(ClientCertificateIssueRequestDto.class), any()))
                 .thenReturn(new ClientCertificateDataResponseDto());
 
         // when
@@ -189,8 +190,33 @@ class CrmfIrCrMessageHandlerTest {
                 .forClass(ClientCertificateIssueRequestDto.class);
         verify(clientOperationExternalService)
                 .issueExistingCertificate(any(SecuredParentUUID.class), any(SecuredUUID.class), any(String.class),
-                        completion.capture());
+                        completion.capture(), any());
         assertThat(completion.getValue().getAttributes()).isEqualTo(profileIssueAttributes);
+    }
+
+    @Test
+    void recordsTheAttachedRequestOnTheContext_whenCompletingARegistration() throws Exception {
+        // given
+        ClientOperationExternalService clientOperationExternalService = mock(ClientOperationExternalService.class);
+        handler.setClientOperationExternalService(clientOperationExternalService);
+        handler.setRegistrationIdentityVerifier(mock(CmpRegistrationIdentityVerifier.class));
+        ConfigurationContext configuration = configuration(UUID.randomUUID(), UUID.randomUUID());
+        when(configuration.isRegistrationMode()).thenReturn(true);
+        when(configuration.getMatchedRegistration()).thenReturn(aCertificate().withUuid(UUID.randomUUID()).build());
+        UUID attachedRequestUuid = UUID.randomUUID();
+        when(clientOperationExternalService
+                .issueExistingCertificate(any(SecuredParentUUID.class), any(SecuredUUID.class), any(String.class),
+                        any(ClientCertificateIssueRequestDto.class), any()))
+                .thenAnswer(invocation -> {
+                    invocation.<Consumer<UUID>>getArgument(4).accept(attachedRequestUuid);
+                    return new ClientCertificateDataResponseDto();
+                });
+
+        // when
+        handler.handle(irMessage(), configuration);
+
+        // then
+        verify(configuration).setSubmittedRequestUuid(attachedRequestUuid);
     }
 
     private static ConfigurationContext configuration(UUID cmpProfileUuid, UUID raProfileUuid) {

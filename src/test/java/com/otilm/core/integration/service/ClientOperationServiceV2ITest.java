@@ -5515,6 +5515,26 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
+        void reportsTheRequestItAttached_whenCompletingTheRegistration() throws Exception {
+            // given
+            ClientCertificateIssueRequestDto completion = createCompletionRequest();
+            List<UUID> reported = new ArrayList<>();
+
+            // when
+            clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion,
+                            reported::add);
+
+            // then
+            UUID attached = certificateRepository
+                    .findByUuid(UUID.fromString(registrationUuid))
+                    .orElseThrow()
+                    .getCertificateRequestUuid();
+            assertThat(attached).isNotNull();
+            assertThat(reported).containsExactly(attached);
+        }
+
+        @Test
         void restoresTheRegistrationWithoutItsRequest_whenTheIssueCannotBeQueued() {
             // given
             doThrow(new IllegalStateException("broker down")).when(actionProducer).produceMessage(any());
@@ -5533,6 +5553,30 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             assertThat(registration.getState()).isEqualTo(CertificateState.REGISTERED);
             assertThat(registration.getCertificateRequestUuid()).isNull();
             assertThat(registration.getKeyUuid()).isNull();
+            assertThat(certificateRequestRepository.count()).isEqualTo(requestsBefore);
+        }
+
+        @Test
+        void restoresTheRegistrationWithoutItsRequest_whenTheAttachedRequestCannotBeReported() {
+            // given
+            long requestsBefore = certificateRequestRepository.count();
+            ClientCertificateIssueRequestDto completion = createCompletionRequest();
+            Consumer<UUID> failingReport = requestUuid -> {
+                throw new IllegalStateException("report failed");
+            };
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion,
+                            failingReport);
+
+            // then
+            assertThatThrownBy(complete).isInstanceOf(IllegalStateException.class);
+            Certificate registration = certificateRepository
+                    .findByUuid(UUID.fromString(registrationUuid))
+                    .orElseThrow();
+            assertThat(registration.getState()).isEqualTo(CertificateState.REGISTERED);
+            assertThat(registration.getCertificateRequestUuid()).isNull();
             assertThat(certificateRequestRepository.count()).isEqualTo(requestsBefore);
         }
 

@@ -772,6 +772,54 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refusesNewOrder_whenAccountIsDisabled() throws Exception {
+        // given
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/new-order");
+        String requestJson = buildNewOrderRequestJSON(requestUri, BASE_URI + ACME_PROFILE_NAME);
+        long ordersBefore = acmeOrderRepository.count();
+        setAccountEnabled(false);
+
+        // when
+        ThrowingCallable newOrder = () -> acmeService.newOrder(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(newOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsDisabled);
+        assertThat(acmeOrderRepository.count()).isEqualTo(ordersBefore);
+    }
+
+    @Test
+    void acceptsNewOrder_whenDisabledAccountIsEnabledAgain() throws Exception {
+        // given
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/new-order");
+        String requestJson = buildNewOrderRequestJSON(requestUri, BASE_URI + ACME_PROFILE_NAME);
+        setAccountEnabled(false);
+        setAccountEnabled(true);
+
+        // when
+        ResponseEntity<Order> order = acmeService.newOrder(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertNewOrder(order);
+    }
+
+    @Test
+    void refusesFinalize_whenAccountIsDisabled() {
+        // given
+        detachCertificateAndMakeReady(order1);
+        setAccountEnabled(false);
+
+        // when
+        ThrowingCallable finalize = this::finalizeOrder1;
+
+        // then
+        assertThatThrownBy(finalize)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsDisabled);
+        assertThat(acmeOrderRepository.findByOrderId(ORDER_ID_VALID).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.READY);
+    }
+
+    @Test
     void testNewOrder_Fail() throws URISyntaxException {
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/new-order");
         Assertions
@@ -3069,6 +3117,17 @@ class AcmeServiceITest extends BaseSpringBootTest {
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), signer);
         return innerJwsObjectJSON.serializeFlattened();
+    }
+
+    private void setAccountEnabled(boolean enabled) {
+        AcmeAccount account = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+        account.setEnabled(enabled);
+        acmeAccountRepository.save(account);
+    }
+
+    private static void assertRefusedAsDisabled(AcmeProblemDocumentException refused) {
+        assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.UNAUTHORIZED.getType());
+        assertThat(refused.getProblemDocument().getDetail()).isEqualTo("The requested account is disabled");
     }
 
     private static void assertRefusedAsNotFound(AcmeProblemDocumentException refused) {

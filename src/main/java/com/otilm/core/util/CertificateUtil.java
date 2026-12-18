@@ -170,6 +170,15 @@ public class CertificateUtil {
         return result;
     }
 
+    /**
+     * Whether the certificate is a CA that may sign certificates: its basic constraints make it a CA and its key usage,
+     * when present, allows certificate signing. A client can take such a certificate as a trust anchor.
+     */
+    public static boolean isCertificateSigningCa(X509Certificate certificate) {
+        return certificate.getBasicConstraints() >= 0 && (certificate.getKeyUsage() == null
+                || isKeyUsagePresent(certificate.getKeyUsage(), CertificateKeyUsage.KEY_CERT_SIGN));
+    }
+
     public static boolean isKeyUsagePresent(boolean[] keyUsage, CertificateKeyUsage keyUsageName) {
         if (keyUsage == null) {
             return false;

@@ -124,6 +124,13 @@ public interface CertificateInternalService extends ResourceExtensionService {
             throws NotFoundException;
 
     /**
+     * Returns the issuers of the certificate that the inventory holds, nearest first, for a client that may take them
+     * as trust anchors, as {@link com.otilm.core.service.handler.InventoryIssuerPathFinder#find} chooses them. Unlike
+     * {@link #getCertificateChain(SecuredUUID, boolean)}, it only reads: it links and downloads no issuer.
+     */
+    List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
+
+    /**
      * Hot-path variant for digital signing. Best-effort (no AIA fetch, no DB writes), no authorization — must not be
      * called from REST controllers. Returns an empty list if UUID is unknown or cert has no stored content; the empty
      * list is cached under the key so a repeated miss does not hit the DB.

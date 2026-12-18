@@ -2462,6 +2462,24 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     public ClientCertificateDataResponseDto issueExistingCertificate(final SecuredParentUUID authorityUuid,
             final SecuredUUID raProfileUuid, final String certificateUuid,
             final ClientCertificateIssueRequestDto request) throws NotFoundException, CertificateException {
+        return issueExisting(authorityUuid, raProfileUuid, certificateUuid, request, requestUuid -> {
+        });
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.DETAIL,
+            parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    public ClientCertificateDataResponseDto issueExistingCertificate(final SecuredParentUUID authorityUuid,
+            final SecuredUUID raProfileUuid, final String certificateUuid,
+            final ClientCertificateIssueRequestDto request, final Consumer<UUID> onRequestAttached)
+            throws NotFoundException, CertificateException {
+        return issueExisting(authorityUuid, raProfileUuid, certificateUuid, request, onRequestAttached);
+    }
+
+    private ClientCertificateDataResponseDto issueExisting(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid,
+            String certificateUuid, ClientCertificateIssueRequestDto request, Consumer<UUID> onRequestAttached)
+            throws NotFoundException, CertificateException {
         // NOT_SUPPORTED so the CSR attach below commits in its own transaction before the ISSUE action is
         // enqueued; otherwise the async consumer could read the placeholder before the CSR is visible and fail it.
         RaProfile raProfile = raProfileRepository
@@ -2526,7 +2544,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         List<String> requestAttributeWarnings = List.of();
         if (registered) {
             requestAttributeWarnings = completeRegistration(certificate.getCertificateType(), raProfile,
-                    certificate.getUuid(), request, challengeAuthorized, !hasCsr);
+                    certificate.getUuid(), request, challengeAuthorized, onRequestAttached);
         } else {
             // a request stored earlier was not checked when it was stored; a registration is completed without asking
             authorityCertificateTypes.requireSupport(certificate.getCertificateType(), raProfile);
@@ -2546,13 +2564,14 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * undone when the issue is not queued, so the holder's retry can complete the registration, as after a refused
      * issuance approval.
      *
-     * @param signsRequest whether the request carries no CSR, so that one is signed with the key it names
      * @return the request-attribute warnings of the completion CSR
      */
     private List<String> completeRegistration(CertificateType certificateType, RaProfile raProfile,
             UUID certificateUuid, ClientCertificateIssueRequestDto request, boolean challengeAuthorized,
-            boolean signsRequest) throws NotFoundException, CertificateException {
+            Consumer<UUID> onRequestAttached) throws NotFoundException, CertificateException {
         CertificateTypeHandler handler = handlerOf(certificateType);
+        // a completion without a CSR names the key to sign one with
+        boolean signsRequest = request.getRequest() == null || request.getRequest().isBlank();
         // The CSR attach and completion attributes commit before the async ISSUE probe can deny, so gate here.
         // A verified challenge is itself the holder's authorization; demanding the operator permission on top
         // would make challenge-based self-service unusable for the identities it exists for.
@@ -2571,6 +2590,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
         UUID certificateRequestUuid = attachCompletionRequest(certificateUuid, request, signsRequest);
         try {
+            onRequestAttached.accept(certificateRequestUuid);
             // Persist the completion request-attribute values outside the CSR-attach transaction and its row lock
             // (issueExistingCertificate is NOT_SUPPORTED), so the resolve and the attribute-engine writes run in their
             // own transactions and cannot mark the completed certificate's transaction rollback-only.

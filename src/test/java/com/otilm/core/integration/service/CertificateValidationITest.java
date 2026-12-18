@@ -3247,7 +3247,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
             Certificate leaf = issueLeafWithoutIssuerLink();
             Certificate loadedBeforeTheLink = loadAsValidationListenerDoes(leaf);
             OffsetDateTime previousValidation = loadedBeforeTheLink.getStatusValidationTimestamp();
-            // CMP's caPubs lookup links the issuer as a side effect of reading the chain
+            // reading the chain links the issuer as a side effect
             certificateService.getCertificateChain(leaf.getSecuredUuid(), true);
             Certificate linkedInTheDatabase = certificateRepository.findByUuid(leaf.getUuid()).orElseThrow();
             assertThat(loadedBeforeTheLink.getIssuerCertificateUuid()).isNull();
