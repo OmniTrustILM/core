@@ -139,6 +139,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CryptographicKeyItemBuilder.aKeyItem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -461,7 +462,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
     @Test
     void refusesAFieldComparedWithAnExpectedValue_whenTheEvaluatorHasNoAnswerOfItsOwnForIt() {
         // given — the base evaluator reads a field's value and cannot know what its expected value stands for
-        CryptographicKeyItem keyItem = new CryptographicKeyItem();
+        CryptographicKeyItem keyItem = aKeyItem().build();
         condition.setFieldSource(FilterFieldSource.PROPERTY);
         condition.setFieldIdentifier(FilterField.PRIVATE_KEY.name());
         condition.setOperator(FilterConditionOperator.EQUALS);
