@@ -31,6 +31,7 @@ import com.otilm.core.aop.AuditOperationOverride;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.request.NonCompliantCertificateRequestException;
 import com.otilm.core.certificate.request.RequestAttributePolicyViolationException;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.dao.entity.Certificate;
@@ -1210,10 +1211,8 @@ public class ScepServiceImpl implements ScepExternalService {
             clientOperationExternalService
                     .issueExistingCertificate(raProfile.getAuthorityInstanceReference().getSecuredParentUuid(),
                             raProfile.getSecuredUuid(), matchedRegistration.getUuid().toString(), requestDto);
-        } catch (RequestAttributePolicyViolationException e) {
-            // A policy violation is about CSR content, not registration identity, so it is not an enumeration
-            // oracle and carries its platform-authored detail — the same shaping the plain enrolment sites use.
-            // The failure precedes the enqueue, so the staged mapping goes.
+        } catch (RequestAttributePolicyViolationException | NonCompliantCertificateRequestException e) {
+            // Both refusals follow challenge verification and precede queueing, so there is nothing to poll.
             scepRegistrationTrackingWriter.discardPollMapping(scepRequest.getTransactionId(), scepProfile.getUuid());
             throw new ScepException(e.getMessage(), e, FailInfo.BAD_REQUEST); // platform-authored, safe
         } catch (ValidationException | NotFoundException e) {
