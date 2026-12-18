@@ -3732,8 +3732,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void refusesAccountUpdateAndKeepsAccountDisabled_whenAdministratorDisabledItAfterTheRequestReadIt()
-            throws Exception {
+    void refusesAccountUpdate_whenAdministratorDisabledTheAccountAfterTheRequestReadIt() throws Exception {
         // given
         String baseUri = BASE_URI + ACME_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID);
@@ -3753,7 +3752,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void refusesKeyChangeAndKeepsAccountDisabled_whenAdministratorDisabledItAfterTheRequestReadIt() throws Exception {
+    void refusesKeyChange_whenAdministratorDisabledTheAccountAfterTheRequestReadIt() throws Exception {
         // given
         String baseUri = BASE_URI + ACME_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/key-change");
@@ -3776,7 +3775,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void refusesDeactivationAndKeepsAccountRevoked_whenAdministratorRevokedItAfterTheRequestReadIt() throws Exception {
+    void refusesDeactivation_whenAdministratorRevokedTheAccountAfterTheRequestReadIt() throws Exception {
         // given
         String baseUri = BASE_URI + ACME_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID);
