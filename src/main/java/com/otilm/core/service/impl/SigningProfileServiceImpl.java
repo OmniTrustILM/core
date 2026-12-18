@@ -1375,10 +1375,10 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
     }
 
     /**
-     * Validates a static-key certificate again, so the eligibility check reads a status computed from its chain as it
-     * is now. The stored status lags any change on the chain, such as an issuer losing trust, until the certificate's
-     * own validation runs. Runs outside the persistence transaction: validation may query OCSP responders and fetch
-     * CRLs.
+     * Validates a static-key certificate again, so that, unless validation is disabled for the certificate, the
+     * eligibility check reads a status computed from its chain as it is now. The stored status lags any change on the
+     * chain, such as an issuer losing trust, until the certificate's own validation runs. Runs outside the persistence
+     * transaction, as {@link CertificateInternalService#validateIfEnabled} requires.
      */
     private void revalidateSigningCertificate(SigningSchemeRequestDto scheme) throws NotFoundException {
         if (scheme instanceof StaticKeyManagedSigningRequestDto staticKey) {

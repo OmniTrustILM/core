@@ -57,8 +57,8 @@ public class TestCertificateAuthority {
         }
 
         /**
-         * Removes the CA's trusted mark. Leaves issued earlier keep their stored validation status until the
-         * revalidation the change queues reaches them.
+         * Removes the CA's trusted mark. Leaf certificates issued earlier keep their stored validation status until the
+         * revalidation queued by the change reaches them.
          */
         public void withdrawTrust() throws Exception {
             certificateUploader.markUntrusted(entity);

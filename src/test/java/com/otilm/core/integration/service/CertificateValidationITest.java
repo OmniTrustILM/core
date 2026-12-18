@@ -3250,7 +3250,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
             certificateService.validateIfEnabled(certificateUnderDistrustedCa.getUuid());
 
             // then
-            assertThat(storedStatusOf(certificateUnderDistrustedCa)).isEqualTo(CertificateValidationStatus.INVALID);
+            assertThat(readStoredStatus(certificateUnderDistrustedCa)).isEqualTo(CertificateValidationStatus.INVALID);
         }
 
         @Test
@@ -3267,7 +3267,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
             certificateService.validateIfEnabled(certificateUnderDistrustedCa.getUuid());
 
             // then
-            assertThat(storedStatusOf(certificateUnderDistrustedCa)).isEqualTo(CertificateValidationStatus.VALID);
+            assertThat(readStoredStatus(certificateUnderDistrustedCa)).isEqualTo(CertificateValidationStatus.VALID);
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
@@ -3280,7 +3280,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
             return certificate;
         }
 
-        private CertificateValidationStatus storedStatusOf(Certificate certificate) {
+        private CertificateValidationStatus readStoredStatus(Certificate certificate) {
             return certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getValidationStatus();
         }
     }
