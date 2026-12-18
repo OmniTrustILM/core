@@ -409,9 +409,9 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         scepProfileRepository.save(scepProfile);
         Ca issuer = PkiFixtures.rootCa("SCEP issuer");
         Certificate leaf = storeIssuedLeafWithUnavailableOcsp(issuer);
+        certificateService.validate(leaf);
 
         // when
-        certificateService.validate(leaf);
         ResponseEntity<Object> response = scepService
                 .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
                         ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));

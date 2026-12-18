@@ -285,12 +285,12 @@ class CrmfMessageHandlerITest extends BaseSpringBootTest {
         PKIBody body = CmpTestUtil.createCrmfBody(CmpTestUtil.generateKeyPairEC(), 123456789L);
         PKIMessage request = CmpTestUtil.createMacBasedMessage("782", sharedSecret, body).toASN1Structure();
         given(pollFeature.pollCertificate(any(), any(), any(), any())).willReturn(new PollResult.Reached(leaf));
-
-        // when
         TestTransaction.flagForCommit();
         TestTransaction.end();
         certificateService.validate(leaf);
         TestTransaction.start();
+
+        // when
         PKIMessage response = testedHandler
                 .handle(request, new Mobile3gppProfileContext(cmpProfileMacPrt, raProfile, request,
                         certificateKeyService, null, null));

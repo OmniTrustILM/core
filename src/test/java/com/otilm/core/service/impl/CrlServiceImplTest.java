@@ -308,7 +308,7 @@ class CrlServiceImplTest {
             GeneralName directory = new GeneralName(new X500Name(ISSUER_DN));
             DistributionPoint point = new DistributionPoint(new DistributionPointName(new GeneralNames(directory)),
                     null, null);
-            return selfSignedCertificateWithPoints(null, new CRLDistPoint(new DistributionPoint[]{point}));
+            return buildSelfSignedCertificateWithPoints(null, new CRLDistPoint(new DistributionPoint[]{point}));
         }
 
         private static Crl buildExpiredBaseCrl() {
@@ -962,10 +962,10 @@ class CrlServiceImplTest {
     /** Names the delta CRL at {@code deltaCrlUrl} unless it is {@code null}. */
     private static X509Certificate selfSignedCertificateWithDeltaCrl(String deltaCrlUrl, String... crlUrls)
             throws Exception {
-        return selfSignedCertificateWithPoints(deltaCrlUrl, distributionPoints(crlUrls));
+        return buildSelfSignedCertificateWithPoints(deltaCrlUrl, distributionPoints(crlUrls));
     }
 
-    private static X509Certificate selfSignedCertificateWithPoints(String deltaCrlUrl, CRLDistPoint points)
+    private static X509Certificate buildSelfSignedCertificateWithPoints(String deltaCrlUrl, CRLDistPoint points)
             throws Exception {
         X500Name name = new X500Name(ISSUER_DN);
         X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(name, BigInteger.ONE, new Date(0),

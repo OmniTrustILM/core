@@ -147,16 +147,16 @@ class X509RevocationResultITest extends BaseSpringBootTest {
         X509Certificate certificate = PkiFixtures
                 .clientCertificate(issuer, RevocationSources.ocsp(baseUrl + "/unavailable"));
         Certificate leaf = store(certificate);
-        CertificateValidationResultDto first = certificateService.getCertificateValidationResult(leaf.getSecuredUuid());
-        assertThat(first.getValidationChecks().get(OCSP_VERIFICATION).getStatus()).isEqualTo(FAILED);
-        assertThat(first.getResultStatus()).isEqualTo(FAILED);
-        stubOcspAnswer(certificate, "/unavailable", CertificateStatus.GOOD);
 
         // when
+        CertificateValidationResultDto first = certificateService.getCertificateValidationResult(leaf.getSecuredUuid());
+        stubOcspAnswer(certificate, "/unavailable", CertificateStatus.GOOD);
         CertificateValidationResultDto result = certificateService
                 .getCertificateValidationResult(leaf.getSecuredUuid());
 
         // then
+        assertThat(first.getValidationChecks().get(OCSP_VERIFICATION).getStatus()).isEqualTo(FAILED);
+        assertThat(first.getResultStatus()).isEqualTo(FAILED);
         assertThat(result.getResultStatus()).isEqualTo(VALID);
         assertThat(repository.findByUuid(leaf.getUuid()).orElseThrow().getValidationStatus()).isEqualTo(VALID);
     }
@@ -206,8 +206,6 @@ class X509RevocationResultITest extends BaseSpringBootTest {
                 .clientCertificate(issuer, sources, now.minus(Duration.ofDays(1)), insideExpiryWarningPeriod));
         Certificate outsideWarningPeriod = store(PkiFixtures.clientCertificate(issuer, sources));
         certificateService.getCertificateValidationResult(outsideWarningPeriod.getSecuredUuid());
-        assertThat(repository.findByUuid(outsideWarningPeriod.getUuid()).orElseThrow().getValidationStatus())
-                .isEqualTo(FAILED);
 
         // when
         CertificateValidationResultDto result = certificateService
@@ -218,6 +216,8 @@ class X509RevocationResultITest extends BaseSpringBootTest {
         assertThat(result.getValidationChecks().get(CRL_VERIFICATION).getStatus()).isEqualTo(FAILED);
         assertThat(result.getValidationChecks().get(OCSP_VERIFICATION).getStatus()).isEqualTo(NOT_CHECKED);
         assertThat(result.getResultStatus()).isEqualTo(FAILED);
+        assertThat(repository.findByUuid(outsideWarningPeriod.getUuid()).orElseThrow().getValidationStatus())
+                .isEqualTo(FAILED);
         assertThat(repository.findExpiringCertificatesWithoutRenewal()).containsExactly(leaf.getUuid());
     }
 
