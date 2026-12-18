@@ -36,6 +36,7 @@ import com.otilm.core.security.authn.client.UserManagementApiClient;
 import com.otilm.core.service.AttributeExternalService;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.UserManagementExternalService;
+import com.otilm.core.service.UserManagementInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.CertificateException;
@@ -81,6 +82,9 @@ class UserManagementServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private UserManagementExternalService userManagementService;
+
+    @Autowired
+    private UserManagementInternalService userManagementInternalService;
 
     @Autowired
     private AttributeEngine attributeEngine;
@@ -507,6 +511,26 @@ class UserManagementServiceITest extends BaseSpringBootTest {
                                 .of(new NameAndUuidDto(firstGroup.getUuid(), firstGroup.getName()),
                                         new NameAndUuidDto(secondGroup.getUuid(), secondGroup.getName())),
                         requestCaptor.getValue().getGroups());
+    }
+
+    @Test
+    void keepsCurrentGroups_whenProfileUpdateSendsGroupUuids() throws Exception {
+        // given
+        Group requestedGroup = saveGroup("requested-group");
+        List<NameAndUuidDto> currentGroups = List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "current"));
+        UserDetailDto user = userDetailDto();
+        user.setGroups(currentGroups);
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setGroupUuids(List.of(requestedGroup.getUuid().toString()));
+
+        // when
+        userManagementInternalService.updateUserInternal(user, request);
+
+        // then
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(user.getUuid()), requestCaptor.capture());
+        Assertions.assertEquals(currentGroups, requestCaptor.getValue().getGroups());
     }
 
     private Group saveGroup(String name) {

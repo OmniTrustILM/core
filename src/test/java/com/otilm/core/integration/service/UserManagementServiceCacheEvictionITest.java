@@ -76,7 +76,8 @@ class UserManagementServiceCacheEvictionITest extends BaseSpringBootTest {
                 .thenReturn(userDetailDto(userUuid.toString()));
 
         // when
-        userManagementInternalService.updateUserInternal(userUuid.toString(), new UpdateUserRequestDto(), "", "");
+        userManagementInternalService
+                .updateUserInternal(userDetailDto(userUuid.toString()), new UpdateUserRequestDto());
 
         // then
         verify(authenticationCache).evictByUserUuid(userUuid);
