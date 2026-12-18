@@ -1339,6 +1339,28 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void dropsAttributeWithoutADefinition_whenCallerWithRestrictedAccessEdits() throws Exception {
+            // given
+            RequestAttributeV3 attributeWithoutDefinition = aCustomAttribute()
+                    .withUuid(UUID.randomUUID())
+                    .withName("definitionDeleted")
+                    .withStringContent("orphan")
+                    .build();
+            saveAssociationWithAttributes(List.of(attributeWithoutDefinition));
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS);
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(scepProfileRepository
+                    .findByUuid(scepProfile.getUuid())
+                    .orElseThrow()
+                    .getCertificateAssociationsUuid()).isNull();
+        }
+
+        @Test
         void returnsOnlyThePermittedAttribute_whenAnotherIsForbiddenToTheCaller() throws Exception {
             // given
             RequestAttributeV3 permittedAttribute = defineCustomAttribute("permitted");

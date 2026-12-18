@@ -2001,6 +2001,10 @@ public class AttributeEngine {
     }
 
     private static boolean isReadable(SecurityResourceFilter securityResourceFilter, UUID definitionUuid) {
+        // A value whose definition is gone has no permission to protect and is never returned: not kept as hidden.
+        if (definitionUuid == null) {
+            return true;
+        }
         return securityResourceFilter.areOnlySpecificObjectsAllowed()
                 ? securityResourceFilter.getAllowedObjects().contains(definitionUuid)
                 : !securityResourceFilter.getForbiddenObjects().contains(definitionUuid);

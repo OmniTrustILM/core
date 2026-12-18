@@ -96,6 +96,25 @@ class ProtocolCertificateAssociationEditTest {
     }
 
     @Test
+    void keepsRequestedAttribute_whenItOnlySharesTheUuidOfAHiddenOne() {
+        // given
+        UUID sharedUuid = UUID.randomUUID();
+        RequestAttribute hiddenFromTheCaller = aCustomAttribute().withUuid(sharedUuid).withName("hidden").build();
+        ProtocolCertificateAssociations stored = new ProtocolCertificateAssociations();
+        stored.setCustomAttributes(List.of(hiddenFromTheCaller));
+        RequestAttribute requestedTwin = aCustomAttribute().withUuid(sharedUuid).withName("twin").build();
+        ProtocolCertificateAssociationsRequestDto requested = new ProtocolCertificateAssociationsRequestDto();
+        requested.setCustomAttributes(List.of(requestedTwin));
+
+        // when
+        ProtocolCertificateAssociations edited = ProtocolCertificateAssociationEdit
+                .apply(stored, requested, storedAttributes -> List.of(hiddenFromTheCaller));
+
+        // then
+        assertThat(edited.getCustomAttributes()).containsExactly(requestedTwin, hiddenFromTheCaller);
+    }
+
+    @Test
     void keepsHiddenAttributes_whenNothingIsRequested() {
         // given
         RequestAttribute hiddenFromTheCaller = createAttribute("hidden");
