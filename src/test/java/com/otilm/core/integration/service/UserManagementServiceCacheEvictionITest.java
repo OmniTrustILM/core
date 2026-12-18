@@ -52,7 +52,7 @@ class UserManagementServiceCacheEvictionITest extends BaseSpringBootTest {
     }
 
     @Test
-    void updateUser_evictsUserCache() throws Exception {
+    void evictsUserCache_whenUserIsUpdated() throws Exception {
         // given
         UUID userUuid = UUID.randomUUID();
         when(userManagementApiClient.getUserDetail(userUuid.toString())).thenReturn(userDetailDto(userUuid.toString()));
@@ -70,7 +70,7 @@ class UserManagementServiceCacheEvictionITest extends BaseSpringBootTest {
     }
 
     @Test
-    void updateUserInternal_evictsUserCache() throws Exception {
+    void evictsUserCache_whenUserIsUpdatedInternally() throws Exception {
         // given
         UUID userUuid = UUID.randomUUID();
         when(userManagementApiClient.getUserDetail(userUuid.toString())).thenReturn(userDetailDto(userUuid.toString()));
