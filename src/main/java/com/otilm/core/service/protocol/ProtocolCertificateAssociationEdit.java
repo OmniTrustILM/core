@@ -5,6 +5,7 @@ import com.otilm.api.model.core.protocol.ProtocolCertificateAssociationsRequestD
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 /** An edit of the associations a protocol profile gives the certificates issued through it. */
@@ -30,7 +31,14 @@ public final class ProtocolCertificateAssociationEdit {
         }
         List<RequestAttribute> customAttributes = new ArrayList<>();
         if (!nothingRequested && requested.getCustomAttributes() != null) {
-            customAttributes.addAll(requested.getCustomAttributes());
+            // A request can still carry a value its caller may no longer read; the stored one wins.
+            requested
+                    .getCustomAttributes()
+                    .stream()
+                    .filter(attribute -> hiddenAttributes
+                            .stream()
+                            .noneMatch(hidden -> isSameAttribute(hidden, attribute)))
+                    .forEach(customAttributes::add);
         }
         customAttributes.addAll(hiddenAttributes);
 
@@ -39,5 +47,9 @@ public final class ProtocolCertificateAssociationEdit {
         associations.setGroupUuids(nothingRequested ? null : requested.getGroupUuids());
         associations.setCustomAttributes(customAttributes);
         return associations;
+    }
+
+    private static boolean isSameAttribute(RequestAttribute first, RequestAttribute second) {
+        return Objects.equals(first.getUuid(), second.getUuid()) && Objects.equals(first.getName(), second.getName());
     }
 }

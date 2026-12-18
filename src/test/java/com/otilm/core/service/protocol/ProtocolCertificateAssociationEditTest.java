@@ -69,6 +69,33 @@ class ProtocolCertificateAssociationEditTest {
     }
 
     @Test
+    void storesHiddenAttributeOnce_whenTheRequestCarriesItToo() {
+        // given
+        UUID attributeUuid = UUID.randomUUID();
+        RequestAttribute hiddenFromTheCaller = aCustomAttribute()
+                .withUuid(attributeUuid)
+                .withName("hidden")
+                .withStringContent("stored")
+                .build();
+        ProtocolCertificateAssociations stored = new ProtocolCertificateAssociations();
+        stored.setCustomAttributes(List.of(hiddenFromTheCaller));
+        RequestAttribute staleCopy = aCustomAttribute()
+                .withUuid(attributeUuid)
+                .withName("hidden")
+                .withStringContent("sent")
+                .build();
+        ProtocolCertificateAssociationsRequestDto requested = new ProtocolCertificateAssociationsRequestDto();
+        requested.setCustomAttributes(List.of(staleCopy));
+
+        // when
+        ProtocolCertificateAssociations edited = ProtocolCertificateAssociationEdit
+                .apply(stored, requested, storedAttributes -> storedAttributes);
+
+        // then
+        assertThat(edited.getCustomAttributes()).containsExactly(hiddenFromTheCaller);
+    }
+
+    @Test
     void keepsHiddenAttributes_whenNothingIsRequested() {
         // given
         RequestAttribute hiddenFromTheCaller = createAttribute("hidden");

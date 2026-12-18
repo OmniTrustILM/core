@@ -94,6 +94,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1338,6 +1339,41 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void returnsOnlyThePermittedAttribute_whenAnotherIsForbiddenToTheCaller() throws Exception {
+            // given
+            RequestAttributeV3 permittedAttribute = defineCustomAttribute("permitted");
+            saveAssociationWithAttributes(List.of(domainAttrRequestAttribute, permittedAttribute));
+            forbidDomainAttribute();
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(permittedAttribute.getName());
+        }
+
+        @Test
+        void keepsForbiddenAttribute_whenCallerItIsForbiddenToEdits() throws Exception {
+            // given
+            UUID associationUuid = saveAssociationWithDomainAttribute();
+            forbidDomainAttribute();
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(protocolCertificateAssociationsRepository
+                    .findById(associationUuid)
+                    .orElseThrow()
+                    .getCustomAttributes())
+                    .extracting(RequestAttribute::getName)
+                    .containsExactly(domainAttrRequestAttribute.getName());
+        }
+
+        @Test
         void keepsHiddenAttribute_whenCallerWhoIsNotItsMemberEdits() throws Exception {
             // given
             UUID associationUuid = saveAssociationWithDomainAttribute();
@@ -1378,12 +1414,32 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
             twin.setDefinition(definition);
             attributeDefinitionRepository.save(twin);
 
-            RequestAttributeV3 attribute = new RequestAttributeV3();
-            attribute.setUuid(domainAttrRequestAttribute.getUuid());
-            attribute.setName(name);
-            attribute.setContentType(AttributeContentType.STRING);
-            attribute.setContent(List.of(new StringAttributeContentV3("twin")));
-            return attribute;
+            return aCustomAttribute()
+                    .withUuid(domainAttrRequestAttribute.getUuid())
+                    .withName(name)
+                    .withStringContent("twin")
+                    .build();
+        }
+
+        private RequestAttributeV3 defineCustomAttribute(String name) throws AttributeException {
+            CustomAttributeV3 definition = new CustomAttributeV3();
+            definition.setUuid(UUID.randomUUID().toString());
+            definition.setName(name);
+            definition.setType(AttributeType.CUSTOM);
+            definition.setContentType(AttributeContentType.STRING);
+            CustomAttributeProperties properties = new CustomAttributeProperties();
+            properties.setLabel(name);
+            definition.setProperties(properties);
+            attributeEngine.updateCustomAttributeDefinition(definition, List.of(Resource.CERTIFICATE));
+            return aCustomAttribute().withUuid(definition.getUuid()).withName(name).withStringContent("open").build();
+        }
+
+        private void forbidDomainAttribute() {
+            UUID definitionUuid = attributeDefinitionRepository
+                    .findByAttributeUuid(domainAttrRequestAttribute.getUuid())
+                    .orElseThrow()
+                    .getUuid();
+            forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(definitionUuid));
         }
 
         private UUID saveAssociationWithAttributes(List<RequestAttribute> attributes) {

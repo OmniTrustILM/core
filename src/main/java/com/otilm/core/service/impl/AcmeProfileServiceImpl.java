@@ -57,6 +57,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -353,6 +354,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         acmeProfile = acmeProfileRepository.save(acmeProfile);
 
         if (raProfile != null) {
+            // The response mapping reads the authority after the update below has detached the RA Profile.
+            Hibernate.initialize(raProfile.getAuthorityInstanceReference());
             // Keep as the last because it will flush and evict all entities from the Hibernate first-level cache.
             acmeAccountRepository.updateRaProfileForDefaultAccounts(acmeProfile.getUuid(), raProfile.getUuid());
         }
