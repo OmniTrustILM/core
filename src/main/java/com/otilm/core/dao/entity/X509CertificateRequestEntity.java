@@ -1,9 +1,11 @@
 package com.otilm.core.dao.entity;
 
+import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateType;
 import jakarta.persistence.Column;
 import jakarta.persistence.DiscriminatorValue;
 import jakarta.persistence.Entity;
+import java.util.Set;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -44,4 +46,12 @@ public class X509CertificateRequestEntity extends CertificateRequestEntity {
     @ColumnDefault("0")
     @Column(name = "key_usage", nullable = false)
     private int keyUsage;
+
+    public Set<CertificateKeyUsage> getKeyUsage() {
+        return CertificateKeyUsage.convertBitMaskToSet(keyUsage);
+    }
+
+    public int getKeyUsageBitMask() {
+        return keyUsage;
+    }
 }
