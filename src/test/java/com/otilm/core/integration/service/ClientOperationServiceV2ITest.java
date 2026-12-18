@@ -166,6 +166,7 @@ import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
+import com.otilm.core.util.seeders.ApprovalProfileSeeder;
 import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
@@ -234,6 +235,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.slf4j.LoggerFactory;
@@ -378,6 +380,8 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     private ComplianceInternalService complianceService;
     @Autowired
     private CertificateRequestPolicySeeder requestPolicies;
+    @Autowired
+    private ApprovalProfileSeeder approvalProfiles;
     @Autowired
     private CertificateEventHistoryRepository certificateEventHistoryRepository;
     @Autowired
@@ -5341,13 +5345,80 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
-        void rejectsTheStoredRequest_whenItViolatesThePolicyAtIssueTime() throws Exception {
+        void leavesTheStoredRequestUnchecked_whenDirectIssueIsDenied() throws Exception {
             // given
-            ClientCertificateRequestDto request = uploadedRequest(null, null);
-            String ecCsr = new String(EstCsrFixtures.signedRequestBody(), StandardCharsets.US_ASCII);
-            request.setRequest(ecCsr);
-            CertificateDetail submitted = clientOperationService.submitCertificateRequest(request, null);
+            CertificateDetail submitted = submitRequestOutsideTheIssuePolicy();
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.ISSUE);
+
+            // when
+            ThrowingCallable issue = () -> clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThatThrownBy(issue).isInstanceOf(AccessDeniedException.class);
+            assertStillAwaitingIssue(submitted);
+            assertThat(certificateRequestRepository
+                    .findByUuid(submitted.getCertificateRequest().getUuid())
+                    .orElseThrow()
+                    .getComplianceStatus()).isEqualTo(ComplianceStatus.NOT_CHECKED);
+        }
+
+        @Test
+        void keepsTheStoredRequest_whenAnApprovalRequesterCannotRejectIt() throws Exception {
+            // given
+            CertificateDetail submitted = submitRequestOutsideTheIssuePolicy();
+            approvalProfiles.requireApproval(raProfile, UUID.randomUUID());
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.ISSUE);
+
+            // when
+            ThrowingCallable issue = () -> clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThatThrownBy(issue).isInstanceOf(AccessDeniedException.class);
+            assertStillAwaitingIssue(submitted);
+        }
+
+        @Test
+        void requestsApprovalForTheStoredRequest_whenTheCallerCannotIssueDirectly() throws Exception {
+            // given
+            CertificateDetail submitted = clientOperationService
+                    .submitCertificateRequest(uploadedRequest(null, null), null);
             requestPolicies.requireRsaRequests(raProfile);
+            var profile = approvalProfiles.requireApproval(raProfile, UUID.randomUUID());
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.ISSUE);
+            var queued = ArgumentCaptor.forClass(ActionMessage.class);
+
+            // when
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+            verify(actionProducer).produceMessage(queued.capture());
+            clientOperationInternalService
+                    .requestApproval(profile.getTheLatestApprovalProfileVersion(), queued.getValue());
+
+            // then
+            UUID uuid = UUID.fromString(submitted.getUuid());
+            assertThat(queued.getValue().getApprovalProfileResourceUuid()).isEqualTo(raProfile.getUuid());
+            assertThat(certificateRepository.findByUuid(uuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.PENDING_APPROVAL);
+            assertThat(readApprovalsOf(uuid))
+                    .singleElement()
+                    .satisfies(
+                            approval -> assertThat(IssueActionData.certificateRequestUuidOf(approval.getObjectData()))
+                                    .isEqualTo(submitted.getCertificateRequest().getUuid()));
+        }
+
+        @ParameterizedTest(name = "approval required = {0}")
+        @ValueSource(booleans = {false, true})
+        void rejectsTheStoredRequest_whenItViolatesThePolicyAtIssueTime(boolean requiresApproval) throws Exception {
+            // given
+            CertificateDetail submitted = submitRequestOutsideTheIssuePolicy();
+            if (requiresApproval) {
+                approvalProfiles.requireApproval(raProfile, UUID.randomUUID());
+            }
 
             // when
             ClientCertificateDataResponseDto response = clientOperationService
@@ -5548,6 +5619,25 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        private CertificateDetail submitRequestOutsideTheIssuePolicy() throws Exception {
+            ClientCertificateRequestDto request = uploadedRequest(null, null);
+            String ecCsr = new String(EstCsrFixtures.signedRequestBody(), StandardCharsets.US_ASCII);
+            request.setRequest(ecCsr);
+            CertificateDetail submitted = clientOperationService.submitCertificateRequest(request, null);
+            requestPolicies.requireRsaRequests(raProfile);
+            return submitted;
+        }
+
+        private void assertStillAwaitingIssue(CertificateDetail submitted) {
+            Certificate stored = certificateRepository.findByUuid(UUID.fromString(submitted.getUuid())).orElseThrow();
+            assertThat(stored.getState()).isEqualTo(CertificateState.REQUESTED);
+            assertThat(stored.getCertificateRequestUuid()).isEqualTo(submitted.getCertificateRequest().getUuid());
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(stored))
+                    .extracting(CertificateEventHistory::getEvent)
+                    .doesNotContain(CertificateEvent.ISSUE);
+            verify(actionProducer, never()).produceMessage(any());
+        }
 
         private void stubComplianceCheckRejectingThenFailing() {
             doAnswer(invocation -> {

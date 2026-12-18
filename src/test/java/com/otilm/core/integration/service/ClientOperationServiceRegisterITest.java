@@ -4,6 +4,7 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.CertificateOperationException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
@@ -1851,7 +1852,7 @@ class ClientOperationServiceRegisterITest extends BaseSpringBootTest {
         assertThatThrownBy(complete)
                 .isInstanceOfSatisfying(ValidationException.class,
                         refusal -> assertThat(refusal.getErrors())
-                                .extracting(error -> error.getErrorDescription())
+                                .extracting(ValidationError::getErrorDescription)
                                 .containsExactly("Certificate request is not compliant"));
         verify(actionProducer, never()).produceMessage(Mockito.any());
         Certificate restored = certificateRepository.findByUuid(registration).orElseThrow();

@@ -88,6 +88,7 @@ import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.RegistrationState;
 import com.otilm.core.dao.entity.X509CertificateEntity;
+import com.otilm.core.dao.repository.ApprovalProfileRelationRepository;
 import com.otilm.core.dao.repository.CertificateLocationRepository;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
@@ -247,6 +248,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private CertificateInternalService certificateService;
     private ComplianceInternalService complianceService;
     private ApprovalInternalService approvalService;
+    private ApprovalProfileRelationRepository approvalProfileRelationRepository;
     private CertificateEventHistoryInternalService certificateEventHistoryService;
     private ExtendedAttributeService extendedAttributeService;
     private ConnectorApiFactory connectorApiFactory;
@@ -448,6 +450,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @Autowired
     public void setApprovalService(ApprovalInternalService approvalService) {
         this.approvalService = approvalService;
+    }
+
+    @Autowired
+    public void setApprovalProfileRelationRepository(
+            ApprovalProfileRelationRepository approvalProfileRelationRepository) {
+        this.approvalProfileRelationRepository = approvalProfileRelationRepository;
     }
 
     @Autowired
@@ -2361,9 +2369,6 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     /**
-     * Rejects only the checked request while it still awaits issue. A concurrent issue may already have reached
-     * approval or the authority. Location cleanup runs after releasing the lock because it can call a connector.
-     *
      * @return whether the request failed compliance, even if the certificate had already moved on
      */
     private boolean rejectNonCompliantRequest(UUID certificateUuid, UUID certificateRequestUuid,
@@ -2371,7 +2376,16 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!requestFailsCompliance(certificateUuid, certificateRequestUuid)) {
             return false;
         }
+        rejectIfStillRequested(certificateUuid, certificateRequestUuid, certificateEvent);
+        return true;
+    }
 
+    /**
+     * A concurrent issue may already have reached approval or the authority. Location cleanup runs after releasing the
+     * lock because it can call a connector.
+     */
+    private void rejectIfStillRequested(UUID certificateUuid, UUID certificateRequestUuid,
+            CertificateEvent certificateEvent) throws NotFoundException {
         List<CertificateLocation> locations = List.of();
         TransactionStatus tx = transactionManager.getTransaction(new DefaultTransactionDefinition());
         try {
@@ -2392,7 +2406,6 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             throw e;
         }
         removeFromLocations(certificateUuid, locations);
-        return true;
     }
 
     private void handleFailedOrRejectedEvent(Certificate certificate, UUID oldCertificateUuid, CertificateState state,
@@ -2599,14 +2612,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             requestAttributeWarnings = completeRegistration(certificate.getCertificateType(), raProfile,
                     certificate.getUuid(), request, challengeAuthorized, onRequestAttached);
         } else {
-            authorityCertificateTypes.requireSupport(certificate.getCertificateType(), raProfile);
-            UUID requestUuid = certificate.getCertificateRequestUuid();
-            if (requestUuid == null) {
-                throw new ValidationException("Cannot issue a requested certificate with no certificate request.");
-            }
-            if (!rejectNonCompliantRequest(certificate.getUuid(), requestUuid, CertificateEvent.ISSUE)) {
-                queueIssue(raProfileUuid.getValue(), certificate.getUuid(), requestUuid);
-            }
+            issueStoredRequest(certificate, raProfile);
         }
 
         final ClientCertificateDataResponseDto response = new ClientCertificateDataResponseDto();
@@ -2614,6 +2620,32 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         response.setUuid(certificateUuid);
         response.setRequestAttributeWarnings(requestAttributeWarnings);
         return response;
+    }
+
+    private void issueStoredRequest(Certificate certificate, RaProfile raProfile) throws NotFoundException {
+        UUID requestUuid = certificate.getCertificateRequestUuid();
+        if (requestUuid == null) {
+            throw new ValidationException("Cannot issue a requested certificate with no certificate request.");
+        }
+
+        // An approval requester may submit for review without holding ISSUE. Direct issuance needs it before
+        // compliance records a result, and the listener checks again if the approval profile changes.
+        boolean requiresApproval = approvalProfileRelationRepository
+                .existsByResourceAndResourceUuid(Resource.RA_PROFILE, raProfile.getUuid());
+        if (!requiresApproval) {
+            certificateService.checkIssuePermissions();
+        }
+        authorityCertificateTypes.requireSupport(certificate.getCertificateType(), raProfile);
+        if (!requestFailsCompliance(certificate.getUuid(), requestUuid)) {
+            queueIssue(raProfile.getUuid(), certificate.getUuid(), requestUuid);
+            return;
+        }
+
+        // A refusal is final here and never goes to an approver.
+        if (requiresApproval) {
+            certificateService.checkIssuePermissions();
+        }
+        rejectIfStillRequested(certificate.getUuid(), requestUuid, CertificateEvent.ISSUE);
     }
 
     /**
