@@ -34,6 +34,7 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.SecretRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.VaultProfileRepository;
+import com.otilm.core.evaluator.CertificateTriggerEvaluator;
 import com.otilm.core.evaluator.TriggerEvaluator;
 import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.model.auth.ResourceAction;
@@ -95,9 +96,8 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
     private TokenProfileRepository tokenProfileRepository;
     private VaultProfileRepository vaultProfileRepository;
 
-    // since only checking condition items, not necessary CertificateTriggerEvaluator that implements special logic for
-    // setting properties
-    private TriggerEvaluator<Certificate> certificateTriggerEvaluator;
+    // The certificate evaluator answers fields the generic evaluation cannot, such as Has private key.
+    private CertificateTriggerEvaluator certificateTriggerEvaluator;
     private TriggerEvaluator<CertificateRequestEntity> certificateRequestTriggerEvaluator;
     private TriggerEvaluator<CryptographicKeyItem> cryptographicKeyItemTriggerEvaluator;
     private TriggerEvaluator<Secret> secretTriggerEvaluator;
@@ -195,7 +195,7 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
 
     @Lazy
     @Autowired
-    public void setCertificateTriggerEvaluator(TriggerEvaluator<Certificate> certificateTriggerEvaluator) {
+    public void setCertificateTriggerEvaluator(CertificateTriggerEvaluator certificateTriggerEvaluator) {
         this.certificateTriggerEvaluator = certificateTriggerEvaluator;
     }
 

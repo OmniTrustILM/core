@@ -18,6 +18,7 @@ com/otilm/core/integration/client/ConnectorApiFactoryDiscoveryV2NoProxyITest.jav
 com/otilm/core/integration/client/ConnectorApiFactorySignatureFormattingITest.java
 com/otilm/core/integration/evaluator/CryptoAssetTriggerEvaluatorITest.java
 com/otilm/core/integration/evaluator/CvcConditionEvaluationITest.java
+com/otilm/core/integration/evaluator/HasPrivateKeyConditionITest.java
 com/otilm/core/integration/evaluator/ProtocolProfileConditionITest.java
 com/otilm/core/integration/evaluator/TriggerEvaluatorITest.java
 com/otilm/core/integration/events/CertificateUploadTriggerITest.java
