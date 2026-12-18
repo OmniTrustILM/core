@@ -1963,6 +1963,46 @@ public class AttributeEngine {
         return responseAttributes;
     }
 
+    /**
+     * Custom attribute values an object keeps on itself rather than in the content tables, as the caller may read them:
+     * under the ATTRIBUTE/MEMBERS permission that decides an object's own custom attributes.
+     */
+    public List<ResponseAttribute> loadReadableCustomAttributes(List<RequestAttribute> storedAttributes) {
+        return loadResponseAttributes(AttributeType.CUSTOM, null, partitionByReadability(storedAttributes).get(true));
+    }
+
+    /** The stored values the caller may not read, which an edit by that caller has to leave in place. */
+    public List<RequestAttribute> unreadableCustomAttributes(List<RequestAttribute> storedAttributes) {
+        return partitionByReadability(storedAttributes).get(false);
+    }
+
+    private Map<Boolean, List<RequestAttribute>> partitionByReadability(List<RequestAttribute> storedAttributes) {
+        List<RequestAttribute> attributes = storedAttributes == null ? List.of() : storedAttributes;
+        SecurityResourceFilter securityResourceFilter = attributes.isEmpty()
+                ? null
+                : loadCustomAttributesSecurityResourceFilter();
+        if (securityResourceFilter == null) {
+            return Map.of(true, attributes, false, List.of());
+        }
+        Map<UUID, UUID> definitionUuids = attributeDefinitionRepository
+                .findByTypeAndConnectorUuidAndAttributeUuidInAndNameIn(AttributeType.CUSTOM, null,
+                        attributes.stream().map(RequestAttribute::getUuid).toList(),
+                        attributes.stream().map(RequestAttribute::getName).toList())
+                .stream()
+                .collect(Collectors.toMap(AttributeDefinition::getAttributeUuid, AttributeDefinition::getUuid));
+        return attributes
+                .stream()
+                .collect(Collectors
+                        .partitioningBy(attribute -> isReadable(securityResourceFilter,
+                                definitionUuids.get(attribute.getUuid()))));
+    }
+
+    private static boolean isReadable(SecurityResourceFilter securityResourceFilter, UUID definitionUuid) {
+        return securityResourceFilter.areOnlySpecificObjectsAllowed()
+                ? securityResourceFilter.getAllowedObjects().contains(definitionUuid)
+                : !securityResourceFilter.getForbiddenObjects().contains(definitionUuid);
+    }
+
     private static ResponseAttributeV2 getResponseAttributeV2(AttributeType attributeType,
             RequestAttribute requestAttribute, AttributeDefinition attributeDefinition) {
         ResponseAttributeV2 responseAttribute = new ResponseAttributeV2();
