@@ -194,7 +194,7 @@ public class ComplianceProfileRuleHandler {
             return List.of(providerRuleDetail(batch, ruleUuid, status));
         }
         if (failures.isEmpty()) {
-            // Previous results and group members do not identify a profile rule.
+            // Summaries written by older nodes have no matching per-profile details.
             var detail = providerRuleDetail(batch, ruleUuid, status);
             mapFromProfileRule(batch.getConnectorUuid(), batch.getKind(), ruleUuid, attributes, detail);
             return List.of(detail);

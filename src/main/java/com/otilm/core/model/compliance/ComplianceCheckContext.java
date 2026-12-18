@@ -220,17 +220,7 @@ public class ComplianceCheckContext {
             }
             ComplianceRuleStatus status = provider.addProviderRuleToCheck(rule, subject.getType());
             if (key.groupUuid() != null) {
-                Map<UUID, ComplianceRuleStatus> members = new HashMap<>();
-                members.put(key.groupUuid(), status == null ? ComplianceRuleStatus.OK : status);
-                if (status == null) {
-                    for (var member : provider.executeComplianceCheck().getRules()) {
-                        if (member.getUuid() == null || member.getStatus() == null) {
-                            throw new ConnectorException("Compliance provider returned an incomplete group member");
-                        }
-                        members.put(member.getUuid(), member.getStatus());
-                    }
-                }
-                outcomes.put(key, members);
+                outcomes.put(key, checkGroup(provider, key.groupUuid(), status));
             } else if (status != null) {
                 outcomes.put(key, Map.of(key.ruleUuid(), status));
             } else {
@@ -238,6 +228,31 @@ public class ComplianceCheckContext {
             }
         }
         collectResults(provider, submitted, outcomes);
+    }
+
+    private static Map<UUID, ComplianceRuleStatus> checkGroup(ComplianceCheckProviderContext provider, UUID groupUuid,
+            ComplianceRuleStatus availability) throws ConnectorException {
+        if (availability != null) {
+            return Map.of(groupUuid, availability);
+        }
+        var response = provider.executeComplianceCheck();
+        if (response.getStatus() == ComplianceStatus.FAILED || response.getStatus() == ComplianceStatus.NOT_CHECKED) {
+            throw new ConnectorException("Compliance provider did not complete the group check");
+        }
+        Map<UUID, ComplianceRuleStatus> members = new HashMap<>();
+        members.put(groupUuid, ComplianceRuleStatus.OK);
+        for (var member : response.getRules()) {
+            if (member.getUuid() == null || member.getStatus() == null) {
+                throw new ConnectorException("Compliance provider returned an incomplete group member");
+            }
+            members.put(member.getUuid(), member.getStatus());
+        }
+        // A group can have no applicable members, but an explicit NOK must survive aggregation by member.
+        if (response.getStatus() == ComplianceStatus.NOK && !members.containsValue(ComplianceRuleStatus.NOK)
+                && !members.containsValue(ComplianceRuleStatus.NOT_AVAILABLE)) {
+            throw new ConnectorException("Compliance provider reported a noncompliant group without a failing member");
+        }
+        return members;
     }
 
     private static void collectResults(ComplianceCheckProviderContext provider, Map<UUID, ProviderRuleKey> submitted,

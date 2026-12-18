@@ -10,8 +10,10 @@ import com.otilm.core.dao.entity.ComplianceProfileRule;
 import com.otilm.core.dao.entity.ComplianceSubject;
 import com.otilm.core.dao.repository.ComplianceSubjectRepository;
 import com.otilm.core.evaluator.TriggerEvaluator;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto;
+import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto.ProfileRuleFailure;
 import com.otilm.core.model.compliance.ProviderRuleKey;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.writer.ComplianceSubjectWriter;
@@ -49,7 +51,7 @@ class ComplianceSubjectHandlerTest {
     private ComplianceSubject subject;
 
     @Test
-    void reusesTheCheck_whenOnlyTheOrderOfNamedAttributesDiffers() {
+    void returnsEqualKeys_whenOnlyTheOrderOfNamedAttributesDiffers() {
         // given
         var connector = UUID.randomUUID();
         var rule = UUID.randomUUID();
@@ -75,6 +77,34 @@ class ComplianceSubjectHandlerTest {
 
         // then
         assertThat(reordered).isEqualTo(ProviderRuleKey.of(first));
+    }
+
+    @Test
+    void readsStoredProfileFailures_whenANewerWriterAddsFields() throws Exception {
+        // given
+        var connector = UUID.randomUUID();
+        var rule = UUID.randomUUID();
+        var profile = UUID.randomUUID();
+        var association = UUID.randomUUID();
+        var stored = """
+                {"checkedAtMillis":1234,"futureCheckField":true,"providers":[
+                  {"connectorUuid":"%s","kind":"kind","futureProviderField":1,"rules":{
+                    "%s":[{"profileUuid":"%s","profileRuleUuid":"%s","status":"nok","futureRuleField":"extra"}]
+                  }}
+                ]}
+                """.formatted(connector, rule, profile, association);
+
+        // when
+        ComplianceProfileFailures details = ObjectMapperFactory
+                .jsonColumn()
+                .readValue(stored, ComplianceProfileFailures.class);
+
+        // then
+        assertThat(details.providers()).singleElement().satisfies(provider -> {
+            assertThat(provider.connectorUuid()).isEqualTo(connector);
+            assertThat(provider.rules().get(rule))
+                    .containsExactly(new ProfileRuleFailure(profile, association, ComplianceRuleStatus.NOK));
+        });
     }
 
     @Test

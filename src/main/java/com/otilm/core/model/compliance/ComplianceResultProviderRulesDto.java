@@ -1,6 +1,7 @@
 package com.otilm.core.model.compliance;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.otilm.api.model.core.compliance.ComplianceRuleStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -27,10 +28,12 @@ public class ComplianceResultProviderRulesDto extends ComplianceResultRulesDto {
     @Schema(description = "Kind of the Compliance Provider", requiredMode = Schema.RequiredMode.REQUIRED)
     private String kind;
 
-    // Persisted separately from this summary. Group members have no direct profile-rule association.
+    // Persisted separately from this summary.
     @JsonIgnore
     private Map<UUID, List<ProfileRuleFailure>> profileRuleFailures = new HashMap<>();
 
+    /** {@code profileRuleUuid} is null for a group or one of its members. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record ProfileRuleFailure(UUID profileUuid, UUID profileRuleUuid,
             ComplianceRuleStatus status) implements Serializable {
     }

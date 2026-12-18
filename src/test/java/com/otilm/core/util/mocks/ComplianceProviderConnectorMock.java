@@ -12,7 +12,11 @@ public final class ComplianceProviderConnectorMock extends BaseConnectorMock {
         WireMock.configureFor(LoopbackWireMock.HOST, server.port());
     }
 
-    /** Supplies rule metadata and evaluates the requested length for the v1 and v2 compliance check clients. */
+    /**
+     * Supplies metadata for {@code ComplianceProfileRuleHandler.getComplianceProviderRulesBatch} and answers
+     * {@code ComplianceCheckProviderContext.executeComplianceCheck} for v1 and v2. Only 2048 passes, while 4096 and
+     * 8192 fail. Other lengths have no stub.
+     */
     public ComplianceProviderConnectorMock stubKeyLengthRule(String kind, boolean v1, UUID ruleUuid) {
         String path = (v1 ? "/v1" : "/v2") + "/complianceProvider/" + kind;
         String rule = """
@@ -43,7 +47,7 @@ public final class ComplianceProviderConnectorMock extends BaseConnectorMock {
         return this;
     }
 
-    /** Simulates an interrupted or incomplete provider response to a compliance check. */
+    /** Returns the given HTTP status and body to {@code ComplianceCheckProviderContext.executeComplianceCheck}. */
     public ComplianceProviderConnectorMock stubCheckResponse(String endpoint, int status, String body) {
         server
                 .stubFor(WireMock

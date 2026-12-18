@@ -18,7 +18,7 @@ class ComplianceProfileFailuresMigrationITest extends BaseSpringBootTest {
     private JdbcTemplate jdbc;
 
     @Test
-    void leavesStoredSummariesIntactAndAcceptsOlderWriters_whenAddingProfileFailures() throws Exception {
+    void preservesLegacySummaryCompatibility_whenAddingProfileFailures() throws Exception {
         // given
         var tables = List.of("certificate", "certificate_request", "cryptographic_key_item", "secret");
         jdbc.execute("SET LOCAL search_path TO pg_temp");
