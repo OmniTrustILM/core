@@ -1825,7 +1825,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void refusesAsUnknownAccount_whenKeyChangeAccountEndsWithoutAnIdentifier() throws Exception {
+    void refusesAsNotOwner_whenKeyChangeAccountEndsWithoutAnIdentifier() throws Exception {
         // given
         String baseUri = BASE_URI + ACME_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/key-change");
@@ -1837,9 +1837,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(keyChange)
-                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
-                        refused -> assertThat(refused.getProblemDocument().getType())
-                                .isEqualTo(Problem.ACCOUNT_DOES_NOT_EXIST.getType()));
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsNotOwner);
     }
 
     @Test
@@ -3247,6 +3245,110 @@ class AcmeServiceITest extends BaseSpringBootTest {
                 .isEqualTo(OrderStatus.READY);
     }
 
+    @ParameterizedTest
+    @EnumSource(NonValidAccount.class)
+    void refusesAsNotOwner_whenAnotherAccountUpdatesANonValidAccount(NonValidAccount account) throws Exception {
+        // given
+        otherAccount();
+        arrange(account);
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID);
+        String requestJson = signedByOtherAccount("{\"contact\":[\"mailto:other@example.com\"]}", requestUri, baseUri);
+
+        // when
+        ThrowingCallable update = () -> acmeService
+                .updateAccount(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(update)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsNotOwner);
+    }
+
+    @Test
+    void refusesAsNotOwner_whenAnotherAccountUpdatesAnAccountThatDoesNotExist() throws Exception {
+        // given
+        otherAccount();
+        var missingAccountId = "missingAccount";
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/acct/" + missingAccountId);
+        String requestJson = signedByOtherAccount("{}", requestUri, baseUri);
+
+        // when
+        ThrowingCallable update = () -> acmeService
+                .updateAccount(ACME_PROFILE_NAME, missingAccountId, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(update)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsNotOwner);
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonValidAccount.class)
+    void refusesAsNotOwner_whenAnotherAccountChangesTheKeyOfANonValidAccount(NonValidAccount account) throws Exception {
+        // given
+        otherAccount();
+        arrange(account);
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/key-change");
+        String innerJws = buildInnerKeyChangeJws(requestUri, baseUri, new RSAKeyGenerator(2048).generate());
+        String requestJson = signedByOtherAccount(innerJws, requestUri, baseUri);
+
+        // when
+        ThrowingCallable keyChange = () -> acmeService.keyRollover(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(keyChange)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsNotOwner);
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonValidAccount.class)
+    void refusesAsNotOwner_whenAnotherAccountFinalizesAnOrderOfANonValidAccount(NonValidAccount account)
+            throws Exception {
+        // given
+        AcmeOrder order = pendingOrder("orderForeignFinNonValid");
+        order.setStatus(OrderStatus.READY);
+        acmeOrderRepository.save(order);
+        otherAccount();
+        arrange(account);
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/order/orderForeignFinNonValid/finalize");
+        String signedByAnotherAccount = signedByOtherAccount("{\"csr\":\"MIIB\"}", requestUri, baseUri);
+
+        // when
+        ThrowingCallable finalize = () -> finalizeInRequest(ACME_PROFILE_NAME, "orderForeignFinNonValid",
+                signedByAnotherAccount, requestUri, false);
+
+        // then
+        assertThatThrownBy(finalize)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsNotOwner);
+    }
+
+    @Test
+    void refusesAsNotOwnerWithoutSettlingTheOrder_whenAnotherAccountFinalizesAnExpiredOrder() throws Exception {
+        // given
+        AcmeOrder expiredOrder = orderLeftOpenBehindFailedAuthorization("orderForeignFinExpired",
+                "authForeignFinExpired", OrderStatus.READY);
+        expiredOrder.setExpires(new Date(System.currentTimeMillis() - 60_000));
+        acmeOrderRepository.save(expiredOrder);
+        int failedOrdersBefore = failedOrders(expiredOrder);
+        otherAccount();
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/order/orderForeignFinExpired/finalize");
+        String signedByAnotherAccount = signedByOtherAccount("{\"csr\":\"MIIB\"}", requestUri, baseUri);
+
+        // when
+        ThrowingCallable finalize = () -> finalizeInRequest(ACME_PROFILE_NAME, "orderForeignFinExpired",
+                signedByAnotherAccount, requestUri, false);
+
+        // then
+        assertThatThrownBy(finalize)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, AcmeServiceITest::assertRefusedAsNotOwner);
+        assertThat(acmeOrderRepository.findByOrderId("orderForeignFinExpired").orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.READY);
+        assertThat(failedOrders(expiredOrder)).isEqualTo(failedOrdersBefore);
+    }
+
     private AcmeAccount otherAccount() throws JOSEException {
         AcmeAccount other = new AcmeAccount();
         other.setStatus(AccountStatus.VALID);
@@ -3921,6 +4023,12 @@ class AcmeServiceITest extends BaseSpringBootTest {
     private static void assertRefusedWith(AcmeProblemDocumentException refused, HttpStatus status, Problem problem) {
         assertThat(refused.getHttpStatusCode()).isEqualTo(status.value());
         assertThat(refused.getProblemDocument().getType()).isEqualTo(problem.getType());
+    }
+
+    private static void assertRefusedAsNotOwner(AcmeProblemDocumentException refused) {
+        assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED);
+        assertThat(refused.getProblemDocument().getDetail())
+                .isEqualTo("The requested object belongs to a different account");
     }
 
     private void disableNewOrders() {
