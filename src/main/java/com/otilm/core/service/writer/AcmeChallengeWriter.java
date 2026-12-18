@@ -22,8 +22,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer bean for the status transitions of ACME challenges, authorizations and orders.
@@ -35,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
  * ({@code REQUIRED}): they join an ambient transaction if one is active and open one otherwise, which lets the
  * challenge endpoint keep its DNS and HTTP lookups outside any transaction.
  */
-@Service
+@Writer
 public class AcmeChallengeWriter {
 
     private static final Logger logger = LoggerFactory.getLogger(AcmeChallengeWriter.class);
@@ -70,7 +68,6 @@ public class AcmeChallengeWriter {
      * @param result the verdict
      * @return the challenge as it stands after this call
      */
-    @Transactional
     public AcmeChallenge applyValidationResult(UUID orderUuid, String challengeId, ChallengeValidationResult result) {
         AcmeOrder order = lockOrder(orderUuid);
         AcmeChallenge challenge = challengeUnderLock(challengeId);
@@ -96,7 +93,6 @@ public class AcmeChallengeWriter {
      * authorizations has failed. Such rows are written by an instance that does not yet propagate failures; an order
      * whose rows are consistent is left untouched.
      */
-    @Transactional
     public void settleOrder(UUID orderUuid) {
         AcmeOrder order = lockOrder(orderUuid);
         OrderStatus orderStatusBefore = order.getStatus();
@@ -114,7 +110,6 @@ public class AcmeChallengeWriter {
      *
      * @return the authorization as it stands after this call
      */
-    @Transactional
     public AcmeAuthorization deactivateAuthorization(UUID orderUuid, String authorizationId) {
         AcmeOrder order = lockOrder(orderUuid);
         AcmeAuthorization authorization = order
@@ -144,7 +139,6 @@ public class AcmeChallengeWriter {
      *
      * @return whether the order was still open, for the caller to count against the account
      */
-    @Transactional
     public boolean deactivateOrder(UUID orderUuid) {
         AcmeOrder order = lockOrder(orderUuid);
         OrderStatus statusBefore = order.getStatus();
@@ -167,7 +161,6 @@ public class AcmeChallengeWriter {
      * @param orderUuid the order to reconcile
      * @return the order as it stands after this call
      */
-    @Transactional
     public AcmeOrder reconcileCertificateStatus(UUID orderUuid) {
         AcmeOrder order = lockOrder(orderUuid);
         if (order.getCertificateReferenceUuid() == null) {
@@ -201,7 +194,6 @@ public class AcmeChallengeWriter {
      *
      * @return whether the order was ready and this call moved it to processing
      */
-    @Transactional
     public boolean claimForFinalize(UUID orderUuid) {
         AcmeOrder order = lockOrderRow(orderUuid);
         if (order.getStatus() != OrderStatus.READY || order.getCertificateReferenceUuid() != null) {
@@ -219,7 +211,6 @@ public class AcmeChallengeWriter {
      *
      * @return the order as it stands after this call
      */
-    @Transactional
     public AcmeOrder recordFinalizeSubmission(UUID orderUuid, String certificateId, UUID certificateUuid) {
         AcmeOrder order = lockOrderRow(orderUuid);
         order.setCertificateId(certificateId);
@@ -234,7 +225,6 @@ public class AcmeChallengeWriter {
      *
      * @return the order as it stands after this call
      */
-    @Transactional
     public AcmeOrder failFinalizeSubmission(UUID orderUuid) {
         return closeAfterFailedSubmission(orderUuid, REQUEST_NOT_SUBMITTED);
     }
@@ -244,7 +234,6 @@ public class AcmeChallengeWriter {
      *
      * @param reason what the client reads back on the order; it must quote nothing a client or a connector sent
      */
-    @Transactional
     public AcmeOrder failFinalizeSubmission(UUID orderUuid, String reason) {
         return closeAfterFailedSubmission(orderUuid, reason);
     }
@@ -263,7 +252,6 @@ public class AcmeChallengeWriter {
     /**
      * Counts a failed order against its account.
      */
-    @Transactional
     public void countFailedOrder(UUID accountUuid) {
         acmeAccountRepository.incrementFailedOrders(accountUuid, OffsetDateTime.now(ZoneOffset.UTC));
     }
@@ -271,7 +259,6 @@ public class AcmeChallengeWriter {
     /**
      * Counts a batch of failed orders against an account in one statement.
      */
-    @Transactional
     public void countFailedOrders(UUID accountUuid, int count) {
         if (count > 0) {
             acmeAccountRepository.incrementFailedOrdersBy(accountUuid, count, OffsetDateTime.now(ZoneOffset.UTC));

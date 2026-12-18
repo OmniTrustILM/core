@@ -31,6 +31,8 @@ public interface TriggerAssociationRepository extends SecurityFilterRepository<T
 
     Long deleteByResourceAndObjectUuid(Resource resource, UUID objectUuid);
 
+    Long deleteByResourceAndObjectUuidIn(Resource resource, List<UUID> objectUuids);
+
     void deleteByEventAndResourceAndObjectUuid(ResourceEvent event, Resource resource, UUID objectUuid);
 
 }

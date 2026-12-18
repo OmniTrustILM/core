@@ -22,6 +22,8 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
 import org.hibernate.proxy.HibernateProxy;
 
 @Getter
@@ -45,6 +47,7 @@ public class TriggerHistory extends UniquelyIdentified {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "trigger_association_uuid", insertable = false, updatable = false)
+    @OnDelete(action = OnDeleteAction.SET_NULL)
     @ToString.Exclude
     private TriggerAssociation triggerAssociation;
 

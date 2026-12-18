@@ -84,10 +84,7 @@ public class ClusterOperationSynchronizer {
      * Must be called inside a transaction, for the reason {@link #tryLock(Operation)} gives.
      */
     public boolean tryLock(String key) {
-        return (boolean) entityManager
-                .createNativeQuery("SELECT pg_try_advisory_xact_lock(hashtext(:key))")
-                .setParameter("key", key)
-                .getSingleResult();
+        return AdvisoryLockStatements.tryLock(entityManager, key);
     }
 
     /**
@@ -103,10 +100,7 @@ public class ClusterOperationSynchronizer {
      * transaction commits or rolls back.
      */
     public void lock(String key) {
-        entityManager
-                .createNativeQuery("SELECT pg_advisory_xact_lock(hashtext(:key))")
-                .setParameter("key", key)
-                .getSingleResult();
+        AdvisoryLockStatements.lock(entityManager, key);
     }
 
     /**
@@ -120,13 +114,6 @@ public class ClusterOperationSynchronizer {
      * Must be called inside a transaction, for the reason {@link #tryLock(Operation)} gives.
      */
     public void lockAll(Collection<String> keys) {
-        if (keys.isEmpty()) {
-            return;
-        }
-        entityManager
-                .createNativeQuery("SELECT pg_advisory_xact_lock(id) FROM (SELECT DISTINCT hashtext(k) AS id"
-                        + " FROM unnest(CAST(:keys AS text[])) AS k ORDER BY id) AS ids")
-                .setParameter("keys", keys.toArray(String[]::new))
-                .getResultList();
+        AdvisoryLockStatements.lockAll(entityManager, keys);
     }
 }

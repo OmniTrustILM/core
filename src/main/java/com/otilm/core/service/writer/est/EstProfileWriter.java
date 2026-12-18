@@ -5,12 +5,12 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.est.EstProfileRepository;
+import com.otilm.core.service.writer.Writer;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-@Service
+@Writer
 public class EstProfileWriter {
 
     private final EstProfileRepository estProfileRepository;
@@ -35,17 +35,14 @@ public class EstProfileWriter {
         }
     }
 
-    @Transactional
     public void clearSystemDefault() {
         estProfileRepository.clearSystemDefault();
     }
 
-    @Transactional
     public void clearSystemDefaultExcept(UUID uuid) {
         estProfileRepository.clearSystemDefaultExcept(uuid);
     }
 
-    @Transactional
     public void removeTrustedCaCertificates(List<UUID> certificateUuids) {
         // An empty list would render as IN (), which is not valid SQL.
         if (certificateUuids.isEmpty()) {

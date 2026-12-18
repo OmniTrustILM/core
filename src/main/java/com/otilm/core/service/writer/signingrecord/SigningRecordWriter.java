@@ -1,14 +1,15 @@
 package com.otilm.core.service.writer.signingrecord;
 
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.dao.entity.signing.SigningRecord;
 import com.otilm.core.dao.entity.signing.SigningRecordOutbox;
 import com.otilm.core.dao.repository.signing.SigningRecordOutboxRepository;
 import com.otilm.core.dao.repository.signing.SigningRecordRepository;
+import com.otilm.core.service.writer.Writer;
 import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
  * signing records lives here, and nothing else does (the persistence-mode orchestration lives in the
  * {@code SigningRecordStrategy} beans, the drain/sweep loops in their own components).
  */
-@Component
+@Writer
 public class SigningRecordWriter {
 
     /**
@@ -43,14 +44,12 @@ public class SigningRecordWriter {
     // --- Inbound writes (REQUIRED) ---------------------------------------------------------------------
 
     /** The rows share one transaction. A constraint violation on any row stages none of them. */
-    @Transactional(propagation = Propagation.REQUIRED)
-    public void insertOutboxBatch(List<SigningRecordOutbox> rows) {
+    public void insertOutboxBatch(@Sensitive List<SigningRecordOutbox> rows) {
         persistRaisingViolations(rows);
     }
 
     /** Hibernate batches the inserts by the configured {@code hibernate.jdbc.batch_size}. */
-    @Transactional(propagation = Propagation.REQUIRED)
-    public void insertBatch(List<SigningRecord> records) {
+    public void insertBatch(@Sensitive List<SigningRecord> records) {
         persistRaisingViolations(records);
     }
 
@@ -77,7 +76,7 @@ public class SigningRecordWriter {
      * catches that and falls back to per-row draining where each row gets individual retry/poison accounting.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void persistBatchAndDeleteOutbox(List<SigningRecord> records) {
+    public void persistBatchAndDeleteOutbox(@Sensitive List<SigningRecord> records) {
         persistRaisingViolations(records);
         outboxRepository.deleteAllByUuidIn(records.stream().map(SigningRecord::getUuid).toList());
     }
@@ -92,13 +91,13 @@ public class SigningRecordWriter {
      * blobs and no-ops if the row is already gone — so the copy is idempotent.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void saveRecordAndDeleteOutbox(SigningRecord signingRecord) {
+    public void saveRecordAndDeleteOutbox(@Sensitive SigningRecord signingRecord) {
         recordRepository.saveAndFlush(signingRecord);
         outboxRepository.deleteByUuid(signingRecord.getUuid());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordFailure(UUID uuid, String error) {
+    public void recordFailure(UUID uuid, @Sensitive String error) {
         outboxRepository.recordFailure(List.of(uuid), StringUtils.truncate(error, MAX_ERROR_LENGTH));
     }
 
@@ -122,7 +121,6 @@ public class SigningRecordWriter {
     // --- Snapshot (REQUIRED) ---------------------------------------------------------------------------
 
     /** Joins the caller's transaction, whose first statement this must be. */
-    @Transactional(propagation = Propagation.REQUIRED)
     public void readUnderOneSnapshot() {
         recordRepository.readUnderOneSnapshot();
     }

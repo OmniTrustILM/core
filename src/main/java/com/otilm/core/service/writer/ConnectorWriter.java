@@ -26,14 +26,13 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Commits connector writes in short transactions between calls to the connector. A write that stores a connector's
  * answer holds the connector's row lock.
  */
-@Service
+@Writer
 public class ConnectorWriter {
 
     private static final Logger logger = LoggerFactory.getLogger(ConnectorWriter.class);
@@ -107,7 +106,6 @@ public class ConnectorWriter {
      * awaits approval keeps that status: a successful reconnect connects an offline connector, and only approval may
      * connect this one.
      */
-    @Transactional
     public void markOffline(UUID connectorUuid, @Sensitive ConnectorRoute calledRoute) {
         Optional<Connector> locked = lockFresh(connectorUuid);
         if (locked.isEmpty()) {
