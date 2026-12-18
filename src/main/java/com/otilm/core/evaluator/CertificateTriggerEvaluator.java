@@ -4,9 +4,12 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.CertificateOperationException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.RuleException;
+import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CertificateInternalService;
@@ -24,10 +27,36 @@ import org.springframework.transaction.annotation.Transactional;
 public class CertificateTriggerEvaluator extends TriggerEvaluator<Certificate> {
 
     private CertificateInternalService certificateService;
+    private CryptographicKeyItemRepository cryptographicKeyItemRepository;
 
     @Autowired
     public void setCertificateService(CertificateInternalService certificateService) {
         this.certificateService = certificateService;
+    }
+
+    @Autowired
+    public void setCryptographicKeyItemRepository(CryptographicKeyItemRepository cryptographicKeyItemRepository) {
+        this.cryptographicKeyItemRepository = cryptographicKeyItemRepository;
+    }
+
+    @Override
+    protected boolean evaluatePropertyConditionItem(Certificate certificate, Resource resource, String fieldIdentifier,
+            FilterConditionOperator operator, Object conditionValue) throws RuleException {
+        if (FilterField.PRIVATE_KEY.name().equals(fieldIdentifier)) {
+            return evaluateBooleanField(FilterField.PRIVATE_KEY.getLabel(), holdsPrivateKey(certificate), operator,
+                    conditionValue);
+        }
+        return super.evaluatePropertyConditionItem(certificate, resource, fieldIdentifier, operator, conditionValue);
+    }
+
+    /**
+     * Whether an item of the certificate's key is a private key, whatever its state, as the listing filter asks it. The
+     * key is found by its UUID, not through the key association: the association is read-only, and a certificate just
+     * linked to its key, as an upload links it, holds only the UUID until it is read again.
+     */
+    private boolean holdsPrivateKey(Certificate certificate) {
+        UUID keyUuid = certificate.getKeyUuid();
+        return keyUuid != null && cryptographicKeyItemRepository.existsByKeyUuidAndType(keyUuid, KeyType.PRIVATE_KEY);
     }
 
     @Override

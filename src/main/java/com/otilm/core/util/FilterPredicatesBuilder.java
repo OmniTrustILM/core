@@ -7,6 +7,7 @@ import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.enums.BitMaskEnum;
 import com.otilm.api.model.common.enums.IPlatformEnum;
+import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.search.FilterConditionOperator;
@@ -20,6 +21,8 @@ import com.otilm.core.dao.entity.AttributeContentItem_;
 import com.otilm.core.dao.entity.AttributeDefinition_;
 import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.Cbom_;
+import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.Certificate_;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.CryptographicKeyItem_;
 import com.otilm.core.dao.entity.CvcCertificateEntity_;
@@ -66,7 +69,6 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -467,19 +469,18 @@ public class FilterPredicatesBuilder {
             if (!Cbom.class.equals(root.getJavaType())) {
                 throw new ValidationException("Field " + filterField.name() + " can only filter CBOM listings.");
             }
-            Object rawValue = filterDto.getValue();
-            if (!(rawValue instanceof Boolean) && !(rawValue instanceof String value
-                    && ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)))) {
-                throw new ValidationException(
-                        "Field " + filterField + " accepts a single boolean value, true or false.");
-            }
-            boolean requested = Boolean.parseBoolean(rawValue.toString());
+            boolean requested = requireSingleBoolean(filterField, filterDto.getValue());
             @SuppressWarnings("unchecked")
             Root<Cbom> cbomRoot = (Root<Cbom>) root;
             Predicate contributed = CbomAssetSourcePredicates.hasContributedAssets(cbomRoot, criteriaBuilder, query);
             return requested == (filterDto.getCondition() == FilterConditionOperator.EQUALS)
                     ? contributed
                     : criteriaBuilder.not(contributed);
+        }
+        if (filterField == FilterField.PRIVATE_KEY) {
+            @SuppressWarnings("unchecked")
+            Root<? extends Certificate> certificateRoot = (Root<? extends Certificate>) root;
+            return getHasPrivateKeyPredicate(criteriaBuilder, query, certificateRoot, filterDto);
         }
         From from = getJoinedAssociation(root, joinedAssociations, filterField, filterDto.getCondition());
 
@@ -523,14 +524,7 @@ public class FilterPredicatesBuilder {
             // array ["true"] into "[true]" -> false and silently INVERTS the predicate -- after the facet's mere
             // presence has already disarmed the refuted-OID carve-outs for the whole request. Only a scalar
             // boolean is meaningful; everything else is refused before any predicate is built.
-            Object rawValue = filterDto.getValue();
-            boolean scalarBoolean = rawValue != null && !(rawValue instanceof Collection<?>)
-                    && !rawValue.getClass().isArray()
-                    && ("true".equalsIgnoreCase(rawValue.toString()) || "false".equalsIgnoreCase(rawValue.toString()));
-            if (!scalarBoolean) {
-                throw new ValidationException(
-                        "Field " + filterField + " accepts a single boolean value, true or false.");
-            }
+            requireSingleBoolean(filterField, filterDto.getValue());
         }
 
         Expression expression = null;
@@ -656,26 +650,16 @@ public class FilterPredicatesBuilder {
                             : buildNativeArrayNotExistsPredicate(criteriaBuilder, query, root, filterField,
                                     filterValues, ARRAY_CONTAINS_FUNCTION_NAME);
                 } else {
-                    // hack how to filter out correctly Has private key property filter for certificate. Needs to find
-                    // correct solution for SET attributes predicates!
-                    if (filterField.getExpectedValue() != null && filterField == FilterField.PRIVATE_KEY) {
-                        predicate = criteriaBuilder
-                                .or(criteriaBuilder
-                                        .and(criteriaBuilder.notEqual(expression, filterValues.getFirst()),
-                                                criteriaBuilder.equal(expression, filterValues.getFirst())),
-                                        criteriaBuilder.isNull(expression));
-                    } else {
-                        predicate = filterField.getFieldResource() == Resource.GROUP
-                                ? getGroupNotExistPredicate(criteriaBuilder, query, root,
-                                        filterField.getFieldAttribute(), filterValues, filterField.getRootResource())
-                                : criteriaBuilder
-                                        .or(getNotPresentPredicate(criteriaBuilder, from, expression, hasParent,
-                                                isParentCollection, false, isJsonArray),
-                                                multipleValues
-                                                        ? criteriaBuilder.not(expression.in(equalityOperands))
-                                                        : criteriaBuilder
-                                                                .notEqual(expression, equalityOperands.getFirst()));
-                    }
+                    predicate = filterField.getFieldResource() == Resource.GROUP
+                            ? getGroupNotExistPredicate(criteriaBuilder, query, root, filterField.getFieldAttribute(),
+                                    filterValues, filterField.getRootResource())
+                            : criteriaBuilder
+                                    .or(getNotPresentPredicate(criteriaBuilder, from, expression, hasParent,
+                                            isParentCollection, false, isJsonArray),
+                                            multipleValues
+                                                    ? criteriaBuilder.not(expression.in(equalityOperands))
+                                                    : criteriaBuilder
+                                                            .notEqual(expression, equalityOperands.getFirst()));
                 }
             }
             case STARTS_WITH -> predicate = criteriaBuilder.like(expression, filterValues.getFirst() + "%");
@@ -1238,6 +1222,36 @@ public class FilterPredicatesBuilder {
         int index = stringValue.indexOf('T');
         stringValue = (index != -1) ? stringValue.substring(0, index) : stringValue;
         return stringValue;
+    }
+
+    /**
+     * Whether an item of the certificate's key is a private key, whatever its state. Asked through a subquery, not a
+     * join on the key's items, so that false lists a certificate whose key has only a public key as well as one without
+     * a key, and no certificate repeats once for each item of its key.
+     */
+    private static Predicate getHasPrivateKeyPredicate(final CriteriaBuilder criteriaBuilder,
+            final CommonAbstractCriteria query, final Root<? extends Certificate> root,
+            final SearchFilterRequestDto filterDto) {
+        boolean requested = requireSingleBoolean(FilterField.PRIVATE_KEY, filterDto.getValue());
+        Subquery<Integer> privateKeyItem = query.subquery(Integer.class);
+        Root<CryptographicKeyItem> item = privateKeyItem.from(CryptographicKeyItem.class);
+        privateKeyItem
+                .select(criteriaBuilder.literal(1))
+                .where(criteriaBuilder.equal(item.get(CryptographicKeyItem_.keyUuid), root.get(Certificate_.keyUuid)),
+                        criteriaBuilder.equal(item.get(CryptographicKeyItem_.type), KeyType.PRIVATE_KEY));
+        Predicate holdsPrivateKey = criteriaBuilder.exists(privateKeyItem);
+        return requested == (filterDto.getCondition() == FilterConditionOperator.EQUALS)
+                ? holdsPrivateKey
+                : criteriaBuilder.not(holdsPrivateKey);
+    }
+
+    /** The single boolean a field that is true or false of an object takes, as a boolean or as text. */
+    private static boolean requireSingleBoolean(final FilterField filterField, final Object rawValue) {
+        if (!(rawValue instanceof Boolean) && !(rawValue instanceof String value
+                && ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)))) {
+            throw new ValidationException("Field " + filterField + " accepts a single boolean value, true or false.");
+        }
+        return Boolean.parseBoolean(rawValue.toString());
     }
 
     private static Predicate getGroupNotExistPredicate(final CriteriaBuilder criteriaBuilder,
