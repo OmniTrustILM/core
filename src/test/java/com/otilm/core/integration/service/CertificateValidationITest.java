@@ -3236,6 +3236,55 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         }
     }
 
+    // ── ValidateIfEnabled ─────────────────────────────────────────────────────
+
+    @Nested
+    class ValidateIfEnabled {
+
+        @Test
+        void storesTheStatusOfTheChainAsItIsNow_whenValidationIsEnabled() throws Exception {
+            // given — the certificate was validated while its CA was trusted
+            Certificate certificateUnderDistrustedCa = issueCertificateUnderDistrustedCa("Enabled");
+
+            // when
+            certificateService.validateIfEnabled(certificateUnderDistrustedCa.getUuid());
+
+            // then
+            assertThat(readStoredStatus(certificateUnderDistrustedCa)).isEqualTo(CertificateValidationStatus.INVALID);
+        }
+
+        @Test
+        void keepsTheStoredStatus_whenItsRaProfileDisablesValidation() throws Exception {
+            // given — the certificate was validated while its CA was trusted
+            Certificate certificateUnderDistrustedCa = issueCertificateUnderDistrustedCa("Disabled");
+            var validationDisabled = new RaProfileCertificateValidationSettingsUpdateDto();
+            validationDisabled.setEnabled(false);
+            Certificate stored = certificateRepository.findByUuid(certificateUnderDistrustedCa.getUuid()).orElseThrow();
+            stored.setRaProfile(getRaProfile(validationDisabled));
+            certificateRepository.save(stored);
+
+            // when
+            certificateService.validateIfEnabled(certificateUnderDistrustedCa.getUuid());
+
+            // then
+            assertThat(readStoredStatus(certificateUnderDistrustedCa)).isEqualTo(CertificateValidationStatus.VALID);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private Certificate issueCertificateUnderDistrustedCa(String label) throws Exception {
+            TestCertificateAuthority.TrustedCa ca = testCertificateAuthority
+                    .createTrustedCa("CN=Distrusted Root " + label);
+            Certificate issued = ca.issueSigningCertificate(freshRsaKeyPair(), "CN=Leaf " + label);
+            ca.withdrawTrust();
+            return issued;
+        }
+
+        private CertificateValidationStatus readStoredStatus(Certificate certificate) {
+            return certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getValidationStatus();
+        }
+    }
+
     // ── ValidationChain ───────────────────────────────────────────────────────
 
     @Nested
