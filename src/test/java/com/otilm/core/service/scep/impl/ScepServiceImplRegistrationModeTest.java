@@ -8,6 +8,7 @@ import com.otilm.api.model.core.oid.OidCategory;
 import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.api.model.core.scep.FailInfo;
 import com.otilm.api.model.core.scep.PkiStatus;
+import com.otilm.core.certificate.request.NonCompliantCertificateRequestException;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRegistrationAuthorization;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.DERPrintableString;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x500.X500Name;
@@ -59,6 +61,8 @@ import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -215,6 +219,29 @@ class ScepServiceImplRegistrationModeTest {
                         Mockito.argThat(dto -> CHALLENGE.equals(dto.getAuthorizationSecret())));
         verify(scepRegistrationTrackingWriter).recordPollMapping(eq("tx-1"), eq(matched.getUuid()), any());
         verify(certificateService).applyProtocolAssociations(eq(matched.getUuid()), any());
+    }
+
+    @Test
+    void reportsBadRequest_whenComplianceRefusesACompletion() throws Exception {
+        // given
+        String subject = "CN=device-1";
+        String transactionId = "refused-completion";
+        Certificate matched = registeredCertificate(subject, null);
+        ScepRequest request = scepRequest(subject, CHALLENGE);
+        when(request.getTransactionId()).thenReturn(transactionId);
+        when(clientOperationExternalService.issueExistingCertificate(any(), any(), anyString(), any()))
+                .thenThrow(new NonCompliantCertificateRequestException());
+
+        // when
+        ThrowingCallable complete = () -> ReflectionTestUtils
+                .invokeMethod(service, "completeRegistration", request, matched);
+
+        // then
+        assertThatThrownBy(complete).cause().isInstanceOfSatisfying(ScepException.class, refusal -> {
+            assertThat(refusal.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST);
+            assertThat(refusal).hasMessageContaining("Certificate request is not compliant");
+        });
+        verify(scepRegistrationTrackingWriter).discardPollMapping(eq(transactionId), any());
     }
 
     @Test
