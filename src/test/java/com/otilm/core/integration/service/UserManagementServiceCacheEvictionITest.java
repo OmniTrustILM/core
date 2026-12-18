@@ -69,7 +69,7 @@ class UserManagementServiceCacheEvictionITest extends BaseSpringBootTest {
     }
 
     @Test
-    void updateUserInternal_evictsUserCache() throws Exception {
+    void evictsUserCache_whenInternalUpdateCompletes() throws Exception {
         // given
         UUID userUuid = UUID.randomUUID();
         when(userManagementApiClient.updateUser(eq(userUuid.toString()), any()))

@@ -56,6 +56,7 @@ import org.springframework.session.Session;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -530,7 +531,24 @@ class UserManagementServiceITest extends BaseSpringBootTest {
         // then
         ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
         verify(userManagementApiClient).updateUser(eq(user.getUuid()), requestCaptor.capture());
-        Assertions.assertEquals(currentGroups, requestCaptor.getValue().getGroups());
+        assertThat(requestCaptor.getValue().getGroups()).isEqualTo(currentGroups);
+    }
+
+    @Test
+    void sendsEmptyGroups_whenAdministrativeUpdateOmitsGroupUuids() throws Exception {
+        // given
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setCustomAttributes(List.of());
+        String userUuid = UUID.randomUUID().toString();
+
+        // when
+        userManagementService.updateUser(userUuid, request);
+
+        // then
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
+        assertThat(requestCaptor.getValue().getGroups()).isNotNull().isEmpty();
     }
 
     private Group saveGroup(String name) {
