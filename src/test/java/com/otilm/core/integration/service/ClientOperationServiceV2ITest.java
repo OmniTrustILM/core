@@ -56,6 +56,7 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.certificate.SupportedCertificateTypeDto;
+import com.otilm.api.model.core.certificate.X509CertificateRequestDetail;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.cryptography.key.KeyState;
@@ -103,6 +104,7 @@ import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
+import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.repository.ApprovalRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
@@ -202,6 +204,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import javax.security.auth.x500.X500Principal;
 import javax.sql.DataSource;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.x500.X500Name;
@@ -2534,9 +2537,14 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     private TokenInstanceReference persistV2Token() {
+        return persistV2Token("");
+    }
+
+    /** A token on a connector of its own, for a test that needs keys on different connectors. */
+    private TokenInstanceReference persistV2Token(String nameSuffix) {
         Connector cryptographyConnector = new Connector();
-        cryptographyConnector.setName("cryptography-provider-v2");
-        cryptographyConnector.setUrl("http://localhost:1");
+        cryptographyConnector.setName("cryptography-provider-v2" + nameSuffix);
+        cryptographyConnector.setUrl("http://localhost:1/" + nameSuffix);
         cryptographyConnector.setVersion(ConnectorVersion.V2);
         cryptographyConnector.setStatus(ConnectorStatus.CONNECTED);
         cryptographyConnector = connectorRepository.save(cryptographyConnector);
@@ -2548,7 +2556,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         cryptography.setFeatures(List.of(FeatureFlag.STATELESS));
         cryptography = connectorInterfaceRepository.save(cryptography);
         TokenInstanceReference token = new TokenInstanceReference();
-        token.setName("v2-token");
+        token.setName("v2-token" + nameSuffix);
         token.setConnector(cryptographyConnector);
         token.setConnectorUuid(cryptographyConnector.getUuid());
         token.setConnectorInterface(cryptography);
@@ -6042,6 +6050,131 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             assertThatThrownBy(complete)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("alternative key without its token profile");
+            verify(cryptographicOperationService, never())
+                    .generateCsr(any(), any(), any(), any(), any(), any(), any(), any());
+            assertStillRegisteredWithoutARequest();
+        }
+
+        @Test
+        void signsTheRegisteredSubjectWithTheRequestedSignatureAttributes_whenCompletedWithAKey() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            var requestedSubject = new X500Principal("CN=registered-device");
+
+            // when
+            clientOperationService.issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            ArgumentCaptor<List<RequestAttribute>> signedWith = ArgumentCaptor.captor();
+            verify(cryptographicOperationService)
+                    .generateCsr(eq(key.getUuid()), eq(key.getTokenProfileUuid()), eq(requestedSubject), any(),
+                            signedWith.capture(), any(), any(), any());
+            assertThat(describeRequested(signedWith.getValue())).isEqualTo(SHA256_WITH_RSA_FIELDS);
+        }
+
+        @Test
+        void storesTheAlternativeKeyWithItsOwnSignatureAttributes_whenCompletedWithTwoKeys() throws Exception {
+            // given — the keys are on different connectors, so each key's attributes have an owner of their own
+            CryptographicKey key = persistSigningKey();
+            TokenInstanceReference alternativeToken = persistV2Token("-alternative");
+            CryptographicKey alternativeKey = persistV2Key(alternativeToken);
+            when(cryptographicOperationService.validateAttributesAndGetSchema(eq(alternativeKey.getUuid()), anyList()))
+                    .thenReturn(signatureAlgorithmSchema(alternativeToken.getConnectorUuid()));
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            completion.setAltKeyUuid(alternativeKey.getUuid());
+            completion.setAltTokenProfileUuid(alternativeKey.getTokenProfileUuid());
+            completion.setAltSignatureAttributes(sha256WithRsa());
+
+            // when
+            clientOperationService.issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            CertificateDetail detail = certificateExternalService
+                    .getCertificate(SecuredUUID.fromString(registrationUuid));
+            X509CertificateRequestDetail attached = (X509CertificateRequestDetail) detail.getCertificateRequest();
+            assertThat(describe(attached.getAltSignatureAttributes())).isEqualTo(SHA256_WITH_RSA_FIELDS);
+            assertThat(describe(attached.getSignatureAttributes())).isEqualTo(SHA256_WITH_RSA_FIELDS);
+            X509CertificateRequestEntity stored = X509CertificateRequestEntity
+                    .fromOrNull(certificateRequestRepository.findById(attached.getUuid()).orElseThrow());
+            assertThat(stored.getAltKeyUuid()).isEqualTo(alternativeKey.getUuid());
+        }
+
+        @Test
+        void attachesTheUploadedRequestWithoutSigning_whenTheCompletionAlsoNamesAKey() throws Exception {
+            // given
+            CryptographicKey namedKey = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(namedKey);
+            completion.setRequest(SAMPLE_PKCS10);
+            completion.setCsrAttributes(null);
+            completion.setSignatureAttributes(null);
+
+            // when
+            clientOperationService.issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            verify(cryptographicOperationService, never())
+                    .generateCsr(any(), any(), any(), any(), any(), any(), any(), any());
+            Certificate registration = certificateRepository
+                    .findByUuid(UUID.fromString(registrationUuid))
+                    .orElseThrow();
+            assertThat(registration.getCertificateRequestUuid()).isNotNull();
+            assertThat(registration.getKeyUuid()).isNotNull().isNotEqualTo(namedKey.getUuid());
+        }
+
+        @Test
+        void refusesTheCompletion_whenAlternativeSignatureAttributesComeWithoutAnAlternativeKey() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            completion.setAltSignatureAttributes(sha256WithRsa());
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Alternative signature attributes require an alternative key");
+            verify(cryptographicOperationService, never())
+                    .generateCsr(any(), any(), any(), any(), any(), any(), any(), any());
+            assertStillRegisteredWithoutARequest();
+        }
+
+        @Test
+        void refusesTheCompletionAsInvalid_whenAskedToSignACrmfRequest() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            completion.setFormat(CertificateRequestFormat.CRMF);
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete).isInstanceOf(ValidationException.class).hasMessageContaining("CRMF");
+            assertStillRegisteredWithoutARequest();
+        }
+
+        @Test
+        void signsNothingWithTheKey_whenTheAuthorityRejectsItsIssueAttributes() throws Exception {
+            // given
+            CryptographicKey key = persistSigningKey();
+            mockServer
+                    .stubFor(WireMock
+                            .post(WireMock.urlPathMatching(VALIDATE_ISSUE_ATTRIBUTES_PATH))
+                            .willReturn(WireMock.jsonResponse("[\"validityDays exceeds the profile maximum\"]", 422)));
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(key);
+            completion.setAttributes(List.of(createValidityAttribute("9999")));
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete).isInstanceOf(ValidationException.class);
             verify(cryptographicOperationService, never())
                     .generateCsr(any(), any(), any(), any(), any(), any(), any(), any());
             assertStillRegisteredWithoutARequest();

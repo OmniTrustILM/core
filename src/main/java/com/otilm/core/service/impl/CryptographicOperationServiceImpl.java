@@ -672,7 +672,8 @@ public class CryptographicOperationServiceImpl
                 .findWithKeyItemsAndTokenByUuid(keyUuid)
                 .orElseThrow(() -> new NotFoundException(CryptographicKey.class, keyUuid));
 
-        if (!key.getTokenProfile().getUuid().equals(tokenProfileUuid)) {
+        // a key known only by its public key has no token profile
+        if (!tokenProfileUuid.equals(key.getTokenProfileUuid())) {
             throw new ValidationException(
                     ValidationError.create("Key and Token Profile are not associated to each other"));
         }

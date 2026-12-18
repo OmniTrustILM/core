@@ -2580,14 +2580,16 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
         // Runs after the challenge gate above, so a caller who cannot authorize cannot probe the policy, and
         // before the attach below, so a strict violation rejects with nothing persisted.
-        // A request signed here derives from the resolved set, so it raises no warnings.
+        // A request signed here derives from the resolved set, so it raises no warnings. Its issue attributes are
+        // validated first, so the key signs nothing for a completion the authority refuses.
         List<String> requestAttributeWarnings = List.of();
         if (signsRequest) {
+            mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
             request.setRequest(signCompletionRequest(certificateType, raProfile.getUuid(), request));
         } else {
             requestAttributeWarnings = validateCompletionRequestAttributes(handler, request, raProfile);
+            mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
         }
-        mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
         UUID certificateRequestUuid = attachCompletionRequest(certificateUuid, request, signsRequest);
         try {
             onRequestAttached.accept(certificateRequestUuid);
@@ -2614,6 +2616,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      */
     private String signCompletionRequest(CertificateType certificateType, UUID raProfileUuid,
             ClientCertificateIssueRequestDto request) throws NotFoundException, CertificateException {
+        // CRMF is accepted for an uploaded request only; a request to sign in it is the caller's to correct
+        if (request.getFormat() == CertificateRequestFormat.CRMF) {
+            throw new ValidationException(
+                    ValidationError.create("CRMF format is not supported for a request signed with an existing key"));
+        }
         CertificateTypeHandler handler = handlerOf(certificateType);
         // The issuer chain is read from the authority and its connector outside any transaction.
         RaProfile raProfile = raProfileRepository
@@ -4085,6 +4092,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (signing.altKeyUuid() != null && signing.altTokenProfileUuid() == null) {
             throw new ValidationException(ValidationError
                     .create("Cannot sign a certificate request with an alternative key without its token profile"));
+        }
+        // Without an alternative key nothing is signed with them, and they would still be stored with the request.
+        if (signing.altKeyUuid() == null && !isEmpty(signing.altSignatureAttributes())) {
+            throw new ValidationException(ValidationError
+                    .create("Alternative signature attributes require an alternative key and its token profile"));
         }
         List<DataAttributeV3> definitions = handler.fixedRequestAttributes().orElse(null);
         if (definitions == null) {
