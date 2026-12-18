@@ -44,6 +44,7 @@ com/otilm/core/integration/migration/CbomSyncSkipRetentionMigrationITest.java
 com/otilm/core/integration/migration/CertificateProtocolAssociationUniqueMigrationITest.java
 com/otilm/core/integration/migration/CertificateRequestPerCertificateMigrationITest.java
 com/otilm/core/integration/migration/CertificateTypeDiscriminatorMigrationITest.java
+com/otilm/core/integration/migration/ComplianceProfileFailuresMigrationITest.java
 com/otilm/core/integration/migration/CrlDropUnverifiedMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetInventoryMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetOccurrenceSearchMigrationITest.java

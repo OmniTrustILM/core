@@ -2,6 +2,7 @@ package com.otilm.core.dao.entity;
 
 import com.otilm.api.model.common.enums.IPlatformEnum;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 
 public interface ComplianceSubject extends UniquelyIdentifiedObject {
@@ -17,6 +18,8 @@ public interface ComplianceSubject extends UniquelyIdentifiedObject {
     void setComplianceStatus(ComplianceStatus complianceStatus);
 
     ComplianceResultDto getComplianceResult();
+
+    ComplianceProfileFailures getComplianceProfileFailures();
 
     void setComplianceResult(ComplianceResultDto complianceResultDto);
 }

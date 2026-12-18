@@ -3,8 +3,6 @@ package com.otilm.core.model.compliance;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.RuleException;
 import com.otilm.api.model.common.enums.IPlatformEnum;
-import com.otilm.api.model.connector.compliance.v2.ComplianceResponseDto;
-import com.otilm.api.model.connector.compliance.v2.ComplianceResponseRuleDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.compliance.ComplianceRuleStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
@@ -20,6 +18,7 @@ import com.otilm.core.events.handlers.CertificateNotCompliantEventHandler;
 import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.service.handler.ComplianceProfileRuleHandler;
 import com.otilm.core.service.handler.ComplianceSubjectHandler;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +43,8 @@ public class ComplianceCheckContext {
 
     private final Map<UUID, ComplianceCheckProfileContext> profilesContextMap = new HashMap<>();
     private final Map<String, ComplianceCheckProviderContext> providersContextMap = new HashMap<>();
+
+    private final Map<UUID, ProviderRuleKey> ruleKeys = new HashMap<>();
 
     private final EventProducer eventProducer;
 
@@ -99,7 +100,8 @@ public class ComplianceCheckContext {
         logger
                 .debug("Starting performComplianceCheck for {} profiles and {} providers", profilesContextMap.size(),
                         providersContextMap.size());
-        for (ComplianceCheckProfileContext profileContext : profilesContextMap.values()) {
+        for (var profile : profilesContextMap.entrySet()) {
+            ComplianceCheckProfileContext profileContext = profile.getValue();
             for (Map.Entry<Resource, Set<ComplianceSubject>> resourceObjects : profileContext
                     .getComplianceSubjects()
                     .entrySet()) {
@@ -114,14 +116,19 @@ public class ComplianceCheckContext {
                     }
                     try {
                         subjectHandler.initSubjectComplianceResult(subject);
-                        performSubjectComplianceCheck(profileContext, subjectHandler, resourceObjects.getKey(),
-                                subject);
+                        if (subjectHandler.getSubjectContexts().get(subject.getUuid()).isFinalized()) {
+                            continue;
+                        }
+                        performSubjectComplianceCheck(profile.getKey(), profileContext, subjectHandler,
+                                resourceObjects.getKey(), subject);
                     } catch (Exception e) {
                         logger
                                 .warn("Error checking compliance of {} with UUID {} by profile {}: {}",
                                         resourceObjects.getKey().getLabel(), subject.getUuid(),
                                         profileContext.getName(), e.getMessage());
-                        subjectHandler.finalizeComplianceCheck(subject.getUuid(), e.getMessage());
+                        subjectHandler
+                                .finalizeComplianceCheck(subject.getUuid(),
+                                        e.getMessage() == null ? "Compliance check failed" : e.getMessage());
                     }
                 }
             }
@@ -145,12 +152,12 @@ public class ComplianceCheckContext {
         }
     }
 
-    private void performSubjectComplianceCheck(ComplianceCheckProfileContext profileContext,
+    private void performSubjectComplianceCheck(UUID profileUuid, ComplianceCheckProfileContext profileContext,
             ComplianceSubjectHandler<? extends ComplianceSubject> subjectHandler, Resource resource,
             ComplianceSubject subject) throws ConnectorException, RuleException {
         for (ComplianceProfileRule profileRule : profileContext.getInternalRules()) {
             if (isOfAnotherType(profileRule, subject.getType())) {
-                subjectHandler.removeStoredOutcome(subject.getUuid(), null, profileRule);
+                subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule);
                 continue;
             }
             // skip rules that do not match the resource and type
@@ -158,54 +165,112 @@ public class ComplianceCheckContext {
                 continue;
             }
             if (readsFieldsMissingOn(profileRule.getInternalRule(), subject)) {
-                subjectHandler.removeStoredOutcome(subject.getUuid(), null, profileRule);
+                subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule);
                 continue;
             }
             subjectHandler.evaluateInternalRule(subject.getUuid(), profileRule);
         }
 
-        for (var providerRules : profileContext.getProviderRulesMapping().entrySet()) {
-            providerRules
+        var outcomes = subjectHandler.getSubjectContexts().get(subject.getUuid()).getProviderOutcomes();
+        List<ComplianceProfileRule> checked = new ArrayList<>();
+        for (var entry : profileContext.getProviderRulesMapping().entrySet()) {
+            var applicable = entry
                     .getValue()
                     .stream()
-                    .filter(profileRule -> isOfAnotherType(profileRule, subject.getType()))
-                    .forEach(profileRule -> subjectHandler
-                            .removeStoredOutcome(subject.getUuid(), providerRules.getKey(), profileRule));
-            List<ComplianceProfileRule> rulesToCheck = providerRules
-                    .getValue()
-                    .stream()
-                    .filter(profileRule -> !skipProfileRule(profileRule, resource, subject.getType()) && !subjectHandler
-                            .wasAlreadyChecked(subject.getUuid(), providerRules.getKey(), profileRule))
+                    .filter(rule -> !skipProfileRule(rule, resource, subject.getType()))
                     .toList();
-            // a provider none of whose rules applies is not asked, so its failure does not fail the subject
-            if (rulesToCheck.isEmpty()) {
+            checkProviderRules(providersContextMap.get(entry.getKey()), applicable, resource, subject, outcomes);
+            checked.addAll(applicable);
+        }
+
+        // Do not discard a previous failure until the entire profile returned usable results.
+        subjectHandler.clearProfileFailures(subject.getUuid(), profileUuid);
+        for (var rules : profileContext.getProviderRulesMapping().values()) {
+            for (var rule : rules) {
+                if (isOfAnotherType(rule, subject.getType())) {
+                    subjectHandler.removeStoredOutcome(subject.getUuid(), rule);
+                }
+            }
+        }
+        for (var rule : checked) {
+            var statuses = outcomes.get(ruleKeys.get(rule.getUuid()));
+            statuses
+                    .forEach(
+                            (uuid, status) -> subjectHandler.recordProviderRule(subject.getUuid(), rule, uuid, status));
+        }
+    }
+
+    private void checkProviderRules(ComplianceCheckProviderContext provider, List<ComplianceProfileRule> rules,
+            Resource resource, ComplianceSubject subject,
+            Map<ProviderRuleKey, Map<UUID, ComplianceRuleStatus>> outcomes) throws ConnectorException {
+        Map<UUID, ProviderRuleKey> submitted = new HashMap<>();
+        for (var rule : rules) {
+            ProviderRuleKey key = ruleKeys.computeIfAbsent(rule.getUuid(), ignored -> ProviderRuleKey.of(rule));
+            if (outcomes.containsKey(key) || key.equals(submitted.get(key.ruleUuid()))) {
                 continue;
             }
 
-            ComplianceCheckProviderContext providerContext = providersContextMap.get(providerRules.getKey());
-            providerContext.prepareComplianceCheckRequestForSubject(subject, resource, subject.getType());
-            for (ComplianceProfileRule profileRule : rulesToCheck) {
-                // a profile update can save the same rule more than once, and only the first is sent
-                if (subjectHandler.wasAlreadyChecked(subject.getUuid(), providerRules.getKey(), profileRule)) {
-                    continue;
+            // Both provider versions reply by rule UUID alone. Keep different configurations and
+            // groups that may contain the same rule in separate requests.
+            if (key.groupUuid() != null || submitted.containsKey(key.ruleUuid())) {
+                collectResults(provider, submitted, outcomes);
+            }
+            if (submitted.isEmpty()) {
+                provider.prepareComplianceCheckRequestForSubject(subject, resource, subject.getType());
+            }
+            ComplianceRuleStatus status = provider.addProviderRuleToCheck(rule, subject.getType());
+            if (key.groupUuid() != null) {
+                outcomes.put(key, checkGroup(provider, key.groupUuid(), status));
+            } else if (status != null) {
+                outcomes.put(key, Map.of(key.ruleUuid(), status));
+            } else {
+                submitted.put(key.ruleUuid(), key);
+            }
+        }
+        collectResults(provider, submitted, outcomes);
+    }
+
+    private static Map<UUID, ComplianceRuleStatus> checkGroup(ComplianceCheckProviderContext provider, UUID groupUuid,
+            ComplianceRuleStatus availability) throws ConnectorException {
+        if (availability != null) {
+            return Map.of(groupUuid, availability);
+        }
+        var response = provider.executeComplianceCheck();
+        if (response.getStatus() == ComplianceStatus.FAILED || response.getStatus() == ComplianceStatus.NOT_CHECKED) {
+            throw new ConnectorException("Compliance provider did not complete the group check");
+        }
+        Map<UUID, ComplianceRuleStatus> members = new HashMap<>();
+        members.put(groupUuid, ComplianceRuleStatus.OK);
+        for (var member : response.getRules()) {
+            if (member.getUuid() == null || member.getStatus() == null) {
+                throw new ConnectorException("Compliance provider returned an incomplete group member");
+            }
+            members.put(member.getUuid(), member.getStatus());
+        }
+        // A group can have no applicable members, but an explicit NOK must survive aggregation by member.
+        if (response.getStatus() == ComplianceStatus.NOK && !members.containsValue(ComplianceRuleStatus.NOK)
+                && !members.containsValue(ComplianceRuleStatus.NOT_AVAILABLE)) {
+            throw new ConnectorException("Compliance provider reported a noncompliant group without a failing member");
+        }
+        return members;
+    }
+
+    private static void collectResults(ComplianceCheckProviderContext provider, Map<UUID, ProviderRuleKey> submitted,
+            Map<ProviderRuleKey, Map<UUID, ComplianceRuleStatus>> outcomes) throws ConnectorException {
+        if (submitted.isEmpty()) {
+            return;
+        }
+        for (var response : provider.executeComplianceCheck().getRules()) {
+            var key = submitted.remove(response.getUuid());
+            if (key != null) {
+                if (response.getStatus() == null) {
+                    throw new ConnectorException("Compliance provider returned a rule without a status");
                 }
-                // add rule to compliance check request, if returns non-null status, it means the rule is not available
-                // or not applicable. In case of null, the rule is checked by the provider, or none of its group
-                // members applies to the subject and the request has nothing to check.
-                ComplianceRuleStatus ruleStatus = providerContext
-                        .addProviderRuleToCheck(profileRule, subject.getType());
-                subjectHandler
-                        .addProviderRuleResult(subject.getUuid(), providerRules.getKey(),
-                                providerContext.getConnectorUuid(), providerContext.getKind(),
-                                profileRule.getComplianceRuleUuid(), profileRule.getComplianceGroupUuid(), ruleStatus);
+                outcomes.put(key, Map.of(key.ruleUuid(), response.getStatus()));
             }
-            ComplianceResponseDto complianceResponse = providerContext.executeComplianceCheck();
-            for (ComplianceResponseRuleDto responseRule : complianceResponse.getRules()) {
-                subjectHandler
-                        .addProviderRuleResult(subject.getUuid(), providerRules.getKey(),
-                                providerContext.getConnectorUuid(), providerContext.getKind(), responseRule.getUuid(),
-                                null, responseRule.getStatus());
-            }
+        }
+        if (!submitted.isEmpty()) {
+            throw new ConnectorException("Compliance provider omitted a requested rule");
         }
     }
 

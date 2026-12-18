@@ -1,6 +1,7 @@
 package com.otilm.core.dao.entity;
 
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.enums.IPlatformEnum;
 import com.otilm.api.model.connector.secrets.SecretType;
@@ -10,6 +11,7 @@ import com.otilm.api.model.core.secret.SecretDto;
 import com.otilm.api.model.core.secret.SecretState;
 import com.otilm.api.model.core.secret.SyncVaultProfileDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -111,6 +113,11 @@ public class Secret extends UniquelyIdentifiedAndAudited implements ComplianceSu
     @Column(name = "compliance_result", columnDefinition = "jsonb")
     @JdbcTypeCode(SqlTypes.JSON)
     private ComplianceResultDto complianceResult;
+
+    @JsonIgnore
+    @Column(name = "compliance_profile_failures", columnDefinition = "jsonb", insertable = false, updatable = false)
+    @JdbcTypeCode(SqlTypes.JSON)
+    private ComplianceProfileFailures complianceProfileFailures;
 
     @Column(name = "compliance_status", nullable = false)
     @Enumerated(EnumType.STRING)

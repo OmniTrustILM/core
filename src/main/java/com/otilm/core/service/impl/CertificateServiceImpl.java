@@ -147,6 +147,7 @@ import com.otilm.core.messaging.model.NotificationRecipient;
 import com.otilm.core.messaging.model.ValidationMessage;
 import com.otilm.core.model.auth.CertificateProtocolInfo;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.request.CertificateRequestKeys;
 import com.otilm.core.model.signing.CertificatePurposeRequirements;
 import com.otilm.core.model.signing.SigningCertificate;
@@ -781,7 +782,7 @@ public class CertificateServiceImpl
         if (certificate.getComplianceResult() != null) {
             ComplianceCheckResultDto complianceCheckResult = complianceService
                     .getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid(),
-                            certificate.getComplianceResult());
+                            ComplianceProfileFailures.readResult(certificate));
             dto
                     .setNonCompliantRules(complianceCheckResult
                             .getFailedRules()
