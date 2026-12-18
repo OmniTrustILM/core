@@ -26,7 +26,6 @@ import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
-import com.otilm.core.dao.entity.acme.AcmeNonce;
 import com.otilm.core.dao.entity.acme.AcmeOrder;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.repository.AcmeProfileRepository;
@@ -41,16 +40,14 @@ import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.opa.dto.OpaRequestedResource;
 import com.otilm.core.security.authz.opa.dto.OpaResourceAccessResult;
-import com.otilm.core.service.acme.AcmeConstants;
 import com.otilm.core.service.acme.AcmeExternalService;
-import com.otilm.core.util.AcmeCommonHelper;
+import com.otilm.core.service.acme.AcmeTestUtil;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateTestUtil;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
-import java.util.Date;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -104,7 +101,6 @@ class AcmeFinalizeRequestAttributeValidationITest extends BaseSpringBootTest {
     @MockitoBean
     private ProtocolRequestAttributeValidator protocolRequestAttributeValidator;
 
-    private AcmeNonce acmeValidNonce;
     private JWSSigner rsa2048Signer;
     private AcmeOrder order;
 
@@ -183,12 +179,6 @@ class AcmeFinalizeRequestAttributeValidationITest extends BaseSpringBootTest {
         order.setAcmeAccount(acmeAccount);
         acmeOrderRepository.save(order);
 
-        Date expires = AcmeCommonHelper.addSeconds(new Date(), AcmeConstants.NONCE_VALIDITY);
-        acmeValidNonce = new AcmeNonce();
-        acmeValidNonce.setNonce("Kh4vY-nX7t1oQoK6vT1Frq4Vv1uK6RQKZQKfSTOZ9Ho");
-        acmeValidNonce.setCreated(new Date());
-        acmeValidNonce.setExpires(expires);
-        acmeNonceRepository.save(acmeValidNonce);
     }
 
     @Test
@@ -227,7 +217,7 @@ class AcmeFinalizeRequestAttributeValidationITest extends BaseSpringBootTest {
         jwsObjectJSON
                 .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
                         .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, AcmeTestUtil.saveFreshNonce(acmeNonceRepository))
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
         return jwsObjectJSON.serializeFlattened();
