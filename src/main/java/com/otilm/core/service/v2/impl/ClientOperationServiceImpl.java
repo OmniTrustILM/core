@@ -207,6 +207,7 @@ import static com.otilm.api.model.core.certificate.CertificateOperation.REVOKE;
 // as they do, while a caller that brings one (SCEP manual approval) keeps the submission inside it.
 @Transactional(rollbackFor = Exception.class)
 public class ClientOperationServiceImpl implements ClientOperationExternalService, ClientOperationInternalService {
+    private static final String RA_PROFILE_UUID = "raProfileUuid";
     private static final Logger logger = LoggerFactory.getLogger(ClientOperationServiceImpl.class);
 
     /**
@@ -3375,7 +3376,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @OutsideTransaction
     public void revokeCertificate(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid, String certificateUuid,
             ClientCertificateRevocationDto request) throws ConnectorException, AttributeException, NotFoundException {
-        Objects.requireNonNull(raProfileUuid, "raProfileUuid");
+        Objects.requireNonNull(raProfileUuid, RA_PROFILE_UUID);
         Certificate certificate = certificateRepository
                 .findWithAuthorityAssociationsByUuid(UUID.fromString(certificateUuid))
                 .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
@@ -3844,7 +3845,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @OutsideTransaction
     public List<BaseAttribute> listRevokeCertificateAttributes(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid) throws ConnectorException, NotFoundException {
-        Objects.requireNonNull(raProfileUuid, "raProfileUuid");
+        Objects.requireNonNull(raProfileUuid, RA_PROFILE_UUID);
         RaProfile raProfile = findEnabledRaProfileWithAuthority(raProfileUuid);
         assertRaProfileUnderAuthority(raProfile, authorityUuid);
         return extendedAttributeService.listRevokeCertificateAttributes(raProfile);
@@ -3856,7 +3857,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @OutsideTransaction
     public void validateRevokeCertificateAttributes(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid,
             List<RequestAttribute> attributes) throws ConnectorException, ValidationException, NotFoundException {
-        Objects.requireNonNull(raProfileUuid, "raProfileUuid");
+        Objects.requireNonNull(raProfileUuid, RA_PROFILE_UUID);
         RaProfile raProfile = findEnabledRaProfileWithAuthority(raProfileUuid);
         assertRaProfileUnderAuthority(raProfile, authorityUuid);
         extendedAttributeService.validateRevokeCertificateAttributes(raProfile, attributes);

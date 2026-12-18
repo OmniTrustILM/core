@@ -5634,8 +5634,10 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             assertThat(connectedWhileTheAuthorityAnswers).isFalse();
         }
 
-        @Test
-        void holdsNoConnection_whenAnAuthorityWithAConnectorInterfaceListsTheRevokeAttributes() throws Exception {
+        @ParameterizedTest
+        @MethodSource("connectorsOfAnAuthorityWithAConnectorInterface")
+        void holdsNoConnection_whenAnAuthorityWithAConnectorInterfaceListsTheRevokeAttributes(
+                boolean connectorHasFunctionGroups) throws Exception {
             // given
             WireMockServer authorityWithInterface = new WireMockServer(
                     LoopbackWireMock.options().extensions(responseGate));
@@ -5646,6 +5648,10 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                         .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
                                 connector2FunctionGroupRepository, authorityInstanceReferenceRepository,
                                 raProfileRepository, connectorInterfaceRepository), authorityWithInterface);
+                if (!connectorHasFunctionGroups) {
+                    connector2FunctionGroupRepository
+                            .deleteAll(connector2FunctionGroupRepository.findAllByConnector(v3.connector()));
+                }
                 X509CertificateEntity revoked = certificateRepository
                         .save(aCertificate()
                                 .withSerialNumber("v3-revoke")
@@ -5784,6 +5790,12 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static Stream<Arguments> connectorsOfAnAuthorityWithAConnectorInterface() {
+            return Stream
+                    .of(Arguments.of(named("connector with function groups", true)),
+                            Arguments.of(named("connector registered through its interface only", false)));
+        }
 
         private void stubRevokeAttributeDefinition(String name) {
             mockServer
