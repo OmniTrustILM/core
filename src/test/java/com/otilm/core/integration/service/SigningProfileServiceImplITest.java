@@ -2382,13 +2382,20 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
+        /**
+         * Issues a certificate stored as VALID whose CA then loses trust, under an RA profile that disables validation:
+         * a revalidation run despite the flag would store INVALID.
+         */
         private Certificate issueCertificateWithValidationDisabled(String label) throws Exception {
-            Certificate issued = testCertificateAuthority
-                    .createTrustedCa("CN=Validation Disabled Root " + label)
+            TestCertificateAuthority.TrustedCa distrustedCa = testCertificateAuthority
+                    .createTrustedCa("CN=Validation Disabled Root " + label);
+            Certificate issued = distrustedCa
                     .issueSigningCertificate(rawSigningKeyPair, "CN=Validation Disabled " + label);
+            distrustedCa.withdrawTrust();
             RaProfile validationDisabled = new RaProfile();
             validationDisabled.setName("validation-disabled-" + UUID.randomUUID());
             validationDisabled.setValidationEnabled(false);
+            validationDisabled.setExpiringThreshold(30);
             raProfileRepository.save(validationDisabled);
             Certificate stored = certificateRepository.findByUuid(issued.getUuid()).orElseThrow();
             stored.setRaProfile(validationDisabled);
