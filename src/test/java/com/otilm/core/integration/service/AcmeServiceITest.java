@@ -2206,8 +2206,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
         String requestJson = buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, b64UrlCertificate);
 
         // when
-        ThrowingCallable revoke = () -> acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         assertThatThrownBy(revoke)
@@ -2232,7 +2231,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
                 new RSASSASigner(certificateKey));
 
         // when
-        ResponseEntity<?> response = acmeService.revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+        ResponseEntity<?> response = revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -2249,8 +2248,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
                 Base64.getUrlEncoder().encodeToString(x509Certificate.getEncoded()), rsa2048PublicJWK, rsa2048Signer);
 
         // when
-        ThrowingCallable revoke = () -> acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, requestJson, requestUri, false);
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         assertThatThrownBy(revoke)
@@ -3519,8 +3517,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
                 "{\"certificate\":\"" + b64UrlCertificate + "\",\"reason\":0}", requestUri, baseUri);
 
         // when
-        ThrowingCallable revoke = () -> acmeService
-                .revokeCertificate(ACME_PROFILE_NAME, revokedByAnotherAccount, requestUri, false);
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, revokedByAnotherAccount, requestUri, false);
 
         // then
         assertThatThrownBy(revoke)
