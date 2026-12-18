@@ -607,7 +607,9 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
             throws NotFoundException, CertificateException {
         ResolvedCertificate resolved = null;
         UserUpdateRequestDto requestDto = new UserUpdateRequestDto();
-        requestDto.setGroups(groups);
+        if (groups != null) {
+            requestDto.setGroups(groups);
+        }
 
         if (StringUtils.isNotBlank(request.getCertificateUuid())
                 || StringUtils.isNotBlank(request.getCertificateData())) {
