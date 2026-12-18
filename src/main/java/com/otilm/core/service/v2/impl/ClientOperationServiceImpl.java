@@ -3743,10 +3743,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     /**
      * Claims the successor of a renewal or rekey for its action: under the successor's row lock, in a transaction that
      * commits before the authority is called, it moves the successor to PENDING_ISSUE. Of several deliveries of one
-     * action only the first finds the successor claimable. A predecessor that was revoked or archived since the request
-     * fails the successor instead.
+     * action only the first finds the successor claimable. A predecessor that since the request was archived or is no
+     * longer issued (revoked, or with a revocation pending) fails the successor instead.
      *
-     * @param operation how the operation is called in the message of a failure
+     * @param operation how the operation is called in the claim's log lines and failure messages
      * @return false when the successor is no longer claimable, which leaves this action nothing to do
      * @throws CertificateOperationException when the predecessor can no longer be replaced, or the claim failed
      * unexpectedly, whose cause stays out of the message

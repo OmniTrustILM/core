@@ -6364,7 +6364,6 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     class PendingIssueClaim {
 
         private static final String ISSUE_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/issue";
-        private static final String RENEW_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/renew";
 
         @Autowired
         private PendingIssueReaper pendingIssueReaper;
@@ -6590,13 +6589,6 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
-
-        private void stubAccepted(String connectorPath) {
-            mockServer
-                    .stubFor(WireMock
-                            .post(WireMock.urlPathMatching(connectorPath))
-                            .willReturn(WireMock.aResponse().withStatus(202)));
-        }
 
         private void stubIssuedSynchronously(String connectorPath) throws Exception {
             String certificateData = Base64.getEncoder().encodeToString(x509Cert.getEncoded());
@@ -6970,7 +6962,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             // given
             prepareCertificateForRenewal();
             UUID successorUuid = certificate.getUuid();
-            stubRenewEndpointAcceptingAsynchronously();
+            stubAccepted(RENEW_PATH);
             var request = ClientCertificateRenewRequestDto.builder().build();
             var deliveries = 2;
 
@@ -7222,7 +7214,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             // given
             prepareCertificateForRenewal();
             UUID successorUuid = certificate.getUuid();
-            stubRenewEndpointAcceptingAsynchronously();
+            stubAccepted(RENEW_PATH);
             var request = new ClientCertificateRekeyRequestDto();
             var deliveries = 2;
 
@@ -7635,10 +7627,10 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                 });
     }
 
-    private void stubRenewEndpointAcceptingAsynchronously() {
+    private void stubAccepted(String connectorPath) {
         mockServer
                 .stubFor(WireMock
-                        .post(WireMock.urlPathMatching(RENEW_PATH))
+                        .post(WireMock.urlPathMatching(connectorPath))
                         .willReturn(WireMock.aResponse().withStatus(202)));
     }
 
