@@ -3349,12 +3349,6 @@ class AcmeServiceITest extends BaseSpringBootTest {
         assertThat(failedOrders(expiredOrder)).isEqualTo(failedOrdersBefore);
     }
 
-    private static void assertRefusedAsNotOwner(AcmeProblemDocumentException refused) {
-        assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED);
-        assertThat(refused.getProblemDocument().getDetail())
-                .isEqualTo("The requested object belongs to a different account");
-    }
-
     private AcmeAccount otherAccount() throws JOSEException {
         AcmeAccount other = new AcmeAccount();
         other.setStatus(AccountStatus.VALID);
@@ -4029,6 +4023,12 @@ class AcmeServiceITest extends BaseSpringBootTest {
     private static void assertRefusedWith(AcmeProblemDocumentException refused, HttpStatus status, Problem problem) {
         assertThat(refused.getHttpStatusCode()).isEqualTo(status.value());
         assertThat(refused.getProblemDocument().getType()).isEqualTo(problem.getType());
+    }
+
+    private static void assertRefusedAsNotOwner(AcmeProblemDocumentException refused) {
+        assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED);
+        assertThat(refused.getProblemDocument().getDetail())
+                .isEqualTo("The requested object belongs to a different account");
     }
 
     private void disableNewOrders() {
