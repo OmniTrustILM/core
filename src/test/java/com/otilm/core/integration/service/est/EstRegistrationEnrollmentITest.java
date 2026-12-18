@@ -20,7 +20,6 @@ import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
-import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.jms.listeners.ActionsListener;
 import com.otilm.core.messaging.jms.producers.ActionProducer;
 import com.otilm.core.service.CertificateExternalService;
@@ -44,8 +43,6 @@ import com.otilm.core.util.seeders.CertificateRegistrationSeeder;
 import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
@@ -359,10 +356,7 @@ class EstRegistrationEnrollmentITest extends BaseSpringBootTest {
         requestPolicies.requireRsaRequests(raProfile);
         EstClientCredentials credentials = IdentifiedBy.REFERENCE.credentials(registration, CHALLENGE);
         byte[] ecRequest = EstCsrFixtures.signedRequestBody(SUBJECT);
-        KeyPair rsa = KeyPairGenerator.getInstance("RSA").generateKeyPair();
-        byte[] corrected = CertificateGeneratorHelper
-                .generateCsrBase64Der(rsa.getPrivate(), rsa.getPublic(), SUBJECT, "SHA256withRSA")
-                .getBytes(StandardCharsets.US_ASCII);
+        byte[] corrected = EstCsrFixtures.signedRsaRequestBody(SUBJECT);
 
         // when
         ThrowingCallable complete = () -> enroll(ecRequest, credentials);
