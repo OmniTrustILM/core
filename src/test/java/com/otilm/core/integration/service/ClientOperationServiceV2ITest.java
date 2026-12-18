@@ -50,6 +50,7 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateEvent;
 import com.otilm.api.model.core.certificate.CertificateEventStatus;
+import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateRelationType;
 import com.otilm.api.model.core.certificate.CertificateState;
@@ -164,6 +165,7 @@ import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.ConcurrentCalls;
 import com.otilm.core.util.EstCsrFixtures;
 import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.StructuredExtensionCodec;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
@@ -216,6 +218,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.Extensions;
+import org.bouncycastle.asn1.x509.ExtensionsGenerator;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.cert.X509v3CertificateBuilder;
@@ -5518,6 +5521,51 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
+        void rejectsTheStoredRequest_whenItWasStoredWithoutTheKeyUsageItsCsrAsksFor() throws Exception {
+            // given
+            var excludedKeyUsage = CertificateKeyUsage.KEY_CERT_SIGN;
+            String csr = csrAskingFor(keyUsageExtension(excludedKeyUsage));
+            CertificateDetail submitted = submitRequest(csr);
+            UUID requestUuid = submitted.getCertificateRequest().getUuid();
+            storeAsBeforeKeyUsageWasRecorded(requestUuid, csr);
+            requestPolicies.excludeRequestedKeyUsage(raProfile, excludedKeyUsage);
+
+            // when
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThat(certificateRepository.findByUuid(UUID.fromString(submitted.getUuid())).orElseThrow().getState())
+                    .isEqualTo(CertificateState.REJECTED);
+            verify(actionProducer, never()).produceMessage(any());
+            var checked = (X509CertificateRequestEntity) certificateRequestRepository
+                    .findByUuid(requestUuid)
+                    .orElseThrow();
+            assertThat(checked.getComplianceStatus()).isEqualTo(ComplianceStatus.NOK);
+            assertThat(checked.getKeyUsage()).containsExactly(excludedKeyUsage);
+        }
+
+        @Test
+        void refusesTheStoredRequest_whenTheKeyUsageItsCsrAsksForCannotBeRead() throws Exception {
+            // given
+            var notABitString = new byte[]{0x05, 0x00};
+            CertificateDetail submitted = submitRequest(
+                    csrAskingFor(keyUsageExtension(CertificateKeyUsage.DIGITAL_SIGNATURE)));
+            storeAsBeforeKeyUsageWasRecorded(submitted.getCertificateRequest().getUuid(),
+                    csrAskingFor(rawKeyUsageExtension(notABitString)));
+
+            // when
+            ThrowingCallable issue = () -> clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThatThrownBy(issue).isInstanceOf(ValidationException.class).hasMessageContaining("key usage");
+            assertStillAwaitingIssue(submitted);
+        }
+
+        @Test
         void failsTheCertificate_whenTheIssueCannotBeQueued() {
             // given
             doThrow(new IllegalStateException("broker down")).when(actionProducer).produceMessage(any());
@@ -5675,6 +5723,41 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             CertificateDetail submitted = clientOperationService.submitCertificateRequest(request, null);
             requestPolicies.requireRsaRequests(raProfile);
             return submitted;
+        }
+
+        private CertificateDetail submitRequest(String csr) throws Exception {
+            ClientCertificateRequestDto request = uploadedRequest(null, null);
+            request.setRequest(csr);
+            return clientOperationService.submitCertificateRequest(request, null);
+        }
+
+        /**
+         * Leaves the stored request as a request stored before the platform recorded the key usage a request asks for:
+         * with the CSR, and with no key usage.
+         */
+        private void storeAsBeforeKeyUsageWasRecorded(UUID requestUuid, String csr) throws NoSuchAlgorithmException {
+            var stored = (X509CertificateRequestEntity) certificateRequestRepository
+                    .findByUuid(requestUuid)
+                    .orElseThrow();
+            stored.setContent(csr);
+            stored.setKeyUsage(0);
+            certificateRequestRepository.save(stored);
+        }
+
+        private static String csrAskingFor(Extensions extensions) throws Exception {
+            byte[] body = EstCsrFixtures.signedRequestBodyWithExtensions("CN=requested-key-usage", extensions);
+            return new String(body, StandardCharsets.US_ASCII);
+        }
+
+        private static Extensions keyUsageExtension(CertificateKeyUsage keyUsage) throws IOException {
+            String encoded = StructuredExtensionCodec.encodeKeyUsage(List.of(keyUsage));
+            return rawKeyUsageExtension(Base64.getDecoder().decode(encoded));
+        }
+
+        private static Extensions rawKeyUsageExtension(byte[] encodedKeyUsage) throws IOException {
+            var extensions = new ExtensionsGenerator();
+            extensions.addExtension(Extension.keyUsage, true, encodedKeyUsage);
+            return extensions.generate();
         }
 
         private void assertStillAwaitingIssue(CertificateDetail submitted) {
