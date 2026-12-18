@@ -970,6 +970,10 @@ public class AcmeServiceImpl implements AcmeExternalService {
         // a query, not the RA profile association: a lazy load here would keep the request's connection through the
         // revocation, which takes connections of its own
         UUID raProfileUuid = cert.getRaProfileUuid();
+        if (raProfileUuid == null) {
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                    "Certificate has no RA profile to revoke it through");
+        }
         UUID authorityUuid = raProfileRepository.findAuthorityInstanceReferenceUuidByUuid(raProfileUuid).orElse(null);
         try {
             clientOperationService

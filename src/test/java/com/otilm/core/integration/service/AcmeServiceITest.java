@@ -149,6 +149,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class AcmeServiceITest extends BaseSpringBootTest {
@@ -2044,19 +2045,6 @@ class AcmeServiceITest extends BaseSpringBootTest {
                 .isEqualTo(accountKeyBefore);
     }
 
-    private String buildRevokeCertRequestJSON_withAccountKey(URI requestUri, String baseUri, String certificate)
-            throws JOSEException {
-        JWSObjectJSON jwsObjectJSON = new JWSObjectJSON(
-                new Payload("{\"certificate\":\"" + certificate + "\",\"reason\":0}"));
-        jwsObjectJSON
-                .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
-                        .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
-                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
-                        .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
-                        .build(), rsa2048Signer);
-        return jwsObjectJSON.serializeFlattened();
-    }
-
     @Test
     void answersOk_whenTheKeyHolderRevokesTheCertificate() throws Exception {
         // given
@@ -2088,6 +2076,28 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
         // then
         assertThat(transactionActiveWhenRevoking).containsExactly(false);
+    }
+
+    @Test
+    void refusesAsMalformedWithoutRevoking_whenTheCertificateHasNoRaProfile() throws Exception {
+        // given
+        RaProfile deletedRaProfile = null;
+        certificate.setRaProfile(deletedRaProfile);
+        certificateRepository.save(certificate);
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/revoke-cert");
+        String requestJson = buildRevokeCertRequestJSON_withPrivateKey(requestUri);
+        var revoking = mock(ClientOperationInternalService.class);
+        acmeServiceImpl.setClientOperationService(revoking);
+
+        // when
+        ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThatThrownBy(revoke).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
+            assertThat(refused.getHttpStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value());
+            assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.MALFORMED.getType());
+        }).hasMessageContaining("no RA profile");
+        verifyNoInteractions(revoking);
     }
 
     @Test
@@ -2980,6 +2990,19 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private String buildRevokeCertRequestJSON_withAccountKey(URI requestUri, String baseUri, String certificate)
+            throws JOSEException {
+        JWSObjectJSON jwsObjectJSON = new JWSObjectJSON(
+                new Payload("{\"certificate\":\"" + certificate + "\",\"reason\":0}"));
+        jwsObjectJSON
+                .sign(new JWSHeader.Builder(JWSAlgorithm.RS256)
+                        .keyID(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID)
+                        .customParam(NONCE_HEADER_CUSTOM_PARAM, acmeValidNonce.getNonce())
+                        .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
+                        .build(), rsa2048Signer);
+        return jwsObjectJSON.serializeFlattened();
+    }
 
     /**
      * Whether the EntityManager the request bound holds a pooled connection, as a lazy load outside a transaction does.

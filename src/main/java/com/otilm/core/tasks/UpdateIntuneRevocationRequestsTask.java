@@ -187,31 +187,31 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                                 new X500Principal(revocationRequest.issuerName, OidHandler.getCodeToOidMap())
                                         .getEncoded())
                         .toString();
-                RevocationTarget certificate = readRevocationTarget(issuerName, revocationRequest.serialNumber);
+                RevocationTarget target = readRevocationTarget(issuerName, revocationRequest.serialNumber);
                 // TODO: Improve handling of certificate status and revocation reason
                 // there may be different certificate status we need to handle
                 // when the certificate is already revoked, we just need to send the message to Intune
-                if (certificate.state().equals(CertificateState.REVOKED)) {
+                if (target.state().equals(CertificateState.REVOKED)) {
                     revocationResults
                             .add(new CARevocationResult(revocationRequest.requestContext, true,
                                     CARequestErrorCodes.None, ""));
                     continue;
                 }
                 // this should not happen, but if the certificate is expired, Intune should not try to revoke it
-                if (certificate.validationStatus().equals(CertificateValidationStatus.EXPIRED)) {
+                if (target.validationStatus().equals(CertificateValidationStatus.EXPIRED)) {
                     revocationResults
                             .add(new CARevocationResult(revocationRequest.requestContext, false,
                                     CARequestErrorCodes.NonRetryableServiceException, "Certificate already expired"));
                     continue;
                 }
                 // a deleted RA profile leaves its certificates without an authority to revoke them at
-                if (certificate.raProfileUuid() == null) {
+                if (target.raProfileUuid() == null) {
                     revocationResults
                             .add(new CARevocationResult(revocationRequest.requestContext, false,
                                     CARequestErrorCodes.NonRetryableServiceException, "Certificate has no RA profile"));
                     continue;
                 }
-                if (certificate.authorityUuid() == null) {
+                if (target.authorityUuid() == null) {
                     revocationResults
                             .add(new CARevocationResult(revocationRequest.requestContext, false,
                                     CARequestErrorCodes.NonRetryableServiceException,
@@ -224,10 +224,10 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                 revocationDto.setAttributes(new ArrayList<>());
 
                 // if certificate is already revoked, do not try to revoke by CA
-                if (certificate.state() != CertificateState.REVOKED) {
+                if (target.state() != CertificateState.REVOKED) {
                     clientOperationService
-                            .revokeCertificate(SecuredParentUUID.fromUUID(certificate.authorityUuid()),
-                                    SecuredUUID.fromUUID(certificate.raProfileUuid()), certificate.uuid().toString(),
+                            .revokeCertificate(SecuredParentUUID.fromUUID(target.authorityUuid()),
+                                    SecuredUUID.fromUUID(target.raProfileUuid()), target.uuid().toString(),
                                     revocationDto);
                 }
 
@@ -237,7 +237,7 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                 logger
                         .debug(MarkerFactory.getMarker("scheduleInfo"),
                                 "Certificate for Intune revocation processed successfully: UUID={}, serialNumber={}, fingerprint={}",
-                                certificate.uuid(), certificate.serialNumber(), certificate.fingerprint());
+                                target.uuid(), target.serialNumber(), target.fingerprint());
             } catch (NotFoundException e) {
                 logger
                         .debug(MarkerFactory.getMarker("scheduleInfo"),
@@ -262,15 +262,15 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
 
     /**
      * Only the platform's own refusals are worded for others. A connector's text is its own words and may name hosts or
-     * URLs, and any other failure may carry SQL or internal names.
+     * URLs, and any other failure may carry SQL or internal names. A connector's 422 reaches here as a
+     * {@code ValidationException} built from its body, which cannot be told from the platform's own refusals; the task
+     * sends no attributes, which is all that 422 validates.
      */
     private static String messageForIntune(Exception failure) {
         if (failure instanceof ConnectorException) {
             return "The authority could not revoke the certificate";
         }
-        return failure instanceof PlatformException && failure.getMessage() != null
-                ? failure.getMessage()
-                : "Failed to revoke certificate";
+        return PlatformException.safeMessage(failure, "Failed to revoke certificate");
     }
 
     private RevocationTarget readRevocationTarget(String issuerDnNormalized, String serialNumber)

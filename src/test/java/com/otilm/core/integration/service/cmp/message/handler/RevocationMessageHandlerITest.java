@@ -56,9 +56,12 @@ import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
 import com.otilm.core.util.SecretLeakProbe;
 import com.otilm.core.util.mockbeans.PollMocks;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
 import java.math.BigInteger;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -71,15 +74,19 @@ import org.bouncycastle.asn1.cmp.PKIMessage;
 import org.bouncycastle.asn1.cmp.PKIStatus;
 import org.bouncycastle.asn1.cmp.PKIStatusInfo;
 import org.bouncycastle.asn1.cmp.RevRepContent;
+import org.hibernate.Hibernate;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
+import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -92,6 +99,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -131,6 +139,8 @@ class RevocationMessageHandlerITest extends BaseSpringBootTest {
 
     @Autowired
     private PollFeature pollFeature;
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
 
     // Mock the operation service: the real bean is wrapped by @ExternalAuthorization (OPA)
     // and reaches the auth service over HTTP. For this handler-level test we only care
@@ -854,6 +864,70 @@ class RevocationMessageHandlerITest extends BaseSpringBootTest {
         certificateContentSig.setCertificate(certificateSig);
         certificateContentRepository.save(certificateContentSig);
         return certificateSig;
+    }
+
+    @Test
+    void holdsNoConnectionOfTheRequest_whenTheCertificateBelongsToAnotherRaProfile() throws Exception {
+        // given
+        RaProfile raProfileOtherThanTheCmpProfiles = CmpEntityUtil
+                .createRaProfile(raProfile.getAuthorityInstanceReference());
+        raProfileOtherThanTheCmpProfiles.setName("anotherRaProfileOfTheAuthority");
+        revokedCertificate.setState(CertificateState.ISSUED);
+        revokedCertificate.setRaProfile(raProfileRepository.saveAndFlush(raProfileOtherThanTheCmpProfiles));
+        certificateRepository.save(revokedCertificate);
+        PKIMessage request = CmpTestUtil
+                .createSignatureBasedMessage("784", CmpTestUtil.generateKeyPairEC().getPrivate(),
+                        CmpTestUtil.createRevocationBody(x509Certificate.getSerialNumber(), 4))
+                .toASN1Structure();
+        given(pollFeature.pollCertificate(any(), any(), any(), any()))
+                .willReturn(new PollResult.Reached(revokedCertificate));
+        List<Boolean> requestConnectedWhileRevoking = new ArrayList<>();
+        doAnswer(invocation -> {
+            requestConnectedWhileRevoking.add(isRequestEntityManagerConnected());
+            return null;
+        }).when(clientOperationService).revokeCertificate(any(), any(), any(), any());
+
+        // when
+        handleInRequest(request);
+
+        // then
+        assertThat(requestConnectedWhileRevoking).containsExactly(false);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /**
+     * Handles the request as one CMP request does: an EntityManager stays bound, as open-in-view binds one, the CMP
+     * profile is read through it, and its RA profile is loaded, as {@code CmpServiceImpl} loads it to validate it.
+     */
+    private void handleInRequest(PKIMessage request) throws Exception {
+        EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
+        TransactionSynchronizationManager
+                .bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+        try {
+            CmpProfile cmpProfile = requestEntityManager.find(CmpProfile.class, cmpProfileSigPrt.getUuid());
+            Hibernate.initialize(cmpProfile.getRaProfile());
+            testedHandler
+                    .handle(request, new Mobile3gppProfileContext(cmpProfile, cmpProfile.getRaProfile(), request,
+                            certificateKeyService, null, null));
+        } finally {
+            TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+            requestEntityManager.close();
+        }
+    }
+
+    /**
+     * Whether the EntityManager the request bound holds a pooled connection, as a lazy load outside a transaction does.
+     */
+    private boolean isRequestEntityManagerConnected() {
+        var requestEntityManager = (EntityManagerHolder) TransactionSynchronizationManager
+                .getResource(entityManagerFactory);
+        return requestEntityManager
+                .getEntityManager()
+                .unwrap(SessionImplementor.class)
+                .getJdbcCoordinator()
+                .getLogicalConnection()
+                .isPhysicallyConnected();
     }
 
     /** An issued certificate's revocation request, whose revocation the connector refuses in its own words. */

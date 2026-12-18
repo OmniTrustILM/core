@@ -1073,6 +1073,27 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void namesTheCertificateInItsShortForm_whenRefusingToRevokeACertificateOfADisabledRaProfile() {
+        // given
+        var disabled = false;
+        raProfile.setEnabled(disabled);
+        raProfileRepository.save(raProfile);
+        var request = new ClientCertificateRevocationDto();
+
+        // when
+        ThrowingCallable revoke = () -> clientOperationService
+                .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                        certificate.getUuid().toString(), request);
+
+        // then
+        assertThatThrownBy(revoke)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("disabled RA profile")
+                .hasMessageContaining("Certificate: " + certificate.toStringShort())
+                .hasMessageNotContaining("validationStatus=");
+    }
+
+    @Test
     void revokeThroughAnotherAuthorityIsRefusedBeforeTheCertificateStateIsExamined() {
         certificate.setState(CertificateState.REVOKED);
         certificateRepository.save(certificate);
@@ -5514,7 +5535,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
-        void holdsNoConnection_whileTheAuthorityValidatesTheRevokeAttributes() throws Exception {
+        void holdsNoConnection_whenTheAuthorityValidatesTheRevokeAttributes() throws Exception {
             // given
             AtomicReference<SessionImplementor> revokingSession = new AtomicReference<>();
             doAnswer(invocation -> {

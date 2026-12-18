@@ -49,7 +49,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.MessagePostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -74,6 +77,8 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     private UpdateIntuneRevocationRequestsTask task;
     @Autowired
     private ClientOperationInternalService clientOperationService;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
     @Autowired
     private JmsTemplate jmsTemplate;
     @Autowired
@@ -147,7 +152,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
 
         // when
         try (MockedConstruction<IntuneRevocationClient> ignored = mockIntuneRequestingRevocationOfTheCertificate()) {
-            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            performJobAsTheSchedulerRunsIt();
         }
 
         // then
@@ -164,7 +169,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         ScheduledTaskResult result;
         List<CARevocationResult> uploaded;
         try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
-            result = task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            result = performJobAsTheSchedulerRunsIt();
             uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
@@ -181,7 +186,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     void reportsTheRevocationToIntuneAsSucceeded_whenTheRevokedCertificateLostItsRaProfile() throws Exception {
         // given
         var revokedBeforeTheRequest = CertificateState.REVOKED;
-        var deletedRaProfile = (RaProfile) null;
+        RaProfile deletedRaProfile = null;
         certificate.setState(revokedBeforeTheRequest);
         certificate.setRaProfile(deletedRaProfile);
         certificateRepository.save(certificate);
@@ -189,7 +194,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         // when
         List<CARevocationResult> uploaded;
         try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
-            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            performJobAsTheSchedulerRunsIt();
             uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
@@ -200,14 +205,14 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     @Test
     void refusesTheRevocationAsNotRetryable_whenTheCertificateHasNoRaProfile() throws Exception {
         // given
-        var deletedRaProfile = (RaProfile) null;
+        RaProfile deletedRaProfile = null;
         certificate.setRaProfile(deletedRaProfile);
         certificateRepository.save(certificate);
 
         // when
         List<CARevocationResult> uploaded;
         try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
-            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            performJobAsTheSchedulerRunsIt();
             uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
@@ -229,7 +234,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         // when
         List<CARevocationResult> uploaded;
         try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
-            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            performJobAsTheSchedulerRunsIt();
             uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
@@ -251,7 +256,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         // when
         List<CARevocationResult> uploaded;
         try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
-            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            performJobAsTheSchedulerRunsIt();
             uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
@@ -276,7 +281,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         // when
         List<CARevocationResult> uploaded;
         try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
-            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            performJobAsTheSchedulerRunsIt();
             uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
@@ -298,7 +303,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         // when
         List<CARevocationResult> uploaded;
         try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
-            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            performJobAsTheSchedulerRunsIt();
             uploaded = captureUploadedResults(intune.constructed().getFirst());
         }
 
@@ -310,6 +315,14 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** Runs the job as {@code SchedulerListener} does: in a scope that holds an EntityManager but no transaction. */
+    private ScheduledTaskResult performJobAsTheSchedulerRunsIt() {
+        var schedulerScope = new TransactionTemplate(transactionManager);
+        schedulerScope.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+        return schedulerScope
+                .execute(status -> task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null));
+    }
 
     private void failRevocationsWith(Exception failure) throws Exception {
         var revoking = mock(ClientOperationInternalService.class);
