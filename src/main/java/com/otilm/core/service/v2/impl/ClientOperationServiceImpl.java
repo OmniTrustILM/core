@@ -87,6 +87,7 @@ import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.RegistrationState;
 import com.otilm.core.dao.entity.X509CertificateEntity;
+import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.repository.ApprovalProfileRelationRepository;
 import com.otilm.core.dao.repository.CertificateLocationRepository;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
@@ -94,6 +95,8 @@ import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationReposit
 import com.otilm.core.dao.repository.CertificateRegistrationRepository;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRequestRepository;
+import com.otilm.core.dao.repository.CertificateRequestRepository.StoredCsr;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.events.handlers.CertificateActionPerformedEventHandler;
 import com.otilm.core.events.handlers.CertificateRegisteredEventHandler;
@@ -278,6 +281,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private CertificateRegistrationAuthorizationWriter registrationAuthorizationWriter;
     private ResourceObjectAssociationService objectAssociationService;
     private CertificateRequestWriter certificateRequestWriter;
+    private CertificateRequestRepository certificateRequestRepository;
     private AuthorityIssuerChain authorityIssuerChain;
 
     @Autowired
@@ -293,6 +297,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @Autowired
     public void setCertificateRequestWriter(CertificateRequestWriter certificateRequestWriter) {
         this.certificateRequestWriter = certificateRequestWriter;
+    }
+
+    @Autowired
+    public void setCertificateRequestRepository(CertificateRequestRepository certificateRequestRepository) {
+        this.certificateRequestRepository = certificateRequestRepository;
     }
 
     @Autowired
@@ -2650,6 +2659,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             certificateService.checkIssuePermissions();
         }
         authorityCertificateTypes.requireSupport(certificate.getCertificateType(), raProfile);
+        recordRequestedKeyUsage(requestUuid);
         if (!existingRequestViolatesPolicy(certificate.getUuid(), requestUuid)) {
             queueIssue(raProfile.getUuid(), certificate.getUuid(), requestUuid);
             return;
@@ -2660,6 +2670,31 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             certificateService.checkIssuePermissions();
         }
         rejectIfStillRequested(certificate.getUuid(), requestUuid, CertificateEvent.ISSUE);
+    }
+
+    /**
+     * An X.509 request stored before the platform recorded the key usage a request asks for holds none, so a compliance
+     * condition on its key usage would be checked against an empty set. Its CSR is read again, as for a new request,
+     * and what it asks for is recorded before the check; a key usage that cannot be read refuses the issue.
+     */
+    private void recordRequestedKeyUsage(UUID requestUuid) {
+        Optional<StoredCsr> withoutKeyUsage = certificateRequestRepository.findCsrWhereNoKeyUsage(requestUuid);
+        if (withoutKeyUsage.isEmpty()) {
+            return;
+        }
+        StoredCsr stored = withoutKeyUsage.get();
+        CertificateTypeHandler handler = handlerOf(CertificateType.X509);
+        CertificateRequestEntity reread;
+        try {
+            ParsedRequest parsed = handler.readRequest(stored.getContent(), stored.getFormat());
+            reread = handler.newCertificateRequest(parsed);
+        } catch (CertificateRequestException | NoSuchAlgorithmException e) {
+            throw new ValidationException(
+                    ValidationError.create("Invalid certificate signing request: " + e.getMessage()));
+        }
+        if (reread instanceof X509CertificateRequestEntity rereadX509 && rereadX509.getKeyUsageBitMask() != 0) {
+            certificateRequestWriter.recordKeyUsage(requestUuid, rereadX509.getKeyUsageBitMask());
+        }
     }
 
     /**
