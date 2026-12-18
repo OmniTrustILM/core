@@ -458,6 +458,25 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
     }
 
+    @Test
+    void refusesAFieldComparedWithAnExpectedValue_whenTheEvaluatorHasNoAnswerOfItsOwnForIt() {
+        // given — the base evaluator reads a field's value and cannot know what its expected value stands for
+        CryptographicKeyItem keyItem = new CryptographicKeyItem();
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.PRIVATE_KEY.name());
+        condition.setOperator(FilterConditionOperator.EQUALS);
+        condition.setValue(true);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> cryptographicKeyTriggerEvaluator
+                .evaluateConditionItem(condition, keyItem, Resource.CRYPTOGRAPHIC_KEY);
+
+        // then
+        assertThatThrownBy(evaluateCondition)
+                .isInstanceOf(RuleException.class)
+                .hasMessageContaining("cannot be evaluated");
+    }
+
     @ParameterizedTest
     @CsvSource({
             "EQUALS, SHA256withRSA, true",
