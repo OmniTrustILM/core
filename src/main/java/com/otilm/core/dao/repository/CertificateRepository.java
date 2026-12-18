@@ -40,6 +40,27 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
 
     List<String> FETCH_GROUPS_AND_OWNER = List.of("groups", "owner");
 
+    interface IssuanceRequest {
+        Certificate getCertificate();
+
+        CertificateRequestEntity getRequest();
+
+        UUID getRaProfileUuid();
+    }
+
+    /**
+     * Select the request and its profile directly. An enclosing enrolment can still have the certificate managed with
+     * the request of an earlier completion, even after its replacement committed.
+     */
+    @Query("""
+            SELECT c AS certificate, r AS request, c.raProfileUuid AS raProfileUuid
+              FROM Certificate c JOIN c.certificateRequestEntity r
+             WHERE c.uuid = :certificateUuid AND r.uuid = :requestUuid
+               AND c.archived = false AND c.certificateContentId IS NULL
+            """)
+    Optional<IssuanceRequest> findForRequestCompliance(@Param("certificateUuid") UUID certificateUuid,
+            @Param("requestUuid") UUID requestUuid);
+
     /**
      * The certificates with what a renewal information request needs; the refresh calls the connector outside any
      * transaction, so these associations are loaded eagerly.

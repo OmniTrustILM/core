@@ -23,6 +23,7 @@ import com.otilm.core.dao.entity.Secret;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.VaultProfile;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRepository.IssuanceRequest;
 import com.otilm.core.dao.repository.CertificateRequestRepository;
 import com.otilm.core.dao.repository.ComplianceInternalRuleRepository;
 import com.otilm.core.dao.repository.ComplianceProfileAssociationRepository;
@@ -63,6 +64,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -544,10 +546,27 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
     }
 
     @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void checkCertificateRequestComplianceAsSystem(UUID certificateUuid, UUID requestUuid) {
+        IssuanceRequest issuance = certificateRepository
+                .findForRequestCompliance(certificateUuid, requestUuid)
+                .orElseThrow(
+                        () -> new ValidationException("The certificate request is no longer available for issuance."));
+        if (supportsComplianceCheck(issuance.getCertificate())) {
+            checkResourceObjectsCompliance(Resource.CERTIFICATE, List.of(certificateUuid), issuance);
+        }
+    }
+
+    @Override
     @Async
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @ExternalAuthorization(resource = Resource.COMPLIANCE_PROFILE, action = ResourceAction.CHECK_COMPLIANCE)
     public void checkResourceObjectsComplianceAsync(Resource resource, List<UUID> objectUuids) {
+        checkResourceObjectsCompliance(resource, objectUuids, null);
+    }
+
+    private void checkResourceObjectsCompliance(Resource resource, List<UUID> objectUuids,
+            @Nullable IssuanceRequest issuance) {
         logger.info("Starting compliance check for resource={} objectCount={}", resource, objectUuids.size());
         if (resource == Resource.CERTIFICATE_REQUEST || (!resource.complianceSubject()
                 && !resource.hasComplianceProfiles() && resource != Resource.CRYPTOGRAPHIC_KEY_ITEM)) {
@@ -559,8 +578,15 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
         Map<UUID, ComplianceProfile> complianceProfilesMap = new HashMap<>();
         Map<UUID, Map<Resource, Set<ComplianceSubject>>> complianceProfileSubjectsMap = new HashMap<>();
         Map<Resource, Set<ComplianceSubject>> subjectsWithoutProfile = new EnumMap<>(Resource.class);
-        loadComplianceProfilesFromComplianceSubjects(resource, objectUuids, complianceProfilesMap,
-                complianceProfileSubjectsMap, subjectsWithoutProfile);
+        if (issuance == null) {
+            loadComplianceProfilesFromComplianceSubjects(resource, objectUuids, complianceProfilesMap,
+                    complianceProfileSubjectsMap, subjectsWithoutProfile);
+        } else if (!loadComplianceProfilesWithSubjects(complianceProfilesMap, complianceProfileSubjectsMap,
+                Resource.RA_PROFILE, issuance.getRaProfileUuid(), Resource.CERTIFICATE_REQUEST,
+                List.of(issuance.getRequest()))) {
+            addSubjectWithoutProfile(subjectsWithoutProfile, Resource.CERTIFICATE_REQUEST, issuance.getRequest());
+            keepSubjectsWithoutDirectProfile(subjectsWithoutProfile);
+        }
 
         Map<Resource, ComplianceSubjectHandler<? extends ComplianceSubject>> subjectHandlers = getSubjectHandlers(
                 false);

@@ -58,6 +58,7 @@ import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.certificate.SupportedCertificateTypeDto;
 import com.otilm.api.model.core.certificate.X509CertificateRequestDetail;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
+import com.otilm.api.model.core.compliance.v2.ComplianceCheckResultDto;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
@@ -160,13 +161,18 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateRequestUtils;
 import com.otilm.core.util.CertificateTestUtil;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.ConcurrentCalls;
+import com.otilm.core.util.EstCsrFixtures;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
+import com.otilm.core.util.seeders.ApprovalProfileSeeder;
+import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
+import jakarta.persistence.EntityManagerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
@@ -230,6 +236,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.slf4j.LoggerFactory;
@@ -238,6 +245,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.ProducerCallback;
+import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.concurrent.DelegatingSecurityContextExecutorService;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -285,6 +293,8 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     private static final String VALIDATE_ISSUE_ATTRIBUTES_PATH = ISSUE_ATTRIBUTES_PATH + "/validate";
     private static final String REDIRECT_TARGET = "https://gateway.invalid/login";
     private static final String LOCATION_PUSH_PATH = "/v1/entityProvider/entities/[^/]+/locations/push";
+    private static final String RENEW_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/renew";
+    private static final String PREDECESSOR_CHANGES_SINCE_THE_REQUEST = "com.otilm.core.integration.service.ClientOperationServiceV2ITest#predecessorChangesSinceTheRequest";
 
     private static final String SAMPLE_PKCS10 = """
             -----BEGIN CERTIFICATE REQUEST-----
@@ -371,6 +381,10 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     private ExtendedAttributeService extendedAttributeService;
     @MockitoSpyBean
     private ComplianceInternalService complianceService;
+    @Autowired
+    private CertificateRequestPolicySeeder requestPolicies;
+    @Autowired
+    private ApprovalProfileSeeder approvalProfiles;
     @Autowired
     private CertificateEventHistoryRepository certificateEventHistoryRepository;
     @Autowired
@@ -947,26 +961,19 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testRenewCertificate() throws CertificateException {
-        String certificateData = Base64.getEncoder().encodeToString(x509Cert.getEncoded());
-        mockServer
-                .stubFor(WireMock
-                        .post(WireMock.urlPathMatching("/v2/authorityProvider/authorities/[^/]+/certificates/renew"))
-                        .willReturn(WireMock.okJson("{ \"certificateData\": \"" + certificateData + "\" }")));
-
-        ClientCertificateRenewRequestDto request = ClientCertificateRenewRequestDto.builder().build();
-        request.setRequest(SAMPLE_PKCS10);
+    void throwsValidation_whenTheRenewedSuccessorIsArchived() {
+        // given
         UUID certificateUuid = certificate.getUuid();
         certificate.setArchived(true);
         certificateRepository.save(certificate);
-        Assertions
-                .assertThrows(ValidationException.class,
-                        () -> clientOperationInternalService.renewCertificateAction(certificateUuid, request, true));
-        certificate.setArchived(false);
-        certificateRepository.save(certificate);
-        Assertions
-                .assertThrows(ValidationException.class,
-                        () -> clientOperationInternalService.renewCertificateAction(certificateUuid, request, true));
+        var request = ClientCertificateRenewRequestDto.builder().build();
+
+        // when
+        ThrowingCallable renew = () -> clientOperationInternalService
+                .renewCertificateAction(certificateUuid, request, true);
+
+        // then
+        assertThatThrownBy(renew).isInstanceOf(ValidationException.class).hasMessageContaining("archived");
     }
 
     @Test
@@ -2715,7 +2722,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     void testHandleFailedOrRejectedEvent() throws NotFoundException {
         CertificateRelation relation = new CertificateRelation();
         relation.setSuccessorCertificate(certificate);
-        X509CertificateEntity predCert = aCertificate().build();
+        X509CertificateEntity predCert = aCertificate().withState(CertificateState.ISSUED).build();
         // Its own content: the schema allows only one certificate per content.
         predCert.setCertificateContent(certificateContentRepository.save(new CertificateContent()));
         certificateRepository.save(predCert);
@@ -5282,6 +5289,235 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
+        void keepsTheStoredRequest_whenArchivedBeforeDispatch() throws Exception {
+            // given
+            CertificateDetail submitted = clientOperationService
+                    .submitCertificateRequest(uploadedRequest(null, null), null);
+            UUID uuid = UUID.fromString(submitted.getUuid());
+            UUID requestUuid = submitted.getCertificateRequest().getUuid();
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+            certificateExternalService.archiveCertificate(SecuredUUID.fromUUID(uuid));
+
+            // when
+            ThrowingCallable dispatch = () -> clientOperationInternalService
+                    .issueCertificateAction(uuid, requestUuid, false);
+
+            // then
+            assertThatThrownBy(dispatch).isInstanceOf(ValidationException.class).hasMessageContaining("archived");
+            Certificate archived = certificateRepository.findByUuid(uuid).orElseThrow();
+            assertThat(archived.getState()).isEqualTo(CertificateState.REQUESTED);
+            assertThat(archived.getCertificateRequestUuid()).isEqualTo(requestUuid);
+        }
+
+        @Test
+        void keepsTheFirstIssueClaimable_whenASecondComplianceCheckThrows() throws Exception {
+            // given
+            CertificateDetail submitted = clientOperationService
+                    .submitCertificateRequest(uploadedRequest(null, null), null);
+            UUID uuid = UUID.fromString(submitted.getUuid());
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+            String failure = "Compliance unavailable";
+            doThrow(new IllegalStateException(failure))
+                    .when(complianceService)
+                    .checkCertificateRequestComplianceAsSystem(uuid, submitted.getCertificateRequest().getUuid());
+
+            // when
+            ThrowingCallable issueAgain = () -> clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThatThrownBy(issueAgain).isInstanceOf(IllegalStateException.class).hasMessageContaining(failure);
+            assertThat(certificateRepository.findByUuid(uuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.REQUESTED);
+            assertThat(
+                    clientOperationInternalService.hasNothingToIssue(uuid, submitted.getCertificateRequest().getUuid()))
+                    .isFalse();
+            verify(actionProducer).produceMessage(any());
+        }
+
+        @Test
+        void leavesTheStoredRequestUnchecked_whenDirectIssueIsDenied() throws Exception {
+            // given
+            CertificateDetail submitted = submitRequestOutsideTheIssuePolicy();
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.ISSUE);
+
+            // when
+            ThrowingCallable issue = () -> clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThatThrownBy(issue).isInstanceOf(AccessDeniedException.class);
+            assertStillAwaitingIssue(submitted);
+            assertThat(certificateRequestRepository
+                    .findByUuid(submitted.getCertificateRequest().getUuid())
+                    .orElseThrow()
+                    .getComplianceStatus()).isEqualTo(ComplianceStatus.NOT_CHECKED);
+        }
+
+        @Test
+        void keepsTheStoredRequest_whenAnApprovalRequesterCannotRejectIt() throws Exception {
+            // given
+            CertificateDetail submitted = submitRequestOutsideTheIssuePolicy();
+            approvalProfiles.requireApproval(raProfile, UUID.randomUUID());
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.ISSUE);
+
+            // when
+            ThrowingCallable issue = () -> clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThatThrownBy(issue).isInstanceOf(AccessDeniedException.class);
+            assertStillAwaitingIssue(submitted);
+        }
+
+        @Test
+        void requestsApprovalForTheStoredRequest_whenTheCallerCannotIssueDirectly() throws Exception {
+            // given
+            CertificateDetail submitted = clientOperationService
+                    .submitCertificateRequest(uploadedRequest(null, null), null);
+            requestPolicies.requireRsaRequests(raProfile);
+            var profile = approvalProfiles.requireApproval(raProfile, UUID.randomUUID());
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.ISSUE);
+            var queued = ArgumentCaptor.forClass(ActionMessage.class);
+
+            // when
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+            verify(actionProducer).produceMessage(queued.capture());
+            clientOperationInternalService
+                    .requestApproval(profile.getTheLatestApprovalProfileVersion(), queued.getValue());
+
+            // then
+            UUID uuid = UUID.fromString(submitted.getUuid());
+            assertThat(queued.getValue().getApprovalProfileResourceUuid()).isEqualTo(raProfile.getUuid());
+            assertThat(certificateRepository.findByUuid(uuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.PENDING_APPROVAL);
+            assertThat(readApprovalsOf(uuid))
+                    .singleElement()
+                    .satisfies(
+                            approval -> assertThat(IssueActionData.certificateRequestUuidOf(approval.getObjectData()))
+                                    .isEqualTo(submitted.getCertificateRequest().getUuid()));
+        }
+
+        @ParameterizedTest(name = "approval required = {0}")
+        @ValueSource(booleans = {false, true})
+        void rejectsTheStoredRequest_whenItViolatesThePolicyAtIssueTime(boolean requiresApproval) throws Exception {
+            // given
+            CertificateDetail submitted = submitRequestOutsideTheIssuePolicy();
+            if (requiresApproval) {
+                approvalProfiles.requireApproval(raProfile, UUID.randomUUID());
+            }
+
+            // when
+            ClientCertificateDataResponseDto response = clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThat(response.getUuid()).isEqualTo(submitted.getUuid());
+            Certificate rejected = certificateRepository.findByUuid(UUID.fromString(submitted.getUuid())).orElseThrow();
+            assertThat(rejected.getState()).isEqualTo(CertificateState.REJECTED);
+            assertThat(certificateRequestRepository
+                    .findByUuid(submitted.getCertificateRequest().getUuid())
+                    .orElseThrow()
+                    .getComplianceStatus()).isEqualTo(ComplianceStatus.NOK);
+            assertFailedHistory(CertificateEvent.ISSUE, "Certificate request is not compliant");
+            verify(actionProducer, never()).produceMessage(any());
+        }
+
+        @Test
+        void queuesTheSameStoredRequestOnRetry_whenTheFirstCheckReportsFailure() throws Exception {
+            // given
+            requestPolicies.requireRsaRequests(raProfile);
+            CertificateDetail submitted = clientOperationService
+                    .submitCertificateRequest(uploadedRequest(null, null), null);
+            UUID requestUuid = submitted.getCertificateRequest().getUuid();
+            String providerDetail = "provider unavailable";
+            failNextRequestCheck(providerDetail);
+            var queued = ArgumentCaptor.forClass(ActionMessage.class);
+
+            // when
+            ThrowingCallable issue = () -> clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThatThrownBy(issue)
+                    .isInstanceOf(CertificateException.class)
+                    .hasMessageContaining("compliance")
+                    .hasMessageNotContaining(providerDetail)
+                    .hasNoCause();
+            assertStillAwaitingIssue(submitted);
+
+            // when
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThat(certificateRequestRepository.findByUuid(requestUuid).orElseThrow().getComplianceStatus())
+                    .isEqualTo(ComplianceStatus.OK);
+            verify(actionProducer).produceMessage(queued.capture());
+            assertThat(IssueActionData.certificateRequestUuidOf(queued.getValue().getData())).isEqualTo(requestUuid);
+        }
+
+        @Test
+        void preservesAnEarlierIssueApproval_whenASecondComplianceCheckFinishesLate() throws Exception {
+            // given
+            CertificateDetail submitted = clientOperationService
+                    .submitCertificateRequest(uploadedRequest(null, null), null);
+            UUID uuid = UUID.fromString(submitted.getUuid());
+            doAnswer(invocation -> {
+                clientOperationInternalService.approvalCreatedAction(uuid);
+                var result = new ComplianceCheckResultDto();
+                result.setStatus(ComplianceStatus.NOK);
+                return result;
+            })
+                    .when(complianceService)
+                    .getComplianceCheckResult(Resource.CERTIFICATE_REQUEST,
+                            submitted.getCertificateRequest().getUuid());
+
+            // when
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThat(certificateRepository.findByUuid(uuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.PENDING_APPROVAL);
+            verify(actionProducer, never()).produceMessage(any());
+        }
+
+        @Test
+        void queuesTheStoredRequest_whenItPassesCompliance() throws Exception {
+            // given
+            requestPolicies.requireRsaRequests(raProfile);
+            CertificateDetail submitted = clientOperationService
+                    .submitCertificateRequest(uploadedRequest(null, null), null);
+            UUID requestUuid = submitted.getCertificateRequest().getUuid();
+            var queued = ArgumentCaptor.forClass(ActionMessage.class);
+
+            // when
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThat(certificateRequestRepository.findByUuid(requestUuid).orElseThrow().getComplianceStatus())
+                    .isEqualTo(ComplianceStatus.OK);
+            verify(actionProducer).produceMessage(queued.capture());
+            assertThat(IssueActionData.certificateRequestUuidOf(queued.getValue().getData())).isEqualTo(requestUuid);
+        }
+
+        @Test
         void failsTheCertificate_whenTheIssueCannotBeQueued() {
             // given
             doThrow(new IllegalStateException("broker down")).when(actionProducer).produceMessage(any());
@@ -5339,11 +5575,27 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
+        void rejectsTheFreshRequest_whenComplianceReportsFailure() throws Exception {
+            // given
+            failNextRequestCheck("provider unavailable");
+
+            // when
+            ClientCertificateDataResponseDto response = clientOperationService
+                    .issueCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                            issueRequest(), null);
+
+            // then
+            assertThat(certificateRepository.findByUuid(UUID.fromString(response.getUuid())).orElseThrow().getState())
+                    .isEqualTo(CertificateState.REJECTED);
+            verify(actionProducer, never()).produceMessage(any());
+        }
+
+        @Test
         void failsTheCertificate_whenTheComplianceCheckFails() {
             // given
             doThrow(new IllegalStateException("compliance results unavailable"))
                     .when(complianceService)
-                    .checkResourceObjectComplianceAsSystem(any(), any());
+                    .checkCertificateRequestComplianceAsSystem(any(), any());
             SecuredParentUUID authorityUuid = authorityInstanceReference.getSecuredParentUuid();
             SecuredUUID raProfileUuid = raProfile.getSecuredUuid();
             ClientCertificateIssueRequestDto request = issueRequest();
@@ -5416,14 +5668,33 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
+        private CertificateDetail submitRequestOutsideTheIssuePolicy() throws Exception {
+            ClientCertificateRequestDto request = uploadedRequest(null, null);
+            String ecCsr = new String(EstCsrFixtures.signedRequestBody(), StandardCharsets.US_ASCII);
+            request.setRequest(ecCsr);
+            CertificateDetail submitted = clientOperationService.submitCertificateRequest(request, null);
+            requestPolicies.requireRsaRequests(raProfile);
+            return submitted;
+        }
+
+        private void assertStillAwaitingIssue(CertificateDetail submitted) {
+            Certificate stored = certificateRepository.findByUuid(UUID.fromString(submitted.getUuid())).orElseThrow();
+            assertThat(stored.getState()).isEqualTo(CertificateState.REQUESTED);
+            assertThat(stored.getCertificateRequestUuid()).isEqualTo(submitted.getCertificateRequest().getUuid());
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(stored))
+                    .extracting(CertificateEventHistory::getEvent)
+                    .doesNotContain(CertificateEvent.ISSUE);
+            verify(actionProducer, never()).produceMessage(any());
+        }
+
         private void stubComplianceCheckRejectingThenFailing() {
             doAnswer(invocation -> {
-                UUID checked = invocation.getArgument(1);
+                UUID checked = invocation.getArgument(0);
                 Certificate rejected = certificateRepository.findByUuid(checked).orElseThrow();
                 rejected.setState(CertificateState.REJECTED);
                 certificateRepository.save(rejected);
                 throw new IllegalStateException("compliance results unavailable");
-            }).when(complianceService).checkResourceObjectComplianceAsSystem(any(), any());
+            }).when(complianceService).checkCertificateRequestComplianceAsSystem(any(), any());
         }
 
         private Certificate findSubmittedCertificate() {
@@ -5499,6 +5770,8 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         private SecuredParentUUID authorityUuid;
         private SecuredUUID raProfileUuid;
         private String registrationUuid;
+        @Autowired
+        private EntityManagerFactory entityManagerFactory;
 
         @BeforeEach
         void registerACertificate() throws Exception {
@@ -5520,6 +5793,134 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                     .stubFor(WireMock
                             .post(WireMock.urlPathMatching(VALIDATE_ISSUE_ATTRIBUTES_PATH))
                             .willReturn(WireMock.okJson("true")));
+        }
+
+        @Test
+        void undoesTheAttachment_whenArchivingExcludesTheRegistrationFromCompliance() throws Exception {
+            // given
+            requestPolicies.requireRsaRequests(raProfile);
+            UUID uuid = UUID.fromString(registrationUuid);
+            ClientCertificateIssueRequestDto completion = createCompletionRequest();
+            String ecCsr = new String(EstCsrFixtures.signedRequestBody("CN=registered-device"),
+                    StandardCharsets.US_ASCII);
+            completion.setRequest(ecCsr);
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion, attached -> {
+                        Certificate registration = certificateRepository.findByUuid(uuid).orElseThrow();
+                        registration.setArchived(true);
+                        certificateRepository.save(registration);
+                    });
+
+            // then
+            assertThatThrownBy(complete).isInstanceOf(CertificateException.class).hasMessageContaining("compliance");
+            assertRegistrationCanBeRetried();
+        }
+
+        @Test
+        void checksTheAttachedRequest_whenTheWebRequestAlreadyReadTheRegistration() throws Exception {
+            // given — a protocol matched the placeholder before the attach committed
+            requestPolicies.requireRsaRequests(raProfile);
+            ClientCertificateIssueRequestDto completion = createCompletionRequest();
+            String ecCsr = new String(EstCsrFixtures.signedRequestBody("CN=registered-device"),
+                    StandardCharsets.US_ASCII);
+            completion.setRequest(ecCsr);
+            var attached = new AtomicReference<UUID>();
+            try (var request = entityManagerFactory.createEntityManager()) {
+                TransactionSynchronizationManager.bindResource(entityManagerFactory, new EntityManagerHolder(request));
+                try {
+                    request.find(Certificate.class, UUID.fromString(registrationUuid));
+
+                    // when
+                    ThrowingCallable complete = () -> clientOperationService
+                            .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion,
+                                    attached::set);
+
+                    // then
+                    assertThatThrownBy(complete)
+                            .isInstanceOf(ValidationException.class)
+                            .hasMessageContaining("Certificate request is not compliant");
+                } finally {
+                    TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+                }
+            }
+            assertThat(attached.get()).isNotNull();
+            assertThat(certificateRequestRepository.findByUuid(attached.get())).isEmpty();
+            assertRegistrationCanBeRetried();
+        }
+
+        @Test
+        void restoresTheRegistration_whenComplianceReportsFailure() throws Exception {
+            // given
+            String providerDetail = "provider unavailable";
+            failNextRequestCheck(providerDetail);
+            ClientCertificateIssueRequestDto completion = createCompletionRequest();
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(CertificateException.class)
+                    .hasMessageContaining("compliance")
+                    .hasMessageNotContaining(providerDetail)
+                    .hasNoCause();
+            assertRegistrationCanBeRetried();
+
+            // when
+            ClientCertificateDataResponseDto retry = clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid,
+                            createCompletionRequest());
+
+            // then
+            assertThat(retry.getUuid()).isEqualTo(registrationUuid);
+            verify(actionProducer).produceMessage(any());
+        }
+
+        @Test
+        void restoresTheRegistration_whenTheComplianceResultCannotBeRead() throws Exception {
+            // given
+            String missingResult = "missing result";
+            doThrow(new NotFoundException(missingResult))
+                    .when(complianceService)
+                    .getComplianceCheckResult(eq(Resource.CERTIFICATE_REQUEST), any());
+            ClientCertificateIssueRequestDto completion = createCompletionRequest();
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(CertificateException.class)
+                    .hasMessageContaining("compliance")
+                    .hasMessageNotContaining(missingResult)
+                    .hasNoCause();
+            assertRegistrationCanBeRetried();
+        }
+
+        @Test
+        void restoresTheRegistration_whenTheComplianceCheckThrows() {
+            // given
+            String internalDetail = "internal detail";
+            doThrow(new IllegalStateException(internalDetail))
+                    .when(complianceService)
+                    .checkCertificateRequestComplianceAsSystem(eq(UUID.fromString(registrationUuid)), any());
+            ClientCertificateIssueRequestDto completion = createCompletionRequest();
+
+            // when
+            ThrowingCallable complete = () -> clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(CertificateException.class)
+                    .hasMessageContaining("compliance")
+                    .hasMessageNotContaining(internalDetail)
+                    .hasNoCause();
+            assertRegistrationCanBeRetried();
         }
 
         @Test
@@ -6237,6 +6638,14 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
+        private void assertRegistrationCanBeRetried() {
+            Certificate restored = certificateRepository.findByUuid(UUID.fromString(registrationUuid)).orElseThrow();
+            assertThat(restored.getState()).isEqualTo(CertificateState.REGISTERED);
+            assertThat(restored.getCertificateRequestUuid()).isNull();
+            assertThat(restored.getKeyUuid()).isNull();
+            verify(actionProducer, never()).produceMessage(any());
+        }
+
         /** A completion as the administration sends it for an existing key: an empty request beside the key. */
         private static ClientCertificateIssueRequestDto createKeyCompletionRequest(CryptographicKey key) {
             ClientCertificateIssueRequestDto completion = new ClientCertificateIssueRequestDto();
@@ -6368,7 +6777,6 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     class PendingIssueClaim {
 
         private static final String ISSUE_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/issue";
-        private static final String RENEW_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/renew";
 
         @Autowired
         private PendingIssueReaper pendingIssueReaper;
@@ -6594,13 +7002,6 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
-
-        private void stubAccepted(String connectorPath) {
-            mockServer
-                    .stubFor(WireMock
-                            .post(WireMock.urlPathMatching(connectorPath))
-                            .willReturn(WireMock.aResponse().withStatus(202)));
-        }
 
         private void stubIssuedSynchronously(String connectorPath) throws Exception {
             String certificateData = Base64.getEncoder().encodeToString(x509Cert.getEncoded());
@@ -6968,6 +7369,97 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
                     .isEqualTo(CertificateState.FAILED);
         }
+
+        @Test
+        void callsTheAuthorityOnce_whenTheActionIsDeliveredTwiceAtOnce() throws Exception {
+            // given
+            prepareCertificateForRenewal();
+            UUID successorUuid = certificate.getUuid();
+            stubAccepted(RENEW_PATH);
+            var request = ClientCertificateRenewRequestDto.builder().build();
+            var deliveries = 2;
+
+            // when
+            ConcurrentCalls.callTogether(deliveries, () -> {
+                clientOperationInternalService.renewCertificateAction(successorUuid, request, true);
+                return null;
+            });
+
+            // then
+            verifyRenewCalls(1);
+        }
+
+        @Test
+        void skipsWithoutCallingTheAuthority_whenTheSuccessorIsAlreadyClaimed() {
+            // given
+            prepareCertificateForRenewal();
+            UUID successorUuid = certificate.getUuid();
+            var claimedByAnotherDelivery = CertificateState.PENDING_ISSUE;
+            certificate.setState(claimedByAnotherDelivery);
+            certificateRepository.save(certificate);
+            var request = ClientCertificateRenewRequestDto.builder().build();
+
+            // when
+            Throwable thrown = catchThrowable(
+                    () -> clientOperationInternalService.renewCertificateAction(successorUuid, request, true));
+
+            // then
+            assertThat(thrown).isNull();
+            verifyRenewCalls(0);
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(claimedByAnotherDelivery);
+        }
+
+        @ParameterizedTest
+        @MethodSource(PREDECESSOR_CHANGES_SINCE_THE_REQUEST)
+        void failsTheSuccessorWithoutCallingTheAuthority_whenThePredecessorCanNoLongerBeReplaced(
+                Consumer<Certificate> changeSinceTheRequest) {
+            // given
+            UUID predecessorUuid = prepareCertificateForRenewal();
+            changeCertificate(predecessorUuid, changeSinceTheRequest);
+            UUID successorUuid = certificate.getUuid();
+            var request = ClientCertificateRenewRequestDto.builder().build();
+
+            // when
+            ThrowingCallable renew = () -> clientOperationInternalService
+                    .renewCertificateAction(successorUuid, request, true);
+
+            // then
+            assertThatThrownBy(renew)
+                    .isInstanceOf(CertificateOperationException.class)
+                    .hasMessageContaining("The certificate to replace is");
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.FAILED);
+            verifyRenewCalls(0);
+            assertRefusalRecordedOnPredecessor(predecessorUuid, successorUuid, CertificateEvent.RENEW);
+            assertThat(certificateRelationRepository.findAll())
+                    .noneMatch(relation -> successorUuid.equals(relation.getId().getSuccessorCertificateUuid()));
+        }
+
+        @Test
+        void throwsWithoutTheCause_whenClaimingTheSuccessorFailsUnexpectedly() {
+            // given
+            prepareCertificateForRenewal();
+            UUID successorUuid = certificate.getUuid();
+            var internalDetail = "internal db detail";
+            doThrow(new RuntimeException(internalDetail))
+                    .when(certificateEventHistoryService)
+                    .addEventHistory(eq(successorUuid), any(), any(), any(), anyString());
+            var request = ClientCertificateRenewRequestDto.builder().build();
+
+            // when
+            ThrowingCallable renew = () -> clientOperationInternalService
+                    .renewCertificateAction(successorUuid, request, true);
+
+            // then
+            assertThatThrownBy(renew)
+                    .isInstanceOf(CertificateOperationException.class)
+                    .hasMessageContaining(successorUuid.toString())
+                    .hasMessageNotContaining(internalDetail);
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.REQUESTED);
+            verifyRenewCalls(0);
+        }
     }
 
     // ── RekeyCertificateAction ────────────────────────────────────────────────
@@ -7128,6 +7620,97 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                     .isInstanceOf(CertificateOperationException.class)
                     .hasMessageContaining("during rekey operation")
                     .hasMessageNotContaining(connectorEcho);
+        }
+
+        @Test
+        void callsTheAuthorityOnce_whenTheActionIsDeliveredTwiceAtOnce() throws Exception {
+            // given
+            prepareCertificateForRenewal();
+            UUID successorUuid = certificate.getUuid();
+            stubAccepted(RENEW_PATH);
+            var request = new ClientCertificateRekeyRequestDto();
+            var deliveries = 2;
+
+            // when
+            ConcurrentCalls.callTogether(deliveries, () -> {
+                clientOperationInternalService.rekeyCertificateAction(successorUuid, request, true);
+                return null;
+            });
+
+            // then
+            verifyRenewCalls(1);
+        }
+
+        @Test
+        void skipsWithoutCallingTheAuthority_whenTheSuccessorIsAlreadyClaimed() {
+            // given
+            prepareCertificateForRenewal();
+            UUID successorUuid = certificate.getUuid();
+            var claimedByAnotherDelivery = CertificateState.PENDING_ISSUE;
+            certificate.setState(claimedByAnotherDelivery);
+            certificateRepository.save(certificate);
+            var request = new ClientCertificateRekeyRequestDto();
+
+            // when
+            Throwable thrown = catchThrowable(
+                    () -> clientOperationInternalService.rekeyCertificateAction(successorUuid, request, true));
+
+            // then
+            assertThat(thrown).isNull();
+            verifyRenewCalls(0);
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(claimedByAnotherDelivery);
+        }
+
+        @ParameterizedTest
+        @MethodSource(PREDECESSOR_CHANGES_SINCE_THE_REQUEST)
+        void failsTheSuccessorWithoutCallingTheAuthority_whenThePredecessorCanNoLongerBeReplaced(
+                Consumer<Certificate> changeSinceTheRequest) {
+            // given
+            UUID predecessorUuid = prepareCertificateForRenewal();
+            changeCertificate(predecessorUuid, changeSinceTheRequest);
+            UUID successorUuid = certificate.getUuid();
+            var request = new ClientCertificateRekeyRequestDto();
+
+            // when
+            ThrowingCallable rekey = () -> clientOperationInternalService
+                    .rekeyCertificateAction(successorUuid, request, true);
+
+            // then
+            assertThatThrownBy(rekey)
+                    .isInstanceOf(CertificateOperationException.class)
+                    .hasMessageContaining("The certificate to replace is");
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.FAILED);
+            verifyRenewCalls(0);
+            assertRefusalRecordedOnPredecessor(predecessorUuid, successorUuid, CertificateEvent.REKEY);
+            assertThat(certificateRelationRepository.findAll())
+                    .noneMatch(relation -> successorUuid.equals(relation.getId().getSuccessorCertificateUuid()));
+        }
+
+        @Test
+        void throwsWithoutTheCause_whenClaimingTheSuccessorFailsUnexpectedly() {
+            // given
+            prepareCertificateForRenewal();
+            UUID successorUuid = certificate.getUuid();
+            var internalDetail = "internal db detail";
+            doThrow(new RuntimeException(internalDetail))
+                    .when(certificateEventHistoryService)
+                    .addEventHistory(eq(successorUuid), any(), any(), any(), anyString());
+            var request = new ClientCertificateRekeyRequestDto();
+
+            // when
+            ThrowingCallable rekey = () -> clientOperationInternalService
+                    .rekeyCertificateAction(successorUuid, request, true);
+
+            // then
+            assertThatThrownBy(rekey)
+                    .isInstanceOf(CertificateOperationException.class)
+                    .hasMessageContaining(successorUuid.toString())
+                    .hasMessageNotContaining(internalDetail);
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.REQUESTED);
+            verifyRenewCalls(0);
         }
     }
 
@@ -7370,6 +7953,16 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                                         CancelConfirmation.UNCONFIRMED));
     }
 
+    private void failNextRequestCheck(String providerDetail) throws NotFoundException {
+        var failure = new ComplianceCheckResultDto();
+        failure.setStatus(ComplianceStatus.FAILED);
+        failure.setMessage(providerDetail);
+        doReturn(failure)
+                .doCallRealMethod()
+                .when(complianceService)
+                .getComplianceCheckResult(eq(Resource.CERTIFICATE_REQUEST), any());
+    }
+
     private ApprovalProfileVersion createApprovalProfileVersion() throws Exception {
         ApprovalStepRequestDto step = new ApprovalStepRequestDto();
         step.setOrder(1);
@@ -7427,6 +8020,45 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                 .stubFor(WireMock
                         .post(WireMock.urlPathMatching("/v1/entityProvider/entities/[^/]+/locations/remove"))
                         .willReturn(WireMock.jsonResponse("[\"rejected: " + connectorText + "\"]", 422)));
+    }
+
+    private static Stream<Arguments> predecessorChangesSinceTheRequest() {
+        return Stream
+                .of(Arguments
+                        .of(named("revoked",
+                                (Consumer<Certificate>) predecessor -> predecessor.setState(CertificateState.REVOKED))),
+                        Arguments
+                                .of(named("archived",
+                                        (Consumer<Certificate>) predecessor -> predecessor.setArchived(true))));
+    }
+
+    private void changeCertificate(UUID certificateUuid, Consumer<Certificate> change) {
+        Certificate stored = certificateRepository.findByUuid(certificateUuid).orElseThrow();
+        change.accept(stored);
+        certificateRepository.save(stored);
+    }
+
+    private void assertRefusalRecordedOnPredecessor(UUID predecessorUuid, UUID successorUuid, CertificateEvent event) {
+        Certificate predecessor = certificateRepository.findByUuid(predecessorUuid).orElseThrow();
+        assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(predecessor))
+                .filteredOn(entry -> entry.getEvent() == event)
+                .singleElement()
+                .satisfies(entry -> {
+                    assertThat(entry.getStatus()).isEqualTo(CertificateEventStatus.FAILED);
+                    assertThat(entry.getMessage()).startsWith("The certificate to replace is");
+                    assertThat(entry.getAdditionalInformation()).contains(successorUuid.toString());
+                });
+    }
+
+    private void stubAccepted(String connectorPath) {
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching(connectorPath))
+                        .willReturn(WireMock.aResponse().withStatus(202)));
+    }
+
+    private void verifyRenewCalls(int expected) {
+        mockServer.verify(expected, WireMock.postRequestedFor(WireMock.urlPathMatching(RENEW_PATH)));
     }
 
     private void stubRenewEndpointAccepting() throws Exception {
