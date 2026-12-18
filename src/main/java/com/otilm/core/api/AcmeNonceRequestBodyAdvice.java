@@ -1,12 +1,17 @@
 package com.otilm.core.api;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.util.Base64URL;
 import com.otilm.api.exception.AcmeProblemDocumentException;
+import com.otilm.api.model.common.JwsBody;
 import com.otilm.api.model.core.acme.Problem;
 import com.otilm.api.model.core.acme.ProblemDocument;
 import com.otilm.core.service.acme.AcmeConstants;
-import com.otilm.core.service.acme.message.AcmeJwsRequest;
 import com.otilm.core.service.writer.AcmeNonceWriter;
+import com.otilm.core.util.AcmeJsonProcessor;
 import java.lang.reflect.Type;
+import java.text.ParseException;
 import java.util.Map;
 import java.util.regex.Pattern;
 import lombok.SneakyThrows;
@@ -54,13 +59,11 @@ public class AcmeNonceRequestBodyAdvice extends RequestBodyAdviceAdapter {
     @SneakyThrows(AcmeProblemDocumentException.class)
     public Object afterBodyRead(Object body, HttpInputMessage inputMessage, MethodParameter parameter, Type targetType,
             Class<? extends HttpMessageConverter<?>> converterType) {
-        AcmeJwsRequest jwsRequest;
-        try {
-            jwsRequest = new AcmeJwsRequest((String) body);
-        } catch (AcmeProblemDocumentException notAJws) {
+        JWSHeader protectedHeader = readProtectedHeader((String) body);
+        if (protectedHeader == null) {
             return body;
         }
-        Object nonce = jwsRequest.getJwsHeader().getCustomParam("nonce");
+        Object nonce = protectedHeader.getCustomParam("nonce");
         if (nonce == null) {
             logger.debug("ACME request has no nonce");
             throw badNonce();
@@ -75,6 +78,27 @@ public class AcmeNonceRequestBodyAdvice extends RequestBodyAdviceAdapter {
             throw badNonce();
         }
         return body;
+    }
+
+    /**
+     * Reads the protected header of a body that has the shape the endpoint accepts as a JWS: protected header, payload
+     * and signature present, and exactly one of {@code jwk} and {@code kid}. Returns null for any other body, without
+     * logging, since the endpoint parses the body again and reports it as malformed.
+     */
+    private static JWSHeader readProtectedHeader(String body) {
+        try {
+            JwsBody jwsBody = AcmeJsonProcessor.generalBodyJsonParser(body, JwsBody.class);
+            if (jwsBody == null || jwsBody.getProtected() == null || jwsBody.getPayload() == null
+                    || jwsBody.getSignature() == null) {
+                return null;
+            }
+            JWSHeader header = JWSHeader.parse(new Base64URL(jwsBody.getProtected()));
+            boolean hasJwk = header.getJWK() != null;
+            boolean hasKid = header.getKeyID() != null;
+            return hasJwk != hasKid ? header : null;
+        } catch (ParseException | JsonProcessingException | RuntimeException notAJws) {
+            return null;
+        }
     }
 
     private AcmeProblemDocumentException badNonce() {
