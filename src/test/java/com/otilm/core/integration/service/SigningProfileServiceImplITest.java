@@ -68,6 +68,7 @@ import com.otilm.api.model.connector.signatures.formatting.v2.declaration.Signat
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.connector.AuthType;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.v2.ConnectInfo;
@@ -92,6 +93,7 @@ import com.otilm.core.dao.entity.ConnectorContentSigningDeclaration;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
@@ -106,6 +108,7 @@ import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
+import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileRepository;
@@ -304,6 +307,9 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateRepository certificateRepository;
+
+    @Autowired
+    private RaProfileRepository raProfileRepository;
 
     @Autowired
     private ConnectorRepository connectorRepository;
@@ -2333,7 +2339,66 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .hasMessageContaining(certificateUnderDistrustedCa.getUuid() + " is not eligible");
         }
 
+        @Test
+        void acceptsStaticKeyCertificate_whenItsRaProfileDisablesValidation() throws Exception {
+            // given — validated while validation applied; its RA profile now disables validation
+            Certificate certificateWithValidationDisabled = issueCertificateWithValidationDisabled("Plain");
+
+            // when
+            SigningProfileDto created = signingProfileService
+                    .createSigningProfile(buildRawStaticKeyRequest("ct-validation-disabled",
+                            certificateWithValidationDisabled.getUuid()));
+
+            // then
+            assertThat(created.getUuid()).isNotNull();
+            assertThat(readStoredStatus(certificateWithValidationDisabled))
+                    .isEqualTo(CertificateValidationStatus.VALID);
+        }
+
+        @Test
+        void keepsTheStoredStatus_whenAnOpenRequestSavesWithValidationDisabled() throws Exception {
+            // given — an EntityManager bound to the thread with no transaction, as an open-in-view request has
+            Certificate certificateWithValidationDisabled = issueCertificateWithValidationDisabled("Request");
+            EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
+            TransactionSynchronizationManager
+                    .bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+
+            // when
+            try {
+                signingProfileService
+                        .createSigningProfile(buildRawStaticKeyRequest("ct-validation-disabled-request",
+                                certificateWithValidationDisabled.getUuid()));
+                new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                });
+            } finally {
+                TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+                requestEntityManager.close();
+            }
+
+            // then
+            assertThat(readStoredStatus(certificateWithValidationDisabled))
+                    .isEqualTo(CertificateValidationStatus.VALID);
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        private Certificate issueCertificateWithValidationDisabled(String label) throws Exception {
+            Certificate issued = testCertificateAuthority
+                    .createTrustedCa("CN=Validation Disabled Root " + label)
+                    .issueSigningCertificate(rawSigningKeyPair, "CN=Validation Disabled " + label);
+            RaProfile validationDisabled = new RaProfile();
+            validationDisabled.setName("validation-disabled-" + UUID.randomUUID());
+            validationDisabled.setValidationEnabled(false);
+            raProfileRepository.save(validationDisabled);
+            Certificate stored = certificateRepository.findByUuid(issued.getUuid()).orElseThrow();
+            stored.setRaProfile(validationDisabled);
+            certificateRepository.save(stored);
+            return issued;
+        }
+
+        private CertificateValidationStatus readStoredStatus(Certificate certificate) {
+            return certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getValidationStatus();
+        }
 
         private SigningProfileRequestDto managedPadesSigningRequest(String name, UUID certificateUuid) {
             return aSigningProfileRequest()
