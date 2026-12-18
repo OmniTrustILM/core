@@ -595,9 +595,11 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
             String certificateUuid, String certificateFingerPrint) throws NotFoundException, CertificateException {
         ResolvedCertificate resolved = null;
         UserUpdateRequestDto requestDto = new UserUpdateRequestDto();
-        if (request.getGroupUuids() != null) {
-            requestDto.setGroups(resolveGroups(request.getGroupUuids()));
-        }
+        // Auth replaces the stored membership with the request's groups, so an omitted list must carry the current one.
+        requestDto
+                .setGroups(request.getGroupUuids() != null
+                        ? resolveGroups(request.getGroupUuids())
+                        : userManagementApiClient.getUserDetail(userUuid).getGroups());
 
         if (StringUtils.isNotBlank(request.getCertificateUuid())
                 || StringUtils.isNotBlank(request.getCertificateData())) {
