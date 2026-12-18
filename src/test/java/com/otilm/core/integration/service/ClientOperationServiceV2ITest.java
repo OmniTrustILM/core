@@ -950,21 +950,19 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testRenewCertificate() throws CertificateException {
-        String certificateData = Base64.getEncoder().encodeToString(x509Cert.getEncoded());
-        mockServer
-                .stubFor(WireMock
-                        .post(WireMock.urlPathMatching("/v2/authorityProvider/authorities/[^/]+/certificates/renew"))
-                        .willReturn(WireMock.okJson("{ \"certificateData\": \"" + certificateData + "\" }")));
-
-        ClientCertificateRenewRequestDto request = ClientCertificateRenewRequestDto.builder().build();
-        request.setRequest(SAMPLE_PKCS10);
+    void throwsValidation_whenTheRenewedSuccessorIsArchived() {
+        // given
         UUID certificateUuid = certificate.getUuid();
         certificate.setArchived(true);
         certificateRepository.save(certificate);
-        Assertions
-                .assertThrows(ValidationException.class,
-                        () -> clientOperationInternalService.renewCertificateAction(certificateUuid, request, true));
+        var request = ClientCertificateRenewRequestDto.builder().build();
+
+        // when
+        ThrowingCallable renew = () -> clientOperationInternalService
+                .renewCertificateAction(certificateUuid, request, true);
+
+        // then
+        assertThatThrownBy(renew).isInstanceOf(ValidationException.class).hasMessageContaining("archived");
     }
 
     @Test
@@ -7028,6 +7026,34 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
                     .isEqualTo(CertificateState.FAILED);
             verifyRenewCalls(0);
+            assertRefusalRecordedOnPredecessor(predecessorUuid, successorUuid, CertificateEvent.RENEW);
+            assertThat(certificateRelationRepository.findAll())
+                    .noneMatch(relation -> successorUuid.equals(relation.getId().getSuccessorCertificateUuid()));
+        }
+
+        @Test
+        void throwsWithoutTheCause_whenClaimingTheSuccessorFailsUnexpectedly() {
+            // given
+            prepareCertificateForRenewal();
+            UUID successorUuid = certificate.getUuid();
+            var internalDetail = "internal db detail";
+            doThrow(new RuntimeException(internalDetail))
+                    .when(certificateEventHistoryService)
+                    .addEventHistory(eq(successorUuid), any(), any(), any(), anyString());
+            var request = ClientCertificateRenewRequestDto.builder().build();
+
+            // when
+            ThrowingCallable renew = () -> clientOperationInternalService
+                    .renewCertificateAction(successorUuid, request, true);
+
+            // then
+            assertThatThrownBy(renew)
+                    .isInstanceOf(CertificateOperationException.class)
+                    .hasMessageContaining(successorUuid.toString())
+                    .hasMessageNotContaining(internalDetail);
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.REQUESTED);
+            verifyRenewCalls(0);
         }
     }
 
@@ -7251,6 +7277,34 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                     .hasMessageContaining("The certificate to replace is");
             assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
                     .isEqualTo(CertificateState.FAILED);
+            verifyRenewCalls(0);
+            assertRefusalRecordedOnPredecessor(predecessorUuid, successorUuid, CertificateEvent.REKEY);
+            assertThat(certificateRelationRepository.findAll())
+                    .noneMatch(relation -> successorUuid.equals(relation.getId().getSuccessorCertificateUuid()));
+        }
+
+        @Test
+        void throwsWithoutTheCause_whenClaimingTheSuccessorFailsUnexpectedly() {
+            // given
+            prepareCertificateForRenewal();
+            UUID successorUuid = certificate.getUuid();
+            var internalDetail = "internal db detail";
+            doThrow(new RuntimeException(internalDetail))
+                    .when(certificateEventHistoryService)
+                    .addEventHistory(eq(successorUuid), any(), any(), any(), anyString());
+            var request = new ClientCertificateRekeyRequestDto();
+
+            // when
+            ThrowingCallable rekey = () -> clientOperationInternalService
+                    .rekeyCertificateAction(successorUuid, request, true);
+
+            // then
+            assertThatThrownBy(rekey)
+                    .isInstanceOf(CertificateOperationException.class)
+                    .hasMessageContaining(successorUuid.toString())
+                    .hasMessageNotContaining(internalDetail);
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.REQUESTED);
             verifyRenewCalls(0);
         }
     }
@@ -7567,6 +7621,18 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         Certificate stored = certificateRepository.findByUuid(certificateUuid).orElseThrow();
         change.accept(stored);
         certificateRepository.save(stored);
+    }
+
+    private void assertRefusalRecordedOnPredecessor(UUID predecessorUuid, UUID successorUuid, CertificateEvent event) {
+        Certificate predecessor = certificateRepository.findByUuid(predecessorUuid).orElseThrow();
+        assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(predecessor))
+                .filteredOn(entry -> entry.getEvent() == event)
+                .singleElement()
+                .satisfies(entry -> {
+                    assertThat(entry.getStatus()).isEqualTo(CertificateEventStatus.FAILED);
+                    assertThat(entry.getMessage()).startsWith("The certificate to replace is");
+                    assertThat(entry.getAdditionalInformation()).contains(successorUuid.toString());
+                });
     }
 
     private void stubRenewEndpointAcceptingAsynchronously() {

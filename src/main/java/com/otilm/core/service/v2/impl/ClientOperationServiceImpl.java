@@ -3748,7 +3748,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      *
      * @param operation how the operation is called in the message of a failure
      * @return false when the successor is no longer claimable, which leaves this action nothing to do
-     * @throws CertificateOperationException when the predecessor can no longer be replaced
+     * @throws CertificateOperationException when the predecessor can no longer be replaced, or the claim failed
+     * unexpectedly, whose cause stays out of the message
      */
     private boolean claimSuccessor(UUID successorUuid, CertificateEvent event, String operation)
             throws NotFoundException, CertificateOperationException {
@@ -3807,17 +3808,34 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                         successorDetails(successorUuid), refusal);
             }
             transactionManager.commit(tx);
-        } catch (NotFoundException | RuntimeException e) {
-            if (!tx.isCompleted()) {
-                transactionManager.rollback(tx);
-            }
+        } catch (NotFoundException | ValidationException e) {
+            rollbackClaim(tx, successorUuid);
             throw e;
+        } catch (RuntimeException e) {
+            rollbackClaim(tx, successorUuid);
+            logger
+                    .error("Failed to claim certificate {} for its {}", successorUuid, operation,
+                            RedactedFailure.forLog(e));
+            throw new CertificateOperationException("Failed to %s certificate with UUID %s: %s"
+                    .formatted(operation, successorUuid, propagatedReason(e, INTERNAL_ERROR)));
         }
         if (refusal != null) {
             throw new CertificateOperationException(
                     "Failed to %s certificate with UUID %s: %s".formatted(operation, successorUuid, refusal));
         }
         return true;
+    }
+
+    /** Rolls a failed claim back; a failing rollback is logged, so the claim's own failure is the one reported. */
+    private void rollbackClaim(TransactionStatus tx, UUID successorUuid) {
+        if (tx.isCompleted()) {
+            return;
+        }
+        try {
+            transactionManager.rollback(tx);
+        } catch (RuntimeException rollbackFailure) {
+            logger.error("Failed to roll back the claim of certificate {}", successorUuid, rollbackFailure);
+        }
     }
 
     /** Why the certificate can no longer be renewed or rekeyed, or null when it still can. */
