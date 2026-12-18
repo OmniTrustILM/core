@@ -368,8 +368,9 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
         return TimeUnit.DAYS.convert(Math.abs(notAfter.getTime() - notBefore.getTime()), TimeUnit.MILLISECONDS);
     }
 
+    /** Whole days left until {@code notAfter}; negative once the certificate has expired. */
     public Long getExpiryInDays() {
-        return TimeUnit.DAYS.convert(Math.abs(notAfter.getTime() - new Date().getTime()), TimeUnit.MILLISECONDS);
+        return TimeUnit.DAYS.convert(notAfter.getTime() - new Date().getTime(), TimeUnit.MILLISECONDS);
     }
 
     public CertificateRequestEntity getCertificateRequest() {
