@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Verifies the data transforms of {@code V202607141200__align_certificate_schema_with_entities.sql} against seeded
@@ -84,7 +85,7 @@ class AlignCertificateSchemaWithEntitiesITest extends BaseMigrationTest {
         certificateRequest = (X509CertificateRequestEntity) certificateRequestRepository
                 .findByUuid(certificateRequest.getUuid())
                 .orElseThrow();
-        Assertions.assertEquals(0, certificateRequest.getKeyUsage());
+        assertThat(certificateRequest.getKeyUsage()).isEmpty();
     }
 
     /**

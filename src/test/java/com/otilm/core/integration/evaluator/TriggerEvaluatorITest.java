@@ -900,8 +900,9 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
     void evaluatesEmptiness_whenTheCertificateRequestAsksForAKeyUsage(FilterConditionOperator operator,
             boolean expectedMatch) throws Exception {
         // given
+        var requestedKeyUsage = CertificateKeyUsage.DIGITAL_SIGNATURE;
         X509CertificateRequestEntity request = aCertificateRequest().build();
-        request.setKeyUsage(CertificateKeyUsage.DIGITAL_SIGNATURE.getBit());
+        request.setKeyUsage(requestedKeyUsage.getBit());
         condition.setFieldSource(FilterFieldSource.PROPERTY);
         condition.setFieldIdentifier(FilterField.CERT_REQUEST_KEY_USAGE.name());
         condition.setOperator(operator);
