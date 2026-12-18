@@ -3655,6 +3655,59 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void returnsTheAuthorization_whenItIsReadWhileNewOrdersAreDisabled() throws Exception {
+        // given
+        disableNewOrders();
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = URI.create(baseUri + "/authz/" + AUTHORIZATION_ID_PENDING);
+        String postAsGetRead = signedWithAccountKey("", requestUri, baseUri);
+
+        // when
+        ResponseEntity<Authorization> response = acmeService
+                .getAuthorization(ACME_PROFILE_NAME, AUTHORIZATION_ID_PENDING, postAsGetRead, requestUri, false);
+
+        // then
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void returnsTheAuthorization_whenItIsReadThroughTheRaProfileWhileNewOrdersAreDisabled() throws Exception {
+        // given
+        disableNewOrders();
+        String raProfileUri = RA_BASE_URI + RA_PROFILE_NAME;
+        URI requestUri = URI.create(raProfileUri + "/authz/" + AUTHORIZATION_ID_PENDING);
+        String postAsGetRead = signedWithAccountKey("", requestUri, raProfileUri);
+
+        // when
+        ResponseEntity<Authorization> response = acmeService
+                .getAuthorization(RA_PROFILE_NAME, AUTHORIZATION_ID_PENDING, postAsGetRead, requestUri, true);
+
+        // then
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void refusesAsUserActionRequired_whenAnAuthorizationIsDeactivatedWhileNewOrdersAreDisabled() throws Exception {
+        // given
+        disableNewOrders();
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = URI.create(baseUri + "/authz/" + AUTHORIZATION_ID_PENDING);
+        String deactivationRequest = buildDeactivateRequestJSON(requestUri, baseUri);
+
+        // when
+        ThrowingCallable deactivate = () -> acmeService
+                .getAuthorization(ACME_PROFILE_NAME, AUTHORIZATION_ID_PENDING, deactivationRequest, requestUri, false);
+
+        // then
+        assertThatThrownBy(deactivate)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.USER_ACTION_REQUIRED));
+        assertThat(
+                acmeAuthorizationRepository.findByAuthorizationId(AUTHORIZATION_ID_PENDING).orElseThrow().getStatus())
+                .isEqualTo(AuthorizationStatus.PENDING);
+    }
+
+    @Test
     void leavesTheOrderOutOfTheOrdersList_whenItHasExpired() throws Exception {
         // given
         order1.setStatus(OrderStatus.READY);

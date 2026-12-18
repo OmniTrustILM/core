@@ -639,7 +639,8 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         // Parse and check the JWS request
         AcmeJwsRequest jwsRequest = new AcmeJwsRequest(requestJson);
-        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased);
+        // a POST-as-GET only reads the authorization, so the profile's ban on new orders does not stop it
+        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased, isPostAsGet(jwsRequest));
         boolean isDeactivateRequest = isDeactivationRequest(jwsRequest);
         AcmeAuthorization authorization = loadAuthorization(authorizationId);
         requireOwnership(jwsRequest, authorization.getOrder().getAcmeAccount());
