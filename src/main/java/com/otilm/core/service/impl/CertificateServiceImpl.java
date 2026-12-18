@@ -1604,11 +1604,7 @@ public class CertificateServiceImpl
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void validate(Certificate certificate) {
-        if (!isValidated(certificate.getCertificateType())) {
-            log.debug("Skipping validation of certificate {}: its type has no validation", certificate.getUuid());
-            return;
-        }
-        performValidation(certificate);
+        validateWhenItsTypeIsValidated(certificate);
     }
 
     @Override
@@ -1618,8 +1614,16 @@ public class CertificateServiceImpl
                 .findWithAssociationsByUuid(certificateUuid)
                 .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
         if (CertificateUtil.isValidationEnabled(certificate, null)) {
-            validate(certificate);
+            validateWhenItsTypeIsValidated(certificate);
         }
+    }
+
+    private void validateWhenItsTypeIsValidated(Certificate certificate) {
+        if (!isValidated(certificate.getCertificateType())) {
+            log.debug("Skipping validation of certificate {}: its type has no validation", certificate.getUuid());
+            return;
+        }
+        performValidation(certificate);
     }
 
     private void performValidation(Certificate certificate) {

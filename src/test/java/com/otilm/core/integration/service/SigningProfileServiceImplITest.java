@@ -2325,7 +2325,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // when
             ThrowableAssert.ThrowingCallable createProfile = () -> signingProfileService
                     .createSigningProfile(
-                            rawStaticKeyRequest("ct-distrusted-ca", certificateUnderDistrustedCa.getUuid()));
+                            buildRawStaticKeyRequest("ct-distrusted-ca", certificateUnderDistrustedCa.getUuid()));
 
             // then
             assertThatThrownBy(createProfile)
@@ -2375,7 +2375,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .createTrustedCa("CN=Root CA Distrusted After Create");
             Certificate certificateUnderDistrustedCa = distrustedCa
                     .issueSigningCertificate(rawSigningKeyPair, "CN=Signing Under Root Distrusted After Create");
-            SigningProfileRequestDto request = rawStaticKeyRequest("ct-distrusted-after-create",
+            SigningProfileRequestDto request = buildRawStaticKeyRequest("ct-distrusted-after-create",
                     certificateUnderDistrustedCa.getUuid());
             SigningProfileDto profile = signingProfileService.createSigningProfile(request);
             distrustedCa.withdrawTrust();
@@ -6534,7 +6534,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         signingRecordWriter.insertBatch(List.of(aSigningRecord().withSigningProfile(profile).build()));
     }
 
-    private static SigningProfileRequestDto rawStaticKeyRequest(String name, UUID certificateUuid) {
+    private static SigningProfileRequestDto buildRawStaticKeyRequest(String name, UUID certificateUuid) {
         return aSigningProfileRequest()
                 .withName(name)
                 .withStaticKeyManagedSigning(certificateUuid, buildRawKeySigningAttributes())

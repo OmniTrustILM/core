@@ -3275,9 +3275,9 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         private Certificate issueCertificateUnderDistrustedCa(String label) throws Exception {
             TestCertificateAuthority.TrustedCa ca = testCertificateAuthority
                     .createTrustedCa("CN=Distrusted Root " + label);
-            Certificate certificate = ca.issueSigningCertificate(freshRsaKeyPair(), "CN=Leaf " + label);
+            Certificate issued = ca.issueSigningCertificate(freshRsaKeyPair(), "CN=Leaf " + label);
             ca.withdrawTrust();
-            return certificate;
+            return issued;
         }
 
         private CertificateValidationStatus readStoredStatus(Certificate certificate) {
