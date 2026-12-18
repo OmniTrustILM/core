@@ -122,7 +122,6 @@ class AcmeNewAccountRaProfileITest extends BaseSpringBootTest {
         // when
         Future<ResponseEntity<Account>> created = lockContention
                 .callBlockedBy(removeDefaultRaProfile, callAsAdministrator(this::newAccountThroughAcmeProfileUrl));
-
         ThrowingCallable awaitCreation = () -> created.get(30, TimeUnit.SECONDS);
 
         // then
@@ -177,7 +176,6 @@ class AcmeNewAccountRaProfileITest extends BaseSpringBootTest {
         Future<ResponseEntity<Account>> created = lockContention
                 .callBlockedBy(detachUrlRaProfileUnderProfileLock,
                         callAsAdministrator(this::newAccountThroughRaProfileUrl));
-
         ThrowingCallable awaitCreation = () -> created.get(30, TimeUnit.SECONDS);
 
         // then
