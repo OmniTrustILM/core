@@ -623,7 +623,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         PreparedRequest prepared = prepareRequest(handler, request, raProfile, issuerChain);
         String certificateRequest = prepared.csr();
         checkAgainstAuthorityChain(handler, certificateRequest, request.getFormat(), issuerChain);
-        claimSignAttributeSchemas(certificateRequest, request, certificateType);
+        claimSignAttributeSchemas(certificateRequest, request.getFormat(), signingOf(request), certificateType);
         if (raProfile != null) {
             extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueAttributes());
         }
@@ -2463,6 +2463,24 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     public ClientCertificateDataResponseDto issueExistingCertificate(final SecuredParentUUID authorityUuid,
             final SecuredUUID raProfileUuid, final String certificateUuid,
             final ClientCertificateIssueRequestDto request) throws NotFoundException, CertificateException {
+        return issueExisting(authorityUuid, raProfileUuid, certificateUuid, request, requestUuid -> {
+        });
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.DETAIL,
+            parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    public ClientCertificateDataResponseDto issueExistingCertificate(final SecuredParentUUID authorityUuid,
+            final SecuredUUID raProfileUuid, final String certificateUuid,
+            final ClientCertificateIssueRequestDto request, final Consumer<UUID> onRequestAttached)
+            throws NotFoundException, CertificateException {
+        return issueExisting(authorityUuid, raProfileUuid, certificateUuid, request, onRequestAttached);
+    }
+
+    private ClientCertificateDataResponseDto issueExisting(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid,
+            String certificateUuid, ClientCertificateIssueRequestDto request, Consumer<UUID> onRequestAttached)
+            throws NotFoundException, CertificateException {
         // NOT_SUPPORTED so the CSR attach below commits in its own transaction before the ISSUE action is
         // enqueued; otherwise the async consumer could read the placeholder before the CSR is visible and fail it.
         RaProfile raProfile = raProfileRepository
@@ -2484,16 +2502,19 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
         CertificateState state = certificate.getState();
         boolean hasCsr = request != null && request.getRequest() != null && !request.getRequest().isBlank();
+        boolean namesSigningKey = request != null && request.getKeyUuid() != null
+                && request.getTokenProfileUuid() != null;
 
         // State-keyed, body-optional contract: a REQUESTED cert already carries its (protocol-attached) CSR
-        // and must not be given another; a REGISTERED placeholder has no CSR yet and requires the operator's.
+        // and must not be given another; a REGISTERED placeholder has no CSR yet and requires the operator's,
+        // or the key to sign one with.
         if (state != CertificateState.REGISTERED && state != CertificateState.REQUESTED) {
             throw new ValidationException(ValidationError
                     .create("Cannot issue certificate with state %s. Certificate: %s"
                             .formatted(state.getLabel(), certificate.toStringShort())));
         }
         boolean registered = state == CertificateState.REGISTERED;
-        if (registered && !hasCsr) {
+        if (registered && !hasCsr && !namesSigningKey) {
             throw new ValidationException(ValidationError
                     .create("A certificate signing request is required to issue a registered certificate. Certificate: %s"
                             .formatted(certificate.toStringShort())));
@@ -2523,8 +2544,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         List<String> requestAttributeWarnings = List.of();
         if (registered) {
-            requestAttributeWarnings = completeRegistration(handlerOf(certificate.getCertificateType()), raProfile,
-                    certificate.getUuid(), request, challengeAuthorized);
+            requestAttributeWarnings = completeRegistration(certificate.getCertificateType(), raProfile,
+                    certificate.getUuid(), request, challengeAuthorized, onRequestAttached);
         } else {
             // a request stored earlier was not checked when it was stored; a registration is completed without asking
             authorityCertificateTypes.requireSupport(certificate.getCertificateType(), raProfile);
@@ -2539,15 +2560,19 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     /**
-     * Completes a registered certificate with the caller's CSR and queues its issue. The CSR attach commits before the
-     * issue is queued, so the queued action finds it, and is undone when the issue is not queued, so the holder's retry
-     * can complete the registration, as after a refused issuance approval.
+     * Completes a registered certificate with the caller's CSR, or with one signed here with the key the caller names,
+     * and queues its issue. The CSR attach commits before the issue is queued, so the queued action finds it, and is
+     * undone when the issue is not queued, so the holder's retry can complete the registration, as after a refused
+     * issuance approval.
      *
      * @return the request-attribute warnings of the completion CSR
      */
-    private List<String> completeRegistration(CertificateTypeHandler handler, RaProfile raProfile, UUID certificateUuid,
-            ClientCertificateIssueRequestDto request, boolean challengeAuthorized)
-            throws NotFoundException, CertificateException {
+    private List<String> completeRegistration(CertificateType certificateType, RaProfile raProfile,
+            UUID certificateUuid, ClientCertificateIssueRequestDto request, boolean challengeAuthorized,
+            Consumer<UUID> onRequestAttached) throws NotFoundException, CertificateException {
+        CertificateTypeHandler handler = handlerOf(certificateType);
+        // a completion without a CSR names the key to sign one with
+        boolean signsRequest = request.getRequest() == null || request.getRequest().isBlank();
         // The CSR attach and completion attributes commit before the async ISSUE probe can deny, so gate here.
         // A verified challenge is itself the holder's authorization; demanding the operator permission on top
         // would make challenge-based self-service unusable for the identities it exists for.
@@ -2556,10 +2581,20 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
         // Runs after the challenge gate above, so a caller who cannot authorize cannot probe the policy, and
         // before the attach below, so a strict violation rejects with nothing persisted.
-        List<String> requestAttributeWarnings = validateCompletionRequestAttributes(handler, request, raProfile);
-        mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
-        UUID certificateRequestUuid = attachCompletionRequest(certificateUuid, request);
+        // A request signed here derives from the resolved set, so it raises no warnings. Its issue attributes are
+        // validated first, so the key signs nothing for a completion the authority refuses.
+        List<String> requestAttributeWarnings = List.of();
+        String signedRequest = null;
+        if (signsRequest) {
+            mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
+            signedRequest = signCompletionRequest(certificateType, raProfile.getUuid(), request);
+        } else {
+            requestAttributeWarnings = validateCompletionRequestAttributes(handler, request, raProfile);
+            mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
+        }
+        UUID certificateRequestUuid = attachCompletionRequest(certificateUuid, request, signedRequest);
         try {
+            onRequestAttached.accept(certificateRequestUuid);
             // Persist the completion request-attribute values outside the CSR-attach transaction and its row lock
             // (issueExistingCertificate is NOT_SUPPORTED), so the resolve and the attribute-engine writes run in their
             // own transactions and cannot mark the completed certificate's transaction rollback-only.
@@ -2575,6 +2610,45 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                             certificateUuid);
         }
         return requestAttributeWarnings;
+    }
+
+    /**
+     * Signs the request of a completion that names a key instead of carrying one, outside any transaction, as
+     * {@link #submitCertificateRequestInternal} does for a new request.
+     */
+    private String signCompletionRequest(CertificateType certificateType, UUID raProfileUuid,
+            ClientCertificateIssueRequestDto request) throws NotFoundException, CertificateException {
+        // CRMF is accepted for an uploaded request only; a request to sign in it is the caller's to correct
+        if (request.getFormat() == CertificateRequestFormat.CRMF) {
+            throw new ValidationException(
+                    ValidationError.create("CRMF format is not supported for a request signed with an existing key"));
+        }
+        CertificateTypeHandler handler = handlerOf(certificateType);
+        // The issuer chain is read from the authority and its connector outside any transaction.
+        RaProfile raProfile = raProfileRepository
+                .findWithAuthorityByUuid(raProfileUuid)
+                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+        RequestSigning signing = new RequestSigning(request.getKeyUuid(), request.getTokenProfileUuid(),
+                request.getSignatureAttributes(), request.getAltKeyUuid(), request.getAltTokenProfileUuid(),
+                request.getAltSignatureAttributes());
+        try {
+            List<ParsedCertificate> issuerChain = handler.needsIssuerChain()
+                    ? authorityIssuerChain.read(raProfile, handler)
+                    : List.of();
+            String certificateRequest = normalizeRequest(handler, generateRequest(handler, raProfile,
+                    request.getFormat(), request.getCsrAttributes(), signing, issuerChain), request.getFormat());
+            checkAgainstAuthorityChain(handler, certificateRequest, request.getFormat(), issuerChain);
+            claimSignAttributeSchemas(certificateRequest, request.getFormat(), signing, certificateType);
+            return certificateRequest;
+        } catch (AttributeException | CertificateRequestException | NoSuchAlgorithmException e) {
+            throw new ValidationException(ValidationError.create(e.getMessage()));
+        } catch (ConnectorException e) {
+            // A connector's message can repeat what the request sent, so it is logged by its class only.
+            logger
+                    .error("The request of a registration completion could not be signed for RA profile {}: {}",
+                            raProfile.getName(), e.getClass().getName());
+            throw new CertificateException("The certificate signing request could not be generated");
+        }
     }
 
     /**
@@ -2618,10 +2692,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     /** Attaches the completion CSR and its issue attributes to the registration in a transaction of their own. */
-    private UUID attachCompletionRequest(UUID certificateUuid, ClientCertificateIssueRequestDto request)
-            throws NotFoundException {
+    private UUID attachCompletionRequest(UUID certificateUuid, ClientCertificateIssueRequestDto request,
+            String signedRequest) throws NotFoundException {
         try {
-            return certificateService.addCertificateRequestToExisting(certificateUuid, request);
+            return signedRequest != null
+                    ? certificateService.addSignedCertificateRequestToExisting(certificateUuid, signedRequest, request)
+                    : certificateService.addCertificateRequestToExisting(certificateUuid, request);
         } catch (CertificateRequestException | NoSuchAlgorithmException e) {
             throw new ValidationException(
                     ValidationError.create("Invalid certificate signing request: " + e.getMessage()));
@@ -3967,17 +4043,21 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * Claims the signing schemas for the keys the request's signature attributes are stored under, the ones the
      * certificate service resolves for storage.
      */
-    private void claimSignAttributeSchemas(String certificateRequest, ClientCertificateRequestDto request,
-            CertificateType certificateType) throws NotFoundException, ConnectorException, AttributeException,
-            NoSuchAlgorithmException, CertificateRequestException {
-        if (isEmpty(request.getSignatureAttributes()) && isEmpty(request.getAltSignatureAttributes())) {
+    private void claimSignAttributeSchemas(String certificateRequest, CertificateRequestFormat format,
+            RequestSigning signing, CertificateType certificateType) throws NotFoundException, ConnectorException,
+            AttributeException, NoSuchAlgorithmException, CertificateRequestException {
+        if (isEmpty(signing.signatureAttributes()) && isEmpty(signing.altSignatureAttributes())) {
             return;
         }
         CertificateRequestKeys keys = certificateService
-                .findRequestKeys(certificateRequest, request.getFormat(), request.getKeyUuid(), request.getAltKeyUuid(),
-                        certificateType);
-        claimSignAttributeSchema(keys.keyUuid(), request.getSignatureAttributes());
-        claimSignAttributeSchema(keys.altKeyUuid(), request.getAltSignatureAttributes());
+                .findRequestKeys(certificateRequest, format, signing.keyUuid(), signing.altKeyUuid(), certificateType);
+        claimSignAttributeSchema(keys.keyUuid(), signing.signatureAttributes());
+        claimSignAttributeSchema(keys.altKeyUuid(), signing.altSignatureAttributes());
+    }
+
+    private static RequestSigning signingOf(ClientCertificateRequestDto request) {
+        return new RequestSigning(request.getKeyUuid(), request.getTokenProfileUuid(), request.getSignatureAttributes(),
+                request.getAltKeyUuid(), request.getAltTokenProfileUuid(), request.getAltSignatureAttributes());
     }
 
     private static boolean isEmpty(List<RequestAttribute> attributes) {
@@ -4051,6 +4131,38 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
     }
 
+    /** Has the handler build a request from the request attributes of the RA profile and sign it with the keys. */
+    private String generateRequest(CertificateTypeHandler handler, RaProfile raProfile,
+            CertificateRequestFormat requestFormat, List<RequestAttribute> requestAttributes, RequestSigning signing,
+            List<ParsedCertificate> issuerChain)
+            throws NotFoundException, CertificateException, AttributeException, ConnectorException {
+        // TODO: support for the CRMF should be handled also in case it should be generated
+        if (requestFormat == CertificateRequestFormat.CRMF) {
+            throw new CertificateException("CRMF format is not supported for CSR generation");
+        }
+        // Without its token profile the alternative key signs nothing, and the request would still be linked to it.
+        if (signing.altKeyUuid() != null && signing.altTokenProfileUuid() == null) {
+            throw new ValidationException(ValidationError
+                    .create("Cannot sign a certificate request with an alternative key without its token profile"));
+        }
+        // Without an alternative key nothing is signed with them, and they would still be stored with the request.
+        if (signing.altKeyUuid() == null && !isEmpty(signing.altSignatureAttributes())) {
+            throw new ValidationException(ValidationError
+                    .create("Alternative signature attributes require an alternative key and its token profile"));
+        }
+        List<DataAttributeV3> definitions = handler.fixedRequestAttributes().orElse(null);
+        if (definitions == null) {
+            definitions = issuanceDefinitionResolver.resolve(raProfile);
+        }
+
+        List<RequestAttribute> csrAttributes = Objects.requireNonNullElse(requestAttributes, List.of());
+
+        // validate and update definitions of certificate request attributes with the attribute engine
+        attributeEngine.validateUpdateDataAttributes(null, null, definitions, csrAttributes);
+
+        return handler.generateRequest(definitions, csrAttributes, requestFormat, signing, issuerChain);
+    }
+
     private PreparedRequest prepareRequest(CertificateTypeHandler handler, ClientCertificateRequestDto request,
             RaProfile raProfile, List<ParsedCertificate> issuerChain)
             throws NotFoundException, CertificateException, AttributeException, ConnectorException {
@@ -4062,38 +4174,25 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             csr = request.getRequest();
             warnings = validateUploadedRequestAttributes(handler, csr, requestFormat, raProfile);
         } else {
-            // TODO: support for the CRMF should be handled also in case it should be generated
-            if (requestFormat == CertificateRequestFormat.CRMF) {
-                throw new CertificateException("CRMF format is not supported for CSR generation");
-            }
             // The platform-built (key generation) path needs an RA profile to resolve issuance attributes.
             if (raProfile == null) {
                 throw new ValidationException("Cannot generate certificate request without specifying RA profile");
             }
-            List<DataAttributeV3> definitions = handler.fixedRequestAttributes().orElse(null);
-            if (definitions == null) {
-                definitions = issuanceDefinitionResolver.resolve(raProfile);
-            }
-
-            List<RequestAttribute> csrAttributes = Objects.requireNonNullElse(request.getCsrAttributes(), List.of());
-
-            // validate and update definitions of certificate request attributes with the attribute engine
-            attributeEngine.validateUpdateDataAttributes(null, null, definitions, csrAttributes);
-
-            csr = handler
-                    .generateRequest(definitions, csrAttributes, requestFormat,
-                            new RequestSigning(request.getKeyUuid(), request.getTokenProfileUuid(),
-                                    request.getSignatureAttributes(), request.getAltKeyUuid(),
-                                    request.getAltTokenProfileUuid(), request.getAltSignatureAttributes()),
-                            issuerChain);
+            csr = generateRequest(handler, raProfile, requestFormat, request.getCsrAttributes(), signingOf(request),
+                    issuerChain);
         }
+        // TODO: CRMF request should be checked and encoded, not just blindly returned
+        if (requestFormat == CertificateRequestFormat.CRMF) {
+            return new PreparedRequest(csr, warnings);
+        }
+        return new PreparedRequest(normalizeRequest(handler, csr, requestFormat), warnings);
+    }
+
+    /** The Base64 of the encoding the handler reads from a request, which is what is stored and sent on. */
+    private static String normalizeRequest(CertificateTypeHandler handler, String csr,
+            CertificateRequestFormat requestFormat) throws CertificateException {
         try {
-            // TODO: CRMF request should be checked and encoded, not just blindly returned
-            if (requestFormat == CertificateRequestFormat.CRMF) {
-                return new PreparedRequest(csr, warnings);
-            }
-            return new PreparedRequest(
-                    Base64.getEncoder().encodeToString(handler.readRequest(csr, requestFormat).encoded()), warnings);
+            return Base64.getEncoder().encodeToString(handler.readRequest(csr, requestFormat).encoded());
         } catch (CertificateRequestException e) {
             logger.debug("Failed to parse CSR", e);
             throw new CertificateException(e);
