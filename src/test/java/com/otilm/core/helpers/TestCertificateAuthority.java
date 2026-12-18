@@ -57,6 +57,14 @@ public class TestCertificateAuthority {
         }
 
         /**
+         * Removes the CA's trusted mark. Leaf certificates issued earlier keep their stored validation status until the
+         * revalidation queued by the change reaches them.
+         */
+        public void withdrawTrust() throws Exception {
+            certificateUploader.markUntrusted(entity);
+        }
+
+        /**
          * Issues a general-purpose signing leaf for {@code leafKeyPair}: digitalSignature key usage and no extended key
          * usage, so it is acceptable for content and raw signing.
          */
