@@ -811,9 +811,13 @@ public class KeyProviderV2Adapter implements KeyProviderAdapter {
         Objects.requireNonNull(keyItem, "keyItem must not be null");
         Objects.requireNonNull(signatureAttributes, "signatureAttributes must not be null");
         SignatureAlgorithm selectedAlgorithm = SignatureOperationAttributes.resolveAlgorithm(signatureAttributes);
-        KeyScopedRequestV2Dto request = keyScoped(new KeyScopedRequestV2Dto(), keyItem, keyOperationScoped(keyItem));
-        List<BaseAttribute> connectorDefinitions = checkedSchema(
-                schemaRequest -> operationsApiClient.listSignAttributes(connectorInfo, schemaRequest), request);
+        ScopeRows scopeRows = scopeRowsOf(scopeSource.scopeOf(keyItem));
+        TokenProfileScopedRequestV2Dto scope = tokenProfileScopedRequest(scopeRows);
+        KeyScopedRequestV2Dto request = keyScoped(new KeyScopedRequestV2Dto(), keyItem, scope);
+        List<BaseAttribute> connectorDefinitions = checkedSchema(schemaRequest -> sendKeepingTheVerdict(
+                listing -> operationsApiClient.listSignAttributes(connectorInfo, listing), schemaRequest,
+                SIGN_SCHEMA_REFUSED), request);
+        assertNoProtectedValueEchoed(scopeRows, scope, connectorDefinitions);
         if (!isSignatureAlgorithmSupported(connectorDefinitions, selectedAlgorithm)) {
             throw new ValidationException(
                     "The signature attribute values or their combination are not supported by the key.");
