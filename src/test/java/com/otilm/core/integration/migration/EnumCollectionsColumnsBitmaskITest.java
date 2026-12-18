@@ -119,11 +119,10 @@ class EnumCollectionsColumnsBitmaskITest extends BaseMigrationTest {
                 .findByUuid(certificateRequest.getUuid())
                 .orElseThrow();
         Assertions
-                .assertEquals(
-                        Set
-                                .of(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.NON_REPUDIATION,
-                                        CertificateKeyUsage.KEY_ENCIPHERMENT),
-                        CertificateKeyUsage.convertBitMaskToSet(certificateRequest.getKeyUsage()));
+                .assertEquals(Set
+                        .of(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.NON_REPUDIATION,
+                                CertificateKeyUsage.KEY_ENCIPHERMENT),
+                        certificateRequest.getKeyUsage());
     }
 
     private static void simulateOldEnvironment(Context context, Certificate certificate1, Certificate certificate2,
