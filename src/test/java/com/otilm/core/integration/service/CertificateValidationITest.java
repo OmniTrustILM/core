@@ -1429,7 +1429,6 @@ public class CertificateValidationITest extends BaseSpringBootTest {
                         .build()
                         .getEncoded());
         crlService.getCurrentCrl(sameIssuerWithoutDeltaCrl, cert);
-        markStoredCrlDue(cert);
         stubCrlPoint(deltaPath,
                 anX509Crl(cert.getSubjectX500Principal(), issuerKeyPair.getPrivate())
                         .withCrlNumber(BigInteger.valueOf(4))
@@ -1445,6 +1444,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         ThrowingCallable applyDeltaThenRefreshInOneRequest = () -> runInOneRequest(() -> {
             crlService.getCurrentCrl(cert, cert);
             replaceStub(basePath, predatesDeltaCrl.getEncoded());
+            markStoredCrlDue(cert);
             crlService.getCurrentCrl(sameIssuerWithoutDeltaCrl, cert);
         });
 
