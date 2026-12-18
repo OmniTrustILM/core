@@ -2224,16 +2224,27 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
     @Test
     void testGetOrderList() throws Exception {
+        // given
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
+
+        // when
         ResponseEntity<OrderList> orders = acmeService
                 .listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
+
+        // then
         assertGetOrderList(orders);
+
+        // given
         order1.setStatus(OrderStatus.READY);
         order1.setExpires(Date.from(Instant.now().minus(1, ChronoUnit.DAYS)));
         acmeOrderRepository.save(order1);
+
+        // when
         acmeService.listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
+
+        // then
         AcmeAccount acmeAccount = acmeAccountRepository.findByUuid(order1.getAcmeAccountUuid()).orElseThrow();
-        Assertions.assertEquals(1, acmeAccount.getFailedOrders());
+        assertThat(acmeAccount.getFailedOrders()).isEqualTo(1);
     }
 
     @Test
@@ -2275,9 +2286,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     private void assertGetOrderList(ResponseEntity<OrderList> orders) {
-        // status code is 200
-        Assertions.assertEquals(HttpStatus.OK, orders.getStatusCode());
-        Assertions.assertNotNull(orders);
+        assertThat(orders).isNotNull();
+        assertThat(orders.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @ParameterizedTest
@@ -2777,24 +2787,19 @@ class AcmeServiceITest extends BaseSpringBootTest {
         try (var mockedContext = mockTxtRecords(STALE_DNS_VALIDATION_TOKEN)) {
             ResponseEntity<Challenge> response = validateChallenge(challenge);
 
-            Assertions.assertEquals(ChallengeStatus.INVALID, Objects.requireNonNull(response.getBody()).getStatus());
-            Assertions.assertEquals(Problem.INCORRECT_RESPONSE.getType(), response.getBody().getError().getType());
-            Assertions
-                    .assertTrue(response
-                            .getBody()
-                            .getError()
-                            .getDetail()
-                            .contains(AcmeConstants.DNS_ACME_PREFIX + "example.com"));
-            Assertions.assertFalse(response.getBody().getError().getDetail().contains(STALE_DNS_VALIDATION_TOKEN));
+            assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(ChallengeStatus.INVALID);
+            assertThat(response.getBody().getError().getType()).isEqualTo(Problem.INCORRECT_RESPONSE.getType());
+            assertThat(response.getBody().getError().getDetail())
+                    .contains(AcmeConstants.DNS_ACME_PREFIX + "example.com")
+                    .doesNotContain(STALE_DNS_VALIDATION_TOKEN);
 
             AcmeChallenge updatedChallenge = reload(challenge);
-            Assertions.assertEquals(ChallengeStatus.INVALID, updatedChallenge.getStatus());
-            Assertions.assertNull(updatedChallenge.getValidated());
-            Assertions.assertEquals(Problem.INCORRECT_RESPONSE, updatedChallenge.getErrorProblem());
-            Assertions.assertEquals(AuthorizationStatus.INVALID, updatedChallenge.getAuthorization().getStatus());
-            Assertions
-                    .assertEquals(OrderStatus.INVALID,
-                            acmeOrderRepository.findByOrderId("orderDns01Invalid").orElseThrow().getStatus());
+            assertThat(updatedChallenge.getStatus()).isEqualTo(ChallengeStatus.INVALID);
+            assertThat(updatedChallenge.getValidated()).isNull();
+            assertThat(updatedChallenge.getErrorProblem()).isEqualTo(Problem.INCORRECT_RESPONSE);
+            assertThat(updatedChallenge.getAuthorization().getStatus()).isEqualTo(AuthorizationStatus.INVALID);
+            assertThat(acmeOrderRepository.findByOrderId("orderDns01Invalid").orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.INVALID);
         }
     }
 
@@ -2930,11 +2935,10 @@ class AcmeServiceITest extends BaseSpringBootTest {
         ResponseEntity<Order> response = acmeService
                 .getOrder(ACME_PROFILE_NAME, "orderStaleGet", postAsGet(requestUri), requestUri, false);
 
-        Assertions.assertEquals(OrderStatus.INVALID, Objects.requireNonNull(response.getBody()).getStatus());
-        Assertions
-                .assertEquals(OrderStatus.INVALID,
-                        acmeOrderRepository.findByOrderId("orderStaleGet").orElseThrow().getStatus());
-        Assertions.assertEquals(failedOrdersBefore + 1, failedOrders(order));
+        assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(OrderStatus.INVALID);
+        assertThat(acmeOrderRepository.findByOrderId("orderStaleGet").orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.INVALID);
+        assertThat(failedOrders(order)).isEqualTo(failedOrdersBefore + 1);
     }
 
     /**
@@ -2973,13 +2977,11 @@ class AcmeServiceITest extends BaseSpringBootTest {
         ResponseEntity<Order> response = acmeService
                 .getOrder(ACME_PROFILE_NAME, "orderStaleChall2", postAsGet(requestUri), requestUri, false);
 
-        Assertions.assertEquals(OrderStatus.INVALID, Objects.requireNonNull(response.getBody()).getStatus());
-        Assertions
-                .assertEquals(AuthorizationStatus.INVALID,
-                        acmeAuthorizationRepository.findByAuthorizationId("authStaleChall2").orElseThrow().getStatus());
-        Assertions
-                .assertEquals(OrderStatus.INVALID,
-                        acmeOrderRepository.findByOrderId("orderStaleChall2").orElseThrow().getStatus());
+        assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(OrderStatus.INVALID);
+        assertThat(acmeAuthorizationRepository.findByAuthorizationId("authStaleChall2").orElseThrow().getStatus())
+                .isEqualTo(AuthorizationStatus.INVALID);
+        assertThat(acmeOrderRepository.findByOrderId("orderStaleChall2").orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.INVALID);
     }
 
     @Test
@@ -3123,20 +3125,24 @@ class AcmeServiceITest extends BaseSpringBootTest {
      */
     @Test
     void testGetOrder_settlesAnExpiredStaleOrderBeforeRefusingIt() throws Exception {
+        // given
         AcmeOrder order = orderLeftOpenBehindFailedAuthorization("orderStaleExpired", "authStaleExpired",
                 OrderStatus.READY);
         order.setExpires(new Date(System.currentTimeMillis() - 60_000));
         acmeOrderRepository.save(order);
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/order/orderStaleExpired");
 
-        AcmeProblemDocumentException refused = Assertions
-                .assertThrows(AcmeProblemDocumentException.class, () -> acmeService
-                        .getOrder(ACME_PROFILE_NAME, "orderStaleExpired", postAsGet(requestUri), requestUri, false));
+        // when
+        ThrowingCallable getExpiredOrder = () -> acmeService
+                .getOrder(ACME_PROFILE_NAME, "orderStaleExpired", postAsGet(requestUri), requestUri, false);
 
-        Assertions.assertEquals(Problem.MALFORMED.getType(), refused.getProblemDocument().getType());
-        Assertions
-                .assertEquals(OrderStatus.INVALID,
-                        acmeOrderRepository.findByOrderId("orderStaleExpired").orElseThrow().getStatus());
+        // then
+        assertThatThrownBy(getExpiredOrder)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertThat(refused.getProblemDocument().getType())
+                                .isEqualTo(Problem.MALFORMED.getType()));
+        assertThat(acmeOrderRepository.findByOrderId("orderStaleExpired").orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.INVALID);
     }
 
     /**
@@ -3227,13 +3233,14 @@ class AcmeServiceITest extends BaseSpringBootTest {
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
 
-        AcmeProblemDocumentException refused = Assertions
-                .assertThrows(AcmeProblemDocumentException.class,
-                        () -> acmeService
-                                .getAuthorization(ACME_PROFILE_NAME, "authInlineKey",
-                                        jwsObjectJSON.serializeFlattened(), requestUri, false));
+        ThrowingCallable getAuthorization = () -> acmeService
+                .getAuthorization(ACME_PROFILE_NAME, "authInlineKey", jwsObjectJSON.serializeFlattened(), requestUri,
+                        false);
 
-        Assertions.assertEquals(Problem.MALFORMED.getType(), refused.getProblemDocument().getType());
+        assertThatThrownBy(getAuthorization)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertThat(refused.getProblemDocument().getType())
+                                .isEqualTo(Problem.MALFORMED.getType()));
     }
 
     /**
@@ -3357,8 +3364,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
         ResponseEntity<Order> response = acmeService
                 .getOrder(ACME_PROFILE_NAME, "orderInvalidReport", postAsGet(requestUri), requestUri, false);
 
-        Assertions.assertEquals(HttpStatus.OK, response.getStatusCode());
-        Assertions.assertEquals(OrderStatus.INVALID, Objects.requireNonNull(response.getBody()).getStatus());
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(OrderStatus.INVALID);
     }
 
     /**

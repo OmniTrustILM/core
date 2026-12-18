@@ -255,8 +255,8 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         ResponseEntity<com.otilm.api.model.core.acme.Order> orderResponse = acmeService
                 .getOrder(ACME_PROFILE_NAME, order.orderId, createJws(null, orderPath, acmeAccountId),
                         new URI(orderPath), false);
-        Assertions.assertNotNull(orderResponse.getBody());
-        Assertions.assertEquals(OrderStatus.VALID, orderResponse.getBody().getStatus());
+        assertThat(orderResponse.getBody()).isNotNull();
+        assertThat(orderResponse.getBody().getStatus()).isEqualTo(OrderStatus.VALID);
 
         // ── Step 8: Certificate download ──────────────────────────────────────
         String certUrl = orderResponse.getBody().getCertificate();
@@ -265,8 +265,8 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         ResponseEntity<org.springframework.core.io.Resource> downloadResponse = acmeService
                 .downloadCertificate(ACME_PROFILE_NAME, certificateId, createJws(null, certificatePath, acmeAccountId),
                         new URI(certificatePath), false);
-        Assertions.assertEquals(200, downloadResponse.getStatusCode().value());
-        Assertions.assertNotNull(downloadResponse.getBody());
+        assertThat(downloadResponse.getStatusCode().value()).isEqualTo(200);
+        assertThat(downloadResponse.getBody()).isNotNull();
     }
 
     /**
@@ -309,9 +309,9 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         AcmeProfile reloadedAcmeProfile = acmeProfileRepository
                 .findByUuid(UUID.fromString(acmeProfile.getUuid()))
                 .orElseThrow();
-        Assertions
-                .assertEquals(UUID.fromString(raProfile2.getUuid()), reloadedAcmeProfile.getRaProfileUuid(),
-                        "ACME Profile ra_profile_uuid must be persisted to the database after updateRaProfile");
+        assertThat(reloadedAcmeProfile.getRaProfileUuid())
+                .as("ACME Profile ra_profile_uuid must be persisted to the database after updateRaProfile")
+                .isEqualTo(UUID.fromString(raProfile2.getUuid()));
 
         // ── Step 7: Place a new order on the same ACME account ─────────────────
         OrderAndId order2 = createAcmeOrder(acmeAccountId);
@@ -323,13 +323,13 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
 
         // ── Step 9: Assert certificate reflects the updated RA Profile ────────
         AcmeOrder acmeOrder = acmeOrderRepository.findByOrderId(order2.orderId).orElseThrow();
-        Assertions.assertNotNull(acmeOrder.getCertificateReferenceUuid(), "Issued certificate must not be null");
+        assertThat(acmeOrder.getCertificateReferenceUuid()).as("Issued certificate must not be null").isNotNull();
         Certificate certificate = certificateRepository
                 .findByUuid(acmeOrder.getCertificateReferenceUuid())
                 .orElseThrow();
-        Assertions
-                .assertEquals(UUID.fromString(raProfile2.getUuid()), certificate.getRaProfileUuid(),
-                        "Certificate should be issued under the updated RA Profile (" + RA_PROFILE_NAME_2 + ")");
+        assertThat(certificate.getRaProfileUuid())
+                .as("Certificate should be issued under the updated RA Profile (" + RA_PROFILE_NAME_2 + ")")
+                .isEqualTo(UUID.fromString(raProfile2.getUuid()));
     }
 
     @Test
@@ -457,7 +457,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
      * state in the database.
      */
     private void validateChallenge(OrderAndId order, String accountId) throws Exception {
-        Assertions.assertNotNull(order.order.getAuthorizations());
+        assertThat(order.order.getAuthorizations()).isNotNull();
         String authzUrl = order.order.getAuthorizations().getFirst();
         String authzId = authzUrl.substring(authzUrl.lastIndexOf('/') + 1);
 
@@ -466,7 +466,7 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
                 .getAuthorization(ACME_PROFILE_NAME, authzId, jws,
                         new URI("/acme/" + ACME_PROFILE_NAME + "/authz/" + authzId), false);
         Authorization authz = authzResponse.getBody();
-        Assertions.assertNotNull(authz);
+        assertThat(authz).isNotNull();
 
         Challenge httpChallenge = authz
                 .getChallenges()
@@ -496,8 +496,8 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         ResponseEntity<com.otilm.api.model.core.acme.Order> updatedOrder = acmeService
                 .getOrder(ACME_PROFILE_NAME, order.orderId, createJws(null, orderPath, accountId), new URI(orderPath),
                         false);
-        Assertions.assertNotNull(updatedOrder.getBody());
-        Assertions.assertEquals(OrderStatus.READY, updatedOrder.getBody().getStatus());
+        assertThat(updatedOrder.getBody()).isNotNull();
+        assertThat(updatedOrder.getBody().getStatus()).isEqualTo(OrderStatus.READY);
     }
 
     /**
