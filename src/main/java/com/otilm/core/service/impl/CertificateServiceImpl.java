@@ -1810,21 +1810,22 @@ public class CertificateServiceImpl
     @Transactional(rollbackFor = Exception.class)
     public UUID addCertificateRequestToExisting(UUID certificateUuid, ClientCertificateIssueRequestDto issueRequest)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
-        return attachCertificateRequest(certificateUuid, issueRequest, false);
+        String certificateRequest = issueRequest == null ? null : issueRequest.getRequest();
+        return attachCertificateRequest(certificateUuid, certificateRequest, issueRequest, false);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public UUID addSignedCertificateRequestToExisting(UUID certificateUuid,
+    public UUID addSignedCertificateRequestToExisting(UUID certificateUuid, String certificateRequest,
             ClientCertificateIssueRequestDto issueRequest)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
-        return attachCertificateRequest(certificateUuid, issueRequest, true);
+        return attachCertificateRequest(certificateUuid, certificateRequest, issueRequest, true);
     }
 
-    private UUID attachCertificateRequest(UUID certificateUuid, ClientCertificateIssueRequestDto issueRequest,
-            boolean signedWithNamedKeys)
+    private UUID attachCertificateRequest(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest, boolean signedWithNamedKeys)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
-        if (issueRequest == null || issueRequest.getRequest() == null || issueRequest.getRequest().isBlank()) {
+        if (issueRequest == null || certificateRequest == null || certificateRequest.isBlank()) {
             throw new CertificateRequestException(
                     "A certificate signing request is required to complete a registered certificate");
         }
@@ -1874,7 +1875,7 @@ public class CertificateServiceImpl
         CertificateTypeHandler handler = typeHandlerRegistry.require(certificate.getCertificateType().getCode());
         ParsedRequest request;
         try {
-            request = handler.readRequest(issueRequest.getRequest(), issueRequest.getFormat());
+            request = handler.readRequest(certificateRequest, issueRequest.getFormat());
         } catch (IllegalArgumentException | CertificateRequestException e) {
             throw new CertificateRequestException(
                     "Error when creating a Certificate Request from provided content for certificate with UUID "

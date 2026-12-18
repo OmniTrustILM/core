@@ -2398,7 +2398,7 @@ class KeyProviderV2AdapterTest {
         }
 
         @Test
-        void refusesDefinitions_echoingATokenValueStoredEncrypted() throws Exception {
+        void refusesDefinitions_whenTheyEchoATokenValueStoredEncrypted() throws Exception {
             // given
             var tokenPin = "4815162342";
             var pinRow = sealedRow("token-pin", tokenPin);

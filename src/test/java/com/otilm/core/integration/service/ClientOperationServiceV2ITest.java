@@ -6056,6 +6056,18 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
+        void leavesTheCallersRequestWithoutACsr_whenCompletedWithAKey() throws Exception {
+            // given
+            ClientCertificateIssueRequestDto completion = createKeyCompletionRequest(persistSigningKey());
+
+            // when
+            clientOperationService.issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid, completion);
+
+            // then
+            assertThat(completion.getRequest()).isEmpty();
+        }
+
+        @Test
         void signsTheRegisteredSubjectWithTheRequestedSignatureAttributes_whenCompletedWithAKey() throws Exception {
             // given
             CryptographicKey key = persistSigningKey();

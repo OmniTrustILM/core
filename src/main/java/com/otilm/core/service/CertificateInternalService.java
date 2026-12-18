@@ -113,11 +113,12 @@ public interface CertificateInternalService extends ResourceExtensionService {
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException;
 
     /**
-     * As {@link #addCertificateRequestToExisting}, for a CSR that was signed with the keys the request names: the CSR
-     * is linked to those keys, and the request's signature attributes are stored with it; the caller has them validated
-     * first.
+     * As {@link #addCertificateRequestToExisting}, for a CSR that was signed with the keys the request names, which
+     * carries none itself: the CSR is linked to those keys, and the request's signature attributes are stored with it;
+     * the caller has them validated first.
      */
-    UUID addSignedCertificateRequestToExisting(UUID certificateUuid, ClientCertificateIssueRequestDto issueRequest)
+    UUID addSignedCertificateRequestToExisting(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException;
 
     CertificateChainResponseDto getCertificateChain(SecuredUUID uuid, boolean withEndCertificate)

@@ -2583,14 +2583,15 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         // A request signed here derives from the resolved set, so it raises no warnings. Its issue attributes are
         // validated first, so the key signs nothing for a completion the authority refuses.
         List<String> requestAttributeWarnings = List.of();
+        String signedRequest = null;
         if (signsRequest) {
             mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
-            request.setRequest(signCompletionRequest(certificateType, raProfile.getUuid(), request));
+            signedRequest = signCompletionRequest(certificateType, raProfile.getUuid(), request);
         } else {
             requestAttributeWarnings = validateCompletionRequestAttributes(handler, request, raProfile);
             mergeAndValidateCompletionIssueAttributes(raProfile.getUuid(), request.getAttributes());
         }
-        UUID certificateRequestUuid = attachCompletionRequest(certificateUuid, request, signsRequest);
+        UUID certificateRequestUuid = attachCompletionRequest(certificateUuid, request, signedRequest);
         try {
             onRequestAttached.accept(certificateRequestUuid);
             // Persist the completion request-attribute values outside the CSR-attach transaction and its row lock
@@ -2691,10 +2692,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
     /** Attaches the completion CSR and its issue attributes to the registration in a transaction of their own. */
     private UUID attachCompletionRequest(UUID certificateUuid, ClientCertificateIssueRequestDto request,
-            boolean signedHere) throws NotFoundException {
+            String signedRequest) throws NotFoundException {
         try {
-            return signedHere
-                    ? certificateService.addSignedCertificateRequestToExisting(certificateUuid, request)
+            return signedRequest != null
+                    ? certificateService.addSignedCertificateRequestToExisting(certificateUuid, signedRequest, request)
                     : certificateService.addCertificateRequestToExisting(certificateUuid, request);
         } catch (CertificateRequestException | NoSuchAlgorithmException e) {
             throw new ValidationException(
