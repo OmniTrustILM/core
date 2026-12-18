@@ -8,8 +8,12 @@ import java.security.cert.CertificateException;
 
 public interface UserManagementInternalService extends ResourceExtensionService {
 
-    UserDetailDto updateUserInternal(String userUuid, UpdateUserRequestDto request, String certificateUuid,
-            String certificateFingerPrint) throws NotFoundException, CertificateException;
+    /**
+     * Updates the user's own profile. The user's groups and, unless the request names a new one, certificate are
+     * carried over from {@code user}; {@code groupUuids} in the request is ignored.
+     */
+    UserDetailDto updateUserInternal(UserDetailDto user, UpdateUserRequestDto request)
+            throws NotFoundException, CertificateException;
 
     /**
      * Assigns a role without consulting {@link com.otilm.core.security.authz.RoleAssignmentGuard}. Reserved for the
