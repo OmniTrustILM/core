@@ -33,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -168,7 +169,8 @@ class ScepServiceImplValidationStatusTest {
         when(finder.findCompleteIssuerPath(leaf)).thenReturn(List.of(buildStoredCertificate(root.certificate())));
         service.setIssuerPathFinder(finder);
         CertificateInternalService certificates = mock(CertificateInternalService.class);
-        when(certificates.getCertificateEntity(leaf.getSecuredUuid())).thenThrow(new AccessDeniedException("Denied"));
+        when(certificates.getCertificateEntity(argThat(id -> leaf.getUuid().equals(id.getValue()))))
+                .thenThrow(new AccessDeniedException("Denied"));
         service.setCertificateService(certificates);
 
         // when
