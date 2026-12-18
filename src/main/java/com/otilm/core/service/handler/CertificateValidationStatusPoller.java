@@ -135,9 +135,9 @@ public class CertificateValidationStatusPoller {
     }
 
     /**
-     * Recheck an apparent failure before delivery. A concurrent revalidation may already have cleared it. The scalar
-     * projection sees committed updates even when SCEP has the leaf managed in its transaction. Only a returned FAILED
-     * status still requires a complete, acceptable issuer path before delivery.
+     * Rechecks an apparent failure before delivery, since a concurrent revalidation may have cleared it. The scalar
+     * projection sees committed updates even when SCEP holds the leaf in its transaction. A returned FAILED still needs
+     * a complete, acceptable issuer path before delivery.
      */
     @Transactional(readOnly = true)
     public Optional<CertificateValidationStatus> resolveFailedLeafForDelivery(UUID uuid) {

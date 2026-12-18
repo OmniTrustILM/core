@@ -529,7 +529,6 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    /** A leaf issued by an intermediate under a trusted root, for a profile that sends the leaf alone. */
     private LeafUnderIntermediate storeLeafOnlyDeliveryUnderAnIntermediate(String rootName) throws Exception {
         scepProfile.setIncludeCaCertificate(false);
         scepProfile.setIncludeCaCertificateChain(false);

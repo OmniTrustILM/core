@@ -113,10 +113,9 @@ public class CrlServiceImpl implements CrlService {
      * those that waited find it stored.
      *
      * <p>
-     * A certificate the stored CRL lists stays revoked when its base or delta CRL is due and cannot be read, also when
-     * a wait ends first ({@link #throwUnlessStoredCrlLists}). After a failure the stored CRL is read again, and one
-     * stored meanwhile is used unless this validation read a delta CRL whose write failed, or was declined while the
-     * stored CRL was older.
+     * When a due CRL cannot be read, also when a wait ends first, {@link #throwUnlessStoredCrlLists} decides whether
+     * the stored CRL still answers. After a failure the stored CRL is read again, and one stored meanwhile is used
+     * unless this validation read a delta CRL whose write failed, or was declined while the stored CRL was older.
      */
     @Override
     @OutsideTransaction
@@ -249,10 +248,9 @@ public class CrlServiceImpl implements CrlService {
     }
 
     /**
-     * An unavailable update cannot establish a clean result or release an existing hold. Only a serial already listed
-     * as revoked can use the stored CRL without a current base or delta. A hold that only an expired base CRL lists
-     * proves nothing: the CA may have lifted it since, and a revocation found here moves the certificate to
-     * {@code REVOKED} for good.
+     * An unavailable update cannot establish a clean result, so the stored CRL answers only for a serial it lists, as
+     * revoked. A hold that only an expired base CRL lists stays inconclusive: the CA may have lifted it, and a
+     * revocation here moves the certificate to {@code REVOKED} for good.
      */
     private void throwUnlessStoredCrlLists(X509Certificate certificate, Crl crl, IOException refreshFailure)
             throws IOException {
