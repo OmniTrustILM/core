@@ -145,11 +145,9 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 @Service
@@ -499,7 +497,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         AcmeJwsRequest innerJws = new AcmeJwsRequest(jwsRequest.getJsonStringPayload());
         validateKey(jwsRequest.getJwsObject(), innerJws.getJwsObject());
-        validateRequestNoNonce(innerJws, acmeProfileName, requestUri, isRaProfileBased, false);
+        validateRequest(innerJws, acmeProfileName, requestUri, isRaProfileBased, false);
         KeyChange keyChange = AcmeJsonProcessor.getPayloadAsRequestObject(innerJws.getJwsObject(), KeyChange.class);
         if (keyChange.account() == null || keyChange.oldKey() == null) {
             throw AcmeJsonProcessor.malformedPayload();
@@ -678,13 +676,15 @@ public class AcmeServiceImpl implements AcmeExternalService {
     public ResponseEntity<Challenge> validateChallenge(String acmeProfileName, String challengeId, String requestJson,
             URI requestUri, boolean isRaProfileBased) throws AcmeProblemDocumentException {
         logger.debug("Validating Challenge with ID {}:", challengeId);
-        AcmeJwsRequest jwsRequest = readSignedRequest(requestJson, acmeProfileName, requestUri, isRaProfileBased,
-                false);
+        AcmeJwsRequest jwsRequest = parseSignedRequest(requestJson, acmeProfileName);
+        // a fetch only reads the challenge, so the profile's ban on new orders does not stop it
+        boolean fetch = isPostAsGet(jwsRequest);
+        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased, fetch);
         AcmeChallenge challenge = loadChallenge(challengeId);
         AcmeOrder order = challenge.getAuthorization().getOrder();
         requireOwnership(jwsRequest, order.getAcmeAccount());
         validateAccount(order.getAcmeAccount());
-        if (isPostAsGet(jwsRequest)) {
+        if (fetch) {
             logger
                     .debug("Challenge {} is fetched with a POST-as-GET request, returning its current state",
                             challengeId);
@@ -1763,18 +1763,13 @@ public class AcmeServiceImpl implements AcmeExternalService {
     }
 
     /**
+     * Checks the URL, the signature and the profile of a request. Its nonce is used up before the endpoint is called,
+     * by {@code AcmeNonceRequestBodyAdvice}.
+     *
      * @param readOnly whether the request only reads what the account already has; such a request is not stopped by the
      * profile's ban on new orders
      */
     private void validateRequest(AcmeJwsRequest acmeJwsRequest, String acmeProfileName, URI requestUri,
-            boolean isRaProfileBased, boolean readOnly) throws AcmeProblemDocumentException {
-        validateRequestNoNonce(acmeJwsRequest, acmeProfileName, requestUri, isRaProfileBased, readOnly);
-
-        // Validate JWS Header for Nonce if it has the correct value
-        validateNonce(acmeJwsRequest.getJwsHeader().getCustomParam("nonce"));
-    }
-
-    private void validateRequestNoNonce(AcmeJwsRequest acmeJwsRequest, String acmeProfileName, URI requestUri,
             boolean isRaProfileBased, boolean readOnly) throws AcmeProblemDocumentException {
         if (acmeJwsRequest.getJwsHeader() == null) {
             logger.error("JWS header is missing or malformed");
@@ -1822,30 +1817,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
     private static AcmeProblemDocumentException accountOfAnotherProfile() {
         return new AcmeProblemDocumentException(HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED,
                 "The account does not belong to the profile in the request URL");
-    }
-
-    /**
-     * Uses up the nonce of the request: a nonce is accepted once, and only before it expires (RFC 8555, section 6.5).
-     * The refusal carries a fresh nonce, issued in its own transaction so that it outlives the refused request.
-     */
-    private void validateNonce(Object nonce) throws AcmeProblemDocumentException {
-        if (nonce == null) {
-            logger.error("Nonce is not found in the request");
-            throw badNonce();
-        }
-        if (!acmeNonceWriter.consume(nonce.toString())) {
-            logger.debug("Nonce is unknown, already used or expired");
-            throw badNonce();
-        }
-    }
-
-    private AcmeProblemDocumentException badNonce() {
-        TransactionTemplate ownTransaction = new TransactionTemplate(transactionManager);
-        ownTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        Map<String, String> freshNonce = Map
-                .of(AcmeConstants.NONCE_HEADER_NAME, ownTransaction.execute(status -> acmeNonceWriter.issue()));
-        return new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, new ProblemDocument(Problem.BAD_NONCE),
-                freshNonce);
     }
 
     /**
@@ -1956,13 +1927,18 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
     private AcmeJwsRequest readSignedRequest(String requestJson, String acmeProfileName, URI requestUri,
             boolean isRaProfileBased, boolean readOnly) throws AcmeProblemDocumentException {
+        AcmeJwsRequest jwsRequest = parseSignedRequest(requestJson, acmeProfileName);
+        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased, readOnly);
+        return jwsRequest;
+    }
+
+    private static AcmeJwsRequest parseSignedRequest(String requestJson, String acmeProfileName)
+            throws AcmeProblemDocumentException {
         if (requestJson == null || requestJson.isEmpty()) {
             logger.error("Request has no JWS body for profile: {}", acmeProfileName);
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED);
         }
-        AcmeJwsRequest jwsRequest = new AcmeJwsRequest(requestJson);
-        validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased, readOnly);
-        return jwsRequest;
+        return new AcmeJwsRequest(requestJson);
     }
 
     /** A POST-as-GET request is signed like any other and carries an empty payload (RFC 8555 section 6.3). */

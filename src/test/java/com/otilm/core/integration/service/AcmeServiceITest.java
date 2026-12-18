@@ -54,7 +54,6 @@ import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeAuthorization;
 import com.otilm.core.dao.entity.acme.AcmeChallenge;
-import com.otilm.core.dao.entity.acme.AcmeNonce;
 import com.otilm.core.dao.entity.acme.AcmeOrder;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.repository.AcmeProfileRepository;
@@ -79,7 +78,6 @@ import com.otilm.core.service.acme.ChallengeValidationResult;
 import com.otilm.core.service.acme.impl.AcmeServiceImpl;
 import com.otilm.core.service.v2.impl.ClientOperationServiceImpl;
 import com.otilm.core.service.writer.AcmeChallengeWriter;
-import com.otilm.core.service.writer.AcmeNonceWriter;
 import com.otilm.core.service.writer.AcmeOrderWriter;
 import com.otilm.core.util.AcmeCommonHelper;
 import com.otilm.core.util.AcmePublicKeyProcessor;
@@ -109,11 +107,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -141,9 +134,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.orm.jpa.EntityManagerHolder;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -213,12 +204,6 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private AcmeChallengeWriter acmeChallengeWriter;
-
-    @Autowired
-    private AcmeNonceWriter acmeNonceWriter;
-
-    @Autowired
-    private PlatformTransactionManager transactionManager;
 
     @Autowired
     private AcmeOrderWriter acmeOrderWriter;
@@ -3417,94 +3402,6 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void refusesWithBadNonceAndAFreshNonce_whenANonceIsReplayed() throws Exception {
-        // given
-        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
-        String request = postAsGet(requestUri);
-        acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
-
-        // when
-        ThrowingCallable replay = () -> acmeService
-                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
-
-        // then
-        assertThatThrownBy(replay)
-                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, this::assertRefusedAsBadNonce);
-    }
-
-    @Test
-    void keepsTheFreshNonce_whenTheRefusedRequestRollsBack() throws Exception {
-        // given
-        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
-        String request = postAsGet(requestUri);
-        acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
-        TransactionTemplate requestTransaction = new TransactionTemplate(transactionManager);
-
-        // when
-        AcmeProblemDocumentException refused = requestTransaction.execute(status -> {
-            status.setRollbackOnly();
-            try {
-                acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
-                return null;
-            } catch (AcmeProblemDocumentException e) {
-                return e;
-            } catch (NotFoundException e) {
-                throw new IllegalStateException(e);
-            }
-        });
-
-        // then
-        assertThat(refused).isNotNull();
-        assertRefusedAsBadNonce(refused);
-    }
-
-    @Test
-    void refusesWithBadNonce_whenTheNonceHasExpired() throws Exception {
-        // given
-        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
-        String expiredNonce = saveNonceExpiredAMinuteAgo();
-        String request = signedWithAccountKeyAs(BASE_URI + ACME_PROFILE_NAME + "/acct/" + ACME_ACCOUNT_ID_VALID,
-                expiredNonce, "", requestUri);
-
-        // when
-        ThrowingCallable getOrder = () -> acmeService
-                .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, request, requestUri, false);
-
-        // then
-        assertThatThrownBy(getOrder)
-                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, this::assertRefusedAsBadNonce);
-    }
-
-    @Test
-    void acceptsANonceOnce_whenTwoRequestsUseItAtTheSameTime() throws Exception {
-        // given
-        String nonce = AcmeTestUtil.saveFreshNonce(acmeNonceRepository);
-        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
-        CountDownLatch firstConsumed = new CountDownLatch(1);
-        ExecutorService executor = Executors.newFixedThreadPool(2);
-
-        // when
-        Future<Boolean> first = executor.submit(() -> transaction.execute(status -> {
-            boolean consumed = acmeNonceWriter.consume(nonce);
-            firstConsumed.countDown();
-            sleepQuietly(500);
-            return consumed;
-        }));
-        Future<Boolean> second = executor.submit(() -> {
-            firstConsumed.await(10, TimeUnit.SECONDS);
-            return transaction.execute(status -> acmeNonceWriter.consume(nonce));
-        });
-
-        // then
-        try {
-            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
-                    .containsExactly(true, false);
-        } finally {
-            executor.shutdownNow();
-        }
-    }
-
-    @Test
     void refusesAsUnauthorized_whenAnotherAccountRevokesARevokedCertificate() throws Exception {
         // given
         otherAccount();
@@ -3698,6 +3595,41 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void returnsTheChallenge_whenItIsFetchedWhileNewOrdersAreDisabled() throws Exception {
+        // given
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderFetchBan"), "authFetchBan",
+                "challengeFetchBan", "tokenFetchBan");
+        disableNewOrders();
+        URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/chall/" + challenge.getChallengeId());
+        String postAsGetFetch = postAsGet(requestUri);
+
+        // when
+        ResponseEntity<Challenge> response = acmeService
+                .validateChallenge(ACME_PROFILE_NAME, challenge.getChallengeId(), postAsGetFetch, requestUri, false);
+
+        // then
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @Test
+    void refusesAsUserActionRequired_whenAChallengeIsValidatedWhileNewOrdersAreDisabled() throws Exception {
+        // given
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderValidateBan"), "authValidateBan",
+                "challengeValidateBan", "tokenValidateBan");
+        disableNewOrders();
+
+        // when
+        ThrowingCallable validate = () -> validateChallenge(challenge);
+
+        // then
+        assertThatThrownBy(validate)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.USER_ACTION_REQUIRED));
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @Test
     void leavesInvalidOrdersOutOfTheOrdersList() throws Exception {
         // given
         order1.setStatus(OrderStatus.READY);
@@ -3821,6 +3753,12 @@ class AcmeServiceITest extends BaseSpringBootTest {
     private static void assertRefusedWith(AcmeProblemDocumentException refused, HttpStatus status, Problem problem) {
         assertThat(refused.getHttpStatusCode()).isEqualTo(status.value());
         assertThat(refused.getProblemDocument().getType()).isEqualTo(problem.getType());
+    }
+
+    private void disableNewOrders() {
+        AcmeProfile acmeProfile = acmeProfileRepository.findByName(ACME_PROFILE_NAME).orElseThrow();
+        acmeProfile.setDisableNewOrders(true);
+        acmeProfileRepository.save(acmeProfile);
     }
 
     private void setFixtureAccountStatus(AccountStatus status) {
@@ -4272,32 +4210,9 @@ class AcmeServiceITest extends BaseSpringBootTest {
                         named("an instant from before the Gregorian calendar", "1500-03-10T12:00:00Z"));
     }
 
-    private String saveNonceExpiredAMinuteAgo() {
-        AcmeNonce expired = new AcmeNonce();
-        expired.setNonce("expired-nonce-" + UUID.randomUUID());
-        expired.setCreated(Date.from(Instant.now().minus(61, ChronoUnit.MINUTES)));
-        expired.setExpires(Date.from(Instant.now().minus(1, ChronoUnit.MINUTES)));
-        acmeNonceRepository.save(expired);
-        return expired.getNonce();
-    }
-
-    private void assertRefusedAsBadNonce(AcmeProblemDocumentException refused) {
-        assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.BAD_NONCE);
-        String freshNonce = refused.getAdditionalHeaders().get(AcmeConstants.NONCE_HEADER_NAME);
-        assertThat(acmeNonceRepository.findByNonce(freshNonce)).isPresent();
-    }
-
     private static MockHttpServletRequest currentRequest() {
         return (MockHttpServletRequest) ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes())
                 .getRequest();
-    }
-
-    private static void sleepQuietly(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 
 }

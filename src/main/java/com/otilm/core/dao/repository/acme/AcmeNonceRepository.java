@@ -21,7 +21,7 @@ public interface AcmeNonceRepository extends SecurityFilterRepository<AcmeNonce,
      */
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM acme_nonce n WHERE n.expires < :expires")
-    Long deleteByExpiresBefore(@Param("expires") Date expires);
+    int deleteByExpiresBefore(@Param("expires") Date expires);
 
     /**
      * Deletes the nonce if it has not expired yet.
