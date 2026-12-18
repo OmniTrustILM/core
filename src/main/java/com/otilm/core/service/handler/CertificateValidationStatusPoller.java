@@ -5,6 +5,7 @@ import com.otilm.api.model.core.certificate.CertificateValidationCheck;
 import com.otilm.api.model.core.certificate.CertificateValidationCheckDto;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
 import com.otilm.core.util.MetaDefinitions;
 import java.util.EnumMap;
 import java.util.Map;
@@ -134,17 +135,18 @@ public class CertificateValidationStatusPoller {
 
     /**
      * Recheck an apparent failure before delivery. A concurrent revalidation may already have cleared it. The scalar
-     * projection sees committed updates even when SCEP has the leaf managed in its transaction.
+     * projection sees committed updates even when SCEP has the leaf managed in its transaction. Only a returned FAILED
+     * status still requires a complete, acceptable issuer path before delivery.
      */
     @Transactional(readOnly = true)
-    public boolean canDeliverAfterValidationFailure(UUID uuid) {
+    public Optional<CertificateValidationStatus> resolveFailedLeafForDelivery(UUID uuid) {
         return certificateRepository
                 .findIssuedLeafValidation(uuid)
-                .map(leaf -> leaf.status() == CertificateValidationStatus.VALID
+                .filter(leaf -> leaf.status() == CertificateValidationStatus.VALID
                         || leaf.status() == CertificateValidationStatus.EXPIRING
                         || (leaf.status() == CertificateValidationStatus.FAILED && leaf.checks() != null
                                 && isRevocationOnlyFailure(leaf.checks())))
-                .orElse(false);
+                .map(IssuedLeafValidation::status);
     }
 
     private boolean isRevocationOnlyFailure(String json) {

@@ -16,6 +16,7 @@ import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1OctetString;
@@ -29,6 +30,9 @@ import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -107,13 +111,40 @@ class CaPubsBuilderTest {
         assertThat(caPubs).hasSize(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsDelivery_whenInconclusiveLeafHasNoCompleteChain(boolean partial) throws Exception {
+        // given
+        PkiFixtures.Ca intermediate = PkiFixtures.intermediateCa(ROOT_CA, "CN=caPubs intermediate");
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.FAILED,
+                PkiFixtures.clientCertificate(intermediate));
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.FAILED))
+                .thenReturn(CertificateValidationStatus.FAILED);
+        when(validationStatusPoller.resolveFailedLeafForDelivery(leaf.getUuid()))
+                .thenReturn(Optional.of(CertificateValidationStatus.FAILED));
+        CertificateDetail issuer = buildCertificateDto(CertificateValidationStatus.VALID);
+        issuer.setCertificateContent(encode(intermediate.certificate()));
+        if (partial) {
+            stubIssuers(issuer);
+        } else {
+            stubIssuers();
+        }
+
+        // when
+        ThrowingCallable build = () -> caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThatThrownBy(build).isInstanceOf(CmpCrmfValidationException.class);
+    }
+
     @Test
     void rejectsFailedIssuer_whenLeafRevocationIsInconclusive() throws Exception {
         // given
         Certificate leaf = buildLeafCertificate(CertificateValidationStatus.NOT_CHECKED);
         when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.NOT_CHECKED))
                 .thenReturn(CertificateValidationStatus.FAILED);
-        when(validationStatusPoller.canDeliverAfterValidationFailure(leaf.getUuid())).thenReturn(true);
+        when(validationStatusPoller.resolveFailedLeafForDelivery(leaf.getUuid()))
+                .thenReturn(Optional.of(CertificateValidationStatus.FAILED));
         CertificateDetail issuer = buildCertificateDto(CertificateValidationStatus.FAILED);
         stubIssuers(issuer);
 
@@ -162,6 +193,23 @@ class CaPubsBuilderTest {
                 .hasMessageContaining("Status: Not checked");
         verify(validationStatusPoller).resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.VALID);
         verifyNoMoreInteractions(validationStatusPoller);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = CertificateValidationStatus.class, names = {"VALID", "EXPIRING"})
+    void allowsMissingIssuers_whenLeafRecoveredBeforeDelivery(CertificateValidationStatus current) throws Exception {
+        // given
+        Certificate leaf = buildLeafCertificate(CertificateValidationStatus.FAILED);
+        when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.FAILED))
+                .thenReturn(CertificateValidationStatus.FAILED);
+        when(validationStatusPoller.resolveFailedLeafForDelivery(leaf.getUuid())).thenReturn(Optional.of(current));
+        stubIssuers();
+
+        // when
+        List<CMPCertificate> caPubs = caPubsBuilder.build(TID, PKIBody.TYPE_INIT_REQ, leaf);
+
+        // then
+        assertThat(caPubs).isEmpty();
     }
 
     @Test

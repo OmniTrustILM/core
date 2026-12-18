@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.cmp.CMPCertificate;
@@ -113,10 +114,13 @@ public class CaPubsBuilder {
                         Objects
                                 .requireNonNullElse(leafCertificate.getValidationStatus(),
                                         CertificateValidationStatus.NOT_CHECKED));
-        // Delivery can proceed when only the leaf's own revocation check was inconclusive.
-        boolean tolerateLeafStatus = leafStatus == CertificateValidationStatus.NOT_CHECKED
-                || (leafStatus == CertificateValidationStatus.FAILED
-                        && validationStatusPoller.canDeliverAfterValidationFailure(leafCertificate.getUuid()));
+        boolean tolerateLeafStatus = leafStatus == CertificateValidationStatus.NOT_CHECKED;
+        if (leafStatus == CertificateValidationStatus.FAILED) {
+            Optional<CertificateValidationStatus> current = validationStatusPoller
+                    .resolveFailedLeafForDelivery(leafCertificate.getUuid());
+            tolerateLeafStatus = current.isPresent();
+            leafStatus = current.orElse(leafStatus);
+        }
         requireAcceptable(tid, bodyType, leafCertificateSerialNumber, leafCertificate.getUuid().toString(),
                 leafCertificate.getFingerprint(), leafStatus, tolerateLeafStatus);
 
@@ -126,7 +130,7 @@ public class CaPubsBuilder {
             caChain = certificateService.getIssuerChainFromInventory(leafCertificate.getSecuredUuid());
         } catch (NotFoundException e) {
             log.error("TID={}, SN={} | CA chain is empty (not found)", tid, leafCertificateSerialNumber);
-            return certificateChain;
+            caChain = List.of();
         } catch (InventoryIssuerPathFinder.SearchLimitException e) {
             log.warn("TID={}, SN={} | {}", tid, leafCertificateSerialNumber, e.getMessage());
             throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
@@ -173,6 +177,12 @@ public class CaPubsBuilder {
             casBelow = CaIssuerCheck.casBelowNext(caCertificate, casBelow);
             certificateChain.add(caCertificate);
             signedCertificate = caCertificate;
+        }
+        // caPubs is optional unless delivery depends on the leaf's revocation-only exception.
+        if (leafStatus == CertificateValidationStatus.FAILED
+                && (signedCertificate == null || !CaIssuerCheck.signed(signedCertificate, signedCertificate))) {
+            throw new CmpCrmfValidationException(tid, bodyType, PKIFailureInfo.systemFailure,
+                    "SN=%s | Issued certificate has no complete issuer chain".formatted(leafCertificateSerialNumber));
         }
         String nameRefusal = leaf == null ? null : CaIssuerCheck.nameConstraintRefusalOf(leaf, certificateChain);
         if (nameRefusal != null) {

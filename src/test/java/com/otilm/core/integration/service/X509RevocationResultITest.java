@@ -332,6 +332,27 @@ class X509RevocationResultITest extends BaseSpringBootTest {
     }
 
     @Test
+    void rejectsChain_whenPreviouslyRevokedRootCrlIsUnavailable() throws Exception {
+        // given
+        Ca root = PkiFixtures.rootCa("Revoked offline root", RevocationSources.crl(baseUrl + "/unavailable"));
+        Certificate storedRoot = trust(root);
+        Certificate leaf = store(PkiFixtures.clientCertificate(root));
+        storedRoot.setState(CertificateState.REVOKED);
+        storedRoot.setValidationStatus(REVOKED);
+        repository.save(storedRoot);
+
+        // when
+        CertificateValidationResultDto result = certificateService
+                .getCertificateValidationResult(leaf.getSecuredUuid());
+
+        // then
+        assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(INVALID);
+        assertThat(result.getResultStatus()).isEqualTo(INVALID);
+        assertThat(repository.findByUuid(storedRoot.getUuid()).orElseThrow().getState())
+                .isEqualTo(CertificateState.REVOKED);
+    }
+
+    @Test
     void rejectsChain_whenTrustedRootListsItselfAsRevoked() throws Exception {
         // given
         Ca root = PkiFixtures.rootCa("Revoked root", RevocationSources.crl(baseUrl + "/root"));

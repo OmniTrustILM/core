@@ -91,6 +91,7 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
@@ -384,7 +385,7 @@ public class ScepServiceImpl implements ScepExternalService {
 
         setRecipient(scepCaCertificate.getCertificateContent().getContent());
         try {
-            this.caCertificateChain = loadCertificateChain(scepCaCertificate, false);
+            this.caCertificateChain = loadCertificateChain(scepCaCertificate, true);
         } catch (NotFoundException e) {
             throw new ScepException("Failed to load certificate chain of SCEP profile CA certificate");
         }
@@ -930,56 +931,52 @@ public class ScepServiceImpl implements ScepExternalService {
         return scepResponse;
     }
 
-    private List<X509Certificate> loadCertificateChain(Certificate leafCertificate, boolean freshlyIssued)
+    private List<X509Certificate> loadCertificateChain(Certificate certificate, boolean includeLeaf)
             throws ScepException, NotFoundException {
-        ArrayList<X509Certificate> certificateChain = new ArrayList<>();
-        String leafUuid = leafCertificate.getUuid().toString();
-        for (CertificateDetail certificate : certificateService
-                .getCertificateChain(leafCertificate.getSecuredUuid(), true)
+        List<X509Certificate> chain = new ArrayList<>();
+        for (CertificateDetail ca : certificateService
+                .getCertificateChain(certificate.getSecuredUuid(), includeLeaf)
                 .getCertificates()) {
-            boolean isFreshlyIssuedLeaf = freshlyIssued && certificate.getUuid().equals(leafUuid);
-            checkCertificateValidity(certificate, isFreshlyIssuedLeaf);
-            try {
-                certificateChain.add(CertificateUtil.parseCertificate(certificate.getCertificateContent()));
-            } catch (CertificateException e) {
-                // This should not happen
-                throw new IllegalArgumentException(
-                        "Failed to parse certificate content: " + certificate.getCertificateContent());
-            }
+            checkCertificateValidity(ca, false);
+            chain.add(parseResponseCertificate(ca.getCertificateContent()));
         }
-
-        return certificateChain;
+        return chain;
     }
 
     private List<X509Certificate> getIssuedCertificateChain(Certificate certificate)
             throws ScepException, NotFoundException {
-        if (!this.scepProfile.isIncludeCaCertificateChain() && !this.scepProfile.isIncludeCaCertificate()) {
+        CertificateValidationStatus status = checkCertificateValidity(certificate.mapToChainDto(), true);
+        boolean includeChain = scepProfile.isIncludeCaCertificateChain();
+        boolean includeCa = includeChain || scepProfile.isIncludeCaCertificate();
+        List<X509Certificate> chain = new ArrayList<>();
+        chain.add(parseResponseCertificate(certificate.getCertificateContent().getContent()));
+        if (status == CertificateValidationStatus.FAILED) {
+            // The profile CA and the actual issuer can differ. Check the entire path even for a leaf-only response.
+            List<Certificate> issuers;
             try {
-                CertificateValidationStatus status = checkCertificateValidity(certificate.mapToDto(), true);
-                // The profile CA and the actual issuer can differ, even in a leaf-only response.
-                if (status == CertificateValidationStatus.FAILED
-                        && !issuerPathFinder.hasCompleteIssuerPath(certificate)) {
-                    throw new ScepException("Issued certificate has no acceptable issuer chain", FailInfo.BAD_REQUEST);
-                }
-
-                return List.of(CertificateUtil.parseCertificate(certificate.getCertificateContent().getContent()));
+                issuers = issuerPathFinder.findCompleteIssuerPath(certificate);
             } catch (InventoryIssuerPathFinder.SearchLimitException e) {
                 throw new ScepException("Could not verify the issued certificate's issuer chain", FailInfo.BAD_REQUEST);
-            } catch (CertificateException e) {
-                // This should not happen
-                throw new IllegalArgumentException(
-                        "Failed to parse certificate content: " + certificate.getCertificateContent().getContent());
             }
+            if (issuers.isEmpty()) {
+                throw new ScepException("Issued certificate has no acceptable issuer chain", FailInfo.BAD_REQUEST);
+            }
+            if (includeCa) {
+                for (Certificate issuer : issuers) {
+                    chain.add(parseResponseCertificate(issuer.getCertificateContent().getContent()));
+                }
+            }
+        } else if (includeCa) {
+            chain.addAll(loadCertificateChain(certificate, false));
         }
+        return includeChain ? chain : chain.subList(0, Math.min(2, chain.size()));
+    }
 
-        logger.debug("Building the certificate chain for the response message");
-        // certificate is the freshly-issued end-entity cert (leaf); tolerate its transient
-        // NOT_CHECKED but require the CA / issuer entries to be already validated.
-        var certificateChain = loadCertificateChain(certificate, true);
-        if (this.scepProfile.isIncludeCaCertificateChain()) {
-            return certificateChain;
-        } else {
-            return certificateChain.subList(0, Math.min(2, certificateChain.size()));
+    private static X509Certificate parseResponseCertificate(String content) throws ScepException {
+        try {
+            return CertificateUtil.parseCertificate(content);
+        } catch (CertificateException e) {
+            throw new ScepException("Unable to parse certificate", e, FailInfo.BAD_REQUEST);
         }
     }
 
@@ -1572,12 +1569,16 @@ public class ScepServiceImpl implements ScepExternalService {
         CertificateValidationStatus validationStatus = freshlyIssuedLeaf
                 ? validationStatusPoller.resolveOrKeep(certificate)
                 : certificate.getValidationStatus();
+        if (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.FAILED) {
+            Optional<CertificateValidationStatus> current = validationStatusPoller
+                    .resolveFailedLeafForDelivery(UUID.fromString(certificate.getUuid()));
+            if (current.isPresent()) {
+                return current.get();
+            }
+        }
         boolean acceptable = validationStatus == CertificateValidationStatus.VALID
                 || validationStatus == CertificateValidationStatus.EXPIRING
-                || (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED)
-                || (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.FAILED
-                        && validationStatusPoller
-                                .canDeliverAfterValidationFailure(UUID.fromString(certificate.getUuid())));
+                || (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED);
         if (!acceptable) {
             throw new ScepException(
                     String

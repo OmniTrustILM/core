@@ -142,37 +142,38 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
         // given
         Certificate leaf = storeFailedLeaf(false, CertificateState.ISSUED, CertificateSubjectType.END_ENTITY);
         UUID uuid = leaf.getUuid();
-        assertThat(poller.resolveOrKeep(uuid, leaf.getValidationStatus()))
-                .isEqualTo(CertificateValidationStatus.FAILED);
+
+        // when
+        CertificateValidationStatus initial = poller.resolveOrKeep(uuid, leaf.getValidationStatus());
         CompletableFuture.runAsync(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             Certificate revalidated = certificateRepository.findByUuid(uuid).orElseThrow();
             revalidated.setValidationStatus(current);
             revalidated.setCertificateValidationResult(null);
         })).join();
-
-        // when
-        boolean deliverable = poller.canDeliverAfterValidationFailure(uuid);
+        Optional<CertificateValidationStatus> delivery = poller.resolveFailedLeafForDelivery(uuid);
 
         // then
-        assertThat(deliverable).isEqualTo(expected);
+        assertThat(initial).isEqualTo(CertificateValidationStatus.FAILED);
+        assertThat(delivery).isEqualTo(expected ? Optional.of(current) : Optional.empty());
     }
 
     @Test
     void rejectsDelivery_whenCallerHasArchivedTheLeafInItsTransaction() {
         // given
         Certificate leaf = storeFailedLeaf(false, CertificateState.ISSUED, CertificateSubjectType.END_ENTITY);
-        assertThat(poller.canDeliverAfterValidationFailure(leaf.getUuid())).isTrue();
         TransactionTemplate caller = new TransactionTemplate(transactionManager);
 
         // when
-        Boolean deliverable = caller.execute(status -> {
+        Optional<CertificateValidationStatus> initial = poller.resolveFailedLeafForDelivery(leaf.getUuid());
+        Optional<CertificateValidationStatus> delivery = caller.execute(status -> {
             requestEntityManager.find(Certificate.class, leaf.getUuid()).setArchived(true);
             requestEntityManager.flush();
-            return poller.canDeliverAfterValidationFailure(leaf.getUuid());
+            return poller.resolveFailedLeafForDelivery(leaf.getUuid());
         });
 
         // then
-        assertThat(deliverable).isFalse();
+        assertThat(initial).contains(CertificateValidationStatus.FAILED);
+        assertThat(delivery).isEmpty();
     }
 
     @ParameterizedTest

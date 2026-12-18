@@ -70,10 +70,10 @@ class CertificateValidationStatusPollerTest {
         when(certificateRepository.findIssuedLeafValidation(uuid)).thenReturn(Optional.of(failed));
 
         // when
-        boolean deliverable = poller.canDeliverAfterValidationFailure(uuid);
+        Optional<CertificateValidationStatus> delivery = poller.resolveFailedLeafForDelivery(uuid);
 
         // then
-        assertThat(deliverable).isEqualTo(expected);
+        assertThat(delivery).isEqualTo(expected ? Optional.of(CertificateValidationStatus.FAILED) : Optional.empty());
     }
 
     @ParameterizedTest
@@ -85,10 +85,10 @@ class CertificateValidationStatusPollerTest {
         when(certificateRepository.findIssuedLeafValidation(uuid)).thenReturn(Optional.of(failed));
 
         // when
-        boolean deliverable = poller.canDeliverAfterValidationFailure(uuid);
+        Optional<CertificateValidationStatus> delivery = poller.resolveFailedLeafForDelivery(uuid);
 
         // then
-        assertThat(deliverable).isFalse();
+        assertThat(delivery).isEmpty();
     }
 
     @Test

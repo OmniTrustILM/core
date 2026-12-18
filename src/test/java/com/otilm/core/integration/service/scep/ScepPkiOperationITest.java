@@ -424,6 +424,34 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         assertThat(stored.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsDelivery_whenIncludedIssuerBecomesIneligibleAfterLeafValidation(boolean revoked) throws Exception {
+        // given
+        scepProfile.setIncludeCaCertificate(true);
+        scepProfile.setIncludeCaCertificateChain(false);
+        scepProfileRepository.save(scepProfile);
+        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(PkiFixtures.rootCa("SCEP issuer"));
+        X509CertificateEntity issuer = X509CertificateEntity
+                .from(certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow());
+        if (revoked) {
+            issuer.setState(CertificateState.REVOKED);
+        } else {
+            issuer.setTrustedCa(false);
+        }
+        certificateRepository.save(issuer);
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+    }
+
     @Test
     void rejectsDelivery_whenOmittedIssuerFailedAfterLeafValidation() throws Exception {
         // given

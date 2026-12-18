@@ -5,6 +5,7 @@ import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
 import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.certificate.X509CertificateDetail;
 import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
@@ -15,6 +16,7 @@ import com.otilm.core.service.cmp.configurations.ConfigurationContext;
 import com.otilm.core.service.cmp.message.CmpTransactionService;
 import com.otilm.core.service.cmp.message.protection.ProtectionStrategy;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
+import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.SecretLeakProbe;
 import java.math.BigInteger;
 import java.security.KeyPair;
@@ -24,6 +26,7 @@ import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -140,9 +143,22 @@ class PollReqMessageHandlerTest {
         // given
         configuration = configurationWithMockedProtection();
         Certificate certificate = certificateInState(CertificateState.ISSUED);
-        certificate.setCertificateContent(certificateContentWithRealPem());
+        PkiFixtures.Ca root = PkiFixtures.rootCa("CN=Poll issuer");
+        CertificateContent content = new CertificateContent();
+        content.setContent(Base64.getEncoder().encodeToString(PkiFixtures.clientCertificate(root).getEncoded()));
+        certificate.setCertificateContent(content);
         certificate.setValidationStatus(CertificateValidationStatus.FAILED);
-        wireFailedLeafValidation(certificate, true);
+        X509CertificateDetail issuer = new X509CertificateDetail();
+        issuer.setUuid(UUID.randomUUID().toString());
+        issuer.setCertificateContent(Base64.getEncoder().encodeToString(root.certificate().getEncoded()));
+        issuer.setValidationStatus(CertificateValidationStatus.VALID);
+        issuer.setTrustedCa(true);
+        CertificateInternalService inventory = wireFailedLeafValidation(certificate, true);
+        Mockito
+                .when(inventory
+                        .getIssuerChainFromInventory(
+                                Mockito.argThat(id -> certificate.getUuid().equals(id.getValue()))))
+                .thenReturn(List.of(issuer));
         UUID submittedRequest = UUID.randomUUID();
         certificate.setCertificateRequestUuid(submittedRequest);
         CmpTransaction transaction = transactionWithCert(certificate);
@@ -155,6 +171,8 @@ class PollReqMessageHandlerTest {
 
         // then
         assertThat(response.getBody().getType()).isEqualTo(PKIBody.TYPE_INIT_REP);
+        CertRepMessage reply = (CertRepMessage) response.getBody().getContent();
+        assertThat(reply.getCaPubs()).containsExactly(CMPCertificate.getInstance(root.certificate().getEncoded()));
     }
 
     @Test
@@ -555,16 +573,20 @@ class PollReqMessageHandlerTest {
         return cert;
     }
 
-    private void wireFailedLeafValidation(Certificate leaf, boolean onlyRevocationFailed) {
+    private CertificateInternalService wireFailedLeafValidation(Certificate leaf, boolean onlyRevocationFailed) {
         var poller = Mockito.mock(CertificateValidationStatusPoller.class);
         Mockito
                 .when(poller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.FAILED))
                 .thenReturn(CertificateValidationStatus.FAILED);
-        Mockito.when(poller.canDeliverAfterValidationFailure(leaf.getUuid())).thenReturn(onlyRevocationFailed);
+        Mockito
+                .when(poller.resolveFailedLeafForDelivery(leaf.getUuid()))
+                .thenReturn(onlyRevocationFailed ? Optional.of(CertificateValidationStatus.FAILED) : Optional.empty());
         var builder = new CaPubsBuilder();
         builder.setValidationStatusPoller(poller);
-        builder.setCertificateService(Mockito.mock(CertificateInternalService.class));
+        var inventory = Mockito.mock(CertificateInternalService.class);
+        builder.setCertificateService(inventory);
         handler.setCaPubsBuilder(builder);
+        return inventory;
     }
 
     private static CmpTransaction transactionWithCert(Certificate cert) {

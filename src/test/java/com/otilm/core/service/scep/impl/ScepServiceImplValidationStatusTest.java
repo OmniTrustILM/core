@@ -4,16 +4,33 @@ import com.otilm.api.exception.ScepException;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.certificate.X509CertificateDetail;
+import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.scep.ScepProfile;
+import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
+import com.otilm.core.util.PkiFixtures;
 import java.lang.reflect.UndeclaredThrowableException;
+import java.security.cert.X509Certificate;
+import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -80,6 +97,56 @@ class ScepServiceImplValidationStatusTest {
                 .hasMessageContaining("Status: Invalid");
     }
 
+    @ParameterizedTest
+    @EnumSource(value = CertificateValidationStatus.class, names = {"VALID", "EXPIRING"})
+    void returnsCurrentStatus_whenLeafRecoversBeforeDelivery(CertificateValidationStatus recovered) {
+        // given
+        CertificateDetail leaf = certificateDto(CertificateValidationStatus.FAILED);
+        CertificateRepository repository = mock(CertificateRepository.class);
+        when(repository.findIssuedLeafValidation(UUID.fromString(leaf.getUuid())))
+                .thenReturn(Optional.of(new IssuedLeafValidation(recovered, null)));
+        CertificateValidationStatusPoller poller = new CertificateValidationStatusPoller();
+        poller.setCertificateRepository(repository);
+        service.setValidationStatusPoller(poller);
+
+        // when
+        CertificateValidationStatus status = ReflectionTestUtils
+                .invokeMethod(service, "checkCertificateValidity", leaf, true);
+
+        // then
+        assertThat(status).isEqualTo(recovered);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false, 1", "true, false, 2", "false, true, 3", "true, true, 3"})
+    void sendsSelectedIssuers_whenOnlyLeafRevocationFailed(boolean includeCa, boolean includeChain, int size)
+            throws Exception {
+        // given
+        ScepProfile profile = new ScepProfile();
+        profile.setIncludeCaCertificate(includeCa);
+        profile.setIncludeCaCertificateChain(includeChain);
+        ReflectionTestUtils.setField(service, "scepProfile", profile);
+        PkiFixtures.Ca root = PkiFixtures.rootCa("CN=SCEP root");
+        PkiFixtures.Ca issuer = PkiFixtures.intermediateCa(root, "CN=SCEP issuer");
+        X509Certificate issued = PkiFixtures.clientCertificate(issuer);
+        Certificate leaf = storedCertificate(issued);
+        when(validationStatusPoller.resolveOrKeep(any(CertificateDetail.class)))
+                .thenReturn(CertificateValidationStatus.FAILED);
+        when(validationStatusPoller.resolveFailedLeafForDelivery(leaf.getUuid()))
+                .thenReturn(Optional.of(CertificateValidationStatus.FAILED));
+        InventoryIssuerPathFinder finder = mock(InventoryIssuerPathFinder.class);
+        when(finder.findCompleteIssuerPath(leaf))
+                .thenReturn(List.of(storedCertificate(issuer.certificate()), storedCertificate(root.certificate())));
+        service.setIssuerPathFinder(finder);
+
+        // when
+        List<X509Certificate> chain = ReflectionTestUtils.invokeMethod(service, "getIssuedCertificateChain", leaf);
+
+        // then
+        assertThat(chain)
+                .containsExactlyElementsOf(List.of(issued, issuer.certificate(), root.certificate()).subList(0, size));
+    }
+
     @Test
     void rejectsLeaf_whenValidationFailsForAnotherReason() {
         // given
@@ -139,6 +206,16 @@ class ScepServiceImplValidationStatusTest {
                 .hasMessageContaining("Status: Not checked");
 
         verifyNoInteractions(validationStatusPoller);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Certificate storedCertificate(X509Certificate certificate) throws Exception {
+        String content = Base64.getEncoder().encodeToString(certificate.getEncoded());
+        return aCertificate()
+                .withUuid(UUID.randomUUID())
+                .withCertificateContent(aCertificateContent().withContent(content).build())
+                .build();
     }
 
     private static CertificateDetail certificateDto(CertificateValidationStatus status) {

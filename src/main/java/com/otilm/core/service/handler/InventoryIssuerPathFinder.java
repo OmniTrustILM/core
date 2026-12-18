@@ -66,10 +66,10 @@ public class InventoryIssuerPathFinder {
         return findPath(certificate).issuers();
     }
 
-    /** Whether the inventory can establish an acceptable path all the way to a root. */
-    public boolean hasCompleteIssuerPath(Certificate certificate) {
+    /** Return the selected issuers only when the entire path to a root is acceptable. */
+    public List<Certificate> findCompleteIssuerPath(Certificate certificate) {
         Path path = findPath(certificate);
-        return path.complete() && !path.issuers().isEmpty();
+        return path.complete() && path.acceptable() ? path.issuers() : List.of();
     }
 
     private Path findPath(Certificate certificate) {
