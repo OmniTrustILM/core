@@ -87,6 +87,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Date;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -1460,6 +1461,9 @@ public class ScepServiceImpl implements ScepExternalService {
                                     renewedCertificate.getValidationStatus()),
                     FailInfo.BAD_REQUEST);
         }
+        // The recorded validation status trails the validity period until the next scheduled validation, and
+        // is never updated when validation is turned off for the RA profile, so compare the dates themselves.
+        rejectOutsideValidityPeriod(renewedCertificate);
         // A subject DN mismatch rejects the request rather than merely withholding the waiver, which is the
         // behaviour that predates the waiver: signing with a certificate and then asking for a different
         // subject is treated as a malformed renewal, not as an enrollment the shared secret could authorize.
@@ -1471,6 +1475,23 @@ public class ScepServiceImpl implements ScepExternalService {
         // No need to verify the same key pair used in request since it is already handled by the rekey method in client
         // operations
         checkRenewalTimeframe(renewedCertificate);
+    }
+
+    private static void rejectOutsideValidityPeriod(Certificate certificate) throws ScepException {
+        Date now = new Date();
+        String reason = null;
+        if (certificate.getNotBefore() == null || certificate.getNotAfter() == null) {
+            reason = "has no validity period";
+        } else if (now.before(certificate.getNotBefore())) {
+            reason = "is not yet valid";
+        } else if (now.after(certificate.getNotAfter())) {
+            reason = "has expired";
+        }
+        if (reason != null) {
+            throw new ScepException(
+                    "Cannot renew certificate with UUID %s: it %s".formatted(certificate.getUuid(), reason),
+                    FailInfo.BAD_REQUEST);
+        }
     }
 
     /**
