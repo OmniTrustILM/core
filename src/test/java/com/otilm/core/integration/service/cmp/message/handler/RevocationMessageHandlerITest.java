@@ -786,6 +786,34 @@ class RevocationMessageHandlerITest extends BaseSpringBootTest {
                 .revokeCertificate(any(), any(), eq(revokedCertificate.getUuid().toString()), any());
     }
 
+    @Test
+    void holdsNoConnectionOfTheRequest_whenTheCertificateBelongsToAnotherRaProfile() throws Exception {
+        // given
+        RaProfile raProfileOtherThanTheCmpProfiles = CmpEntityUtil
+                .createRaProfile(raProfile.getAuthorityInstanceReference());
+        raProfileOtherThanTheCmpProfiles.setName("anotherRaProfileOfTheAuthority");
+        revokedCertificate.setState(CertificateState.ISSUED);
+        revokedCertificate.setRaProfile(raProfileRepository.saveAndFlush(raProfileOtherThanTheCmpProfiles));
+        certificateRepository.save(revokedCertificate);
+        PKIMessage request = CmpTestUtil
+                .createSignatureBasedMessage("784", CmpTestUtil.generateKeyPairEC().getPrivate(),
+                        CmpTestUtil.createRevocationBody(x509Certificate.getSerialNumber(), 4))
+                .toASN1Structure();
+        given(pollFeature.pollCertificate(any(), any(), any(), any()))
+                .willReturn(new PollResult.Reached(revokedCertificate));
+        List<Boolean> requestConnectedWhileRevoking = new ArrayList<>();
+        doAnswer(invocation -> {
+            requestConnectedWhileRevoking.add(isRequestEntityManagerConnected());
+            return null;
+        }).when(clientOperationService).revokeCertificate(any(), any(), any(), any());
+
+        // when
+        handleInRequest(request);
+
+        // then
+        assertThat(requestConnectedWhileRevoking).containsExactly(false);
+    }
+
     // ----------------------------------------------------------------------------------------------------------
     // HELPER METHODS
     // ----------------------------------------------------------------------------------------------------------
@@ -857,36 +885,6 @@ class RevocationMessageHandlerITest extends BaseSpringBootTest {
         certificateContentRepository.save(certificateContentSig);
         return certificateSig;
     }
-
-    @Test
-    void holdsNoConnectionOfTheRequest_whenTheCertificateBelongsToAnotherRaProfile() throws Exception {
-        // given
-        RaProfile raProfileOtherThanTheCmpProfiles = CmpEntityUtil
-                .createRaProfile(raProfile.getAuthorityInstanceReference());
-        raProfileOtherThanTheCmpProfiles.setName("anotherRaProfileOfTheAuthority");
-        revokedCertificate.setState(CertificateState.ISSUED);
-        revokedCertificate.setRaProfile(raProfileRepository.saveAndFlush(raProfileOtherThanTheCmpProfiles));
-        certificateRepository.save(revokedCertificate);
-        PKIMessage request = CmpTestUtil
-                .createSignatureBasedMessage("784", CmpTestUtil.generateKeyPairEC().getPrivate(),
-                        CmpTestUtil.createRevocationBody(x509Certificate.getSerialNumber(), 4))
-                .toASN1Structure();
-        given(pollFeature.pollCertificate(any(), any(), any(), any()))
-                .willReturn(new PollResult.Reached(revokedCertificate));
-        List<Boolean> requestConnectedWhileRevoking = new ArrayList<>();
-        doAnswer(invocation -> {
-            requestConnectedWhileRevoking.add(isRequestEntityManagerConnected());
-            return null;
-        }).when(clientOperationService).revokeCertificate(any(), any(), any(), any());
-
-        // when
-        handleInRequest(request);
-
-        // then
-        assertThat(requestConnectedWhileRevoking).containsExactly(false);
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
 
     /**
      * Handles the request as one CMP request does: an EntityManager stays bound, as open-in-view binds one, the CMP

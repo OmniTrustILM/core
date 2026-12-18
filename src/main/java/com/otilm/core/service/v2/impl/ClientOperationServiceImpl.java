@@ -3375,6 +3375,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @OutsideTransaction
     public void revokeCertificate(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid, String certificateUuid,
             ClientCertificateRevocationDto request) throws ConnectorException, AttributeException, NotFoundException {
+        Objects.requireNonNull(raProfileUuid, "raProfileUuid");
         Certificate certificate = certificateRepository
                 .findWithAuthorityAssociationsByUuid(UUID.fromString(certificateUuid))
                 .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
@@ -3433,7 +3434,9 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             connectorAccepted = true;
 
             if (revokeResult.isAsync()) {
-                transitionToPendingRevoke(certificate, request);
+                if (!transitionToPendingRevoke(certificate, request)) {
+                    destroyKeyIfRequested(certificate, request);
+                }
                 return;
             }
 
@@ -3445,6 +3448,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             // connector-accepted-but-local-failure entry below, not a misleading SUCCESS+FAILED pair.
             if (!applyUnlessRevoked(certificate.getUuid(),
                     locked -> stateMachine.transitionAuditedExternally(locked, CertificateState.REVOKED))) {
+                destroyKeyIfRequested(certificate, request);
                 return;
             }
 
@@ -3509,14 +3513,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             throw new CertificateOperationException(msg);
         }
 
-        if (certificate.getKey() != null && request.isDestroyKey()) {
-            try {
-                logger.debug("Certificate revoked. Proceeding to check and destroy key");
-                keyService.destroyKey(List.of(certificate.getKeyUuid().toString()));
-            } catch (Exception e) {
-                logger.warn("Failed to destroy certificate key: {}", e.getMessage());
-            }
-        }
+        destroyKeyIfRequested(certificate, request);
 
         // raise event
         eventProducer
@@ -3536,6 +3533,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private boolean applyUnlessRevoked(UUID certificateUuid, Consumer<Certificate> applyAnswer) {
         Boolean applied = new TransactionTemplate(transactionManager).execute(status -> {
             Optional<Certificate> locked = certificateRepository.findAndLockWithAssociationsByUuid(certificateUuid);
+            // Rarely, the certificate is deleted while the authority answers: an accepted revocation is then
+            // only logged below, and the requester is not told that Core could not record it.
             if (locked.isEmpty() || locked.get().getState() == CertificateState.REVOKED) {
                 logger
                         .info("Certificate {} was revoked or removed by a concurrent action while the authority answered; leaving it as it is",
@@ -3595,12 +3594,29 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     /**
+     * Destroys the certificate's key when the revocation asked for it. An action whose answer was dropped because a
+     * concurrent action revoked the certificate first still honours it: the authority accepted this request too.
+     */
+    private void destroyKeyIfRequested(Certificate certificate, ClientCertificateRevocationDto request) {
+        if (certificate.getKey() != null && request.isDestroyKey()) {
+            try {
+                logger.debug("Certificate revoked. Proceeding to check and destroy key");
+                keyService.destroyKey(List.of(certificate.getKeyUuid().toString()));
+            } catch (Exception e) {
+                logger.warn("Failed to destroy certificate key: {}", e.getMessage());
+            }
+        }
+    }
+
+    /**
      * Transitions the certificate to {@code PENDING_REVOKE} and preserves the parameters needed to finalize the
      * revocation later (destroy-key flag, revoke attributes). Key destruction is deliberately deferred until the
      * revocation is confirmed by the operator. The connector's {@code 202 Accepted} response carries no body for revoke
      * (per the v2 contract); the platform tracks the operation by transactionId / certificate identity.
+     *
+     * @return whether the certificate moved to {@code PENDING_REVOKE}; false when the answer was dropped
      */
-    private void transitionToPendingRevoke(Certificate certificate, ClientCertificateRevocationDto request) {
+    private boolean transitionToPendingRevoke(Certificate certificate, ClientCertificateRevocationDto request) {
         boolean transitioned = applyUnlessRevoked(certificate.getUuid(), locked -> {
             locked.setPendingRevokeDestroyKey(request.isDestroyKey());
             pendingRevokeWriter.save(locked.getUuid(), request.getAttributes());
@@ -3609,7 +3625,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                             "Revocation accepted; awaiting asynchronous completion.");
         });
         if (!transitioned) {
-            return;
+            return false;
         }
 
         scheduleStatusPoll(certificate, CertificateOperation.REVOKE);
@@ -3624,6 +3640,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                         "Connector accepted asynchronously (HTTP 202); certificate transitioned to PENDING_REVOKE");
 
         logger.info("Certificate {} transitioned to PENDING_REVOKE", certificate.getUuid());
+        return true;
     }
 
     /**
@@ -3827,6 +3844,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @OutsideTransaction
     public List<BaseAttribute> listRevokeCertificateAttributes(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid) throws ConnectorException, NotFoundException {
+        Objects.requireNonNull(raProfileUuid, "raProfileUuid");
         RaProfile raProfile = findEnabledRaProfileWithAuthority(raProfileUuid);
         assertRaProfileUnderAuthority(raProfile, authorityUuid);
         return extendedAttributeService.listRevokeCertificateAttributes(raProfile);
