@@ -59,6 +59,7 @@ import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.service.handler.key.KeyProviderAdapterFactory;
+import com.otilm.core.service.protocol.ProtocolRaProfileAttributes;
 import com.otilm.core.service.registration.RegistrationChallengeGate;
 import com.otilm.core.service.registration.RegistrationChallengeStore;
 import com.otilm.core.service.registration.RegistrationIdentityMatcher;
@@ -355,14 +356,16 @@ public class ScepServiceImpl implements ScepExternalService {
                 return;
             }
             raProfile = scepProfile.getRaProfile();
-            if (raProfile == null) {
+            UUID connectorUuid = ProtocolRaProfileAttributes.connectorUuid(raProfile);
+            if (connectorUuid == null) {
+                // No RA Profile, or one without a connector: the profile validation reports either.
                 return;
             }
 
             issueAttributes = attributeEngine
                     .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
                             .builder(Resource.SCEP_PROFILE, scepProfile.getUuid())
-                            .connector(scepProfile.getRaProfile().getAuthorityInstanceReference().getConnectorUuid())
+                            .connector(connectorUuid)
                             .operation(AttributeOperation.CERTIFICATE_ISSUE)
                             .build());
         }
@@ -421,6 +424,9 @@ public class ScepServiceImpl implements ScepExternalService {
         }
         if (raProfileBased && raProfile.getScepProfile() == null) {
             throw new ScepException("RA Profile does not contain associated SCEP Profile", FailInfo.BAD_REQUEST);
+        }
+        if (!raProfileBased && ProtocolRaProfileAttributes.connectorUuid(raProfile) == null) {
+            throw new ScepException("RA Profile does not have an authority with a connector", FailInfo.BAD_REQUEST);
         }
     }
 

@@ -85,6 +85,7 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateTestUtil;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.net.URI;
@@ -196,6 +197,9 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private AcmeProfileRepository acmeProfileRepository;
+
+    @Autowired
+    private EstRouteSeeder estRouteSeeder;
 
     @Autowired
     private AcmeOrderRepository acmeOrderRepository;
@@ -1062,6 +1066,39 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refusesFinalizeAsServerInternal_whenDefaultRaProfileHasNoAuthority() {
+        // given
+        detachCertificateAndMakeReady(order1);
+        setDefaultRaProfileWithoutAuthority();
+
+        // when
+        ThrowingCallable finalize = this::finalizeOrder1;
+
+        // then
+        assertThatThrownBy(finalize).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
+            assertThat(refused.getHttpStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR.value());
+            assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.SERVER_INTERNAL.getType());
+            assertThat(refused.getProblemDocument().getDetail())
+                    .contains("does not have an authority with a connector");
+        });
+    }
+
+    @Test
+    void revokesCertificate_whenDefaultRaProfileHasNoAuthority() throws Exception {
+        // given
+        setDefaultRaProfileWithoutAuthority();
+        String baseUri = BASE_URI + ACME_PROFILE_NAME;
+        URI requestUri = new URI(baseUri + "/revoke-cert");
+        String request = buildRevokeCertRequestJSON_withAccountKey(requestUri, baseUri, b64UrlCertificate);
+
+        // when
+        ResponseEntity<?> response = acmeService.revokeCertificate(ACME_PROFILE_NAME, request, requestUri, false);
+
+        // then
+        assertRevokeCert_withAccountKey(response);
+    }
+
+    @Test
     void answersInvalidOrderWithoutAnError_whenItsCertificateWasRevoked() throws Exception {
         // given
         endCertificateOfProcessingOrder1(CertificateState.REVOKED);
@@ -1219,6 +1256,12 @@ class AcmeServiceITest extends BaseSpringBootTest {
     private ResponseEntity<Order> getOrder1() throws Exception {
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
         return acmeService.getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, false);
+    }
+
+    private void setDefaultRaProfileWithoutAuthority() {
+        AcmeProfile profile = acmeProfileRepository.findByName(ACME_PROFILE_NAME).orElseThrow();
+        profile.setRaProfile(estRouteSeeder.seedRaProfileWithoutAuthority("raProfileWithoutAuthority"));
+        acmeProfileRepository.save(profile);
     }
 
     private void detachCertificateAndMakeReady(AcmeOrder order) {

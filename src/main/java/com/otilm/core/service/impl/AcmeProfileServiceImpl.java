@@ -12,7 +12,6 @@ import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.NameAndUuidDto;
-import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.core.acme.AcmeEabKeyDto;
 import com.otilm.api.model.core.acme.AcmeIdentifierAuthorizationMode;
 import com.otilm.api.model.core.acme.AcmePreauthorizedIdentifierDto;
@@ -20,6 +19,7 @@ import com.otilm.api.model.core.acme.AcmeProfileDto;
 import com.otilm.api.model.core.acme.AcmeProfileListDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.scheduler.PaginationRequestDto;
+import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
@@ -47,7 +47,8 @@ import com.otilm.core.service.acme.AcmeConstants;
 import com.otilm.core.service.acme.eab.AcmeEabKeys;
 import com.otilm.core.service.acme.identifier.AcmeIdentifierPolicy;
 import com.otilm.core.service.model.SecuredList;
-import com.otilm.core.service.v2.ExtendedAttributeService;
+import com.otilm.core.service.protocol.ProtocolCertificateAssociationEdit;
+import com.otilm.core.service.protocol.ProtocolRaProfileAttributes;
 import com.otilm.core.util.ValidatorUtil;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,11 +57,15 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import static com.otilm.core.service.protocol.ProtocolRaProfileAttributes.connectorUuid;
 
 @Service(Resource.Codes.ACME_PROFILE)
 @Transactional
@@ -71,7 +76,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     private AcmeAccountRepository acmeAccountRepository;
     private RaProfileInternalService raProfileService;
     private AuthorityCertificateTypes authorityCertificateTypes;
-    private ExtendedAttributeService extendedAttributeService;
+    private ProtocolRaProfileAttributes raProfileAttributes;
+    private AcmeProfileServiceImpl self;
     private AttributeEngine attributeEngine;
     private ProtocolCertificateAssociationsRepository certificateAssociationRepository;
 
@@ -121,8 +127,14 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     }
 
     @Autowired
-    public void setExtendedAttributeService(ExtendedAttributeService extendedAttributeService) {
-        this.extendedAttributeService = extendedAttributeService;
+    public void setRaProfileAttributes(ProtocolRaProfileAttributes raProfileAttributes) {
+        this.raProfileAttributes = raProfileAttributes;
+    }
+
+    @Lazy
+    @Autowired
+    public void setSelf(AcmeProfileServiceImpl self) {
+        this.self = self;
     }
 
     @Override
@@ -147,8 +159,20 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.CREATE)
+    // NOT_SUPPORTED opens no transaction, so the rollback rule S8989 asks for never applies.
+    @SuppressWarnings("java:S8989")
+    @OutsideTransaction
     public AcmeProfileDto createAcmeProfile(AcmeProfileRequestDto request) throws AlreadyExistException,
             ValidationException, ConnectorException, AttributeException, NotFoundException {
+        raProfileAttributes
+                .checkDefaultRaProfile(request.getRaProfileUuid(), request.getIssueCertificateAttributes(),
+                        request.getRevokeCertificateAttributes());
+        return self.createInTransaction(request);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    AcmeProfileDto createInTransaction(AcmeProfileRequestDto request)
+            throws AlreadyExistException, AttributeException, NotFoundException {
         if (request.getName() == null || request.getName().isEmpty()) {
             throw new ValidationException(ValidationError.create("Name cannot be empty"));
         }
@@ -171,15 +195,11 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null && !request.getRaProfileUuid().isEmpty()) {
-            raProfile = getX509RaProfile(request.getRaProfileUuid());
+            raProfile = raProfileService.getRaProfileEntity(SecuredUUID.fromString(request.getRaProfileUuid()));
             if (ValidatorUtil.containsUnreservedCharacters(raProfile.getName())) {
                 throw new ValidationException(ValidationError
                         .create("RA Profile name can contain only unreserved URI characters (alphanumeric, hyphen, period, underscore, and tilde)"));
             }
-            extendedAttributeService
-                    .mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
-            extendedAttributeService
-                    .mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
         }
 
         attributeEngine.validateCustomAttributesContent(Resource.ACME_PROFILE, request.getCustomAttributes());
@@ -229,8 +249,20 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.UPDATE)
+    // NOT_SUPPORTED opens no transaction, so the rollback rule S8989 asks for never applies.
+    @SuppressWarnings("java:S8989")
+    @OutsideTransaction
     public AcmeProfileDto editAcmeProfile(SecuredUUID uuid, AcmeProfileEditRequestDto request)
             throws ConnectorException, AttributeException, NotFoundException {
+        raProfileAttributes
+                .checkDefaultRaProfile(request.getRaProfileUuid(), request.getIssueCertificateAttributes(),
+                        request.getRevokeCertificateAttributes());
+        return self.editInTransaction(uuid, request);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    AcmeProfileDto editInTransaction(SecuredUUID uuid, AcmeProfileEditRequestDto request)
+            throws AttributeException, NotFoundException {
         AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
         attributeEngine.validateCustomAttributesContent(Resource.ACME_PROFILE, request.getCustomAttributes());
 
@@ -246,15 +278,11 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null) {
-            raProfile = getX509RaProfile(request.getRaProfileUuid());
+            raProfile = raProfileService.getRaProfileEntity(SecuredUUID.fromString(request.getRaProfileUuid()));
             if (ValidatorUtil.containsUnreservedCharacters(raProfile.getName())) {
                 throw new ValidationException(ValidationError
                         .create("RA Profile name can contain only unreserved URI characters (alphanumeric, hyphen, period, underscore, and tilde)"));
             }
-            extendedAttributeService
-                    .mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
-            extendedAttributeService
-                    .mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
         }
 
         if (raProfile == null
@@ -265,26 +293,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                             + "Removing the RA Profile would invalidate those accounts."));
         }
 
-        // delete old connector data attributes content
-        UUID oldConnectorUuid = acmeProfile.getRaProfile() == null
-                ? null
-                : acmeProfile.getRaProfile().getAuthorityInstanceReference().getConnectorUuid();
-        if (oldConnectorUuid != null) {
-            attributeEngine
-                    .deleteOperationObjectAttributesContent(AttributeType.DATA,
-                            ObjectAttributeContentInfo
-                                    .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
-                                    .connector(oldConnectorUuid)
-                                    .operation(AttributeOperation.CERTIFICATE_ISSUE)
-                                    .build());
-            attributeEngine
-                    .deleteOperationObjectAttributesContent(AttributeType.DATA,
-                            ObjectAttributeContentInfo
-                                    .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
-                                    .connector(oldConnectorUuid)
-                                    .operation(AttributeOperation.CERTIFICATE_REVOKE)
-                                    .build());
-        }
+        raProfileAttributes
+                .deleteStoredAttributes(Resource.ACME_PROFILE, acmeProfile.getUuid(), acmeProfile.getRaProfile());
 
         acmeProfile.setRaProfile(raProfile);
 
@@ -331,9 +341,10 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         requirePolicyWhenPreauthorizedOnly(acmeProfile);
 
         UUID certificateAssociationUuid = null;
-        ProtocolCertificateAssociations certificateAssociation = null;
-        if (request.getCertificateAssociations() != null && !request.getCertificateAssociations().isEmpty()) {
-            certificateAssociation = getCertificateAssociation(request, acmeProfile);
+        ProtocolCertificateAssociations certificateAssociation = ProtocolCertificateAssociationEdit
+                .apply(acmeProfile.getCertificateAssociations(), request.getCertificateAssociations(),
+                        attributeEngine::unreadableCustomAttributes);
+        if (certificateAssociation != null) {
             certificateAssociationRepository.save(certificateAssociation);
             certificateAssociationUuid = certificateAssociation.getUuid();
         }
@@ -343,6 +354,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         acmeProfile = acmeProfileRepository.save(acmeProfile);
 
         if (raProfile != null) {
+            // The response mapping reads the authority after the update below has detached the RA Profile.
+            Hibernate.initialize(raProfile.getAuthorityInstanceReference());
             // Keep as the last because it will flush and evict all entities from the Hibernate first-level cache.
             acmeAccountRepository.updateRaProfileForDefaultAccounts(acmeProfile.getUuid(), raProfile.getUuid());
         }
@@ -471,25 +484,20 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         dto
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.ACME_PROFILE, acmeProfile.getUuid()));
-        if (acmeProfile.getRaProfile() != null) {
+        UUID raProfileConnectorUuid = connectorUuid(acmeProfile.getRaProfile());
+        if (raProfileConnectorUuid != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine
                             .getObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
-                                    .connector(acmeProfile
-                                            .getRaProfile()
-                                            .getAuthorityInstanceReference()
-                                            .getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_ISSUE)
                                     .build()));
             dto
                     .setRevokeCertificateAttributes(attributeEngine
                             .getObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
-                                    .connector(acmeProfile
-                                            .getRaProfile()
-                                            .getAuthorityInstanceReference()
-                                            .getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_REVOKE)
                                     .build()));
         }
@@ -498,7 +506,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                     .setCertificateAssociations(acmeProfile
                             .getCertificateAssociations()
                             .mapToDto((attributeType, connectorUuid, requestAttributes) -> attributeEngine
-                                    .loadResponseAttributes(attributeType, connectorUuid, requestAttributes)));
+                                    .loadReadableCustomAttributes(requestAttributes)));
         }
         return dto;
     }
@@ -511,19 +519,20 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                 .setCustomAttributes(attributeEngine
                         .updateObjectCustomAttributesContent(Resource.ACME_PROFILE, acmeProfile.getUuid(),
                                 customAttributes));
-        if (raProfile != null) {
+        UUID raProfileConnectorUuid = connectorUuid(raProfile);
+        if (raProfileConnectorUuid != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine
                             .updateObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
-                                    .connector(raProfile.getAuthorityInstanceReference().getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_ISSUE)
                                     .build(), issueCertificateAttributes));
             dto
                     .setRevokeCertificateAttributes(attributeEngine
                             .updateObjectDataAttributesContent(ObjectAttributeContentInfo
                                     .builder(Resource.ACME_PROFILE, acmeProfile.getUuid())
-                                    .connector(raProfile.getAuthorityInstanceReference().getConnectorUuid())
+                                    .connector(raProfileConnectorUuid)
                                     .operation(AttributeOperation.CERTIFICATE_REVOKE)
                                     .build(), revokeCertificateAttributes));
         }
@@ -533,22 +542,10 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                     .setCertificateAssociations(acmeProfile
                             .getCertificateAssociations()
                             .mapToDto((attributeType, connectorUuid, requestAttributes) -> attributeEngine
-                                    .loadResponseAttributes(attributeType, connectorUuid, requestAttributes)));
+                                    .loadReadableCustomAttributes(requestAttributes)));
         }
 
         return dto;
-    }
-
-    private static ProtocolCertificateAssociations getCertificateAssociation(AcmeProfileEditRequestDto request,
-            AcmeProfile acmeProfile) {
-        ProtocolCertificateAssociations certificateAssociation = acmeProfile.getCertificateAssociations();
-        if (certificateAssociation == null) {
-            certificateAssociation = new ProtocolCertificateAssociations();
-        }
-        certificateAssociation.setOwnerUuid(request.getCertificateAssociations().getOwnerUuid());
-        certificateAssociation.setGroupUuids(request.getCertificateAssociations().getGroupUuids());
-        certificateAssociation.setCustomAttributes(request.getCertificateAssociations().getCustomAttributes());
-        return certificateAssociation;
     }
 
     @Override
@@ -639,6 +636,9 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     public void updateRaProfile(SecuredUUID uuid, String raProfileUuid) throws NotFoundException {
         AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
         RaProfile newRaProfile = getX509RaProfile(raProfileUuid);
+        raProfileAttributes
+                .deleteAttributesOfDetachedRaProfile(Resource.ACME_PROFILE, acmeProfile.getUuid(),
+                        acmeProfile.getRaProfile());
         acmeProfile.setRaProfile(newRaProfile);
         acmeProfileRepository.save(acmeProfile);
         acmeAccountRepository.updateRaProfileForDefaultAccounts(acmeProfile.getUuid(), newRaProfile.getUuid());
