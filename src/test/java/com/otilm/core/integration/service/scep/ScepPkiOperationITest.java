@@ -483,33 +483,41 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     }
 
     @Test
-    void rejectsLeafOnlyDelivery_whenTheIntermediateHasLostItsRoot() throws Exception {
+    void deliversLeafOnly_whenTheIntermediateReachesItsTrustedRoot() throws Exception {
         // given
-        scepProfile.setIncludeCaCertificate(false);
-        scepProfile.setIncludeCaCertificateChain(false);
-        scepProfileRepository.save(scepProfile);
-        Ca root = PkiFixtures.rootCa("SCEP missing root");
-        var anchor = X509CertificateEntity.from(certificateService.createCertificateEntity(root.certificate()));
-        anchor.setTrustedCa(true);
-        certificateRepository.save(anchor);
-        Ca intermediate = PkiFixtures.intermediateCa(root, "SCEP intermediate");
-        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(intermediate);
-        byte[] request = ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD);
-        certificateService.validate(leaf);
-        ResponseEntity<Object> complete = scepService
-                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION, request);
-        Certificate issuer = certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow();
-        issuer.setIssuerCertificateUuid(null);
-        certificateRepository.saveAndFlush(issuer);
-        certificateRepository.deleteById(anchor.getUuid());
+        LeafUnderIntermediate stored = storeLeafOnlyDeliveryUnderAnIntermediate("SCEP root");
+        certificateService.validate(stored.leaf());
 
         // when
         ResponseEntity<Object> response = scepService
-                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION, request);
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
 
         // then
-        assertThat(attribute(complete, ScepConstants.id_pkiStatus))
+        assertThat(certificateRepository.findValidationStatusByUuid(stored.leaf().getUuid()))
+                .contains(CertificateValidationStatus.FAILED);
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
                 .isEqualTo(String.valueOf(PkiStatus.SUCCESS.getValue()));
+    }
+
+    @Test
+    void rejectsLeafOnlyDelivery_whenTheIntermediateHasLostItsRoot() throws Exception {
+        // given
+        LeafUnderIntermediate stored = storeLeafOnlyDeliveryUnderAnIntermediate("SCEP missing root");
+        Certificate leaf = stored.leaf();
+        certificateService.validate(leaf);
+        Certificate issuer = certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow();
+        issuer.setIssuerCertificateUuid(null);
+        certificateRepository.saveAndFlush(issuer);
+        certificateRepository.deleteById(stored.rootUuid());
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
         assertThat(certificateRepository.findValidationStatusByUuid(issuer.getUuid()))
                 .contains(CertificateValidationStatus.VALID);
         assertThat(certificateRepository.findValidationStatusByUuid(leaf.getUuid()))
@@ -520,6 +528,23 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** A leaf issued by an intermediate under a trusted root, for a profile that sends the leaf alone. */
+    private LeafUnderIntermediate storeLeafOnlyDeliveryUnderAnIntermediate(String rootName) throws Exception {
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfile.setIncludeCaCertificateChain(false);
+        scepProfileRepository.save(scepProfile);
+        Ca root = PkiFixtures.rootCa(rootName);
+        var anchor = X509CertificateEntity.from(certificateService.createCertificateEntity(root.certificate()));
+        anchor.setTrustedCa(true);
+        certificateRepository.save(anchor);
+        Ca intermediate = PkiFixtures.intermediateCa(root, "SCEP intermediate");
+        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(intermediate);
+        return new LeafUnderIntermediate(leaf, anchor.getUuid());
+    }
+
+    private record LeafUnderIntermediate(Certificate leaf, UUID rootUuid) {
+    }
 
     private Certificate storeIssuedLeafWithUnavailableOcsp(Ca issuer) throws Exception {
         X509CertificateEntity storedIssuer = X509CertificateEntity

@@ -315,21 +315,32 @@ class X509RevocationResultITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsTrustedRootValid_whenItsOwnCrlIsUnavailable() throws Exception {
+        // given
+        Ca root = PkiFixtures.rootCa("Offline root", RevocationSources.crl(baseUrl + "/unavailable"));
+        Certificate storedRoot = trust(root);
+
+        // when
+        CertificateValidationResultDto rootResult = certificateService
+                .getCertificateValidationResult(storedRoot.getSecuredUuid());
+
+        // then
+        assertThat(rootResult.getValidationChecks().get(CRL_VERIFICATION).getStatus()).isEqualTo(FAILED);
+        assertThat(rootResult.getResultStatus()).isEqualTo(VALID);
+    }
+
+    @Test
     void keepsChainValid_whenOnlyTheTrustedRootCrlIsUnavailable() throws Exception {
         // given
         Ca root = PkiFixtures.rootCa("Offline root", RevocationSources.crl(baseUrl + "/unavailable"));
         Certificate storedRoot = trust(root);
         Certificate leaf = store(PkiFixtures.clientCertificate(root));
-        CertificateValidationResultDto rootResult = certificateService
-                .getCertificateValidationResult(storedRoot.getSecuredUuid());
 
         // when
         CertificateValidationResultDto result = certificateService
                 .getCertificateValidationResult(leaf.getSecuredUuid());
 
         // then
-        assertThat(rootResult.getValidationChecks().get(CRL_VERIFICATION).getStatus()).isEqualTo(FAILED);
-        assertThat(rootResult.getResultStatus()).isEqualTo(VALID);
         assertThat(repository.findByUuid(storedRoot.getUuid()).orElseThrow().getValidationStatus()).isEqualTo(VALID);
         assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(VALID);
         assertThat(result.getResultStatus()).isEqualTo(VALID);
