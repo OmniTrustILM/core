@@ -446,6 +446,42 @@ class ScepServiceImplRenewalAuthenticationTest {
                             thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST))
                     .hasMessageContaining("not yet valid");
         }
+
+        @Test
+        void rejectsWithBadRequest_whenCertificateHasNoNotBefore() throws Exception {
+            // given
+            Certificate withoutNotBefore = inventoryCertificate(RA_PROFILE_UUID);
+            withoutNotBefore.setNotBefore(null);
+            when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(withoutNotBefore);
+            ScepRequest request = renewalRequest(SUBJECT_DN, true);
+
+            // when
+            ThrowingCallable authenticate = () -> service.authenticateRenewal(request);
+
+            // then
+            assertThatThrownBy(authenticate)
+                    .isInstanceOfSatisfying(ScepException.class,
+                            thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST))
+                    .hasMessageContaining("no validity period");
+        }
+
+        @Test
+        void rejectsWithBadRequest_whenCertificateHasNoNotAfter() throws Exception {
+            // given
+            Certificate withoutNotAfter = inventoryCertificate(RA_PROFILE_UUID);
+            withoutNotAfter.setNotAfter(null);
+            when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(withoutNotAfter);
+            ScepRequest request = renewalRequest(SUBJECT_DN, true);
+
+            // when
+            ThrowingCallable authenticate = () -> service.authenticateRenewal(request);
+
+            // then
+            assertThatThrownBy(authenticate)
+                    .isInstanceOfSatisfying(ScepException.class,
+                            thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST))
+                    .hasMessageContaining("no validity period");
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
