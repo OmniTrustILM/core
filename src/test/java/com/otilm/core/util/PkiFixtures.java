@@ -151,10 +151,15 @@ public final class PkiFixtures {
 
     /** A self-signed root CA. */
     public static Ca rootCa(String commonName) {
+        return rootCa(commonName, RevocationSources.NONE);
+    }
+
+    /** A self-signed root CA advertising its own revocation sources. */
+    public static Ca rootCa(String commonName, RevocationSources sources) {
         KeyPair keyPair = keyPair();
         X500Name name = new X500Name("CN=" + commonName);
-        X509Certificate certificate = issue(name, keyPair, name, keyPair.getPublic(), Usage.CA, validNow(),
-                RevocationSources.NONE, List.of());
+        X509Certificate certificate = issue(name, keyPair, name, keyPair.getPublic(), Usage.CA, validNow(), sources,
+                List.of());
         return new Ca(keyPair, certificate);
     }
 

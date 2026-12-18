@@ -923,16 +923,14 @@ public class ScepServiceImpl implements ScepExternalService {
         return scepResponse;
     }
 
-    private List<X509Certificate> loadCertificateChain(Certificate leafCertificate, boolean tolerateLeafNotChecked)
+    private List<X509Certificate> loadCertificateChain(Certificate leafCertificate, boolean freshlyIssued)
             throws ScepException, NotFoundException {
         ArrayList<X509Certificate> certificateChain = new ArrayList<>();
         String leafUuid = leafCertificate.getUuid().toString();
         for (CertificateDetail certificate : certificateService
                 .getCertificateChain(leafCertificate.getSecuredUuid(), true)
                 .getCertificates()) {
-            // Only the freshly-issued leaf may be transiently NOT_CHECKED; CA / issuer certs
-            // must already be validated (see checkCertificateValidity).
-            boolean isFreshlyIssuedLeaf = tolerateLeafNotChecked && certificate.getUuid().equals(leafUuid);
+            boolean isFreshlyIssuedLeaf = freshlyIssued && certificate.getUuid().equals(leafUuid);
             checkCertificateValidity(certificate, isFreshlyIssuedLeaf);
             try {
                 certificateChain.add(CertificateUtil.parseCertificate(certificate.getCertificateContent()));
@@ -950,7 +948,6 @@ public class ScepServiceImpl implements ScepExternalService {
             throws ScepException, NotFoundException {
         if (!this.scepProfile.isIncludeCaCertificateChain() && !this.scepProfile.isIncludeCaCertificate()) {
             try {
-                // The freshly-issued end-entity certificate: tolerate a transient NOT_CHECKED.
                 checkCertificateValidity(certificate.mapToDto(), true);
 
                 return List.of(CertificateUtil.parseCertificate(certificate.getCertificateContent().getContent()));
@@ -1555,20 +1552,17 @@ public class ScepServiceImpl implements ScepExternalService {
         }
     }
 
-    /**
-     * @param tolerateNotChecked {@code true} only for the freshly-issued end-entity certificate, whose async validation
-     * may not have landed yet: it is briefly waited on and NOT_CHECKED tolerated if unresolved. CA / issuer certs pass
-     * {@code false} — they are long-lived and must already be VALID/EXPIRING, so a NOT_CHECKED CA cert is rejected as
-     * before and never waited on.
-     */
-    private void checkCertificateValidity(CertificateDetail certificate, boolean tolerateNotChecked)
+    /** Only the newly issued leaf may have pending validation or an inconclusive revocation check. */
+    private void checkCertificateValidity(CertificateDetail certificate, boolean freshlyIssuedLeaf)
             throws ScepException {
-        CertificateValidationStatus validationStatus = tolerateNotChecked
+        CertificateValidationStatus validationStatus = freshlyIssuedLeaf
                 ? validationStatusPoller.resolveOrKeep(certificate)
                 : certificate.getValidationStatus();
         boolean acceptable = validationStatus == CertificateValidationStatus.VALID
                 || validationStatus == CertificateValidationStatus.EXPIRING
-                || (tolerateNotChecked && validationStatus == CertificateValidationStatus.NOT_CHECKED);
+                || (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED)
+                || (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.FAILED
+                        && validationStatusPoller.hasOnlyRevocationFailure(UUID.fromString(certificate.getUuid())));
         if (!acceptable) {
             throw new ScepException(
                     String

@@ -3,6 +3,8 @@ package com.otilm.core.service.cmp.message.handler;
 import com.otilm.api.interfaces.core.cmp.error.CmpBaseException;
 import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
 import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.cmp.CmpTransaction;
 import com.otilm.core.logging.RedactedFailure;
@@ -10,6 +12,7 @@ import com.otilm.core.service.cmp.configurations.ConfigurationContext;
 import com.otilm.core.service.cmp.message.CmpTransactionService;
 import com.otilm.core.service.cmp.message.builder.PkiMessageBuilder;
 import com.otilm.core.service.cmp.registration.CmpRegistrationResolver;
+import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.util.CertificateUtil;
 import java.math.BigInteger;
 import java.security.cert.CertificateException;
@@ -54,6 +57,12 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
 
     private CmpTransactionService cmpTransactionService;
     private CmpRegistrationResolver cmpRegistrationResolver;
+    private CertificateValidationStatusPoller validationStatusPoller;
+
+    @Autowired
+    public void setValidationStatusPoller(CertificateValidationStatusPoller validationStatusPoller) {
+        this.validationStatusPoller = validationStatusPoller;
+    }
 
     @Autowired
     public void setCmpTransactionService(CmpTransactionService cmpTransactionService) {
@@ -98,6 +107,9 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
         // additionally act on that registration's own transaction, or any registration could poll another's.
         if (configuration.isRegistrationMode()) {
             cmpRegistrationResolver.requireTransactionBinding(configuration.getMatchedRegistration(), transaction, tid);
+        }
+        if (transaction.getState() == CmpTransactionState.FAILED) {
+            throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure, "CMP transaction failed");
         }
 
         CertificateState state = certificate.getState();
@@ -154,6 +166,11 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
             throws CmpBaseException {
         Integer originalBodyType = transaction.getOriginalRequestBodyType();
         int responseBodyType = mapRequestBodyTypeToResponseBodyType(originalBodyType);
+
+        if (certificate.getValidationStatus() == CertificateValidationStatus.FAILED
+                && !validationStatusPoller.hasOnlyRevocationFailure(certificate.getUuid())) {
+            throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure, "Issued certificate validation failed");
+        }
 
         X509Certificate x509;
         try {

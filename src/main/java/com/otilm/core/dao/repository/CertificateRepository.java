@@ -356,6 +356,15 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("SELECT c.validationStatus FROM Certificate c WHERE c.uuid = :uuid")
     Optional<CertificateValidationStatus> findValidationStatusByUuid(@Param("uuid") UUID uuid);
 
+    @Query("""
+            SELECT c.certificateValidationResult FROM X509CertificateEntity c
+            WHERE c.uuid = :uuid AND c.archived = false
+              AND c.state = com.otilm.api.model.core.certificate.CertificateState.ISSUED
+              AND c.subjectType = com.otilm.api.model.core.certificate.CertificateSubjectType.END_ENTITY
+              AND c.validationStatus = com.otilm.api.model.core.certificate.CertificateValidationStatus.FAILED
+            """)
+    Optional<String> findFailedIssuedLeafChecks(@Param("uuid") UUID uuid);
+
     /**
      * Reads the base64 content of the certificate by UUID while its request has the given fingerprint, without loading
      * the entity; empty while the certificate has no content or carries another request.

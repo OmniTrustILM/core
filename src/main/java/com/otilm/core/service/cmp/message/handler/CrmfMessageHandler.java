@@ -216,18 +216,18 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
         }
         Certificate polledCert = ((PollResult.Reached) pollResult).certificate();
 
-        // -- parse polled certificate (as X509)
-        X509Certificate parsedCert = parseCertificate(tid, bodyType, polledCert);
-        // -- field: caPubs
-        List<CMPCertificate> listOfCaCerts = createListCaPubs(tid, bodyType, polledCert);
-
-        // -- store as transaction (tid+uuid of cert)
+        // Record issuance before building the response so a delivery error still has a transaction.
         CmpTransactionState trxState = transactionStateForRequestBodyType(tid, msgBodyType,
                 request.getBody().getType());
         cmpTransactionService
                 .save(cmpTransactionService
                         .createTransactionEntity(tid.toString(), configuration.getCmpProfile(),
                                 polledCert.getUuid().toString(), trxState, request.getBody().getType()));
+
+        // -- parse polled certificate (as X509)
+        X509Certificate parsedCert = parseCertificate(tid, bodyType, polledCert);
+        // -- field: caPubs
+        List<CMPCertificate> listOfCaCerts = createListCaPubs(tid, bodyType, polledCert);
 
         // -- create cert response
         try {
@@ -419,6 +419,11 @@ public class CrmfMessageHandler implements MessageHandler<PKIMessage> {
             CertificateValidationStatus validationStatus = isLeaf
                     ? validationStatusPoller.resolveOrKeep(certificate)
                     : certificate.getValidationStatus();
+            if (isLeaf && validationStatus == CertificateValidationStatus.FAILED
+                    && validationStatusPoller.hasOnlyRevocationFailure(leafCertificate.getUuid())) {
+                // Deliver the leaf in CertResponse only. It must not be published as a CA in caPubs.
+                continue;
+            }
             boolean acceptable = validationStatus == CertificateValidationStatus.VALID
                     || validationStatus == CertificateValidationStatus.EXPIRING
                     || (isLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED);

@@ -38,9 +38,12 @@ import static com.otilm.api.model.core.certificate.CertificateValidationCheck.CE
 import static com.otilm.api.model.core.certificate.CertificateValidationCheck.CERTIFICATE_VALIDITY;
 import static com.otilm.api.model.core.certificate.CertificateValidationCheck.CRL_VERIFICATION;
 import static com.otilm.api.model.core.certificate.CertificateValidationCheck.OCSP_VERIFICATION;
+import static com.otilm.api.model.core.certificate.CertificateValidationCheck.SIGNATURE_VERIFICATION;
 import static com.otilm.api.model.core.certificate.CertificateValidationStatus.EXPIRING;
 import static com.otilm.api.model.core.certificate.CertificateValidationStatus.FAILED;
+import static com.otilm.api.model.core.certificate.CertificateValidationStatus.INVALID;
 import static com.otilm.api.model.core.certificate.CertificateValidationStatus.NOT_CHECKED;
+import static com.otilm.api.model.core.certificate.CertificateValidationStatus.REVOKED;
 import static com.otilm.api.model.core.certificate.CertificateValidationStatus.VALID;
 import static com.otilm.core.util.builders.OcspResponseBuilder.anOcspResponse;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,11 +59,12 @@ class X509RevocationResultITest extends BaseSpringBootTest {
     private WireMockServer server;
     private String baseUrl;
     private Ca issuer;
+    private Certificate storedIssuer;
 
     @BeforeEach
     void trustIssuerAndStartRevocationServices() {
         issuer = PkiFixtures.rootCa("Revocation issuer");
-        trust(issuer);
+        storedIssuer = trust(issuer);
         server = LoopbackWireMock.start();
         baseUrl = LoopbackWireMock.url(server);
         server.stubFor(get(urlEqualTo("/unavailable")).willReturn(aResponse().withStatus(503)));
@@ -86,8 +90,8 @@ class X509RevocationResultITest extends BaseSpringBootTest {
             CertificateValidationStatus expectedOverall, CertificateState expectedState) throws Exception {
         // given
         var sources = RevocationSources.ocspAndCrl(baseUrl + "/" + ocsp, baseUrl + "/" + crl);
-        var certificate = PkiFixtures.clientCertificate(issuer, sources);
-        var leaf = store(certificate);
+        X509Certificate certificate = PkiFixtures.clientCertificate(issuer, sources);
+        Certificate leaf = store(certificate);
         stubOcspAnswers(certificate);
         server.stubFor(get(urlEqualTo("/current")).willReturn(aResponse().withBody(PkiFixtures.crl(issuer))));
         server
@@ -119,8 +123,8 @@ class X509RevocationResultITest extends BaseSpringBootTest {
         // given
         var responders = List.of(baseUrl + "/" + first, baseUrl + "/" + second);
         var sources = new RevocationSources(responders, List.of(), List.of(), List.of(), List.of(), List.of());
-        var certificate = PkiFixtures.clientCertificate(issuer, sources);
-        var leaf = store(certificate);
+        X509Certificate certificate = PkiFixtures.clientCertificate(issuer, sources);
+        Certificate leaf = store(certificate);
         stubOcspAnswers(certificate);
 
         // when
@@ -135,9 +139,10 @@ class X509RevocationResultITest extends BaseSpringBootTest {
     @Test
     void recoversFromFailedValidation_whenTheOnlyResponderReturns() throws Exception {
         // given
-        var certificate = PkiFixtures.clientCertificate(issuer, RevocationSources.ocsp(baseUrl + "/unavailable"));
-        var leaf = store(certificate);
-        var first = certificateService.getCertificateValidationResult(leaf.getSecuredUuid());
+        X509Certificate certificate = PkiFixtures
+                .clientCertificate(issuer, RevocationSources.ocsp(baseUrl + "/unavailable"));
+        Certificate leaf = store(certificate);
+        CertificateValidationResultDto first = certificateService.getCertificateValidationResult(leaf.getSecuredUuid());
         assertThat(first.getValidationChecks().get(OCSP_VERIFICATION).getStatus()).isEqualTo(FAILED);
         assertThat(first.getResultStatus()).isEqualTo(FAILED);
         stubOcspAnswer(certificate, "/unavailable", CertificateStatus.GOOD);
@@ -154,7 +159,7 @@ class X509RevocationResultITest extends BaseSpringBootTest {
     @Test
     void acceptsCertificate_whenNoRevocationSourceIsNamed() throws Exception {
         // given
-        var leaf = store(PkiFixtures.clientCertificate(issuer));
+        Certificate leaf = store(PkiFixtures.clientCertificate(issuer));
 
         // when
         CertificateValidationResultDto result = certificateService
@@ -173,7 +178,7 @@ class X509RevocationResultITest extends BaseSpringBootTest {
         // given
         var now = Instant.now();
         var sources = RevocationSources.crl(baseUrl + "/unavailable");
-        var leaf = store(PkiFixtures
+        Certificate leaf = store(PkiFixtures
                 .clientCertificate(issuer, sources, now.plus(Duration.ofDays(startDay)),
                         now.plus(Duration.ofDays(endDay))));
 
@@ -191,8 +196,13 @@ class X509RevocationResultITest extends BaseSpringBootTest {
         // given
         var now = Instant.now();
         var sources = RevocationSources.crl(baseUrl + "/unavailable");
-        var leaf = store(PkiFixtures
-                .clientCertificate(issuer, sources, now.minus(Duration.ofDays(1)), now.plus(Duration.ofDays(1))));
+        Instant insideExpiryWarningPeriod = now.plus(Duration.ofDays(1));
+        Certificate leaf = store(PkiFixtures
+                .clientCertificate(issuer, sources, now.minus(Duration.ofDays(1)), insideExpiryWarningPeriod));
+        Certificate outsideWarningPeriod = store(PkiFixtures.clientCertificate(issuer, sources));
+        certificateService.getCertificateValidationResult(outsideWarningPeriod.getSecuredUuid());
+        assertThat(repository.findByUuid(outsideWarningPeriod.getUuid()).orElseThrow().getValidationStatus())
+                .isEqualTo(FAILED);
 
         // when
         CertificateValidationResultDto result = certificateService
@@ -209,20 +219,124 @@ class X509RevocationResultITest extends BaseSpringBootTest {
     @Test
     void reportsFailedChain_whenOnlyTheIntermediateRevocationCheckFails() throws Exception {
         // given
-        var intermediate = PkiFixtures
+        Ca intermediate = PkiFixtures
                 .intermediateCa(issuer, "Intermediate", RevocationSources.crl(baseUrl + "/unavailable"));
-        var ca = trust(intermediate);
-        var leaf = store(PkiFixtures.clientCertificate(intermediate));
+        Certificate storedIntermediate = trust(intermediate);
+        Certificate leaf = store(PkiFixtures.clientCertificate(intermediate));
 
         // when
         CertificateValidationResultDto result = certificateService
                 .getCertificateValidationResult(leaf.getSecuredUuid());
 
         // then
-        assertThat(repository.findByUuid(ca.getUuid()).orElseThrow().getValidationStatus()).isEqualTo(FAILED);
+        assertThat(repository.findByUuid(storedIntermediate.getUuid()).orElseThrow().getValidationStatus())
+                .isEqualTo(FAILED);
         assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(FAILED);
         assertThat(result.getResultStatus()).isEqualTo(FAILED);
-        assertThat(repository.findExpiringCertificatesWithoutRenewal()).isEmpty();
+    }
+
+    @Test
+    void keepsChainValid_whenOnlyTheTrustedRootCrlIsUnavailable() throws Exception {
+        // given
+        Ca root = PkiFixtures.rootCa("Offline root", RevocationSources.crl(baseUrl + "/unavailable"));
+        Certificate storedRoot = trust(root);
+        Certificate leaf = store(PkiFixtures.clientCertificate(root));
+        CertificateValidationResultDto rootResult = certificateService
+                .getCertificateValidationResult(storedRoot.getSecuredUuid());
+
+        // when
+        CertificateValidationResultDto result = certificateService
+                .getCertificateValidationResult(leaf.getSecuredUuid());
+
+        // then
+        assertThat(rootResult.getValidationChecks().get(CRL_VERIFICATION).getStatus()).isEqualTo(FAILED);
+        assertThat(rootResult.getResultStatus()).isEqualTo(VALID);
+        assertThat(repository.findByUuid(storedRoot.getUuid()).orElseThrow().getValidationStatus()).isEqualTo(VALID);
+        assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(VALID);
+        assertThat(result.getResultStatus()).isEqualTo(VALID);
+    }
+
+    @Test
+    void rejectsChain_whenTrustedRootListsItselfAsRevoked() throws Exception {
+        // given
+        Ca root = PkiFixtures.rootCa("Revoked root", RevocationSources.crl(baseUrl + "/root"));
+        Certificate storedRoot = trust(root);
+        Certificate leaf = store(PkiFixtures.clientCertificate(root));
+        server
+                .stubFor(get(urlEqualTo("/root"))
+                        .willReturn(aResponse().withBody(PkiFixtures.crl(root, root.certificate()))));
+
+        // when
+        CertificateValidationResultDto result = certificateService
+                .getCertificateValidationResult(leaf.getSecuredUuid());
+
+        // then
+        Certificate revokedRoot = repository.findByUuid(storedRoot.getUuid()).orElseThrow();
+        assertThat(revokedRoot.getValidationStatus()).isEqualTo(REVOKED);
+        assertThat(revokedRoot.getState()).isEqualTo(CertificateState.REVOKED);
+        assertThat(result.getResultStatus()).isEqualTo(INVALID);
+    }
+
+    @Test
+    void keepsUntrustedIntermediateInvalid_whenItsIssuersRevocationCheckFails() throws Exception {
+        // given
+        Ca parent = PkiFixtures.intermediateCa(issuer, "Parent", RevocationSources.crl(baseUrl + "/unavailable"));
+        Certificate storedParent = trust(parent);
+        Ca intermediate = PkiFixtures.intermediateCa(parent, "Untrusted");
+        X509CertificateEntity untrusted = X509CertificateEntity
+                .from(certificateService.createCertificateEntity(intermediate.certificate()));
+        untrusted.setTrustedCa(false);
+        repository.save(untrusted);
+
+        // when
+        CertificateValidationResultDto result = certificateService
+                .getCertificateValidationResult(untrusted.getSecuredUuid());
+
+        // then
+        assertThat(repository.findByUuid(storedParent.getUuid()).orElseThrow().getValidationStatus()).isEqualTo(FAILED);
+        assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(INVALID);
+        assertThat(result.getResultStatus()).isEqualTo(INVALID);
+    }
+
+    @Test
+    void keepsChainFailed_whenTheLeafHasAGoodOcspAnswer() throws Exception {
+        // given
+        Ca intermediate = PkiFixtures
+                .intermediateCa(issuer, "Intermediate", RevocationSources.crl(baseUrl + "/unavailable"));
+        trust(intermediate);
+        X509Certificate certificate = PkiFixtures
+                .clientCertificate(intermediate, RevocationSources.ocsp(baseUrl + "/good"));
+        Certificate leaf = store(certificate);
+        stubOcspAnswer(intermediate, certificate, "/good", CertificateStatus.GOOD);
+
+        // when
+        CertificateValidationResultDto result = certificateService
+                .getCertificateValidationResult(leaf.getSecuredUuid());
+
+        // then
+        assertThat(result.getValidationChecks().get(OCSP_VERIFICATION).getStatus()).isEqualTo(VALID);
+        assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(FAILED);
+        assertThat(result.getResultStatus()).isEqualTo(FAILED);
+    }
+
+    @Test
+    void keepsInvalidSignatureInvalid_whenRevocationIsInconclusive() throws Exception {
+        // given
+        Ca otherSigner = PkiFixtures.rootCa("Revocation issuer");
+        Certificate leaf = store(
+                PkiFixtures.clientCertificate(otherSigner, RevocationSources.crl(baseUrl + "/unavailable")));
+        leaf.setIssuerCertificateUuid(storedIssuer.getUuid());
+        repository.save(leaf);
+
+        // when
+        CertificateValidationResultDto result = certificateService
+                .getCertificateValidationResult(leaf.getSecuredUuid());
+
+        // then
+        assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(VALID);
+        assertThat(result.getValidationChecks().get(SIGNATURE_VERIFICATION).getStatus()).isEqualTo(FAILED);
+        assertThat(result.getValidationChecks().get(CRL_VERIFICATION).getStatus()).isEqualTo(FAILED);
+        assertThat(result.getResultStatus()).isEqualTo(INVALID);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -244,8 +358,13 @@ class X509RevocationResultITest extends BaseSpringBootTest {
     }
 
     private void stubOcspAnswer(X509Certificate certificate, String path, CertificateStatus answer) throws IOException {
-        var request = PkiFixtures.ocspRequest(certificate, issuer.certificate());
-        var response = anOcspResponse(request, issuer.keyPair()).withStatus(answer).build();
+        stubOcspAnswer(issuer, certificate, path, answer);
+    }
+
+    private void stubOcspAnswer(Ca signer, X509Certificate certificate, String path, CertificateStatus answer)
+            throws IOException {
+        var request = PkiFixtures.ocspRequest(certificate, signer.certificate());
+        var response = anOcspResponse(request, signer.keyPair()).withStatus(answer).build();
         server
                 .stubFor(post(urlEqualTo(path))
                         .willReturn(aResponse()

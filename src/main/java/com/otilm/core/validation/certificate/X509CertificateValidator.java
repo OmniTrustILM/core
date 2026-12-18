@@ -79,20 +79,18 @@ public class X509CertificateValidator implements ICertificateValidator {
         CertificateValidationStatus previousCertStatus = CertificateValidationStatus.NOT_CHECKED;
         Map<CertificateValidationCheck, CertificateValidationCheckDto> validationOutput;
         for (int i = certificateChain.size() - 1; i >= 0; i--) {
-            // initialization by preparing X509Certificate object
-            x509Certificate = CertificateUtil
-                    .getX509Certificate(certificateChain.get(i).getCertificateContent().getContent());
-
-            boolean isEndCertificate = i == 0;
-            validationOutput = validatePathCertificate(x509Certificate, x509IssuerCertificate,
-                    X509CertificateEntity.from(certificateChain.get(i)).getTrustedCa(), previousCertStatus,
-                    isCompleteChain, isEndCertificate, certificateChain.get(i).getSubjectType(),
-                    certificate.getRaProfile());
+            Certificate current = certificateChain.get(i);
+            x509Certificate = CertificateUtil.getX509Certificate(current.getCertificateContent().getContent());
+            Boolean trustedCa = X509CertificateEntity.from(current).getTrustedCa();
+            boolean trustedRoot = isCompleteChain && x509IssuerCertificate == null
+                    && current.getSubjectType() == CertificateSubjectType.ROOT_CA && Boolean.TRUE.equals(trustedCa);
+            validationOutput = validatePathCertificate(x509Certificate, x509IssuerCertificate, trustedCa,
+                    previousCertStatus, isCompleteChain, i == 0, current.getSubjectType(), certificate.getRaProfile());
             CertificateValidationStatus revocation = combineRevocationStatus(
                     validationOutput.get(CertificateValidationCheck.OCSP_VERIFICATION).getStatus(),
                     validationOutput.get(CertificateValidationCheck.CRL_VERIFICATION).getStatus());
-            CertificateValidationStatus resultStatus = calculateResultStatus(validationOutput, revocation);
-            finalizeValidation(certificateChain.get(i), resultStatus, validationOutput,
+            CertificateValidationStatus resultStatus = calculateResultStatus(validationOutput, revocation, trustedRoot);
+            finalizeValidation(current, resultStatus, validationOutput,
                     revocation == CertificateValidationStatus.REVOKED);
 
             previousCertStatus = resultStatus;
@@ -452,7 +450,7 @@ public class X509CertificateValidator implements ICertificateValidator {
 
     private static CertificateValidationStatus calculateResultStatus(
             Map<CertificateValidationCheck, CertificateValidationCheckDto> checks,
-            CertificateValidationStatus revocation) {
+            CertificateValidationStatus revocation, boolean trustedRoot) {
         CertificateValidationStatus chain = checks.get(CertificateValidationCheck.CERTIFICATE_CHAIN).getStatus();
         if (chain == CertificateValidationStatus.INVALID || checks
                 .get(CertificateValidationCheck.SIGNATURE_VERIFICATION)
@@ -466,7 +464,9 @@ public class X509CertificateValidator implements ICertificateValidator {
         if (revocation == CertificateValidationStatus.REVOKED) {
             return CertificateValidationStatus.REVOKED;
         }
-        if (chain == CertificateValidationStatus.FAILED || revocation == CertificateValidationStatus.FAILED) {
+        // Keep the trust anchor's diagnostic, but only a confirmed revocation can disqualify it here.
+        if (chain == CertificateValidationStatus.FAILED
+                || (!trustedRoot && revocation == CertificateValidationStatus.FAILED)) {
             return CertificateValidationStatus.FAILED;
         }
         return validity;

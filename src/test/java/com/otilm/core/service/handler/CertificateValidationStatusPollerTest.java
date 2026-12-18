@@ -9,6 +9,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -39,6 +42,50 @@ class CertificateValidationStatusPollerTest {
         poller = new CertificateValidationStatusPoller();
         poller.setCertificateRepository(certificateRepository);
         poller.setTransactionManager(transactionManager);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "valid, failed, not_checked, true",
+            "valid, failed, failed, true",
+            "failed, failed, not_checked, false",
+            "valid, failed, revoked, false",
+            "valid, not_checked, not_checked, false"})
+    void allowsDeliveryOnlyForInconclusiveLeafRevocation(String chain, String crl, String ocsp, boolean expected) {
+        // given
+        UUID uuid = UUID.randomUUID();
+        String checks = """
+                {
+                  "certificate_chain": {"status": "%s"},
+                  "signature": {"status": "valid"},
+                  "basic_constraints": {"status": "valid"},
+                  "key_usage": {"status": "not_checked"},
+                  "certificate_validity": {"status": "valid"},
+                  "ocsp_verification": {"status": "%s"},
+                  "crl_verification": {"status": "%s"}
+                }
+                """.formatted(chain, ocsp, crl);
+        when(certificateRepository.findFailedIssuedLeafChecks(uuid)).thenReturn(Optional.of(checks));
+
+        // when
+        boolean deliverable = poller.hasOnlyRevocationFailure(uuid);
+
+        // then
+        assertThat(deliverable).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{", "null", "{}", "{\"crl_verification\":{\"status\":\"failed\"}}"})
+    void rejectsDelivery_whenValidationChecksAreUnreadableOrIncomplete(String json) {
+        // given
+        UUID uuid = UUID.randomUUID();
+        when(certificateRepository.findFailedIssuedLeafChecks(uuid)).thenReturn(Optional.of(json));
+
+        // when
+        boolean deliverable = poller.hasOnlyRevocationFailure(uuid);
+
+        // then
+        assertThat(deliverable).isFalse();
     }
 
     @Test

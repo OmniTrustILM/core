@@ -36,6 +36,7 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
+import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.scep.ScepExternalService;
 import com.otilm.core.service.scep.ScepMessageTestData;
 import com.otilm.core.service.scep.impl.ScepServiceImpl;
@@ -44,6 +45,9 @@ import com.otilm.core.service.v2.impl.ClientOperationServiceImpl;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.PkiFixtures;
+import com.otilm.core.util.PkiFixtures.Ca;
+import com.otilm.core.util.PkiFixtures.RevocationSources;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
 import java.math.BigInteger;
@@ -74,6 +78,7 @@ import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 
@@ -118,6 +123,8 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     private RaProfileRepository raProfileRepository;
     @Autowired
     private CertificateRepository certificateRepository;
+    @Autowired
+    private CertificateInternalService certificateService;
     @Autowired
     private CertificateContentRepository certificateContentRepository;
     @Autowired
@@ -392,6 +399,38 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         // then
         assertScepFormatted(answered.result());
         assertThat(answered.statements()).noneMatch(sql -> sql.startsWith("update core.cryptographic_key_item"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void deliversIssuedLeaf_whenOnlyItsOcspResponderIsUnavailable(boolean includeCa) throws Exception {
+        // given
+        scepProfile.setIncludeCaCertificate(includeCa);
+        scepProfileRepository.save(scepProfile);
+        Ca issuer = PkiFixtures.rootCa("SCEP issuer");
+        X509CertificateEntity root = X509CertificateEntity
+                .from(certificateService.createCertificateEntity(issuer.certificate()));
+        root.setTrustedCa(true);
+        certificateRepository.save(root);
+        String unavailableOcsp = LoopbackWireMock.url(mockServer) + "/unavailable-ocsp";
+        X509Certificate certificate = PkiFixtures.clientCertificate(issuer, RevocationSources.ocsp(unavailableOcsp));
+        Certificate leaf = certificateRepository.save(certificateService.createCertificateEntity(certificate));
+        certificateService.validate(leaf);
+        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
+        storeTransaction(leaf.getUuid());
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.SUCCESS.getValue()));
+        Certificate stored = certificateRepository.findByUuid(leaf.getUuid()).orElseThrow();
+        assertThat(stored.getState()).isEqualTo(CertificateState.ISSUED);
+        assertThat(stored.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
     }
 
     private void storeTransaction(UUID certificateUuid) {

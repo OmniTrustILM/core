@@ -7,6 +7,7 @@ import com.otilm.api.model.core.certificate.X509CertificateDetail;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -77,6 +78,41 @@ class ScepServiceImplValidationStatusTest {
                 .cause()
                 .isInstanceOf(ScepException.class)
                 .hasMessageContaining("Status: Invalid");
+    }
+
+    @Test
+    void rejectsLeaf_whenValidationFailsForAnotherReason() {
+        // given
+        CertificateDetail leaf = certificateDto(CertificateValidationStatus.NOT_CHECKED);
+        when(validationStatusPoller.resolveOrKeep(leaf)).thenReturn(CertificateValidationStatus.FAILED);
+
+        // when
+        ThrowingCallable deliver = () -> ReflectionTestUtils
+                .invokeMethod(service, "checkCertificateValidity", leaf, true);
+
+        // then
+        assertThatThrownBy(deliver)
+                .isInstanceOf(UndeclaredThrowableException.class)
+                .cause()
+                .isInstanceOf(ScepException.class)
+                .hasMessageContaining("Status: Failed");
+    }
+
+    @Test
+    void rejectsCaCertificate_whenValidationFailed() {
+        // given
+        CertificateDetail ca = certificateDto(CertificateValidationStatus.FAILED);
+
+        // when
+        ThrowingCallable check = () -> ReflectionTestUtils.invokeMethod(service, "checkCertificateValidity", ca, false);
+
+        // then
+        assertThatThrownBy(check)
+                .isInstanceOf(UndeclaredThrowableException.class)
+                .cause()
+                .isInstanceOf(ScepException.class)
+                .hasMessageContaining("Status: Failed");
+        verifyNoInteractions(validationStatusPoller);
     }
 
     @Test

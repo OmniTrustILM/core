@@ -3,6 +3,8 @@ package com.otilm.core.service.cmp.message.handler;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
 import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.X509CertificateEntity;
@@ -10,6 +12,7 @@ import com.otilm.core.dao.entity.cmp.CmpTransaction;
 import com.otilm.core.service.cmp.configurations.ConfigurationContext;
 import com.otilm.core.service.cmp.message.CmpTransactionService;
 import com.otilm.core.service.cmp.message.protection.ProtectionStrategy;
+import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.util.SecretLeakProbe;
 import java.math.BigInteger;
 import java.security.KeyPair;
@@ -21,6 +24,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.DERBitString;
@@ -83,6 +87,58 @@ class PollReqMessageHandlerTest {
         // any message building, so no CmpProfile / shared secret / PkiMessageBuilder is
         // exercised — keep this trivial to avoid pulling in encryption setup.
         configuration = Mockito.mock(ConfigurationContext.class);
+    }
+
+    @Test
+    void refusesDelivery_whenTheIssuanceTransactionFailed() {
+        // given
+        CmpTransaction transaction = transactionWithCert(certificateInState(CertificateState.ISSUED));
+        transaction.setState(CmpTransactionState.FAILED);
+        Mockito.when(cmpTransactionService.findByTransactionId(Mockito.anyString())).thenReturn(List.of(transaction));
+
+        // when
+        ThrowingCallable poll = () -> handler.handle(pollReqMessage(), configuration);
+
+        // then
+        assertThatThrownBy(poll).isInstanceOf(CmpProcessingException.class).hasMessageContaining("transaction failed");
+    }
+
+    @Test
+    void refusesDelivery_whenIssuedCertificateValidationFailedWithoutChecks() {
+        // given
+        handler.setValidationStatusPoller(Mockito.mock(CertificateValidationStatusPoller.class));
+        Certificate certificate = certificateInState(CertificateState.ISSUED);
+        certificate.setCertificateContent(certificateContentWithRealPem());
+        certificate.setValidationStatus(CertificateValidationStatus.FAILED);
+        CmpTransaction transaction = transactionWithCert(certificate);
+        Mockito.when(cmpTransactionService.findByTransactionId(Mockito.anyString())).thenReturn(List.of(transaction));
+
+        // when
+        ThrowingCallable poll = () -> handler.handle(pollReqMessage(), configuration);
+
+        // then
+        assertThatThrownBy(poll).isInstanceOf(CmpProcessingException.class).hasMessageContaining("validation failed");
+    }
+
+    @Test
+    void deliversIssuedCertificate_whenOnlyItsRevocationCheckFailed() throws Exception {
+        // given
+        configuration = configurationWithMockedProtection();
+        Certificate certificate = certificateInState(CertificateState.ISSUED);
+        certificate.setCertificateContent(certificateContentWithRealPem());
+        certificate.setValidationStatus(CertificateValidationStatus.FAILED);
+        CmpTransaction transaction = transactionWithCert(certificate);
+        transaction.setOriginalRequestBodyType(PKIBody.TYPE_INIT_REQ);
+        Mockito.when(cmpTransactionService.findByTransactionId(Mockito.anyString())).thenReturn(List.of(transaction));
+        var poller = Mockito.mock(CertificateValidationStatusPoller.class);
+        handler.setValidationStatusPoller(poller);
+        Mockito.when(poller.hasOnlyRevocationFailure(certificate.getUuid())).thenReturn(true);
+
+        // when
+        PKIMessage response = handler.handle(pollReqMessage(), configuration);
+
+        // then
+        assertThat(response.getBody().getType()).isEqualTo(PKIBody.TYPE_INIT_REP);
     }
 
     @Test
