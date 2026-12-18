@@ -49,6 +49,13 @@ public class CertificateUploader {
                         aCertificateUpdateObjectsRequest().withTrustedCa(true).build());
     }
 
+    public void markUntrusted(Certificate certificate)
+            throws NotFoundException, CertificateOperationException, AttributeException {
+        certificateService
+                .updateCertificateObjects(certificate.getSecuredUuid(),
+                        aCertificateUpdateObjectsRequest().withTrustedCa(false).build());
+    }
+
     public void validate(Certificate certificate) throws NotFoundException {
         certificateService.getCertificateValidationResult(certificate.getSecuredUuid());
     }

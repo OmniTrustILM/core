@@ -75,6 +75,7 @@ import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.engine.AttributeColumnProjector;
 import com.otilm.core.attribute.engine.AttributeContentPurpose;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -1644,6 +1645,21 @@ public class CertificateServiceImpl
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void validate(Certificate certificate) {
+        validateWhenItsTypeIsValidated(certificate);
+    }
+
+    @Override
+    @OutsideTransaction
+    public void validateIfEnabled(UUID certificateUuid) throws NotFoundException {
+        Certificate certificate = certificateRepository
+                .findWithAssociationsByUuid(certificateUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+        if (CertificateUtil.isValidationEnabled(certificate, null)) {
+            validateWhenItsTypeIsValidated(certificate);
+        }
+    }
+
+    private void validateWhenItsTypeIsValidated(Certificate certificate) {
         if (!isValidated(certificate.getCertificateType())) {
             log.debug("Skipping validation of certificate {}: its type has no validation", certificate.getUuid());
             return;
