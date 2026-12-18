@@ -242,6 +242,41 @@ class CrlServiceImplTest {
         }
 
         @Test
+        void failsCrlCheck_whenAnExpiredBaseCannotBeDownloadedAndOnlyHoldsTheSerial() throws Exception {
+            // given
+            X509Certificate certificate = selfSignedCertificate(false);
+            Crl expired = buildExpiredBaseCrl();
+            storedRow.set(expired);
+            when(crlDownloader.download(eq(BASE_CRL_URL), anyLong())).thenThrow(new IOException("Connection refused"));
+            when(crlEntryRepository.findById(any(CrlEntryId.class)))
+                    .thenReturn(Optional.of(buildCrlEntry(CertificateRevocationReason.CERTIFICATE_HOLD)));
+
+            // when
+            ThrowingCallable check = () -> crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThatThrownBy(check)
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("Failed to read a usable CRL");
+        }
+
+        @Test
+        void keepsHeldSerialRevoked_whenOnlyTheDeltaCrlOfACurrentBaseIsDue() throws Exception {
+            // given
+            X509Certificate certificate = selfSignedCertificate(true);
+            storedRow.set(currentBaseCrlWithDueDeltaCrl());
+            when(crlEntryRepository.findById(any(CrlEntryId.class)))
+                    .thenReturn(Optional.of(buildCrlEntry(CertificateRevocationReason.CERTIFICATE_HOLD)));
+            holdDownloadPermit(releasePermit);
+
+            // when
+            UUID crlUuid = crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThat(crlUuid).isEqualTo(storedRow.get().getUuid());
+        }
+
+        @Test
         void keepsCertificateRevoked_whenPermitWaitTimesOutAndStoredCrlListsIt() throws Exception {
             // given
             X509Certificate certificate = selfSignedCertificate(true);
@@ -309,6 +344,12 @@ class CrlServiceImplTest {
             DistributionPoint point = new DistributionPoint(new DistributionPointName(new GeneralNames(directory)),
                     null, null);
             return buildSelfSignedCertificateWithPoints(null, new CRLDistPoint(new DistributionPoint[]{point}));
+        }
+
+        private static CrlEntry buildCrlEntry(CertificateRevocationReason reason) {
+            CrlEntry entry = new CrlEntry();
+            entry.setRevocationReason(reason);
+            return entry;
         }
 
         private static Crl buildExpiredBaseCrl() {

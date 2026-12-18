@@ -250,12 +250,16 @@ public class CrlServiceImpl implements CrlService {
 
     /**
      * An unavailable update cannot establish a clean result or release an existing hold. Only a serial already listed
-     * as revoked can use the stored CRL without a current base or delta.
+     * as revoked can use the stored CRL without a current base or delta. A hold that only an expired base CRL lists
+     * proves nothing: the CA may have lifted it since, and a revocation found here moves the certificate to
+     * {@code REVOKED} for good.
      */
     private void throwUnlessStoredCrlLists(X509Certificate certificate, Crl crl, IOException refreshFailure)
             throws IOException {
         String serialNumber = certificate.getSerialNumber().toString(16);
-        if (findCrlEntryForCertificate(serialNumber, crl.getUuid()) == null) {
+        CrlEntry entry = findCrlEntryForCertificate(serialNumber, crl.getUuid());
+        if (entry == null
+                || (isBaseCrlDue(crl) && entry.getRevocationReason() == CertificateRevocationReason.CERTIFICATE_HOLD)) {
             throw refreshFailure;
         }
         logger
