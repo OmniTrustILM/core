@@ -30,6 +30,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -118,12 +119,9 @@ class EnumCollectionsColumnsBitmaskITest extends BaseMigrationTest {
         certificateRequest = (X509CertificateRequestEntity) certificateRequestRepository
                 .findByUuid(certificateRequest.getUuid())
                 .orElseThrow();
-        Assertions
-                .assertEquals(
-                        Set
-                                .of(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.NON_REPUDIATION,
-                                        CertificateKeyUsage.KEY_ENCIPHERMENT),
-                        CertificateKeyUsage.convertBitMaskToSet(certificateRequest.getKeyUsage()));
+        assertThat(certificateRequest.getKeyUsage())
+                .containsExactlyInAnyOrder(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.NON_REPUDIATION,
+                        CertificateKeyUsage.KEY_ENCIPHERMENT);
     }
 
     private static void simulateOldEnvironment(Context context, Certificate certificate1, Certificate certificate2,
