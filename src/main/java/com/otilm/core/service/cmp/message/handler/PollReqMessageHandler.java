@@ -4,7 +4,6 @@ import com.otilm.api.interfaces.core.cmp.error.CmpBaseException;
 import com.otilm.api.interfaces.core.cmp.error.CmpCrmfValidationException;
 import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
 import com.otilm.api.model.core.certificate.CertificateState;
-import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.cmp.CmpTransaction;
 import com.otilm.core.logging.RedactedFailure;
@@ -106,9 +105,6 @@ public class PollReqMessageHandler implements MessageHandler<PKIMessage> {
         // additionally act on that registration's own transaction, or any registration could poll another's.
         if (configuration.isRegistrationMode()) {
             cmpRegistrationResolver.requireTransactionBinding(configuration.getMatchedRegistration(), transaction, tid);
-        }
-        if (transaction.getState() == CmpTransactionState.FAILED) {
-            throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure, "CMP transaction failed");
         }
 
         CertificateState state = certificate.getState();

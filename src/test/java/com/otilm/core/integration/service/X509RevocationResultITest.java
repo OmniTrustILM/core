@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 import org.bouncycastle.asn1.x509.CRLReason;
 import org.bouncycastle.cert.ocsp.CertificateStatus;
 import org.bouncycastle.cert.ocsp.RevokedStatus;
@@ -214,6 +215,80 @@ class X509RevocationResultITest extends BaseSpringBootTest {
         assertThat(result.getValidationChecks().get(OCSP_VERIFICATION).getStatus()).isEqualTo(NOT_CHECKED);
         assertThat(result.getResultStatus()).isEqualTo(FAILED);
         assertThat(repository.findExpiringCertificatesWithoutRenewal()).containsExactly(leaf.getUuid());
+    }
+
+    @Test
+    void keepsExpiryReminders_whenADiagnosticContainsAnEscapedNullCharacter() {
+        // given
+        Certificate leaf = store(PkiFixtures.clientCertificate(issuer));
+        leaf.setValidationStatus(FAILED);
+        String checks = """
+                {"certificate_validity":{"status":"expiring"},"ocsp_verification":{"status":"failed","message":"a\\u0000b"}}
+                """;
+        leaf.setCertificateValidationResult(checks);
+        repository.save(leaf);
+
+        // when
+        List<UUID> expiring = repository.findExpiringCertificatesWithoutRenewal();
+
+        // then
+        assertThat(expiring).containsExactly(leaf.getUuid());
+        assertThat(repository.findByUuid(leaf.getUuid()).orElseThrow().getCertificateValidationResult())
+                .isEqualTo(checks);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-30, -1, EXPIRED, true", "1, 30, INACTIVE, true", "-30, -1, EXPIRED, false", "1, 30, INACTIVE, false"})
+    void reportsFailedChain_whenIntermediateValidityMasksInconclusiveRevocation(int startDay, int endDay,
+            CertificateValidationStatus expectedValidity, boolean failedOnIntermediate) throws Exception {
+        // given
+        var now = Instant.now();
+        var unavailable = RevocationSources.crl(baseUrl + "/unavailable");
+        Ca parent = issuer;
+        if (!failedOnIntermediate) {
+            parent = PkiFixtures.intermediateCa(issuer, "Parent", unavailable);
+            trust(parent);
+        }
+        Ca intermediate = PkiFixtures
+                .intermediateCa(parent, "Intermediate", failedOnIntermediate ? unavailable : RevocationSources.NONE,
+                        now.plus(Duration.ofDays(startDay)), now.plus(Duration.ofDays(endDay)));
+        Certificate storedIntermediate = trust(intermediate);
+        Certificate leaf = store(PkiFixtures.clientCertificate(intermediate));
+
+        // when
+        CertificateValidationResultDto result = certificateService
+                .getCertificateValidationResult(leaf.getSecuredUuid());
+
+        // then
+        assertThat(repository.findByUuid(storedIntermediate.getUuid()).orElseThrow().getValidationStatus())
+                .isEqualTo(expectedValidity);
+        assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(FAILED);
+        assertThat(result.getResultStatus()).isEqualTo(FAILED);
+    }
+
+    @Test
+    void rejectsChain_whenAnExpiredIntermediateIsConfirmedRevoked() throws Exception {
+        // given
+        Instant now = Instant.now();
+        Ca intermediate = PkiFixtures
+                .intermediateCa(issuer, "Expired intermediate", RevocationSources.crl(baseUrl + "/issuer"),
+                        now.minus(Duration.ofDays(30)), now.minus(Duration.ofDays(1)));
+        Certificate storedIntermediate = trust(intermediate);
+        Certificate leaf = store(PkiFixtures.clientCertificate(intermediate));
+        server
+                .stubFor(get(urlEqualTo("/issuer"))
+                        .willReturn(aResponse().withBody(PkiFixtures.crl(issuer, intermediate.certificate()))));
+
+        // when
+        CertificateValidationResultDto result = certificateService
+                .getCertificateValidationResult(leaf.getSecuredUuid());
+
+        // then
+        Certificate revoked = repository.findByUuid(storedIntermediate.getUuid()).orElseThrow();
+        assertThat(revoked.getValidationStatus()).isEqualTo(CertificateValidationStatus.EXPIRED);
+        assertThat(revoked.getState()).isEqualTo(CertificateState.REVOKED);
+        assertThat(result.getValidationChecks().get(CERTIFICATE_CHAIN).getStatus()).isEqualTo(INVALID);
+        assertThat(result.getResultStatus()).isEqualTo(INVALID);
     }
 
     @Test

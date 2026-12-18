@@ -184,6 +184,12 @@ public final class PkiFixtures {
         return issueSigner(issuer, commonName, Usage.CA, validNow(), sources);
     }
 
+    /** An intermediate with explicit validity dates and revocation sources. */
+    public static Ca intermediateCa(Ca issuer, String commonName, RevocationSources sources, Instant notBefore,
+            Instant notAfter) {
+        return issueSigner(issuer, commonName, Usage.CA, new Validity(notBefore, notAfter), sources);
+    }
+
     /** A CA that the issuer certified, whose name constraints permit only names within the permitted name. */
     public static Ca intermediateCaPermitting(Ca issuer, String commonName, GeneralName permitted) {
         KeyPair keyPair = keyPair();

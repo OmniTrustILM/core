@@ -113,7 +113,7 @@ class CaPubsBuilderTest {
         Certificate leaf = buildLeafCertificate(CertificateValidationStatus.NOT_CHECKED);
         when(validationStatusPoller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.NOT_CHECKED))
                 .thenReturn(CertificateValidationStatus.FAILED);
-        when(validationStatusPoller.hasOnlyRevocationFailure(leaf.getUuid())).thenReturn(true);
+        when(validationStatusPoller.canDeliverAfterValidationFailure(leaf.getUuid())).thenReturn(true);
         CertificateDetail issuer = buildCertificateDto(CertificateValidationStatus.FAILED);
         stubIssuers(issuer);
 

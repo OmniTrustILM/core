@@ -99,17 +99,21 @@ class PollReqMessageHandlerTest {
     }
 
     @Test
-    void refusesDelivery_whenTheIssuanceTransactionFailed() {
+    void deliversIssuedCertificate_whenAnEarlierResponseFailed() throws Exception {
         // given
-        CmpTransaction transaction = transactionWithCert(certificateInState(CertificateState.ISSUED));
+        configuration = configurationWithMockedProtection();
+        Certificate certificate = certificateInState(CertificateState.ISSUED);
+        certificate.setCertificateContent(certificateContentWithRealPem());
+        CmpTransaction transaction = transactionWithCert(certificate);
         transaction.setState(CmpTransactionState.FAILED);
+        transaction.setOriginalRequestBodyType(PKIBody.TYPE_INIT_REQ);
         Mockito.when(cmpTransactionService.findByTransactionId(Mockito.anyString())).thenReturn(List.of(transaction));
 
         // when
-        ThrowingCallable poll = () -> handler.handle(pollReqMessage(), configuration);
+        PKIMessage response = handler.handle(pollReqMessage(), configuration);
 
         // then
-        assertThatThrownBy(poll).isInstanceOf(CmpProcessingException.class).hasMessageContaining("transaction failed");
+        assertThat(response.getBody().getType()).isEqualTo(PKIBody.TYPE_INIT_REP);
     }
 
     @Test
@@ -233,51 +237,6 @@ class PollReqMessageHandlerTest {
         assertThatThrownBy(() -> handler.handle(emptyPollReq, configuration))
                 .isInstanceOf(CmpProcessingException.class)
                 .hasMessageContaining("no certReqId");
-    }
-
-    private static Certificate certificateInState(CertificateState state) {
-        X509CertificateEntity cert = aCertificate()
-                .withUuid(UUID.randomUUID())
-                .withState(state)
-                .withSerialNumber("01")
-                .withSubjectDn("CN=test")
-                .build();
-        // Cert content not exercised in the rejection paths above; left null on purpose.
-        cert.setCertificateContent((CertificateContent) null);
-        return cert;
-    }
-
-    private void wireFailedLeafValidation(Certificate leaf, boolean onlyRevocationFailed) {
-        var poller = Mockito.mock(CertificateValidationStatusPoller.class);
-        Mockito
-                .when(poller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.FAILED))
-                .thenReturn(CertificateValidationStatus.FAILED);
-        Mockito.when(poller.hasOnlyRevocationFailure(leaf.getUuid())).thenReturn(onlyRevocationFailed);
-        var builder = new CaPubsBuilder();
-        builder.setValidationStatusPoller(poller);
-        builder.setCertificateService(Mockito.mock(CertificateInternalService.class));
-        handler.setCaPubsBuilder(builder);
-    }
-
-    private static CmpTransaction transactionWithCert(Certificate cert) {
-        CmpTransaction trx = new CmpTransaction();
-        trx.setUuid(UUID.randomUUID());
-        trx.setCertificate(cert);
-        trx.setCertificateUuid(cert.getUuid());
-        trx.setTransactionId("test-tid");
-        return trx;
-    }
-
-    private static PKIHeader pkiHeader() {
-        return new PKIHeaderBuilder(PKIHeader.CMP_2000, new GeneralName(new X500Name("CN=test-sender")),
-                new GeneralName(new X500Name("CN=test-recipient")))
-                .setTransactionID(new DEROctetString(new byte[]{1, 2, 3, 4}))
-                .build();
-    }
-
-    private static PKIMessage pollReqMessage() {
-        return new PKIMessage(pkiHeader(),
-                new PKIBody(PKIBody.TYPE_POLL_REQ, new PollReqContent(new ASN1Integer(BigInteger.ZERO))));
     }
 
     // ==================== Happy paths ====================
@@ -580,6 +539,53 @@ class PollReqMessageHandlerTest {
 
         // then
         SecretLeakProbe.assertNoneReveals(logged, echoedSecret);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Certificate certificateInState(CertificateState state) {
+        X509CertificateEntity cert = aCertificate()
+                .withUuid(UUID.randomUUID())
+                .withState(state)
+                .withSerialNumber("01")
+                .withSubjectDn("CN=test")
+                .build();
+        // Cert content not exercised in the rejection paths above; left null on purpose.
+        cert.setCertificateContent((CertificateContent) null);
+        return cert;
+    }
+
+    private void wireFailedLeafValidation(Certificate leaf, boolean onlyRevocationFailed) {
+        var poller = Mockito.mock(CertificateValidationStatusPoller.class);
+        Mockito
+                .when(poller.resolveOrKeep(leaf.getUuid(), CertificateValidationStatus.FAILED))
+                .thenReturn(CertificateValidationStatus.FAILED);
+        Mockito.when(poller.canDeliverAfterValidationFailure(leaf.getUuid())).thenReturn(onlyRevocationFailed);
+        var builder = new CaPubsBuilder();
+        builder.setValidationStatusPoller(poller);
+        builder.setCertificateService(Mockito.mock(CertificateInternalService.class));
+        handler.setCaPubsBuilder(builder);
+    }
+
+    private static CmpTransaction transactionWithCert(Certificate cert) {
+        CmpTransaction trx = new CmpTransaction();
+        trx.setUuid(UUID.randomUUID());
+        trx.setCertificate(cert);
+        trx.setCertificateUuid(cert.getUuid());
+        trx.setTransactionId("test-tid");
+        return trx;
+    }
+
+    private static PKIHeader pkiHeader() {
+        return new PKIHeaderBuilder(PKIHeader.CMP_2000, new GeneralName(new X500Name("CN=test-sender")),
+                new GeneralName(new X500Name("CN=test-recipient")))
+                .setTransactionID(new DEROctetString(new byte[]{1, 2, 3, 4}))
+                .build();
+    }
+
+    private static PKIMessage pollReqMessage() {
+        return new PKIMessage(pkiHeader(),
+                new PKIBody(PKIBody.TYPE_POLL_REQ, new PollReqContent(new ASN1Integer(BigInteger.ZERO))));
     }
 
     private static Stream<Named<Certificate>> polledCertificates() {

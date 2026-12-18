@@ -2,10 +2,12 @@ package com.otilm.core.integration.service;
 
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.certificate.X509CertificateDetail;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.zaxxer.hikari.HikariDataSource;
@@ -13,6 +15,7 @@ import com.zaxxer.hikari.HikariPoolMXBean;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -25,6 +28,8 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -130,7 +135,84 @@ class CertificateValidationStatusPollerITest extends BaseSpringBootTest {
                 .isEqualTo(counts.heldByTheCaller());
     }
 
+    @ParameterizedTest
+    @CsvSource({"VALID, true", "EXPIRING, true", "REVOKED, false", "INVALID, false", "NOT_CHECKED, false"})
+    void determinesDeliveryEligibility_whenRevalidationReplacesFailure(CertificateValidationStatus current,
+            boolean expected) {
+        // given
+        Certificate leaf = storeFailedLeaf(false, CertificateState.ISSUED, CertificateSubjectType.END_ENTITY);
+        UUID uuid = leaf.getUuid();
+        assertThat(poller.resolveOrKeep(uuid, leaf.getValidationStatus()))
+                .isEqualTo(CertificateValidationStatus.FAILED);
+        CompletableFuture.runAsync(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            Certificate revalidated = certificateRepository.findByUuid(uuid).orElseThrow();
+            revalidated.setValidationStatus(current);
+            revalidated.setCertificateValidationResult(null);
+        })).join();
+
+        // when
+        boolean deliverable = poller.canDeliverAfterValidationFailure(uuid);
+
+        // then
+        assertThat(deliverable).isEqualTo(expected);
+    }
+
+    @Test
+    void rejectsDelivery_whenCallerHasArchivedTheLeafInItsTransaction() {
+        // given
+        Certificate leaf = storeFailedLeaf(false, CertificateState.ISSUED, CertificateSubjectType.END_ENTITY);
+        assertThat(poller.canDeliverAfterValidationFailure(leaf.getUuid())).isTrue();
+        TransactionTemplate caller = new TransactionTemplate(transactionManager);
+
+        // when
+        Boolean deliverable = caller.execute(status -> {
+            requestEntityManager.find(Certificate.class, leaf.getUuid()).setArchived(true);
+            requestEntityManager.flush();
+            return poller.canDeliverAfterValidationFailure(leaf.getUuid());
+        });
+
+        // then
+        assertThat(deliverable).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, ISSUED, END_ENTITY", "false, REVOKED, END_ENTITY", "false, ISSUED, ROOT_CA"})
+    void excludesValidationSnapshot_whenCertificateIsIneligible(boolean archived, CertificateState state,
+            CertificateSubjectType subjectType) {
+        // given
+        Certificate ineligible = storeFailedLeaf(archived, state, subjectType);
+
+        // when
+        Optional<IssuedLeafValidation> snapshot = certificateRepository.findIssuedLeafValidation(ineligible.getUuid());
+
+        // then
+        assertThat(snapshot).isEmpty();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private Certificate storeFailedLeaf(boolean archived, CertificateState state, CertificateSubjectType subjectType) {
+        String onlyRevocationFailed = """
+                {
+                  "certificate_chain": {"status": "valid"},
+                  "signature": {"status": "valid"},
+                  "basic_constraints": {"status": "valid"},
+                  "key_usage": {"status": "not_checked"},
+                  "certificate_validity": {"status": "valid"},
+                  "ocsp_verification": {"status": "failed"},
+                  "crl_verification": {"status": "not_checked"}
+                }
+                """;
+        return certificateRepository
+                .save(aCertificate()
+                        .withUuid(UUID.randomUUID())
+                        .withState(state)
+                        .withSubjectType(subjectType)
+                        .withArchived(archived)
+                        .withValidationStatus(CertificateValidationStatus.FAILED)
+                        .withCertificateValidationResult(onlyRevocationFailed)
+                        .build());
+    }
 
     private UUID seedCertificateNotYetValidated() {
         Certificate certificate = aCertificate()

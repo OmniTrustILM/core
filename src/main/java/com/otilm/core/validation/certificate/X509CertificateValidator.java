@@ -89,11 +89,18 @@ public class X509CertificateValidator implements ICertificateValidator {
             CertificateValidationStatus revocation = combineRevocationStatus(
                     validationOutput.get(CertificateValidationCheck.OCSP_VERIFICATION).getStatus(),
                     validationOutput.get(CertificateValidationCheck.CRL_VERIFICATION).getStatus());
-            CertificateValidationStatus resultStatus = calculateResultStatus(validationOutput, revocation, trustedRoot);
+            CertificateValidationStatus pathStatus = calculatePathStatus(validationOutput, revocation, trustedRoot);
+            CertificateValidationStatus validity = validationOutput
+                    .get(CertificateValidationCheck.CERTIFICATE_VALIDITY)
+                    .getStatus();
+            // The certificate keeps its date result. Its child still needs the issuer's revocation outcome.
+            CertificateValidationStatus resultStatus = pathStatus != CertificateValidationStatus.INVALID
+                    && (validity == CertificateValidationStatus.INACTIVE
+                            || validity == CertificateValidationStatus.EXPIRED) ? validity : pathStatus;
             finalizeValidation(current, resultStatus, validationOutput,
                     revocation == CertificateValidationStatus.REVOKED);
 
-            previousCertStatus = resultStatus;
+            previousCertStatus = i == 0 ? resultStatus : pathStatus;
             x509IssuerCertificate = x509Certificate;
         }
 
@@ -448,7 +455,7 @@ public class X509CertificateValidator implements ICertificateValidator {
         return CertificateValidationStatus.NOT_CHECKED;
     }
 
-    private static CertificateValidationStatus calculateResultStatus(
+    private static CertificateValidationStatus calculatePathStatus(
             Map<CertificateValidationCheck, CertificateValidationCheckDto> checks,
             CertificateValidationStatus revocation, boolean trustedRoot) {
         CertificateValidationStatus chain = checks.get(CertificateValidationCheck.CERTIFICATE_CHAIN).getStatus();
@@ -456,10 +463,6 @@ public class X509CertificateValidator implements ICertificateValidator {
                 .get(CertificateValidationCheck.SIGNATURE_VERIFICATION)
                 .getStatus() != CertificateValidationStatus.VALID) {
             return CertificateValidationStatus.INVALID;
-        }
-        CertificateValidationStatus validity = checks.get(CertificateValidationCheck.CERTIFICATE_VALIDITY).getStatus();
-        if (validity == CertificateValidationStatus.INACTIVE || validity == CertificateValidationStatus.EXPIRED) {
-            return validity;
         }
         if (revocation == CertificateValidationStatus.REVOKED) {
             return CertificateValidationStatus.REVOKED;
@@ -469,7 +472,7 @@ public class X509CertificateValidator implements ICertificateValidator {
                 || (!trustedRoot && revocation == CertificateValidationStatus.FAILED)) {
             return CertificateValidationStatus.FAILED;
         }
-        return validity;
+        return checks.get(CertificateValidationCheck.CERTIFICATE_VALIDITY).getStatus();
     }
 
     private void finalizeValidation(Certificate certificate, CertificateValidationStatus resultStatus,

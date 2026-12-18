@@ -408,16 +408,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         scepProfile.setIncludeCaCertificate(includeCa);
         scepProfileRepository.save(scepProfile);
         Ca issuer = PkiFixtures.rootCa("SCEP issuer");
-        X509CertificateEntity root = X509CertificateEntity
-                .from(certificateService.createCertificateEntity(issuer.certificate()));
-        root.setTrustedCa(true);
-        certificateRepository.save(root);
-        String unavailableOcsp = LoopbackWireMock.url(mockServer) + "/unavailable-ocsp";
-        X509Certificate certificate = PkiFixtures.clientCertificate(issuer, RevocationSources.ocsp(unavailableOcsp));
-        Certificate leaf = certificateRepository.save(certificateService.createCertificateEntity(certificate));
-        certificateService.validate(leaf);
-        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
-        storeTransaction(leaf.getUuid());
+        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(issuer);
 
         // when
         ResponseEntity<Object> response = scepService
@@ -431,6 +422,45 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         Certificate stored = certificateRepository.findByUuid(leaf.getUuid()).orElseThrow();
         assertThat(stored.getState()).isEqualTo(CertificateState.ISSUED);
         assertThat(stored.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
+    }
+
+    @Test
+    void rejectsDelivery_whenOmittedIssuerFailedAfterLeafValidation() throws Exception {
+        // given
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfile.setIncludeCaCertificateChain(false);
+        scepProfileRepository.save(scepProfile);
+        Ca issuer = PkiFixtures.rootCa("SCEP issuer");
+        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(issuer);
+        Certificate failedIssuer = certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow();
+        failedIssuer.setValidationStatus(CertificateValidationStatus.FAILED);
+        certificateRepository.save(failedIssuer);
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private Certificate storeIssuedLeafWithUnavailableOcsp(Ca issuer) throws Exception {
+        X509CertificateEntity root = X509CertificateEntity
+                .from(certificateService.createCertificateEntity(issuer.certificate()));
+        root.setTrustedCa(true);
+        certificateRepository.save(root);
+        String unavailableOcsp = LoopbackWireMock.url(mockServer) + "/unavailable-ocsp";
+        X509Certificate certificate = PkiFixtures.clientCertificate(issuer, RevocationSources.ocsp(unavailableOcsp));
+        Certificate leaf = certificateRepository.save(certificateService.createCertificateEntity(certificate));
+        certificateService.validate(leaf);
+        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
+        storeTransaction(leaf.getUuid());
+        return leaf;
     }
 
     private void storeTransaction(UUID certificateUuid) {

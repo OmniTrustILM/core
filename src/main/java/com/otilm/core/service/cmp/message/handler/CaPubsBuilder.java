@@ -116,7 +116,7 @@ public class CaPubsBuilder {
         // Delivery can proceed when only the leaf's own revocation check was inconclusive.
         boolean tolerateLeafStatus = leafStatus == CertificateValidationStatus.NOT_CHECKED
                 || (leafStatus == CertificateValidationStatus.FAILED
-                        && validationStatusPoller.hasOnlyRevocationFailure(leafCertificate.getUuid()));
+                        && validationStatusPoller.canDeliverAfterValidationFailure(leafCertificate.getUuid()));
         requireAcceptable(tid, bodyType, leafCertificateSerialNumber, leafCertificate.getUuid().toString(),
                 leafCertificate.getFingerprint(), leafStatus, tolerateLeafStatus);
 

@@ -63,9 +63,19 @@ public class InventoryIssuerPathFinder {
      * inventory holds more candidates than the search may read
      */
     public List<Certificate> find(Certificate certificate) {
+        return findPath(certificate).issuers();
+    }
+
+    /** Whether the inventory can establish an acceptable path all the way to a root. */
+    public boolean hasCompleteIssuerPath(Certificate certificate) {
+        Path path = findPath(certificate);
+        return path.complete() && !path.issuers().isEmpty();
+    }
+
+    private Path findPath(Certificate certificate) {
         X509Certificate x509 = parseOrNull(certificate);
         if (x509 == null) {
-            return List.of();
+            return Path.ENDS_HERE;
         }
         Search search = new Search();
         search.onPath.add(certificate.getUuid());
@@ -74,7 +84,7 @@ public class InventoryIssuerPathFinder {
         if (path.beyondDepth()) {
             throw new SearchLimitException("The issuer path is longer than %d certificates".formatted(maxDepth));
         }
-        return path.issuers();
+        return path;
     }
 
     /**

@@ -58,6 +58,7 @@ import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.service.handler.key.KeyProviderAdapterFactory;
 import com.otilm.core.service.registration.RegistrationChallengeGate;
 import com.otilm.core.service.registration.RegistrationChallengeStore;
@@ -172,6 +173,7 @@ public class ScepServiceImpl implements ScepExternalService {
     private ClientOperationExternalService clientOperationExternalService;
     private CertificateInternalService certificateService;
     private CertificateValidationStatusPoller validationStatusPoller;
+    private InventoryIssuerPathFinder issuerPathFinder;
     private CryptographicKeyInternalService cryptographicKeyService;
     private KeyProviderAdapterFactory keyProviderAdapterFactory;
     private AttributeEngine attributeEngine;
@@ -252,6 +254,11 @@ public class ScepServiceImpl implements ScepExternalService {
     @Autowired
     public void setValidationStatusPoller(CertificateValidationStatusPoller validationStatusPoller) {
         this.validationStatusPoller = validationStatusPoller;
+    }
+
+    @Autowired
+    public void setIssuerPathFinder(InventoryIssuerPathFinder issuerPathFinder) {
+        this.issuerPathFinder = issuerPathFinder;
     }
 
     @Autowired
@@ -948,9 +955,16 @@ public class ScepServiceImpl implements ScepExternalService {
             throws ScepException, NotFoundException {
         if (!this.scepProfile.isIncludeCaCertificateChain() && !this.scepProfile.isIncludeCaCertificate()) {
             try {
-                checkCertificateValidity(certificate.mapToDto(), true);
+                CertificateValidationStatus status = checkCertificateValidity(certificate.mapToDto(), true);
+                // The profile CA and the actual issuer can differ, even in a leaf-only response.
+                if (status == CertificateValidationStatus.FAILED
+                        && !issuerPathFinder.hasCompleteIssuerPath(certificate)) {
+                    throw new ScepException("Issued certificate has no acceptable issuer chain", FailInfo.BAD_REQUEST);
+                }
 
                 return List.of(CertificateUtil.parseCertificate(certificate.getCertificateContent().getContent()));
+            } catch (InventoryIssuerPathFinder.SearchLimitException e) {
+                throw new ScepException("Could not verify the issued certificate's issuer chain", FailInfo.BAD_REQUEST);
             } catch (CertificateException e) {
                 // This should not happen
                 throw new IllegalArgumentException(
@@ -1553,8 +1567,8 @@ public class ScepServiceImpl implements ScepExternalService {
     }
 
     /** Only the newly issued leaf may have pending validation or an inconclusive revocation check. */
-    private void checkCertificateValidity(CertificateDetail certificate, boolean freshlyIssuedLeaf)
-            throws ScepException {
+    private CertificateValidationStatus checkCertificateValidity(CertificateDetail certificate,
+            boolean freshlyIssuedLeaf) throws ScepException {
         CertificateValidationStatus validationStatus = freshlyIssuedLeaf
                 ? validationStatusPoller.resolveOrKeep(certificate)
                 : certificate.getValidationStatus();
@@ -1562,7 +1576,8 @@ public class ScepServiceImpl implements ScepExternalService {
                 || validationStatus == CertificateValidationStatus.EXPIRING
                 || (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED)
                 || (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.FAILED
-                        && validationStatusPoller.hasOnlyRevocationFailure(UUID.fromString(certificate.getUuid())));
+                        && validationStatusPoller
+                                .canDeliverAfterValidationFailure(UUID.fromString(certificate.getUuid())));
         if (!acceptable) {
             throw new ScepException(
                     String
@@ -1570,5 +1585,6 @@ public class ScepServiceImpl implements ScepExternalService {
                                     certificate.getUuid(), certificate.getFingerprint(), validationStatus.getLabel()),
                     FailInfo.BAD_REQUEST);
         }
+        return validationStatus;
     }
 }

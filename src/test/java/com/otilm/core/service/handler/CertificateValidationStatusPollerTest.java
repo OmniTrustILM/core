@@ -4,6 +4,7 @@ import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.certificate.X509CertificateDetail;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,7 +52,7 @@ class CertificateValidationStatusPollerTest {
             "failed, failed, not_checked, false",
             "valid, failed, revoked, false",
             "valid, not_checked, not_checked, false"})
-    void allowsDeliveryOnlyForInconclusiveLeafRevocation(String chain, String crl, String ocsp, boolean expected) {
+    void determinesDeliveryEligibility_whenValidationFailed(String chain, String crl, String ocsp, boolean expected) {
         // given
         UUID uuid = UUID.randomUUID();
         String checks = """
@@ -65,10 +66,11 @@ class CertificateValidationStatusPollerTest {
                   "crl_verification": {"status": "%s"}
                 }
                 """.formatted(chain, ocsp, crl);
-        when(certificateRepository.findFailedIssuedLeafChecks(uuid)).thenReturn(Optional.of(checks));
+        var failed = new IssuedLeafValidation(CertificateValidationStatus.FAILED, checks);
+        when(certificateRepository.findIssuedLeafValidation(uuid)).thenReturn(Optional.of(failed));
 
         // when
-        boolean deliverable = poller.hasOnlyRevocationFailure(uuid);
+        boolean deliverable = poller.canDeliverAfterValidationFailure(uuid);
 
         // then
         assertThat(deliverable).isEqualTo(expected);
@@ -79,10 +81,11 @@ class CertificateValidationStatusPollerTest {
     void rejectsDelivery_whenValidationChecksAreUnreadableOrIncomplete(String json) {
         // given
         UUID uuid = UUID.randomUUID();
-        when(certificateRepository.findFailedIssuedLeafChecks(uuid)).thenReturn(Optional.of(json));
+        var failed = new IssuedLeafValidation(CertificateValidationStatus.FAILED, json);
+        when(certificateRepository.findIssuedLeafValidation(uuid)).thenReturn(Optional.of(failed));
 
         // when
-        boolean deliverable = poller.hasOnlyRevocationFailure(uuid);
+        boolean deliverable = poller.canDeliverAfterValidationFailure(uuid);
 
         // then
         assertThat(deliverable).isFalse();

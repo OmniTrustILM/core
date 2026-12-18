@@ -133,12 +133,18 @@ public class CertificateValidationStatusPoller {
     }
 
     /**
-     * Only for delivery of a newly issued leaf. Read its current checks and eligibility together because the validation
-     * listener may have updated them since the caller loaded the certificate.
+     * Recheck an apparent failure before delivery. A concurrent revalidation may already have cleared it. The scalar
+     * projection sees committed updates even when SCEP has the leaf managed in its transaction.
      */
-    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
-    public boolean hasOnlyRevocationFailure(UUID uuid) {
-        return certificateRepository.findFailedIssuedLeafChecks(uuid).map(this::isRevocationOnlyFailure).orElse(false);
+    @Transactional(readOnly = true)
+    public boolean canDeliverAfterValidationFailure(UUID uuid) {
+        return certificateRepository
+                .findIssuedLeafValidation(uuid)
+                .map(leaf -> leaf.status() == CertificateValidationStatus.VALID
+                        || leaf.status() == CertificateValidationStatus.EXPIRING
+                        || (leaf.status() == CertificateValidationStatus.FAILED && leaf.checks() != null
+                                && isRevocationOnlyFailure(leaf.checks())))
+                .orElse(false);
     }
 
     private boolean isRevocationOnlyFailure(String json) {

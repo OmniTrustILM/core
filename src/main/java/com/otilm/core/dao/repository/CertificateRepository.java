@@ -363,14 +363,19 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("SELECT c.validationStatus FROM Certificate c WHERE c.uuid = :uuid")
     Optional<CertificateValidationStatus> findValidationStatusByUuid(@Param("uuid") UUID uuid);
 
+    /** Status and diagnostics from the same validation, independent of any already managed entity. */
+    record IssuedLeafValidation(CertificateValidationStatus status, String checks) {
+    }
+
     @Query("""
-            SELECT c.certificateValidationResult FROM X509CertificateEntity c
+            SELECT new com.otilm.core.dao.repository.CertificateRepository$IssuedLeafValidation(
+                c.validationStatus, c.certificateValidationResult)
+            FROM X509CertificateEntity c
             WHERE c.uuid = :uuid AND c.archived = false
               AND c.state = com.otilm.api.model.core.certificate.CertificateState.ISSUED
               AND c.subjectType = com.otilm.api.model.core.certificate.CertificateSubjectType.END_ENTITY
-              AND c.validationStatus = com.otilm.api.model.core.certificate.CertificateValidationStatus.FAILED
             """)
-    Optional<String> findFailedIssuedLeafChecks(@Param("uuid") UUID uuid);
+    Optional<IssuedLeafValidation> findIssuedLeafValidation(@Param("uuid") UUID uuid);
 
     /**
      * Reads the base64 content of the certificate by UUID while its request has the given fingerprint, without loading
@@ -396,7 +401,10 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("SELECT c.raProfileUuid FROM Certificate c WHERE c.uuid = :uuid")
     Optional<UUID> findRaProfileUuidByUuid(@Param("uuid") UUID uuid);
 
-    /** Inconclusive revocation can mask an expiring validity period in the overall result. */
+    /**
+     * Inconclusive revocation can mask an expiring validity period. PostgreSQL rejects escaped NULs in JSONB, so
+     * normalize them in the query alone, preserving the stored diagnostics.
+     */
     @Query("""
              SELECT c.uuid
                 FROM Certificate c
@@ -404,7 +412,8 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                     ON cr.id.predecessorCertificateUuid = c.uuid
                 WHERE (c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).EXPIRING}
                     OR (c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).FAILED}
-                        AND function('jsonb_extract_path_text', text_to_jsonb(c.certificateValidationResult),
+                        AND function('jsonb_extract_path_text',
+                            text_to_jsonb(replace(c.certificateValidationResult, '\\u0000', '\\uFFFD')),
                             'certificate_validity', 'status') = 'expiring'))
                   AND c.archived = false
                   AND (
