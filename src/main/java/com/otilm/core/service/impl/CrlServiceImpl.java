@@ -113,10 +113,10 @@ public class CrlServiceImpl implements CrlService {
      * those that waited find it stored.
      *
      * <p>
-     * A certificate the stored base CRL lists stays revoked when only its delta CRL is due and cannot be read, also
-     * when a wait ends first ({@link #throwUnlessStoredCrlLists}). After a failure the stored CRL is read again, and
-     * one stored meanwhile is used unless this validation read a delta CRL whose write failed, or was declined while
-     * the stored CRL was older.
+     * A certificate the stored CRL lists stays revoked when its base or delta CRL is due and cannot be read, also when
+     * a wait ends first ({@link #throwUnlessStoredCrlLists}). After a failure the stored CRL is read again, and one
+     * stored meanwhile is used unless this validation read a delta CRL whose write failed, or was declined while the
+     * stored CRL was older.
      */
     @Override
     @OutsideTransaction
@@ -141,7 +141,7 @@ public class CrlServiceImpl implements CrlService {
             });
         } catch (IOException e) {
             Crl crlStoredNow = findStoredCrl(issuerDn, issuerSerialNumber);
-            if (crlStoredNow == null || isBaseCrlDue(crlStoredNow)) {
+            if (crlStoredNow == null) {
                 throw e;
             }
             if (isDue(crlStoredNow, certificate) || e instanceof StoredCrlOlderThanDeltaCrlException) {

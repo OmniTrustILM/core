@@ -222,6 +222,26 @@ class CrlServiceImplTest {
         }
 
         @Test
+        void keepsListedSerialRevoked_whenExpiredBaseCannotBeDownloaded() throws Exception {
+            // given
+            X509Certificate certificate = selfSignedCertificate(false);
+            Crl expired = buildExpiredBaseCrl();
+            storedRow.set(expired);
+            when(crlDownloader.download(eq(BASE_CRL_URL), anyLong())).thenThrow(new IOException("Connection refused"));
+            String serial = certificate.getSerialNumber().toString(16);
+            when(crlEntryRepository
+                    .findById(argThat((CrlEntryId id) -> expired.getUuid().equals(id.getCrlUuid())
+                            && serial.equals(id.getSerialNumber()))))
+                    .thenReturn(Optional.of(new CrlEntry()));
+
+            // when
+            UUID crlUuid = crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThat(crlUuid).isEqualTo(expired.getUuid());
+        }
+
+        @Test
         void keepsCertificateRevoked_whenPermitWaitTimesOutAndStoredCrlListsIt() throws Exception {
             // given
             X509Certificate certificate = selfSignedCertificate(true);
