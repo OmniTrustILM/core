@@ -788,14 +788,15 @@ public class ScepServiceImpl implements ScepExternalService {
         Certificate certificateEntity;
         try {
             certificateEntity = certificateService.getCertificateEntity(SecuredUUID.fromString(response.getUuid()));
+            // Stored before delivery is checked, so a retry with this transaction ID reaches the issued certificate
+            // instead of issuing another.
+            addTransactionEntity(scepRequest.getTransactionId(), response.getUuid());
             scepResponse.setCertificateChain(getIssuedCertificateChain(certificateEntity));
         } catch (NotFoundException e) {
             throw new ScepException(
                     String.format("Issued certificate not found in inventory: uuid=%s", response.getUuid()),
                     FailInfo.BAD_REQUEST);
         }
-
-        addTransactionEntity(scepRequest.getTransactionId(), response.getUuid());
 
         scepResponse.setPkiStatus(PkiStatus.SUCCESS);
         if (scepProfile.isIntuneEnabled()) {

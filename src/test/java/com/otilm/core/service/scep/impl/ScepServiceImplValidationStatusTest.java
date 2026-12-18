@@ -4,13 +4,20 @@ import com.otilm.api.exception.ScepException;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.certificate.X509CertificateDetail;
+import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
+import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.scep.ScepProfile;
+import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
+import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.service.handler.InventoryIssuerPathFinder;
+import com.otilm.core.service.scep.message.ScepRequest;
+import com.otilm.core.service.v2.ClientOperationInternalService;
 import com.otilm.core.util.PkiFixtures;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.security.cert.X509Certificate;
@@ -19,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,6 +44,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -181,6 +190,54 @@ class ScepServiceImplValidationStatusTest {
     }
 
     @Test
+    void storesTransaction_whenIssuedCertificateDeliveryIsRefused() throws Exception {
+        // given
+        ReflectionTestUtils.setField(service, "scepProfile", new ScepProfile());
+        ReflectionTestUtils.setField(service, "raProfile", buildRaProfile());
+        ReflectionTestUtils.setField(service, "issueAttributes", List.of());
+        X509Certificate issued = PkiFixtures.clientCertificate(PkiFixtures.rootCa("CN=SCEP root"));
+        Certificate leaf = buildStoredCertificate(issued);
+        ClientOperationInternalService clientOperations = mock(ClientOperationInternalService.class);
+        ClientCertificateDataResponseDto issuance = new ClientCertificateDataResponseDto();
+        issuance.setCertificateData(Base64.getEncoder().encodeToString(issued.getEncoded()));
+        issuance.setUuid(leaf.getUuid().toString());
+        when(clientOperations.issueCertificate(any(), any(), any(), any())).thenReturn(issuance);
+        service.setClientOperationService(clientOperations);
+        CertificateInternalService certificates = mock(CertificateInternalService.class);
+        when(certificates.getCertificateEntity(argThat(id -> leaf.getUuid().equals(id.getValue())))).thenReturn(leaf);
+        service.setCertificateService(certificates);
+        when(validationStatusPoller.resolveOrKeep(any(CertificateDetail.class)))
+                .thenReturn(CertificateValidationStatus.FAILED);
+        when(validationStatusPoller.resolveFailedLeafForDelivery(leaf.getUuid()))
+                .thenReturn(Optional.of(CertificateValidationStatus.FAILED));
+        InventoryIssuerPathFinder finder = mock(InventoryIssuerPathFinder.class);
+        when(finder.findCompleteIssuerPath(leaf)).thenReturn(List.of());
+        service.setIssuerPathFinder(finder);
+        ScepTransactionRepository transactions = mock(ScepTransactionRepository.class);
+        service.setScepTransactionRepository(transactions);
+        String retriedTransactionId = "retried-after-refusal";
+        JcaPKCS10CertificationRequest csr = mock(JcaPKCS10CertificationRequest.class);
+        when(csr.getEncoded()).thenReturn(new byte[]{1});
+        ScepRequest request = mock(ScepRequest.class);
+        when(request.getTransactionId()).thenReturn(retriedTransactionId);
+        when(request.getPkcs10Request()).thenReturn(csr);
+
+        // when
+        ThrowingCallable issue = () -> ReflectionTestUtils.invokeMethod(service, "issueCertificate", request, null);
+
+        // then
+        assertThatThrownBy(issue)
+                .isInstanceOf(UndeclaredThrowableException.class)
+                .cause()
+                .isInstanceOf(ScepException.class)
+                .hasMessageContaining("no acceptable issuer chain");
+        verify(transactions)
+                .save(argThat(
+                        (ScepTransaction transaction) -> retriedTransactionId.equals(transaction.getTransactionId())
+                                && leaf.getUuid().equals(transaction.getCertificateUuid())));
+    }
+
+    @Test
     void rejectsLeaf_whenValidationFailsForAnotherReason() {
         // given
         CertificateDetail leaf = certificateDto(CertificateValidationStatus.NOT_CHECKED);
@@ -249,6 +306,15 @@ class ScepServiceImplValidationStatusTest {
                 .withUuid(UUID.randomUUID())
                 .withCertificateContent(aCertificateContent().withContent(content).build())
                 .build();
+    }
+
+    private static RaProfile buildRaProfile() {
+        AuthorityInstanceReference authority = new AuthorityInstanceReference();
+        authority.setUuid(UUID.randomUUID());
+        RaProfile raProfile = new RaProfile();
+        raProfile.setUuid(UUID.randomUUID());
+        raProfile.setAuthorityInstanceReference(authority);
+        return raProfile;
     }
 
     private static CertificateDetail certificateDto(CertificateValidationStatus status) {
