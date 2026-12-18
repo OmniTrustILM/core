@@ -5438,6 +5438,42 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
+        void queuesTheSameStoredRequestOnRetry_whenTheFirstCheckReportsFailure() throws Exception {
+            // given
+            requestPolicies.requireRsaRequests(raProfile);
+            CertificateDetail submitted = clientOperationService
+                    .submitCertificateRequest(uploadedRequest(null, null), null);
+            UUID requestUuid = submitted.getCertificateRequest().getUuid();
+            String providerDetail = "provider unavailable";
+            failNextRequestCheck(providerDetail);
+            var queued = ArgumentCaptor.forClass(ActionMessage.class);
+
+            // when
+            ThrowingCallable issue = () -> clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThatThrownBy(issue)
+                    .isInstanceOf(CertificateException.class)
+                    .hasMessageContaining("compliance")
+                    .hasMessageNotContaining(providerDetail)
+                    .hasNoCause();
+            assertStillAwaitingIssue(submitted);
+
+            // when
+            clientOperationService
+                    .issueExistingCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                            raProfile.getSecuredUuid(), submitted.getUuid(), null);
+
+            // then
+            assertThat(certificateRequestRepository.findByUuid(requestUuid).orElseThrow().getComplianceStatus())
+                    .isEqualTo(ComplianceStatus.OK);
+            verify(actionProducer).produceMessage(queued.capture());
+            assertThat(IssueActionData.certificateRequestUuidOf(queued.getValue().getData())).isEqualTo(requestUuid);
+        }
+
+        @Test
         void preservesAnEarlierIssueApproval_whenASecondComplianceCheckFinishesLate() throws Exception {
             // given
             CertificateDetail submitted = clientOperationService
@@ -5540,6 +5576,22 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
             // then
             assertThat(nothingToIssue).isTrue();
+        }
+
+        @Test
+        void rejectsTheFreshRequest_whenComplianceReportsFailure() throws Exception {
+            // given
+            failNextRequestCheck("provider unavailable");
+
+            // when
+            ClientCertificateDataResponseDto response = clientOperationService
+                    .issueCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                            issueRequest(), null);
+
+            // then
+            assertThat(certificateRepository.findByUuid(UUID.fromString(response.getUuid())).orElseThrow().getState())
+                    .isEqualTo(CertificateState.REJECTED);
+            verify(actionProducer, never()).produceMessage(any());
         }
 
         @Test
@@ -5805,9 +5857,8 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         @Test
         void restoresTheRegistration_whenComplianceReportsFailure() throws Exception {
             // given
-            var result = new ComplianceCheckResultDto();
-            result.setStatus(ComplianceStatus.FAILED);
-            doReturn(result).when(complianceService).getComplianceCheckResult(eq(Resource.CERTIFICATE_REQUEST), any());
+            String providerDetail = "provider unavailable";
+            failNextRequestCheck(providerDetail);
             ClientCertificateIssueRequestDto completion = createCompletionRequest();
 
             // when
@@ -5816,9 +5867,20 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
             // then
             assertThatThrownBy(complete)
-                    .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining("Certificate request is not compliant");
+                    .isInstanceOf(CertificateException.class)
+                    .hasMessageContaining("compliance")
+                    .hasMessageNotContaining(providerDetail)
+                    .hasNoCause();
             assertRegistrationCanBeRetried();
+
+            // when
+            ClientCertificateDataResponseDto retry = clientOperationService
+                    .issueExistingCertificate(authorityUuid, raProfileUuid, registrationUuid,
+                            createCompletionRequest());
+
+            // then
+            assertThat(retry.getUuid()).isEqualTo(registrationUuid);
+            verify(actionProducer).produceMessage(any());
         }
 
         @Test
@@ -7719,6 +7781,16 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                                 .of(named("307 redirect",
                                         WireMock.aResponse().withStatus(307).withHeader("Location", REDIRECT_TARGET)),
                                         CancelConfirmation.UNCONFIRMED));
+    }
+
+    private void failNextRequestCheck(String providerDetail) throws NotFoundException {
+        var failure = new ComplianceCheckResultDto();
+        failure.setStatus(ComplianceStatus.FAILED);
+        failure.setMessage(providerDetail);
+        doReturn(failure)
+                .doCallRealMethod()
+                .when(complianceService)
+                .getComplianceCheckResult(eq(Resource.CERTIFICATE_REQUEST), any());
     }
 
     private ApprovalProfileVersion createApprovalProfileVersion() throws Exception {

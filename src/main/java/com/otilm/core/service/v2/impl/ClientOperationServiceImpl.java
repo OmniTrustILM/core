@@ -34,7 +34,6 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.SupportedCertificateTypeDto;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
-import com.otilm.api.model.core.compliance.v2.ComplianceCheckResultDto;
 import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.logging.enums.Module;
@@ -221,6 +220,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private static final String NEW_CERTIFICATE_UUID_DETAIL = "New Certificate UUID";
     private static final String CANCEL_PROCEEDED_LOCALLY_SUFFIX = "); proceeded with local cancel";
     private static final String INTERNAL_ERROR = "internal error";
+    private static final String REQUEST_COMPLIANCE_CHECK_FAILED = "Could not check certificate request compliance";
     private static final String ISSUANCE_COMPLETION_FAILED = "issuance completion failed";
 
     /**
@@ -2357,23 +2357,36 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         };
     }
 
-    private boolean requestFailsCompliance(UUID certificateUuid, UUID certificateRequestUuid) throws NotFoundException {
+    private ComplianceStatus checkRequestCompliance(UUID certificateUuid, UUID certificateRequestUuid)
+            throws NotFoundException {
         logger.debug("Checking compliance of certificate request for certificate {}", certificateUuid);
         complianceService
                 .checkResourceObjectsComplianceValidationAsSystem(Resource.CERTIFICATE, List.of(certificateUuid));
         complianceService.checkCertificateRequestComplianceAsSystem(certificateUuid, certificateRequestUuid);
-        ComplianceCheckResultDto complianceResult = complianceService
-                .getComplianceCheckResult(Resource.CERTIFICATE_REQUEST, certificateRequestUuid);
-        return complianceResult.getStatus() == ComplianceStatus.NOK
-                || complianceResult.getStatus() == ComplianceStatus.FAILED;
+        return complianceService
+                .getComplianceCheckResult(Resource.CERTIFICATE_REQUEST, certificateRequestUuid)
+                .getStatus();
+    }
+
+    // FAILED gives no policy verdict. Leave the existing certificate available for retry.
+    private boolean existingRequestViolatesPolicy(UUID certificateUuid, UUID certificateRequestUuid)
+            throws NotFoundException, CertificateException {
+        ComplianceStatus status = checkRequestCompliance(certificateUuid, certificateRequestUuid);
+        if (status == ComplianceStatus.FAILED) {
+            throw new CertificateException(REQUEST_COMPLIANCE_CHECK_FAILED);
+        }
+        return status == ComplianceStatus.NOK;
     }
 
     /**
+     * Fresh issuance, renewal and rekey reject a new request on either failure or refusal.
+     *
      * @return whether the request failed compliance, even if the certificate had already moved on
      */
     private boolean rejectNonCompliantRequest(UUID certificateUuid, UUID certificateRequestUuid,
             CertificateEvent certificateEvent) throws NotFoundException {
-        if (!requestFailsCompliance(certificateUuid, certificateRequestUuid)) {
+        ComplianceStatus status = checkRequestCompliance(certificateUuid, certificateRequestUuid);
+        if (status != ComplianceStatus.NOK && status != ComplianceStatus.FAILED) {
             return false;
         }
         rejectIfStillRequested(certificateUuid, certificateRequestUuid, certificateEvent);
@@ -2622,7 +2635,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         return response;
     }
 
-    private void issueStoredRequest(Certificate certificate, RaProfile raProfile) throws NotFoundException {
+    private void issueStoredRequest(Certificate certificate, RaProfile raProfile)
+            throws NotFoundException, CertificateException {
         UUID requestUuid = certificate.getCertificateRequestUuid();
         if (requestUuid == null) {
             throw new ValidationException("Cannot issue a requested certificate with no certificate request.");
@@ -2636,7 +2650,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             certificateService.checkIssuePermissions();
         }
         authorityCertificateTypes.requireSupport(certificate.getCertificateType(), raProfile);
-        if (!requestFailsCompliance(certificate.getUuid(), requestUuid)) {
+        if (!existingRequestViolatesPolicy(certificate.getUuid(), requestUuid)) {
             queueIssue(raProfile.getUuid(), certificate.getUuid(), requestUuid);
             return;
         }
@@ -2710,12 +2724,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             throws CertificateException {
         boolean refused;
         try {
-            refused = requestFailsCompliance(certificateUuid, certificateRequestUuid);
+            refused = existingRequestViolatesPolicy(certificateUuid, certificateRequestUuid);
         } catch (NotFoundException | RuntimeException e) {
             logger
                     .error("Could not check request compliance for registration {}", certificateUuid,
                             RedactedFailure.forLog(e));
-            throw new CertificateException("Could not check certificate request compliance");
+            throw new CertificateException(REQUEST_COMPLIANCE_CHECK_FAILED);
         }
         if (refused) {
             certificateEventHistoryService
