@@ -61,6 +61,7 @@ import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.request.IssuanceDefinitionResolver;
+import com.otilm.core.certificate.request.NonCompliantCertificateRequestException;
 import com.otilm.core.certificate.request.RegisterWireBuilder;
 import com.otilm.core.certificate.request.RequestAttributePolicyViolationException;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
@@ -199,6 +200,7 @@ import static com.otilm.api.model.core.certificate.CertificateOperation.PUSH_TO_
 import static com.otilm.api.model.core.certificate.CertificateOperation.REKEY;
 import static com.otilm.api.model.core.certificate.CertificateOperation.RENEW;
 import static com.otilm.api.model.core.certificate.CertificateOperation.REVOKE;
+import static com.otilm.core.certificate.request.NonCompliantCertificateRequestException.REQUEST_NOT_COMPLIANT;
 
 @Service("clientOperationServiceImplV2")
 // Roll back on any exception, checked included, so a connector or attribute failure never commits partial state.
@@ -215,7 +217,6 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * wording must fit all of them.
      */
     private static final String CERTIFICATE_REQUESTED_EVENT_MESSAGE = "Certificate requested";
-    private static final String REQUEST_NOT_COMPLIANT = "Certificate request is not compliant";
     private static final String NEW_CERTIFICATE_UUID_DETAIL = "New Certificate UUID";
     private static final String CANCEL_PROCEEDED_LOCALLY_SUFFIX = "); proceeded with local cancel";
     private static final String INTERNAL_ERROR = "internal error";
@@ -892,7 +893,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     /**
-     * If checking compliance throws, mark the certificate FAILED while it is still REQUESTED and rethrow.
+     * Only a fresh issue owns its newly created request and can fail it if the check throws. A stored request might
+     * already have an issue queued by an earlier call.
      */
     private boolean isRequestNotCompliantOrFail(UUID certificateUuid, UUID certificateRequestUuid)
             throws NotFoundException {
@@ -1722,10 +1724,14 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     .findAndLockWithAssociationsByUuid(certificateUuid)
                     .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
             if (certificate.isArchived()) {
-                throw new ValidationException(ValidationError
-                        .create(String
-                                .format("Cannot issue certificate that has been archived. Certificate: %s",
-                                        certificate.toStringShort())));
+                if (!isClaimableForIssue(certificate, certificateRequestUuid)
+                        || certificate.getState() == CertificateState.REQUESTED
+                        || certificateRegistrationRepository.findByCertificateUuid(certificateUuid).isEmpty()) {
+                    throw archivedIssueRefusal(certificate);
+                }
+                restoreArchivedRegistration(certificate);
+                transactionManager.commit(tx);
+                return;
             }
 
             // If the certificate is no longer claimable, a concurrent ISSUE already claimed it to PENDING_ISSUE (or it
@@ -1956,8 +1962,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      */
     private void issueRegisteredCertificateAction(Certificate certificate, RegisterCapability registerCapability,
             UUID queuedRequestUuid) throws CertificateOperationException, NotFoundException {
-        RegisterReplayContext replay = captureRegisterReplayContext(certificate, queuedRequestUuid);
-        AdapterOperationResult result = callRegisterBoundIssue(certificate, registerCapability, replay);
+        Optional<RegisterReplayContext> replay = captureRegisterReplayContext(certificate, queuedRequestUuid);
+        if (replay.isEmpty()) {
+            return;
+        }
+        AdapterOperationResult result = callRegisterBoundIssue(certificate, registerCapability, replay.get());
         completeAcceptedRegisterBoundIssue(certificate, result);
         clearBindingBestEffort(certificate.getUuid());
     }
@@ -1975,9 +1984,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * certificate is still in an issuable state ({@code REGISTERED} or {@code PENDING_APPROVAL}). Any other state means
      * a concurrent operation won the race, and this throws. On success it claims the placeholder into
      * {@code PENDING_ISSUE} and releases the lock before the connector call in Phase 2.
+     *
+     * @return the replay context, or empty if archiving interrupted the completion
      */
-    private RegisterReplayContext captureRegisterReplayContext(Certificate certificate, UUID queuedRequestUuid)
-            throws CertificateOperationException, NotFoundException {
+    private Optional<RegisterReplayContext> captureRegisterReplayContext(Certificate certificate,
+            UUID queuedRequestUuid) throws CertificateOperationException, NotFoundException {
         final UUID certUuid = certificate.getUuid();
         final AuthorityInstanceReference authority = certificate.getRaProfile().getAuthorityInstanceReference();
         TransactionStatus tx = transactionManager.getTransaction(new DefaultTransactionDefinition());
@@ -1989,7 +2000,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                                     .formatted(certUuid)));
             // Lock the certificate row too: the binding lock alone does not stop concurrent certificate mutators.
             Certificate managed = certificateRepository
-                    .findAndLockWithAssociationsByUuid(certUuid)
+                    .findAndLockFreshByUuid(certUuid)
                     .orElseThrow(() -> new NotFoundException(Certificate.class, certUuid));
             CertificateState state = managed.getState();
             if (state != CertificateState.REGISTERED && state != CertificateState.PENDING_APPROVAL) {
@@ -2009,6 +2020,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                         "Register-bound issue for certificate %s has no current certificate signing request to issue."
                                 .formatted(certUuid));
             }
+            if (managed.isArchived()) {
+                restoreArchivedRegistration(managed);
+                transactionManager.commit(tx);
+                return Optional.empty();
+            }
             List<MetadataAttribute> replayMeta = binding.getMeta() == null || binding.getMeta().isBlank()
                     ? List.of()
                     : AttributeDefinitionUtils.deserialize(binding.getMeta(), MetadataAttribute.class);
@@ -2023,7 +2039,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     .transition(managed, CertificateState.PENDING_ISSUE, CertificateEvent.ISSUE,
                             CERTIFICATE_REQUESTED_EVENT_MESSAGE);
             transactionManager.commit(tx);
-            return new RegisterReplayContext(replayMeta, identityContent);
+            return Optional.of(new RegisterReplayContext(replayMeta, identityContent));
         } catch (RuntimeException | NotFoundException | CertificateOperationException e) {
             if (!tx.isCompleted()) {
                 transactionManager.rollback(tx);
@@ -2337,21 +2353,25 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         logger.debug("Checking compliance of certificate request for certificate {}", certificateUuid);
         complianceService
                 .checkResourceObjectsComplianceValidationAsSystem(Resource.CERTIFICATE, List.of(certificateUuid));
-        complianceService.checkResourceObjectComplianceAsSystem(Resource.CERTIFICATE, certificateUuid);
+        complianceService.checkCertificateRequestComplianceAsSystem(certificateUuid, certificateRequestUuid);
         ComplianceCheckResultDto complianceResult = complianceService
                 .getComplianceCheckResult(Resource.CERTIFICATE_REQUEST, certificateRequestUuid);
         return complianceResult.getStatus() == ComplianceStatus.NOK
                 || complianceResult.getStatus() == ComplianceStatus.FAILED;
     }
 
+    /**
+     * Rejects only the checked request while it still awaits issue. A concurrent issue may already have reached
+     * approval or the authority. Location cleanup runs after releasing the lock because it can call a connector.
+     *
+     * @return whether the request failed compliance, even if the certificate had already moved on
+     */
     private boolean rejectNonCompliantRequest(UUID certificateUuid, UUID certificateRequestUuid,
             CertificateEvent certificateEvent) throws NotFoundException {
         if (!requestFailsCompliance(certificateUuid, certificateRequestUuid)) {
             return false;
         }
 
-        // A second issue can finish its check after an earlier one has already reached approval or the authority.
-        // Reject only the request we checked, while it is still awaiting issue. Location cleanup can call a connector.
         List<CertificateLocation> locations = List.of();
         TransactionStatus tx = transactionManager.getTransaction(new DefaultTransactionDefinition());
         try {
@@ -2539,6 +2559,9 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                     .create("Cannot issue certificate with state %s. Certificate: %s"
                             .formatted(state.getLabel(), certificate.toStringShort())));
         }
+        if (certificate.isArchived()) {
+            throw archivedIssueRefusal(certificate);
+        }
         boolean registered = state == CertificateState.REGISTERED;
         if (registered && !hasCsr) {
             throw new ValidationException(ValidationError
@@ -2578,7 +2601,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             if (requestUuid == null) {
                 throw new ValidationException("Cannot issue a requested certificate with no certificate request.");
             }
-            if (!isRequestNotCompliantOrFail(certificate.getUuid(), requestUuid)) {
+            if (!rejectNonCompliantRequest(certificate.getUuid(), requestUuid, CertificateEvent.ISSUE)) {
                 queueIssue(raProfileUuid.getValue(), certificate.getUuid(), requestUuid);
             }
         }
@@ -2642,7 +2665,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             refused = requestFailsCompliance(certificateUuid, certificateRequestUuid);
         } catch (NotFoundException | RuntimeException e) {
             logger
-                    .error("Could not check request compliance for registration {}: {}", certificateUuid,
+                    .error("Could not check request compliance for registration {}", certificateUuid,
                             RedactedFailure.forLog(e));
             throw new CertificateException("Could not check certificate request compliance");
         }
@@ -2650,7 +2673,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             certificateEventHistoryService
                     .addEventHistory(certificateUuid, CertificateEvent.ISSUE, CertificateEventStatus.FAILED,
                             REQUEST_NOT_COMPLIANT, "");
-            throw new ValidationException(REQUEST_NOT_COMPLIANT);
+            throw new NonCompliantCertificateRequestException();
         }
     }
 
@@ -2736,6 +2759,29 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                             certificateUuid, undoFailure);
             return false;
         }
+    }
+
+    private static ValidationException archivedIssueRefusal(Certificate certificate) {
+        return new ValidationException("Cannot issue certificate that has been archived. Certificate: %s"
+                .formatted(certificate.toStringShort()));
+    }
+
+    /**
+     * Called under the claim lock after matching the queued request. A registration archived while waiting for approval
+     * or dispatch must accept another completion after unarchiving.
+     */
+    private void restoreArchivedRegistration(Certificate certificate) {
+        UUID certificateUuid = certificate.getUuid();
+        String reason = "Certificate archived before issuance. Registration restored.";
+        UUID requestUuid = detachCertificateRequest(certificate);
+        if (certificate.getState() == CertificateState.PENDING_APPROVAL) {
+            stateMachine.transition(certificate, CertificateState.REGISTERED, CertificateEvent.APPROVAL_CLOSE, reason);
+        } else {
+            certificateEventHistoryService
+                    .addEventHistory(certificateUuid, CertificateEvent.ISSUE, CertificateEventStatus.FAILED, reason,
+                            "");
+        }
+        certificateRequestWriter.deleteUnreferenced(Stream.ofNullable(requestUuid).toList());
     }
 
     /**

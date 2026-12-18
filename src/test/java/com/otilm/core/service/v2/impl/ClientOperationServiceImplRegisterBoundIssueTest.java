@@ -291,7 +291,7 @@ class ClientOperationServiceImplRegisterBoundIssueTest {
     void racedStateIsRejectedWithoutConnectorCall(CertificateState racedState) {
         RegisterCapability adapter = registerCapableAdapter();
         X509CertificateEntity racedRead = aCertificate().withState(racedState).build();
-        when(certificateRepository.findAndLockWithAssociationsByUuid(certUuid)).thenReturn(Optional.of(racedRead));
+        when(certificateRepository.findAndLockFreshByUuid(certUuid)).thenReturn(Optional.of(racedRead));
 
         assertThatThrownBy(this::issue).isInstanceOf(CertificateOperationException.class).hasMessageContaining("raced");
 

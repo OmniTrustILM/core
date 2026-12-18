@@ -20,6 +20,7 @@ import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.jms.listeners.ActionsListener;
 import com.otilm.core.messaging.jms.producers.ActionProducer;
 import com.otilm.core.service.CertificateExternalService;
@@ -40,8 +41,11 @@ import com.otilm.core.util.mockbeans.ProducerMocks;
 import com.otilm.core.util.mocks.AuthorityV2ConnectorStubs;
 import com.otilm.core.util.seeders.ApprovalProfileSeeder;
 import com.otilm.core.util.seeders.CertificateRegistrationSeeder;
+import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
@@ -102,6 +106,9 @@ class EstRegistrationEnrollmentITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateRegistrationSeeder registrations;
+
+    @Autowired
+    private CertificateRequestPolicySeeder requestPolicies;
 
     @Autowired
     private ActionProducer actionProducer;
@@ -344,6 +351,37 @@ class EstRegistrationEnrollmentITest extends BaseSpringBootTest {
     }
 
     // ── Refusals ──────────────────────────────────────────────────────────────
+
+    @Test
+    void acceptsACorrectedRequestWithTheSameCredentials_whenComplianceRefusesACompletion() throws Exception {
+        // given
+        Certificate registration = registrations.seedRegistration(raProfile, SUBJECT);
+        requestPolicies.requireRsaRequests(raProfile);
+        EstClientCredentials credentials = IdentifiedBy.REFERENCE.credentials(registration, CHALLENGE);
+        byte[] ecRequest = EstCsrFixtures.signedRequestBody(SUBJECT);
+        KeyPair rsa = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        byte[] corrected = CertificateGeneratorHelper
+                .generateCsrBase64Der(rsa.getPrivate(), rsa.getPublic(), SUBJECT, "SHA256withRSA")
+                .getBytes(StandardCharsets.US_ASCII);
+
+        // when
+        ThrowingCallable complete = () -> enroll(ecRequest, credentials);
+
+        // then
+        assertThatThrownBy(complete).isInstanceOfSatisfying(EstException.class, refusal -> {
+            ResponseEntity<byte[]> answer = new EstExceptionHandlingAdvice().handleEstException(refusal);
+            assertThat(answer.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(answer.getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE)).isNull();
+        });
+        assertThat(stateOf(registration)).isEqualTo(CertificateState.REGISTERED);
+
+        // when
+        ResponseEntity<byte[]> retry = enroll(corrected, credentials);
+
+        // then
+        assertThat(retry.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(stateOf(registration)).isEqualTo(CertificateState.ISSUED);
+    }
 
     @Test
     void answersAsNonMatch_whenNothingIsRegistered() throws Exception {
