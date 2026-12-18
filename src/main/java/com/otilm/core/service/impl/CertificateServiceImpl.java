@@ -1519,6 +1519,18 @@ public class CertificateServiceImpl
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        return readIssuerChain(uuid, false);
+    }
+
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public List<CertificateDetail> getCompleteIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        return readIssuerChain(uuid, true);
+    }
+
+    private List<CertificateDetail> readIssuerChain(SecuredUUID uuid, boolean requireComplete)
+            throws NotFoundException {
         // The permission is checked before the transaction starts, so the check holds no database connection.
         Certificate certificate = certificateRepository
                 .findByUuid(uuid)
@@ -1532,7 +1544,10 @@ public class CertificateServiceImpl
         return readOnly
                 .execute(status -> certificateRepository
                         .findByUuid(certificate.getUuid())
-                        .map(stored -> toChainDetails(issuerPathFinder.find(stored)))
+                        .map(stored -> requireComplete
+                                ? issuerPathFinder.findCompleteIssuerPath(stored)
+                                : issuerPathFinder.find(stored))
+                        .map(this::toChainDetails)
                         .orElse(List.of()));
     }
 

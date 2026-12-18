@@ -162,10 +162,15 @@ public final class PkiFixtures {
 
     /** A self-signed root CA. */
     public static Ca rootCa(String commonName) {
+        return rootCa(commonName, RevocationSources.NONE);
+    }
+
+    /** A self-signed root CA advertising its own revocation sources. */
+    public static Ca rootCa(String commonName, RevocationSources sources) {
         KeyPair keyPair = keyPair();
         X500Name name = new X500Name("CN=" + commonName);
-        X509Certificate certificate = issue(name, keyPair, name, keyPair.getPublic(), Usage.CA, validNow(),
-                RevocationSources.NONE, List.of());
+        X509Certificate certificate = issue(name, keyPair, name, keyPair.getPublic(), Usage.CA, validNow(), sources,
+                List.of());
         return new Ca(keyPair, certificate);
     }
 
@@ -177,6 +182,12 @@ public final class PkiFixtures {
     /** A CA that the issuer certified, naming the revocation sources. */
     public static Ca intermediateCa(Ca issuer, String commonName, RevocationSources sources) {
         return issueSigner(issuer, commonName, Usage.CA, validNow(), sources);
+    }
+
+    /** An intermediate with explicit validity dates and revocation sources. */
+    public static Ca intermediateCa(Ca issuer, String commonName, RevocationSources sources, Instant notBefore,
+            Instant notAfter) {
+        return issueSigner(issuer, commonName, Usage.CA, new Validity(notBefore, notAfter), sources);
     }
 
     /** A CA that the issuer certified, whose name constraints permit only names within the permitted name. */
@@ -370,6 +381,12 @@ public final class PkiFixtures {
     /** A certificate for TLS client authentication that names the revocation sources. */
     public static X509Certificate clientCertificate(Ca issuer, RevocationSources sources) {
         return issueEndEntity(issuer, Usage.CLIENT, validNow(), sources);
+    }
+
+    /** A TLS client certificate with the given revocation sources and validity period. */
+    public static X509Certificate clientCertificate(Ca issuer, RevocationSources sources, Instant notBefore,
+            Instant notAfter) {
+        return issueEndEntity(issuer, Usage.CLIENT, new Validity(notBefore, notAfter), sources);
     }
 
     /**

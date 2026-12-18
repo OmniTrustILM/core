@@ -131,6 +131,9 @@ public interface CertificateInternalService extends ResourceExtensionService {
      */
     List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
 
+    /** Returns no issuers unless the inventory has an acceptable path all the way to a root. */
+    List<CertificateDetail> getCompleteIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
+
     /**
      * Hot-path variant for digital signing. Best-effort (no AIA fetch, no DB writes), no authorization — must not be
      * called from REST controllers. Returns an empty list if UUID is unknown or cert has no stored content; the empty
