@@ -108,7 +108,7 @@ public abstract class AbstractJmsEndpointConfig<T> {
                     logger.error("Invalid message in endpoint '{}', will not retry: {}", endpointId, e.getMessage());
                     throw e; // Don't wrap, don't retry
                 } catch (MessageHandlingException e) {
-                    // The exception's string form can carry the handled message's data.
+                    // Logged by message only: the exception holds the handled message, which can carry secrets.
                     logger
                             .error("Failed to handle message from '{}' in endpoint '{}': {}", destination, endpointId,
                                     e.getMessage());
