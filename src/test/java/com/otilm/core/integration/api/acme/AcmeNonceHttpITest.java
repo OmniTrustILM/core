@@ -10,21 +10,30 @@ import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.otilm.api.model.core.acme.AccountStatus;
+import com.otilm.api.model.core.acme.OrderStatus;
 import com.otilm.api.model.core.acme.Problem;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeNonce;
+import com.otilm.core.dao.entity.acme.AcmeOrder;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.repository.AcmeProfileRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
+import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
 import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
+import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.security.authn.client.AuthenticationCache;
 import com.otilm.core.service.acme.AcmeConstants;
 import com.otilm.core.service.acme.AcmeTestUtil;
+import com.otilm.core.service.writer.AcmeNonceWriter;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.AuthServiceWireMockStubs;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.LockContention;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
@@ -34,6 +43,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +52,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -54,7 +65,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class AcmeNonceHttpITest extends BaseSpringBootTest {
 
     private static final String CONTEXT_PATH = "/api";
-    private static final String ORDER_PATH = "/v1/protocols/acme/nonceProfile/order/nonceOrder";
+    private static final String PROFILE_NAME = "nonceProfile";
+    private static final String ACCOUNT_ID = "nonceAccount";
+    private static final String ORDER_ID = "nonceOrder";
+    private static final String ORDER_PATH = "/v1/protocols/acme/" + PROFILE_NAME + "/order/" + ORDER_ID;
     private static final String PROBLEM_JSON = "application/problem+json";
 
     private static RSAKey accountKey;
@@ -64,11 +78,19 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
     @Autowired
     private AcmeNonceRepository acmeNonceRepository;
     @Autowired
+    private AcmeNonceWriter acmeNonceWriter;
+    @Autowired
     private AcmeProfileRepository acmeProfileRepository;
     @Autowired
     private RaProfileRepository raProfileRepository;
     @Autowired
+    private AcmeAccountRepository acmeAccountRepository;
+    @Autowired
+    private AcmeOrderRepository acmeOrderRepository;
+    @Autowired
     private AuthenticationCache authenticationCache;
+    @Autowired
+    private LockContention lockContention;
 
     private WireMockServer authService;
 
@@ -83,13 +105,46 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
         authService = AuthServiceWireMockStubs.startImpersonating(UUID.randomUUID(), AuthHelper.ACME_USERNAME);
     }
 
+    @BeforeEach
+    void seedAccountWithPendingOrder() throws JOSEException {
+        RaProfile raProfile = new RaProfile();
+        raProfile.setName("nonceRaProfile");
+        raProfile.setEnabled(true);
+        raProfileRepository.save(raProfile);
+
+        AcmeProfile acmeProfile = new AcmeProfile();
+        acmeProfile.setName(PROFILE_NAME);
+        acmeProfile.setEnabled(true);
+        acmeProfile.setDisableNewOrders(false);
+        acmeProfile.setRaProfile(raProfile);
+        acmeProfileRepository.save(acmeProfile);
+        raProfile.setAcmeProfile(acmeProfile);
+        raProfileRepository.save(raProfile);
+
+        AcmeAccount account = new AcmeAccount();
+        account.setAccountId(ACCOUNT_ID);
+        account.setStatus(AccountStatus.VALID);
+        account.setEnabled(true);
+        account.setTermsOfServiceAgreed(true);
+        account.setAcmeProfile(acmeProfile);
+        account.setRaProfile(raProfile);
+        account.setPublicKey(Base64.getEncoder().encodeToString(accountKey.toPublicKey().getEncoded()));
+        acmeAccountRepository.save(account);
+
+        AcmeOrder order = new AcmeOrder();
+        order.setOrderId(ORDER_ID);
+        order.setStatus(OrderStatus.PENDING);
+        order.setAcmeAccount(account);
+        acmeOrderRepository.save(order);
+    }
+
     @AfterEach
     void stopAuthService() {
         authService.stop();
     }
 
     @Test
-    void passesTheRequestToTheEndpoint_whenTheNonceIsFresh() throws Exception {
+    void returnsTheOrder_whenTheNonceIsFresh() throws Exception {
         // given
         String freshNonce = AcmeTestUtil.saveFreshNonce(acmeNonceRepository);
 
@@ -97,7 +152,8 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
         MockHttpServletResponse response = postSigned(ORDER_PATH, freshNonce);
 
         // then
-        assertThat(problemType(response)).isNotEqualTo(Problem.BAD_NONCE.getType());
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(jsonField(response, "$.status")).isEqualTo(OrderStatus.PENDING.getCode());
         assertThat(acmeNonceRepository.findByNonce(freshNonce)).isEmpty();
     }
 
@@ -138,6 +194,30 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refusesAsMalformed_whenTheNonceIsNotAString() throws Exception {
+        // given
+        var booleanNonce = Boolean.TRUE;
+
+        // when
+        MockHttpServletResponse response = postSigned(ORDER_PATH, booleanNonce);
+
+        // then
+        assertRefusedAsMalformed(response);
+    }
+
+    @Test
+    void refusesAsMalformed_whenTheNonceIsNotBase64Url() throws Exception {
+        // given
+        var nonceWithNul = "abc\u0000def";
+
+        // when
+        MockHttpServletResponse response = postSigned(ORDER_PATH, nonceWithNul);
+
+        // then
+        assertRefusedAsMalformed(response);
+    }
+
+    @Test
     void answersMalformed_whenTheBodyIsNotAJws() throws Exception {
         // given
         var notAJws = "{}";
@@ -146,44 +226,60 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
         MockHttpServletResponse response = send(ORDER_PATH, notAJws);
 
         // then
-        assertThat(response.getStatus()).isEqualTo(400);
-        assertThat(problemType(response)).isEqualTo(Problem.MALFORMED.getType());
+        assertRefusedAsMalformed(response);
     }
 
     @Test
-    void acceptsANonceOnce_whenTwoRequestsUseItAtTheSameTime() throws Exception {
+    void returnsTheOrderOnce_whenTwoRequestsUseOneNonceAtTheSameTime() throws Exception {
         // given
         String sharedNonce = AcmeTestUtil.saveFreshNonce(acmeNonceRepository);
-        CountDownLatch start = new CountDownLatch(1);
-        Callable<String> request = () -> {
-            start.await(10, TimeUnit.SECONDS);
-            return problemType(postSigned(ORDER_PATH, sharedNonce));
-        };
+        MockHttpServletRequestBuilder firstRequest = signedRequest(ORDER_PATH, sharedNonce);
+        MockHttpServletRequestBuilder secondRequest = signedRequest(ORDER_PATH, sharedNonce);
+        CountDownLatch release = new CountDownLatch(1);
         ExecutorService executor = Executors.newFixedThreadPool(2);
 
         // when
-        List<String> problemTypes;
+        List<MockHttpServletResponse> responses;
         try {
-            Future<String> first = executor.submit(request);
-            Future<String> second = executor.submit(request);
-            start.countDown();
-            problemTypes = List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS));
+            Future<MockHttpServletResponse> first = executor.submit(dispatchOnRelease(firstRequest, release));
+            Future<MockHttpServletResponse> second = executor.submit(dispatchOnRelease(secondRequest, release));
+            release.countDown();
+            responses = List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS));
         } finally {
             executor.shutdownNow();
         }
 
         // then
-        assertThat(problemTypes).filteredOn(Problem.BAD_NONCE.getType()::equals).hasSize(1);
+        assertThat(responses).extracting(MockHttpServletResponse::getStatus).containsExactlyInAnyOrder(200, 400);
+        assertRefusedAsBadNonce(
+                responses.stream().filter(response -> response.getStatus() == 400).findFirst().orElseThrow());
+    }
+
+    @Test
+    void refusesWithBadNonce_whenTheNonceIsUsedUpWhileTheRequestWaitsForIt() throws Exception {
+        // given
+        String sharedNonce = AcmeTestUtil.saveFreshNonce(acmeNonceRepository);
+        MockHttpServletRequestBuilder request = signedRequest(ORDER_PATH, sharedNonce);
+        AtomicBoolean lockHolderConsumed = new AtomicBoolean();
+
+        // when
+        Future<MockHttpServletResponse> blocked = lockContention
+                .callBlockedBy(() -> lockHolderConsumed.set(acmeNonceWriter.consume(sharedNonce)),
+                        () -> mockMvc.perform(request).andReturn().getResponse());
+
+        // then
+        assertThat(lockHolderConsumed).isTrue();
+        assertRefusedAsBadNonce(blocked.get(30, TimeUnit.SECONDS));
     }
 
     @Test
     void keepsTheNonceUsed_whenTheEndpointFailsAfterTakingIt() throws Exception {
         // given
-        String failingPath = "/v1/protocols/acme/raProfile/%s/order/nonceOrder"
-                .formatted(saveRaProfileThatFailsTheEndpoint());
+        String failingPath = "/v1/protocols/acme/raProfile/%s/order/%s"
+                .formatted(saveRaProfileThatFailsTheEndpoint(), ORDER_ID);
         String nonce = AcmeTestUtil.saveFreshNonce(acmeNonceRepository);
         MockHttpServletResponse failed = postSigned(failingPath, nonce);
-        assertThat(problemType(failed)).isEqualTo(Problem.SERVER_INTERNAL.getType());
+        assertThat(jsonField(failed, "$.type")).isEqualTo(Problem.SERVER_INTERNAL.getType());
 
         // when
         MockHttpServletResponse replay = postSigned(failingPath, nonce);
@@ -193,38 +289,65 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
     }
 
     @Test
-    void acceptsTheFreshNonce_whenItCameWithABadNonceRefusal() throws Exception {
+    void returnsTheOrder_whenRetriedWithTheNonceOfABadNonceRefusal() throws Exception {
         // given
-        MockHttpServletResponse refused = postSigned(ORDER_PATH, "never-issued");
-        String freshNonce = refused.getHeader(AcmeConstants.NONCE_HEADER_NAME);
+        MockHttpServletResponse refused = postSigned(ORDER_PATH, "neverIssued");
+        String replacementNonce = refused.getHeader(AcmeConstants.NONCE_HEADER_NAME);
 
         // when
-        MockHttpServletResponse retried = postSigned(ORDER_PATH, freshNonce);
+        MockHttpServletResponse retried = postSigned(ORDER_PATH, replacementNonce);
 
         // then
-        assertThat(problemType(retried)).isNotEqualTo(Problem.BAD_NONCE.getType());
+        assertThat(retried.getStatus()).isEqualTo(200);
+        assertThat(retried.getContentType()).isNotEqualTo(PROBLEM_JSON);
+        assertThat(jsonField(retried, "$.status")).isEqualTo(OrderStatus.PENDING.getCode());
+    }
+
+    @Test
+    void refusesWithBadNonce_whenAChallengeRequestIsReplayed() throws Exception {
+        // given
+        String challengePath = "/v1/protocols/acme/" + PROFILE_NAME + "/chall/unknownChallenge";
+        String usedNonce = AcmeTestUtil.saveFreshNonce(acmeNonceRepository);
+        MockHttpServletResponse first = postSigned(challengePath, usedNonce);
+        assertThat(jsonField(first, "$.type")).isNotEqualTo(Problem.BAD_NONCE.getType());
+
+        // when
+        MockHttpServletResponse replay = postSigned(challengePath, usedNonce);
+
+        // then
+        assertRefusedAsBadNonce(replay);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private MockHttpServletResponse postSigned(String path, String nonce) throws Exception {
-        return send(path, signedPostAsGet(path, nonce));
+    private MockHttpServletResponse postSigned(String path, Object nonce) throws Exception {
+        return mockMvc.perform(signedRequest(path, nonce)).andReturn().getResponse();
     }
 
     private MockHttpServletResponse send(String path, String body) throws Exception {
-        return mockMvc
-                .perform(post(CONTEXT_PATH + path)
-                        .contextPath(CONTEXT_PATH)
-                        .contentType("application/jose+json")
-                        .content(body))
-                .andReturn()
-                .getResponse();
+        return mockMvc.perform(request(path, body)).andReturn().getResponse();
     }
 
-    /** A POST-as-GET request signed with a key given inline, for the URL the service sees for the path. */
-    private static String signedPostAsGet(String path, String nonce) throws JOSEException {
+    private Callable<MockHttpServletResponse> dispatchOnRelease(MockHttpServletRequestBuilder request,
+            CountDownLatch release) {
+        return () -> {
+            release.await(10, TimeUnit.SECONDS);
+            return mockMvc.perform(request).andReturn().getResponse();
+        };
+    }
+
+    private static MockHttpServletRequestBuilder signedRequest(String path, Object nonce) throws JOSEException {
+        return request(path, signedPostAsGet(path, nonce));
+    }
+
+    private static MockHttpServletRequestBuilder request(String path, String body) {
+        return post(CONTEXT_PATH + path).contextPath(CONTEXT_PATH).contentType("application/jose+json").content(body);
+    }
+
+    /** A POST-as-GET request signed with the account's key, for the URL the service sees for the path. */
+    private static String signedPostAsGet(String path, Object nonce) throws JOSEException {
         JWSHeader.Builder header = new JWSHeader.Builder(JWSAlgorithm.RS256)
-                .jwk(accountKey.toPublicJWK())
+                .keyID("http://localhost" + CONTEXT_PATH + "/v1/protocols/acme/" + PROFILE_NAME + "/acct/" + ACCOUNT_ID)
                 .customParam("url", "http://localhost" + CONTEXT_PATH + path);
         if (nonce != null) {
             header.customParam("nonce", nonce);
@@ -251,11 +374,11 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
      */
     private String saveRaProfileThatFailsTheEndpoint() {
         AcmeProfile acmeProfile = new AcmeProfile();
-        acmeProfile.setName("nonceAcmeProfile");
+        acmeProfile.setName("failingAcmeProfile");
         acmeProfile.setEnabled(true);
         acmeProfileRepository.save(acmeProfile);
         RaProfile raProfile = new RaProfile();
-        raProfile.setName("nonceRaProfile");
+        raProfile.setName("failingRaProfile");
         raProfile.setAcmeProfile(acmeProfile);
         raProfileRepository.save(raProfile);
         return raProfile.getName();
@@ -264,16 +387,19 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
     private void assertRefusedAsBadNonce(MockHttpServletResponse response) throws Exception {
         assertThat(response.getStatus()).isEqualTo(400);
         assertThat(response.getContentType()).isEqualTo(PROBLEM_JSON);
-        assertThat(problemType(response)).isEqualTo(Problem.BAD_NONCE.getType());
+        assertThat(jsonField(response, "$.type")).isEqualTo(Problem.BAD_NONCE.getType());
         String freshNonce = response.getHeader(AcmeConstants.NONCE_HEADER_NAME);
         assertThat(freshNonce).isNotBlank();
         assertThat(acmeNonceRepository.findByNonce(freshNonce)).isPresent();
     }
 
-    private static String problemType(MockHttpServletResponse response) throws Exception {
-        if (!PROBLEM_JSON.equals(response.getContentType())) {
-            return null;
-        }
-        return JsonPath.read(response.getContentAsString(), "$.type");
+    private void assertRefusedAsMalformed(MockHttpServletResponse response) throws Exception {
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(response.getContentType()).isEqualTo(PROBLEM_JSON);
+        assertThat(jsonField(response, "$.type")).isEqualTo(Problem.MALFORMED.getType());
+    }
+
+    private static String jsonField(MockHttpServletResponse response, String path) throws Exception {
+        return JsonPath.read(response.getContentAsString(), path);
     }
 }

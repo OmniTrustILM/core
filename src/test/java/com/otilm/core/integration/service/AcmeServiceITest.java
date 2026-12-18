@@ -3617,6 +3617,44 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refusesAsUserActionRequired_whenAChallengeIsValidatedThroughTheRaProfileWhileNewOrdersAreDisabled()
+            throws Exception {
+        // given
+        AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderRaValidateBan"), "authRaValidateBan",
+                "challengeRaValidateBan", "tokenRaValidateBan");
+        disableNewOrders();
+        String raProfileUri = RA_BASE_URI + RA_PROFILE_NAME;
+        URI requestUri = URI.create(raProfileUri + "/chall/" + challenge.getChallengeId());
+        String validationRequest = signedWithAccountKey("{}", requestUri, raProfileUri);
+
+        // when
+        ThrowingCallable validate = () -> acmeService
+                .validateChallenge(RA_PROFILE_NAME, challenge.getChallengeId(), validationRequest, requestUri, true);
+
+        // then
+        assertThatThrownBy(validate)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.FORBIDDEN, Problem.USER_ACTION_REQUIRED));
+        assertThat(reload(challenge).getStatus()).isEqualTo(ChallengeStatus.PENDING);
+    }
+
+    @Test
+    void returnsTheOrder_whenItIsReadThroughTheRaProfileWhileNewOrdersAreDisabled() throws Exception {
+        // given
+        disableNewOrders();
+        String raProfileUri = RA_BASE_URI + RA_PROFILE_NAME;
+        URI requestUri = URI.create(raProfileUri + "/order/" + ORDER_ID_VALID);
+        String postAsGetRead = signedWithAccountKey("", requestUri, raProfileUri);
+
+        // when
+        ResponseEntity<Order> response = acmeService
+                .getOrder(RA_PROFILE_NAME, ORDER_ID_VALID, postAsGetRead, requestUri, true);
+
+        // then
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
     void leavesTheOrderOutOfTheOrdersList_whenItHasExpired() throws Exception {
         // given
         order1.setStatus(OrderStatus.READY);

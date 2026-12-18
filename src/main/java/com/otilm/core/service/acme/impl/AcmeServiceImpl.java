@@ -1781,7 +1781,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
         AcmeAccount signer = validateSignature(acmeJwsRequest);
 
         if (isRaProfileBased) {
-            RaProfile raProfile = validateRaBasedAcme(acmeProfileName);
+            RaProfile raProfile = validateRaBasedAcme(acmeProfileName, readOnly);
             if (signer != null) {
                 requireAccountOfRaProfile(signer, raProfile);
             }
@@ -1849,7 +1849,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
     }
 
-    public RaProfile validateRaBasedAcme(String raProfileName) throws AcmeProblemDocumentException {
+    public RaProfile validateRaBasedAcme(String raProfileName, boolean readOnly) throws AcmeProblemDocumentException {
         RaProfile raProfile = raProfileRepository
                 .findByName(raProfileName)
                 .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
@@ -1866,6 +1866,9 @@ public class AcmeServiceImpl implements AcmeExternalService {
         if (!raProfile.getAcmeProfile().isEnabled()) {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                     "ACME Profile is not enabled");
+        }
+        if (!readOnly) {
+            rejectWhenNewOrdersAreDisabled(raProfile.getAcmeProfile());
         }
         return raProfile;
     }
@@ -1889,7 +1892,13 @@ public class AcmeServiceImpl implements AcmeExternalService {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                     "RA Profile is not enabled");
         }
-        if (!readOnly && Boolean.TRUE.equals(acmeProfile.isDisableNewOrders())) {
+        if (!readOnly) {
+            rejectWhenNewOrdersAreDisabled(acmeProfile);
+        }
+    }
+
+    private static void rejectWhenNewOrdersAreDisabled(AcmeProfile acmeProfile) throws AcmeProblemDocumentException {
+        if (Boolean.TRUE.equals(acmeProfile.isDisableNewOrders())) {
             ProblemDocument problemDocument = new ProblemDocument(Problem.USER_ACTION_REQUIRED);
             problemDocument.setInstance(acmeProfile.getTermsOfServiceUrl());
             problemDocument.setDetail("Terms of service have changed");
