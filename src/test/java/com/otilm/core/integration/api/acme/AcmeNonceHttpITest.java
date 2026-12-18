@@ -393,7 +393,7 @@ class AcmeNonceHttpITest extends BaseSpringBootTest {
         assertThat(acmeNonceRepository.findByNonce(freshNonce)).isPresent();
     }
 
-    private void assertRefusedAsMalformed(MockHttpServletResponse response) throws Exception {
+    private static void assertRefusedAsMalformed(MockHttpServletResponse response) throws Exception {
         assertThat(response.getStatus()).isEqualTo(400);
         assertThat(response.getContentType()).isEqualTo(PROBLEM_JSON);
         assertThat(jsonField(response, "$.type")).isEqualTo(Problem.MALFORMED.getType());
