@@ -85,7 +85,7 @@ class AlignCertificateSchemaWithEntitiesITest extends BaseMigrationTest {
         certificateRequest = (X509CertificateRequestEntity) certificateRequestRepository
                 .findByUuid(certificateRequest.getUuid())
                 .orElseThrow();
-        assertThat(certificateRequest.getKeyUsage()).isEmpty();
+        assertThat(certificateRequest.getKeyUsageBitMask()).isZero();
     }
 
     /**

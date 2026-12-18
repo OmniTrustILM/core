@@ -7,6 +7,7 @@ import com.otilm.api.model.client.attribute.ResponseAttributeV3;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
+import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
@@ -61,6 +62,9 @@ import org.bouncycastle.asn1.pkcs.CertificationRequestInfo;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.ExtensionsGenerator;
+import org.bouncycastle.asn1.x509.KeyUsage;
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.cert.crmf.CertificateRequestMessageBuilder;
@@ -902,6 +906,35 @@ class X509CertificateTypeHandlerTest {
     }
 
     @Test
+    void recordsTheRequestedKeyUsage_whenTheRequestCarriesTheKeyUsageExtension() throws Exception {
+        // given
+        var requestedKeyUsages = Set.of(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.KEY_ENCIPHERMENT);
+        ParsedRequest request = parsePkcs10WithKeyUsage(KeyUsage.digitalSignature | KeyUsage.keyEncipherment);
+
+        // when
+        CertificateRequestEntity created = handler.newCertificateRequest(request);
+
+        // then
+        assertThat(created)
+                .isInstanceOfSatisfying(X509CertificateRequestEntity.class,
+                        x509Request -> assertThat(x509Request.getKeyUsage()).isEqualTo(requestedKeyUsages));
+    }
+
+    @Test
+    void recordsNoKeyUsage_whenTheRequestCarriesNoKeyUsageExtension() throws Exception {
+        // given
+        ParsedRequest withoutKeyUsage = parsePkcs10(chain.getEndEntityCertificateKeyPair(), SUBJECT_DN);
+
+        // when
+        CertificateRequestEntity created = handler.newCertificateRequest(withoutKeyUsage);
+
+        // then
+        assertThat(created)
+                .isInstanceOfSatisfying(X509CertificateRequestEntity.class,
+                        x509Request -> assertThat(x509Request.getKeyUsageBitMask()).isZero());
+    }
+
+    @Test
     void throwsNoSuchAlgorithm_whenAskedForThePublicKeyOfARequestWhoseKeyAlgorithmIsUnknown() throws Exception {
         // given
         ParsedRequest unknownKeyAlgorithm = handler
@@ -1173,6 +1206,17 @@ class X509CertificateTypeHandlerTest {
         return handler
                 .readRequest(Base64.getEncoder().encodeToString(pkcs10(keys, subjectDn)),
                         CertificateRequestFormat.PKCS10);
+    }
+
+    private ParsedRequest parsePkcs10WithKeyUsage(int keyUsageBits) throws Exception {
+        KeyPair keys = chain.getEndEntityCertificateKeyPair();
+        var extensions = new ExtensionsGenerator();
+        extensions.addExtension(Extension.keyUsage, true, new KeyUsage(keyUsageBits));
+        byte[] csr = new JcaPKCS10CertificationRequestBuilder(new X500Name(SUBJECT_DN), keys.getPublic())
+                .addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest, extensions.generate())
+                .build(new JcaContentSignerBuilder("SHA256WithRSA").build(keys.getPrivate()))
+                .getEncoded();
+        return handler.readRequest(Base64.getEncoder().encodeToString(csr), CertificateRequestFormat.PKCS10);
     }
 
     private static CertificateBuilder anIssuedCertificate(String subjectDnNormalized) {

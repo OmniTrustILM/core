@@ -8,10 +8,12 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.common.enums.BitMaskEnum;
 import com.otilm.api.model.connector.v3.certificate.X509RequestContent;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
+import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateRequestDetail;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
@@ -23,6 +25,7 @@ import com.otilm.api.model.core.oid.OidCategory;
 import com.otilm.core.attribute.CertificateRequestAttributeProjector;
 import com.otilm.core.certificate.request.ProtocolRequestAttributeValidator;
 import com.otilm.core.certificate.request.RenewContentSeeder;
+import com.otilm.core.certificate.request.X509RequestContentParser;
 import com.otilm.core.container.KeystoreDetection;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
@@ -408,8 +411,19 @@ public class X509CertificateTypeHandler implements CertificateTypeHandler {
         X509CertificateRequestEntity entity = new X509CertificateRequestEntity();
         CertificateUtil.prepareCertificateRequestEntityFromCsr(entity, certificateRequest);
         entity.setCertificateRequestFormat(request.format());
+        entity.setKeyUsage(readKeyUsageBitMask(certificateRequest));
         setSignatureAlgorithms(entity, certificateRequest);
         return entity;
+    }
+
+    private static int readKeyUsageBitMask(CertificateRequest certificateRequest) {
+        List<CertificateKeyUsage> requested = X509RequestContentParser
+                .parse(certificateRequest)
+                .content()
+                .getKeyUsage();
+        return requested == null || requested.isEmpty()
+                ? 0
+                : BitMaskEnum.convertSetToBitMask(EnumSet.copyOf(requested));
     }
 
     @Override
