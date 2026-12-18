@@ -53,7 +53,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.asn1.ASN1Encoding;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.DERBitString;
 import org.bouncycastle.asn1.crmf.CertReqMessages;
@@ -78,12 +80,16 @@ import org.bouncycastle.util.io.pem.PemObject;
 import org.bouncycastle.util.io.pem.PemReader;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static com.otilm.core.util.StubCertificateFixtures.certificate;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -934,6 +940,19 @@ class X509CertificateTypeHandlerTest {
                         x509Request -> assertThat(x509Request.getKeyUsageBitMask()).isZero());
     }
 
+    @ParameterizedTest
+    @MethodSource("unreadableKeyUsages")
+    void refusesTheRequest_whenItsKeyUsageCannotBeRead(byte[] unreadableKeyUsage) throws Exception {
+        // given
+        ParsedRequest request = parsePkcs10WithKeyUsage(unreadableKeyUsage);
+
+        // when
+        ThrowingCallable create = () -> handler.newCertificateRequest(request);
+
+        // then
+        assertThatThrownBy(create).isInstanceOf(CertificateRequestException.class).hasMessageContaining("Key Usage");
+    }
+
     @Test
     void throwsNoSuchAlgorithm_whenAskedForThePublicKeyOfARequestWhoseKeyAlgorithmIsUnknown() throws Exception {
         // given
@@ -1208,10 +1227,20 @@ class X509CertificateTypeHandlerTest {
                         CertificateRequestFormat.PKCS10);
     }
 
+    private static Stream<Arguments> unreadableKeyUsages() {
+        return Stream
+                .of(Arguments.of(named("a bit past the nine of X.509", new byte[]{0x03, 0x03, 0x04, 0x00, 0x40})),
+                        Arguments.of(named("a value that is not a bit string", new byte[]{0x05, 0x00})));
+    }
+
     private ParsedRequest parsePkcs10WithKeyUsage(int keyUsageBits) throws Exception {
+        return parsePkcs10WithKeyUsage(new KeyUsage(keyUsageBits).getEncoded(ASN1Encoding.DER));
+    }
+
+    private ParsedRequest parsePkcs10WithKeyUsage(byte[] encodedKeyUsage) throws Exception {
         KeyPair keys = chain.getEndEntityCertificateKeyPair();
         var extensions = new ExtensionsGenerator();
-        extensions.addExtension(Extension.keyUsage, true, new KeyUsage(keyUsageBits));
+        extensions.addExtension(Extension.keyUsage, true, encodedKeyUsage);
         byte[] csr = new JcaPKCS10CertificationRequestBuilder(new X500Name(SUBJECT_DN), keys.getPublic())
                 .addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest, extensions.generate())
                 .build(new JcaContentSignerBuilder("SHA256WithRSA").build(keys.getPrivate()))

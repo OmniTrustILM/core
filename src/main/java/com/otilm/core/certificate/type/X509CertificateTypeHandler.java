@@ -23,6 +23,7 @@ import com.otilm.api.model.core.certificate.X509CertificateRequestDetail;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.oid.OidCategory;
 import com.otilm.core.attribute.CertificateRequestAttributeProjector;
+import com.otilm.core.certificate.request.ParsedRequestContent;
 import com.otilm.core.certificate.request.ProtocolRequestAttributeValidator;
 import com.otilm.core.certificate.request.RenewContentSeeder;
 import com.otilm.core.certificate.request.X509RequestContentParser;
@@ -43,6 +44,7 @@ import com.otilm.core.util.CertificateRequestUtils;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.CryptographyUtil;
 import com.otilm.core.util.PlatformX500NameStyle;
+import com.otilm.core.util.StructuredExtensionCodec;
 import com.otilm.core.util.X509RequestContentRenderer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -416,11 +418,20 @@ public class X509CertificateTypeHandler implements CertificateTypeHandler {
         return entity;
     }
 
-    private static int readKeyUsageBitMask(CertificateRequest certificateRequest) {
-        List<CertificateKeyUsage> requested = X509RequestContentParser
-                .parse(certificateRequest)
-                .content()
-                .getKeyUsage();
+    private static int readKeyUsageBitMask(CertificateRequest certificateRequest) throws CertificateRequestException {
+        ParsedRequestContent parsed = X509RequestContentParser.parse(certificateRequest);
+        String keyUsageName = StructuredExtensionCodec.structuredTargetName(StructuredExtensionCodec.KEY_USAGE_OID);
+        // A key usage that cannot be read would be stored as none and satisfy a condition on an empty key usage.
+        Optional<String> unreadable = parsed
+                .unrepresentableExtensionValues()
+                .stream()
+                .filter(value -> value.startsWith(keyUsageName + " "))
+                .findFirst();
+        if (unreadable.isPresent()) {
+            throw new CertificateRequestException(
+                    "The certificate request asks for a key usage that cannot be read: " + unreadable.get());
+        }
+        List<CertificateKeyUsage> requested = parsed.content().getKeyUsage();
         return requested == null || requested.isEmpty()
                 ? 0
                 : BitMaskEnum.convertSetToBitMask(EnumSet.copyOf(requested));
