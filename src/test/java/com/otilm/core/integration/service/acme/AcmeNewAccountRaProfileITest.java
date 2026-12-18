@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.api.exception.AcmeProblemDocumentException;
 import com.otilm.api.model.core.acme.Account;
 import com.otilm.api.model.core.acme.AccountStatus;
+import com.otilm.api.model.core.acme.Problem;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
@@ -25,6 +26,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +39,7 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Which RA profile an account created by newAccount is bound to when an administrator changes the ACME profile's RA
@@ -120,8 +123,10 @@ class AcmeNewAccountRaProfileITest extends BaseSpringBootTest {
         Future<ResponseEntity<Account>> created = lockContention
                 .callBlockedBy(removeDefaultRaProfile, callAsAdministrator(this::newAccountThroughAcmeProfileUrl));
 
+        ThrowingCallable awaitCreation = () -> created.get(30, TimeUnit.SECONDS);
+
         // then
-        assertRefusedAsMalformed(created);
+        assertRefusedAsMalformed(awaitCreation);
         assertThat(acmeAccountRepository.findAll()).isEmpty();
     }
 
@@ -173,8 +178,10 @@ class AcmeNewAccountRaProfileITest extends BaseSpringBootTest {
                 .callBlockedBy(detachUrlRaProfileUnderProfileLock,
                         callAsAdministrator(this::newAccountThroughRaProfileUrl));
 
+        ThrowingCallable awaitCreation = () -> created.get(30, TimeUnit.SECONDS);
+
         // then
-        assertRefusedAsMalformed(created);
+        assertRefusedAsMalformed(awaitCreation);
         assertThat(acmeAccountRepository.findAll()).isEmpty();
     }
 
@@ -230,13 +237,14 @@ class AcmeNewAccountRaProfileITest extends BaseSpringBootTest {
         return accounts.getFirst();
     }
 
-    private static void assertRefusedAsMalformed(Future<?> call) {
-        assertThat(call)
-                .failsWithin(30, TimeUnit.SECONDS)
-                .withThrowableOfType(ExecutionException.class)
-                .havingCause()
-                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
-                        e -> assertThat(e.getHttpStatusCode()).isEqualTo(400));
+    private static void assertRefusedAsMalformed(ThrowingCallable call) {
+        assertThatThrownBy(call)
+                .isInstanceOf(ExecutionException.class)
+                .cause()
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class, e -> {
+                    assertThat(e.getHttpStatusCode()).isEqualTo(400);
+                    assertThat(e.getProblemDocument().getType()).isEqualTo(Problem.MALFORMED.getType());
+                });
     }
 
     private static Runnable asAdministrator(Runnable runnable) {
