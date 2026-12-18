@@ -37,6 +37,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.DEROctetString;
 import org.bouncycastle.asn1.cmp.PKIBody;
 import org.bouncycastle.asn1.cmp.PKIConfirmContent;
@@ -52,6 +53,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -59,6 +62,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 public class CertConfirmMessageHandlerTest {
@@ -187,6 +192,32 @@ public class CertConfirmMessageHandlerTest {
                 () -> tested.handle(request, configuration));
         assertEquals(PKIFailureInfo.badCertId, response.getFailureInfo());
         assertEquals(ImplFailureInfo.CMPHANCERTCONF002, response.getImplFailureInfo());
+    }
+
+    @Test
+    void rejectsTheConfirmation_whenTheCertificateNoLongerHoldsTheSubmittedRequest() throws Exception {
+        // given — the request of this transaction was refused and a later attempt issued the certificate
+        PKIBody body = CmpTestUtil.createCertConfBody(x509certificate, serialNumber);
+        PKIMessage request = CmpTestUtil
+                .createSignatureBasedMessage("999", CmpTestUtil.generateKeyPairEC().getPrivate(), body)
+                .toASN1Structure();
+        ConfigurationContext configuration = new Mobile3gppProfileContext(cmpProfile, raProfile, request,
+                certificateKeyService, null, null);
+        CertificateContent content = new CertificateContent();
+        content.setContent(Base64.getEncoder().encodeToString(x509certificate.getEncoded()));
+        CmpTransaction transaction = new CmpTransaction();
+        transaction.setCertificate(aCertificate().withCertificateContent(content).build());
+        transaction.setCertificateRequestUuid(UUID.randomUUID());
+        given(cmpTransactionService.findByTransactionId(any())).willReturn(List.of(transaction));
+
+        // when
+        ThrowingCallable confirm = () -> tested.handle(request, configuration);
+
+        // then
+        assertThatThrownBy(confirm)
+                .isInstanceOfSatisfying(CmpProcessingException.class,
+                        refusal -> assertThat(refusal.getFailureInfo()).isEqualTo(PKIFailureInfo.badCertId));
+        verify(cmpTransactionService, never()).save(any());
     }
 
     @Test

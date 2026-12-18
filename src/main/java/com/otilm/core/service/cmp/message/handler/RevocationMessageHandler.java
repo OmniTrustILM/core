@@ -213,11 +213,10 @@ public class RevocationMessageHandler implements MessageHandler<PKIMessage> {
      */
     private static void rejectIfNotReached(PollResult pollResult, ASN1OctetString tid, String serialNumber)
             throws CmpProcessingException {
-        if (pollResult instanceof PollResult.StillPending) {
+        if (pollResult instanceof PollResult.StillPending(CertificateState currentState)) {
             throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure,
-                    "SN=" + serialNumber + " | revocation accepted asynchronously by authority "
-                            + "(certificate is in PENDING_REVOKE); CMP does not support pending "
-                            + "revocation. Use the platform API to confirm or cancel.");
+                    "SN=" + serialNumber + " | revocation still in progress (certificate is in " + currentState
+                            + "); CMP does not support pending revocation. Use the platform API to follow it up.");
         }
         if (pollResult instanceof PollResult.Diverted(CertificateState currentState)) {
             throw new CmpProcessingException(tid, PKIFailureInfo.systemFailure,

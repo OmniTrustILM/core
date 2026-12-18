@@ -77,12 +77,12 @@ public class PollFeature {
      * <ul>
      * <li>{@link PollResult.Reached} when the certificate's state equals {@code expectedState};</li>
      * <li>{@link PollResult.StillPending} when the certificate is still in {@code PENDING_ISSUE} /
-     * {@code PENDING_REVOKE}, is a submitted request the actions listener has not claimed yet ({@code REQUESTED}), or
-     * is a registration placeholder still {@code REGISTERED}, once the poll budget is exhausted. These are ridden out
-     * within the budget — every issuance routes through {@code PENDING_ISSUE} on the actions-listener thread (a request
-     * or a registration placeholder is first claimed there out of {@code REQUESTED} or {@code REGISTERED}), even when
-     * the connector completes synchronously moments later, so an immediate return here would misreport nearly every
-     * issuance as asynchronous;</li>
+     * {@code PENDING_REVOKE}, is a submitted request the actions listener has not claimed yet ({@code REQUESTED}), is a
+     * registration placeholder still {@code REGISTERED}, or waits for an approval ({@code PENDING_APPROVAL}), once the
+     * poll budget is exhausted. These are ridden out within the budget — every issuance routes through
+     * {@code PENDING_ISSUE} on the actions-listener thread (a request or a registration placeholder is first claimed
+     * there out of {@code REQUESTED} or {@code REGISTERED}), even when the connector completes synchronously moments
+     * later, so an immediate return here would misreport nearly every issuance as asynchronous;</li>
      * <li>{@link PollResult.Diverted} when the certificate reaches a terminal state (one of {@code ISSUED},
      * {@code REVOKED}, {@code FAILED}, {@code REJECTED}) that is not the expected one — typically because another
      * thread (an operator cancel, a scheduled task) transitioned the certificate while this poll was running.</li>
@@ -191,7 +191,8 @@ public class PollFeature {
 
     private static boolean isStillPending(CertificateState state) {
         return state == CertificateState.PENDING_ISSUE || state == CertificateState.PENDING_REVOKE
-                || state == CertificateState.REGISTERED || state == CertificateState.REQUESTED;
+                || state == CertificateState.REGISTERED || state == CertificateState.REQUESTED
+                || state == CertificateState.PENDING_APPROVAL;
     }
 
     /**

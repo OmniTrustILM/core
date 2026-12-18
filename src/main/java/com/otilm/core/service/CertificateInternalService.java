@@ -112,8 +112,24 @@ public interface CertificateInternalService extends ResourceExtensionService {
     UUID addCertificateRequestToExisting(UUID certificateUuid, ClientCertificateIssueRequestDto issueRequest)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException;
 
+    /**
+     * As {@link #addCertificateRequestToExisting}, for a CSR that was signed with the keys the request names, which
+     * carries none itself: the CSR is linked to those keys, and the request's signature attributes are stored with it;
+     * the caller has them validated first.
+     */
+    UUID addSignedCertificateRequestToExisting(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest)
+            throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException;
+
     CertificateChainResponseDto getCertificateChain(SecuredUUID uuid, boolean withEndCertificate)
             throws NotFoundException;
+
+    /**
+     * Returns the issuers of the certificate that the inventory holds, nearest first, for a client that may take them
+     * as trust anchors, as {@link com.otilm.core.service.handler.InventoryIssuerPathFinder#find} chooses them. Unlike
+     * {@link #getCertificateChain(SecuredUUID, boolean)}, it only reads: it links and downloads no issuer.
+     */
+    List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
 
     /**
      * Hot-path variant for digital signing. Best-effort (no AIA fetch, no DB writes), no authorization — must not be

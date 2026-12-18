@@ -65,6 +65,15 @@ public class CmpTransaction extends UniquelyIdentified {
     @Column(name = "original_request_body_type")
     private Integer originalRequestBodyType;
 
+    /**
+     * The certificate request this transaction submitted, recorded when the client is told to poll. A pollReq is
+     * refused once the certificate no longer holds it. Nullable for transactions created before this column was added.
+     */
+    @Setter
+    @Getter
+    @Column(name = "certificate_request_uuid")
+    private UUID certificateRequestUuid;
+
     @OneToOne(fetch = FetchType.LAZY)
     @JsonBackReference
     @JoinColumn(name = "cmp_profile_uuid", insertable = false, updatable = false)
@@ -90,6 +99,15 @@ public class CmpTransaction extends UniquelyIdentified {
 
     public Certificate getCertificate() {
         return certificate;
+    }
+
+    /**
+     * Whether the certificate still holds the request this transaction submitted; true for a transaction that recorded
+     * none.
+     */
+    public boolean holdsSubmittedRequest() {
+        return certificateRequestUuid == null
+                || certificate != null && certificateRequestUuid.equals(certificate.getCertificateRequestUuid());
     }
 
     public void setCertificate(Certificate certificate) {
