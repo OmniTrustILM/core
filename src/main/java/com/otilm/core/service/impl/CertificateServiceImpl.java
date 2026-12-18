@@ -947,14 +947,6 @@ public class CertificateServiceImpl
     }
 
     @Override
-    public Certificate getCertificateEntityByIssuerDnNormalizedAndSerialNumber(String issuerDn, String serialNumber)
-            throws NotFoundException {
-        return x509CertificateRepository
-                .findByIssuerDnNormalizedAndSerialNumber(issuerDn, serialNumber)
-                .orElseThrow(() -> new NotFoundException(Certificate.class, issuerDn + " " + serialNumber));
-    }
-
-    @Override
     public Optional<Certificate> findCertificateEntityByUserUuid(UUID userUuid) {
         return certificateRepository.findByUserUuid(userUuid);
     }
