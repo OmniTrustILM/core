@@ -1,5 +1,6 @@
 package com.otilm.core.tasks;
 
+import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.PlatformException;
 import com.otilm.api.model.core.authority.CertificateRevocationReason;
@@ -210,6 +211,13 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                                     CARequestErrorCodes.NonRetryableServiceException, "Certificate has no RA profile"));
                     continue;
                 }
+                if (certificate.authorityUuid() == null) {
+                    revocationResults
+                            .add(new CARevocationResult(revocationRequest.requestContext, false,
+                                    CARequestErrorCodes.NonRetryableServiceException,
+                                    "The RA profile of the certificate has no authority"));
+                    continue;
+                }
 
                 ClientCertificateRevocationDto revocationDto = new ClientCertificateRevocationDto();
                 revocationDto.setReason(CertificateRevocationReason.UNSPECIFIED);
@@ -252,8 +260,14 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
         return revocationResults;
     }
 
-    /** Only the platform's own refusals are worded for others; any other failure may carry SQL or internal names. */
+    /**
+     * Only the platform's own refusals are worded for others. A connector's text is its own words and may name hosts or
+     * URLs, and any other failure may carry SQL or internal names.
+     */
     private static String messageForIntune(Exception failure) {
+        if (failure instanceof ConnectorException) {
+            return "The authority could not revoke the certificate";
+        }
         return failure instanceof PlatformException && failure.getMessage() != null
                 ? failure.getMessage()
                 : "Failed to revoke certificate";

@@ -3665,12 +3665,12 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!oldCertificate.getState().equals(CertificateState.ISSUED)) {
             throw new ValidationException(String
                     .format("Cannot perform operation %s on certificate in state %s. Certificate: %s", action.getCode(),
-                            oldCertificate.getState().getLabel(), oldCertificate));
+                            oldCertificate.getState().getLabel(), oldCertificate.toStringShort()));
         }
         if (Boolean.FALSE.equals(oldCertificate.getRaProfile().getEnabled())) {
             throw new ValidationException(String
                     .format("Cannot perform operation %s on certificate with disabled RA profile. Certificate: %s",
-                            action.getCode(), oldCertificate));
+                            action.getCode(), oldCertificate.toStringShort()));
         }
         extendedAttributeService
                 .validateLegacyConnector(oldCertificate.getRaProfile().getAuthorityInstanceReference().getConnector());

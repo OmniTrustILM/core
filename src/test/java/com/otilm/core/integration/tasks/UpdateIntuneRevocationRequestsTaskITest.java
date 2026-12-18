@@ -2,6 +2,7 @@ package com.otilm.core.integration.tasks;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.otilm.api.exception.ConnectorClientException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
@@ -45,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.MessagePostProcessor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -241,6 +243,53 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     @Test
+    void reportsAFixedRetryableFailureToIntune_whenTheAuthorityFails() throws Exception {
+        // given
+        var connectorDetail = "POST https://ca.internal:8443/ejbca/ws returned 500";
+        failRevocationsWith(new ConnectorClientException(connectorDetail, HttpStatus.INTERNAL_SERVER_ERROR));
+
+        // when
+        List<CARevocationResult> uploaded;
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
+            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
+        }
+
+        // then
+        assertThat(uploaded).singleElement().satisfies(revocation -> {
+            assertThat(revocation.errorCode).isEqualTo(CARequestErrorCodes.RetryableServiceException.Value);
+            assertThat(revocation.errorMessage)
+                    .isEqualTo("The authority could not revoke the certificate")
+                    .doesNotContain(connectorDetail);
+        });
+    }
+
+    @Test
+    void refusesTheRevocationAsNotRetryable_whenTheRaProfileHasNoAuthority() throws Exception {
+        // given
+        var raProfileWithoutAuthority = new RaProfile();
+        raProfileWithoutAuthority.setName("ra-profile-without-authority");
+        raProfileWithoutAuthority.setEnabled(true);
+        certificate.setRaProfile(raProfileRepository.save(raProfileWithoutAuthority));
+        certificateRepository.save(certificate);
+
+        // when
+        List<CARevocationResult> uploaded;
+        try (MockedConstruction<IntuneRevocationClient> intune = mockIntuneRequestingRevocationOfTheCertificate()) {
+            task.performJob(new ScheduledJobInfo("updateIntuneRevocationRequestsJob"), null);
+            uploaded = captureUploadedResults(intune.constructed().getFirst());
+        }
+
+        // then
+        assertThat(uploaded).singleElement().satisfies(revocation -> {
+            assertThat(revocation.succeeded).isFalse();
+            assertThat(revocation.errorCode).isEqualTo(CARequestErrorCodes.NonRetryableServiceException.Value);
+            assertThat(revocation.errorMessage).isEqualTo("The RA profile of the certificate has no authority");
+        });
+        verify(jmsTemplate, never()).convertAndSend(anyString(), any(Object.class), any(MessagePostProcessor.class));
+    }
+
+    @Test
     void reportsTheRefusalToIntune_whenThePlatformRefusesTheRevocation() throws Exception {
         // given
         var refusal = "Cannot perform operation revoke on certificate with a pending operation";
@@ -262,7 +311,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private void failRevocationsWith(RuntimeException failure) throws Exception {
+    private void failRevocationsWith(Exception failure) throws Exception {
         var revoking = mock(ClientOperationInternalService.class);
         doThrow(failure).when(revoking).revokeCertificate(any(), any(), any(), any());
         task.setClientOperationService(revoking);

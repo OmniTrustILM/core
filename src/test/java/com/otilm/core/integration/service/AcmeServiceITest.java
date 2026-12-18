@@ -117,6 +117,7 @@ import javax.naming.directory.BasicAttributes;
 import javax.naming.directory.InitialDirContext;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.operator.OperatorCreationException;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -542,6 +543,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     @AfterEach
     void tearDown() {
         mockServer.stop();
+        acmeServiceImpl.setClientOperationService(clientOperationServiceImpl);
     }
 
     @Test
@@ -2082,14 +2084,33 @@ class AcmeServiceITest extends BaseSpringBootTest {
         acmeServiceImpl.setClientOperationService(revoking);
 
         // when
-        try {
-            revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
-        } finally {
-            acmeServiceImpl.setClientOperationService(clientOperationServiceImpl);
-        }
+        revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
         assertThat(transactionActiveWhenRevoking).containsExactly(false);
+    }
+
+    @Test
+    void holdsNoConnectionOfTheRequest_whenTheCertificateBelongsToAnotherRaProfile() throws Exception {
+        // given
+        var raProfileOtherThanTheAcmeProfiles = raProfileRepository.findByName(RA_PROFILE_NAME_2).orElseThrow();
+        certificate.setRaProfile(raProfileOtherThanTheAcmeProfiles);
+        certificateRepository.save(certificate);
+        URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/revoke-cert");
+        String requestJson = buildRevokeCertRequestJSON_withPrivateKey(requestUri);
+        List<Boolean> requestConnectedWhileRevoking = new ArrayList<>();
+        var revoking = mock(ClientOperationInternalService.class);
+        doAnswer(invocation -> {
+            requestConnectedWhileRevoking.add(isRequestEntityManagerConnected());
+            return null;
+        }).when(revoking).revokeCertificate(any(), any(), any(), any());
+        acmeServiceImpl.setClientOperationService(revoking);
+
+        // when
+        revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
+
+        // then
+        assertThat(requestConnectedWhileRevoking).containsExactly(false);
     }
 
     @Test
@@ -2959,6 +2980,20 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /**
+     * Whether the EntityManager the request bound holds a pooled connection, as a lazy load outside a transaction does.
+     */
+    private boolean isRequestEntityManagerConnected() {
+        var requestEntityManager = (EntityManagerHolder) TransactionSynchronizationManager
+                .getResource(entityManagerFactory);
+        return requestEntityManager
+                .getEntityManager()
+                .unwrap(SessionImplementor.class)
+                .getJdbcCoordinator()
+                .getLogicalConnection()
+                .isPhysicallyConnected();
+    }
 
     /**
      * Revokes as one HTTP request does: an EntityManager stays bound to the thread throughout, as open-in-view binds

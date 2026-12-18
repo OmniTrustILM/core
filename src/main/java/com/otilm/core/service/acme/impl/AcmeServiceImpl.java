@@ -967,11 +967,14 @@ public class AcmeServiceImpl implements AcmeExternalService {
         revokeRequest.setAttributes(getClientOperationAttributes(true, acmeAccount, isRaProfileBased));
         requireRevocable(cert);
 
+        // a query, not the RA profile association: a lazy load here would keep the request's connection through the
+        // revocation, which takes connections of its own
+        UUID raProfileUuid = cert.getRaProfileUuid();
+        UUID authorityUuid = raProfileRepository.findAuthorityInstanceReferenceUuidByUuid(raProfileUuid).orElse(null);
         try {
             clientOperationService
-                    .revokeCertificate(
-                            SecuredParentUUID.fromUUID(cert.getRaProfile().getAuthorityInstanceReferenceUuid()),
-                            cert.getRaProfile().getSecuredUuid(), cert.getUuid().toString(), revokeRequest);
+                    .revokeCertificate(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
+                            cert.getUuid().toString(), revokeRequest);
             return ResponseEntity
                     .ok()
                     .header(AcmeConstants.NONCE_HEADER_NAME, generateNonce())

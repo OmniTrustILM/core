@@ -166,6 +166,7 @@ import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.io.IOException;
 import java.io.InputStream;
@@ -1049,6 +1050,26 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
         Assertions.assertTrue(refusal.getMessage().contains("RA profile is different than RA profile of request"));
         Assertions.assertFalse(refusal.getMessage().contains(certificate.getSerialNumber()));
+    }
+
+    @Test
+    void namesTheCertificateInItsShortForm_whenRefusingToRevokeACertificateThatIsNotIssued() {
+        // given
+        var notIssued = CertificateState.FAILED;
+        certificate.setState(notIssued);
+        certificateRepository.save(certificate);
+        var request = new ClientCertificateRevocationDto();
+
+        // when
+        ThrowingCallable revoke = () -> clientOperationService
+                .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                        certificate.getUuid().toString(), request);
+
+        // then
+        assertThatThrownBy(revoke)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Certificate: " + certificate.toStringShort())
+                .hasMessageNotContaining("validationStatus=");
     }
 
     @Test
@@ -5493,7 +5514,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
-        void holdsNoConnectionWhileTheAuthorityValidatesTheRevokeAttributes() throws Exception {
+        void holdsNoConnection_whileTheAuthorityValidatesTheRevokeAttributes() throws Exception {
             // given
             AtomicReference<SessionImplementor> revokingSession = new AtomicReference<>();
             doAnswer(invocation -> {
@@ -5506,6 +5527,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
             // when
             boolean connectedWhileTheAuthorityAnswers;
+            List<Exception> refusals;
             try (ExecutorService revoker = new DelegatingSecurityContextExecutorService(
                     Executors.newSingleThreadExecutor())) {
                 Future<List<Exception>> revoke = revoker.submit(this::revokeIgnoringRefusal);
@@ -5516,10 +5538,11 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                         .getLogicalConnection()
                         .isPhysicallyConnected();
                 release.countDown();
-                assertThat(revoke.get(10, TimeUnit.SECONDS)).isEmpty();
+                refusals = revoke.get(10, TimeUnit.SECONDS);
             }
 
             // then
+            assertThat(refusals).isEmpty();
             assertThat(connectedWhileTheAuthorityAnswers).isFalse();
         }
 
@@ -5541,6 +5564,33 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
             // then
             assertThat(definitionsCommittedWhenQueued).containsExactly(1);
+        }
+
+        @Test
+        void leavesTheRequestsUnsavedChangesUnwritten_whenRevokingUnderOpenInView() throws Exception {
+            // given
+            var changeTheRequestNeverSaved = "renamed by the request";
+            EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
+            TransactionSynchronizationManager
+                    .bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+
+            // when
+            try {
+                requestEntityManager
+                        .find(X509CertificateEntity.class, certificate.getUuid())
+                        .setCommonName(changeTheRequestNeverSaved);
+                clientOperationService
+                        .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                                raProfile.getSecuredUuid(), certificate.getUuid().toString(),
+                                createRevocationRequest());
+            } finally {
+                TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+                requestEntityManager.close();
+            }
+
+            // then
+            Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+            assertThat(stored.getCommonName()).isNotEqualTo(changeTheRequestNeverSaved);
         }
 
         @Test
