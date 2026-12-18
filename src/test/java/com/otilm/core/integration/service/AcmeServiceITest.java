@@ -140,6 +140,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
@@ -2138,30 +2139,6 @@ class AcmeServiceITest extends BaseSpringBootTest {
                         refused -> assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.BAD_PUBLIC_KEY));
     }
 
-    /** A certificate with a key of its own, issued to the fixture's ACME account like the fixture's certificate. */
-    private Certificate savedCertificate(X509Certificate x509Certificate) throws Exception {
-        CertificateContent content = new CertificateContent();
-        content.setContent(Base64.getEncoder().encodeToString(x509Certificate.getEncoded()));
-        content = certificateContentRepository.save(content);
-        Certificate saved = aCertificate().build();
-        saved.setCertificateContent(content);
-        saved.setFingerprint(CertificateUtil.getThumbprint(x509Certificate));
-        saved.setState(CertificateState.ISSUED);
-        saved.setValidationStatus(CertificateValidationStatus.VALID);
-        saved.setRaProfile(certificate.getRaProfile());
-        saved = certificateRepository.save(saved);
-        content.setCertificate(saved);
-        certificateContentRepository.save(content);
-        AcmeAccount account = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
-        CertificateProtocolAssociation association = new CertificateProtocolAssociation();
-        association.setCertificate(saved);
-        association.setProtocol(CertificateProtocol.ACME);
-        association.setProtocolProfileUuid(account.getAcmeProfile().getUuid());
-        association.setAdditionalProtocolUuid(account.getUuid());
-        certificateProtocolAssociationRepository.save(association);
-        return saved;
-    }
-
     @ParameterizedTest
     @EnumSource(NonValidAccount.class)
     void refusesAsUnauthorized_whenNonValidAccountReadsAnAuthorization(NonValidAccount account) throws Exception {
@@ -2208,18 +2185,9 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testGetOrderList() throws Exception {
+    void countsAFailedOrder_whenListingOrdersOfAnAccountWithAnExpiredOrder() throws Exception {
         // given
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
-
-        // when
-        ResponseEntity<OrderList> orders = acmeService
-                .listOrders(ACME_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, false);
-
-        // then
-        assertGetOrderList(orders);
-
-        // given
         order1.setStatus(OrderStatus.READY);
         order1.setExpires(Date.from(Instant.now().minus(1, ChronoUnit.DAYS)));
         acmeOrderRepository.save(order1);
@@ -2233,15 +2201,20 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testGetOrderList_raProfileBased() throws Exception {
+    void returnsOk_whenOrdersAreListedThroughTheRaProfile() throws Exception {
+        // given
         URI requestUri = URI.create(RA_BASE_URI + RA_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
+
+        // when
         ResponseEntity<OrderList> orders = acmeService
                 .listOrders(RA_PROFILE_NAME, ACME_ACCOUNT_ID_VALID, postAsGet(requestUri), requestUri, true);
+
+        // then
         assertGetOrderList(orders);
     }
 
     @Test
-    void listsTheUrlsOfTheAccountsOrders() throws Exception {
+    void listsTheUrlsOfTheAccountsOrders_whenTheAccountHasAnOrder() throws Exception {
         // given
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/orders/" + ACME_ACCOUNT_ID_VALID);
         String orderUrl = "http://localhost/v1/protocols/acme/" + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID;
@@ -2268,11 +2241,6 @@ class AcmeServiceITest extends BaseSpringBootTest {
 
         // then
         assertThat(orders.getBody().getOrders()).containsExactly(orderUrl);
-    }
-
-    private void assertGetOrderList(ResponseEntity<OrderList> orders) {
-        assertThat(orders).isNotNull();
-        assertThat(orders.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @ParameterizedTest
@@ -2592,27 +2560,31 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testGetOrder() throws Exception {
+    void returnsTheOrder_whenFetchedWithPostAsGet() throws Exception {
+        // given
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
-        ResponseEntity<Order> orders = acmeService
+
+        // when
+        ResponseEntity<Order> order = acmeService
                 .getOrder(ACME_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, false);
-        assertGetOrder(orders);
+
+        // then
+        assertThat(order.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(Objects.requireNonNull(order.getBody()).getStatus()).isEqualTo(OrderStatus.VALID);
     }
 
     @Test
-    void testGetOrder_raProfileBased() throws Exception {
+    void returnsTheOrder_whenFetchedThroughTheRaProfile() throws Exception {
+        // given
         URI requestUri = URI.create(RA_BASE_URI + RA_PROFILE_NAME + "/order/" + ORDER_ID_VALID);
-        ResponseEntity<Order> orders = acmeService
-                .getOrder(RA_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, true);
-        assertGetOrder(orders);
-    }
 
-    private void assertGetOrder(ResponseEntity<Order> orders) {
-        // status code is 200
-        Assertions.assertEquals(HttpStatus.OK, orders.getStatusCode());
-        Assertions.assertNotNull(orders);
-        // order status is VALID
-        Assertions.assertEquals(OrderStatus.VALID, Objects.requireNonNull(orders.getBody()).getStatus());
+        // when
+        ResponseEntity<Order> order = acmeService
+                .getOrder(RA_PROFILE_NAME, ORDER_ID_VALID, postAsGet(requestUri), requestUri, true);
+
+        // then
+        assertThat(order.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(Objects.requireNonNull(order.getBody()).getStatus()).isEqualTo(OrderStatus.VALID);
     }
 
     @Test
@@ -2765,13 +2737,16 @@ class AcmeServiceITest extends BaseSpringBootTest {
      * authorization to settle learns that validation failed instead of polling a permanently pending one.
      */
     @Test
-    void testValidateChallenge_Dns01_noMatchingRecord() throws Exception {
+    void invalidatesChallengeAuthorizationAndOrder_whenNoTxtRecordMatches() throws Exception {
+        // given
         AcmeChallenge challenge = pendingDnsChallenge(pendingOrder("orderDns01Invalid"), "authDns01Invalid",
                 "challengeDns01Invalid", "tokenDns01Invalid");
 
         try (var mockedContext = mockTxtRecords(STALE_DNS_VALIDATION_TOKEN)) {
+            // when
             ResponseEntity<Challenge> response = validateChallenge(challenge);
 
+            // then
             assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(ChallengeStatus.INVALID);
             assertThat(response.getBody().getError().getType()).isEqualTo(Problem.INCORRECT_RESPONSE.getType());
             assertThat(response.getBody().getError().getDetail())
@@ -2912,14 +2887,17 @@ class AcmeServiceITest extends BaseSpringBootTest {
      * invalid order is reported.
      */
     @Test
-    void testGetOrder_settlesOrderLeftPendingBehindFailedAuthorization() throws Exception {
+    void settlesTheOrderAsInvalid_whenItIsLeftPendingBehindAFailedAuthorization() throws Exception {
+        // given
         AcmeOrder order = orderLeftOpenBehindFailedAuthorization("orderStaleGet", "authStaleGet", OrderStatus.PENDING);
         int failedOrdersBefore = failedOrders(order);
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/order/orderStaleGet");
 
+        // when
         ResponseEntity<Order> response = acmeService
                 .getOrder(ACME_PROFILE_NAME, "orderStaleGet", postAsGet(requestUri), requestUri, false);
 
+        // then
         assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(OrderStatus.INVALID);
         assertThat(acmeOrderRepository.findByOrderId("orderStaleGet").orElseThrow().getStatus())
                 .isEqualTo(OrderStatus.INVALID);
@@ -2955,13 +2933,16 @@ class AcmeServiceITest extends BaseSpringBootTest {
      * authorization is what settles it.
      */
     @Test
-    void testGetOrder_settlesOrderWhoseAuthorizationIsStillPendingBehindFailedChallenge() throws Exception {
+    void settlesTheOrderAsInvalid_whenItsAuthorizationIsPendingBehindAFailedChallenge() throws Exception {
+        // given
         failedChallengeLeftUnpropagated("orderStaleChall2", "authStaleChall2", "challengeStaleChall2");
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/order/orderStaleChall2");
 
+        // when
         ResponseEntity<Order> response = acmeService
                 .getOrder(ACME_PROFILE_NAME, "orderStaleChall2", postAsGet(requestUri), requestUri, false);
 
+        // then
         assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(OrderStatus.INVALID);
         assertThat(acmeAuthorizationRepository.findByAuthorizationId("authStaleChall2").orElseThrow().getStatus())
                 .isEqualTo(AuthorizationStatus.INVALID);
@@ -3109,7 +3090,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
      * still refused but the row no longer stays open.
      */
     @Test
-    void testGetOrder_settlesAnExpiredStaleOrderBeforeRefusingIt() throws Exception {
+    void refusesAsMalformed_whenAnExpiredOrderIsLeftOpenBehindAFailedAuthorization() throws Exception {
         // given
         AcmeOrder order = orderLeftOpenBehindFailedAuthorization("orderStaleExpired", "authStaleExpired",
                 OrderStatus.READY);
@@ -3206,7 +3187,8 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testGetAuthorization_refusesAKeySuppliedInline() throws Exception {
+    void refusesAsMalformed_whenAuthorizationIsRequestedWithAnInlineKey() throws Exception {
+        // given
         pendingDnsChallenge(pendingOrder("orderInlineKey"), "authInlineKey", "challengeInlineKey", "tokenInlineKey");
         String baseUri = BASE_URI + ACME_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/authz/authInlineKey");
@@ -3218,10 +3200,12 @@ class AcmeServiceITest extends BaseSpringBootTest {
                         .customParam(URL_HEADER_CUSTOM_PARAM, requestUri.toString())
                         .build(), rsa2048Signer);
 
+        // when
         ThrowingCallable getAuthorization = () -> acmeService
                 .getAuthorization(ACME_PROFILE_NAME, "authInlineKey", jwsObjectJSON.serializeFlattened(), requestUri,
                         false);
 
+        // then
         assertThatThrownBy(getAuthorization)
                 .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
                         refused -> assertThat(refused.getProblemDocument().getType())
@@ -3340,15 +3324,18 @@ class AcmeServiceITest extends BaseSpringBootTest {
      * An invalid order is a protocol state, so it is reported with that status rather than as a server fault.
      */
     @Test
-    void testGetOrder_reportsAnInvalidOrderWithItsStatus() throws Exception {
+    void returnsInvalidStatus_whenTheOrderIsInvalid() throws Exception {
+        // given
         AcmeOrder order = pendingOrder("orderInvalidReport");
         order.setStatus(OrderStatus.INVALID);
         acmeOrderRepository.save(order);
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/order/orderInvalidReport");
 
+        // when
         ResponseEntity<Order> response = acmeService
                 .getOrder(ACME_PROFILE_NAME, "orderInvalidReport", postAsGet(requestUri), requestUri, false);
 
+        // then
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(Objects.requireNonNull(response.getBody()).getStatus()).isEqualTo(OrderStatus.INVALID);
     }
@@ -3457,7 +3444,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void pointsTheAccountAtItsOrdersList() throws Exception {
+    void pointsTheAccountAtItsOrdersList_whenAnExistingAccountIsLookedUp() throws Exception {
         // given
         URI requestUri = new URI(BASE_URI + ACME_PROFILE_NAME + "/new-account");
         String ordersUrl = "http://localhost/v1/protocols/acme/" + ACME_PROFILE_NAME + "/orders/"
@@ -3523,7 +3510,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void pointsTheUpdatedAccountAtItsOrdersList() throws Exception {
+    void pointsTheUpdatedAccountAtItsOrdersList_whenItsContactIsUpdated() throws Exception {
         // given
         String baseUri = BASE_URI + ACME_PROFILE_NAME;
         URI requestUri = new URI(baseUri + "/acct/" + ACME_ACCOUNT_ID_VALID);
@@ -3587,11 +3574,11 @@ class AcmeServiceITest extends BaseSpringBootTest {
         URI requestUri = URI.create(BASE_URI + ACME_PROFILE_NAME + "/cert/" + CERTIFICATE_ID_VALID);
 
         // when
-        ResponseEntity<?> certificate = acmeService
+        ResponseEntity<?> download = acmeService
                 .downloadCertificate(ACME_PROFILE_NAME, CERTIFICATE_ID_VALID, postAsGet(requestUri), requestUri, false);
 
         // then
-        assertThat(certificate.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(download.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test
@@ -3630,7 +3617,7 @@ class AcmeServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void leavesInvalidOrdersOutOfTheOrdersList() throws Exception {
+    void leavesTheOrderOutOfTheOrdersList_whenItHasExpired() throws Exception {
         // given
         order1.setStatus(OrderStatus.READY);
         order1.setExpires(Date.from(Instant.now().minus(1, ChronoUnit.DAYS)));
@@ -4208,6 +4195,36 @@ class AcmeServiceITest extends BaseSpringBootTest {
         return Stream
                 .of(named("text that is not a timestamp", "not-a-date"), named("an empty string", ""),
                         named("an instant from before the Gregorian calendar", "1500-03-10T12:00:00Z"));
+    }
+
+    /** A certificate with a key of its own, issued to the fixture's ACME account like the fixture's certificate. */
+    private Certificate savedCertificate(X509Certificate x509Certificate) throws Exception {
+        CertificateContent content = certificateContentRepository
+                .save(aCertificateContent()
+                        .withContent(Base64.getEncoder().encodeToString(x509Certificate.getEncoded()))
+                        .build());
+        Certificate saved = aCertificate().build();
+        saved.setCertificateContent(content);
+        saved.setFingerprint(CertificateUtil.getThumbprint(x509Certificate));
+        saved.setState(CertificateState.ISSUED);
+        saved.setValidationStatus(CertificateValidationStatus.VALID);
+        saved.setRaProfile(certificate.getRaProfile());
+        saved = certificateRepository.save(saved);
+        content.setCertificate(saved);
+        certificateContentRepository.save(content);
+        AcmeAccount account = acmeAccountRepository.findByAccountId(ACME_ACCOUNT_ID_VALID).orElseThrow();
+        CertificateProtocolAssociation association = new CertificateProtocolAssociation();
+        association.setCertificate(saved);
+        association.setProtocol(CertificateProtocol.ACME);
+        association.setProtocolProfileUuid(account.getAcmeProfile().getUuid());
+        association.setAdditionalProtocolUuid(account.getUuid());
+        certificateProtocolAssociationRepository.save(association);
+        return saved;
+    }
+
+    private static void assertGetOrderList(ResponseEntity<OrderList> orders) {
+        assertThat(orders).isNotNull();
+        assertThat(orders.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     private static MockHttpServletRequest currentRequest() {

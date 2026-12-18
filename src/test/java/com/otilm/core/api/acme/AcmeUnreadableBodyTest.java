@@ -9,6 +9,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -41,7 +42,7 @@ class AcmeUnreadableBodyTest {
         // given — a POST to an endpoint that requires a body, sent without one
 
         // when
-        var response = mockMvc.perform(post(AUTHORIZATION_PATH).contentType("application/jose+json"));
+        ResultActions response = mockMvc.perform(post(AUTHORIZATION_PATH).contentType("application/jose+json"));
 
         // then
         response.andExpect(status().isBadRequest()).andExpect(jsonPath("$.type").value(Problem.MALFORMED.getType()));
