@@ -37,6 +37,7 @@ import com.otilm.api.model.core.scep.ScepProfileDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.Connector;
@@ -48,6 +49,7 @@ import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.scep.ScepProfile;
+import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
@@ -105,6 +107,9 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
     private static final String STORED_ISSUE_ATTRIBUTE = "storedIssueAttribute";
     @Autowired
     private AttributeEngine attributeEngine;
+
+    @Autowired
+    private AttributeDefinitionRepository attributeDefinitionRepository;
 
     @Autowired
     private CertificateExternalService certificateService;
@@ -1319,6 +1324,20 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void hidesAttributes_whenTwoDefinitionsShareTheAttributeUuid() throws Exception {
+            // given
+            RequestAttributeV3 twinAttribute = defineCustomAttributeSharingTheDomainUuid("domainTwin");
+            saveAssociationWithAttributes(List.of(domainAttrRequestAttribute, twinAttribute));
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS);
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes()).isEmpty();
+        }
+
+        @Test
         void keepsHiddenAttribute_whenCallerWhoIsNotItsMemberEdits() throws Exception {
             // given
             UUID associationUuid = saveAssociationWithDomainAttribute();
@@ -1340,8 +1359,36 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         // ── Helpers ──────────────────────────────────────────────────────────
 
         private UUID saveAssociationWithDomainAttribute() {
+            return saveAssociationWithAttributes(List.of(domainAttrRequestAttribute));
+        }
+
+        private RequestAttributeV3 defineCustomAttributeSharingTheDomainUuid(String name) {
+            CustomAttributeV3 definition = new CustomAttributeV3();
+            definition.setUuid(domainAttrRequestAttribute.getUuid().toString());
+            definition.setName(name);
+            definition.setType(AttributeType.CUSTOM);
+            definition.setContentType(AttributeContentType.STRING);
+            // Saved directly: the engine finds a custom definition by its UUID and would rename the existing one.
+            AttributeDefinition twin = new AttributeDefinition();
+            twin.setAttributeUuid(domainAttrRequestAttribute.getUuid());
+            twin.setName(name);
+            twin.setLabel(name);
+            twin.setType(AttributeType.CUSTOM);
+            twin.setContentType(AttributeContentType.STRING);
+            twin.setDefinition(definition);
+            attributeDefinitionRepository.save(twin);
+
+            RequestAttributeV3 attribute = new RequestAttributeV3();
+            attribute.setUuid(domainAttrRequestAttribute.getUuid());
+            attribute.setName(name);
+            attribute.setContentType(AttributeContentType.STRING);
+            attribute.setContent(List.of(new StringAttributeContentV3("twin")));
+            return attribute;
+        }
+
+        private UUID saveAssociationWithAttributes(List<RequestAttribute> attributes) {
             ProtocolCertificateAssociations associations = new ProtocolCertificateAssociations();
-            associations.setCustomAttributes(List.of(domainAttrRequestAttribute));
+            associations.setCustomAttributes(attributes);
             protocolCertificateAssociationsRepository.save(associations);
             scepProfile.setCertificateAssociations(associations);
             scepProfile.setCertificateAssociationsUuid(associations.getUuid());

@@ -1984,17 +1984,20 @@ public class AttributeEngine {
         if (securityResourceFilter == null) {
             return Map.of(true, attributes, false, List.of());
         }
-        Map<UUID, UUID> definitionUuids = attributeDefinitionRepository
+        // The two IN lists match independently, so a definition is told apart by both its UUID and its name.
+        Map<DefinitionReference, UUID> definitionUuids = attributeDefinitionRepository
                 .findByTypeAndConnectorUuidAndAttributeUuidInAndNameIn(AttributeType.CUSTOM, null,
                         attributes.stream().map(RequestAttribute::getUuid).toList(),
                         attributes.stream().map(RequestAttribute::getName).toList())
                 .stream()
-                .collect(Collectors.toMap(AttributeDefinition::getAttributeUuid, AttributeDefinition::getUuid));
+                .collect(Collectors
+                        .toMap(definition -> new DefinitionReference(definition.getAttributeUuid(),
+                                definition.getName()), AttributeDefinition::getUuid));
         return attributes
                 .stream()
                 .collect(Collectors
                         .partitioningBy(attribute -> isReadable(securityResourceFilter,
-                                definitionUuids.get(attribute.getUuid()))));
+                                definitionUuids.get(DefinitionReference.of(attribute)))));
     }
 
     private static boolean isReadable(SecurityResourceFilter securityResourceFilter, UUID definitionUuid) {
