@@ -1,8 +1,8 @@
 package com.otilm.core.tasks;
 
-import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateInternalService;
+import com.otilm.core.service.writer.AcmeNonceWriter;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,7 +26,7 @@ class UpdateCertificateStatusTaskTest {
     @Mock
     private ApprovalInternalService approvalService;
     @Mock
-    private AcmeNonceRepository acmeNonceRepository;
+    private AcmeNonceWriter acmeNonceWriter;
 
     private UpdateCertificateStatusTask task;
 
@@ -35,7 +35,7 @@ class UpdateCertificateStatusTaskTest {
         task = new UpdateCertificateStatusTask();
         task.setCertificateService(certificateService);
         task.setApprovalService(approvalService);
-        task.setAcmeNonceRepository(acmeNonceRepository);
+        task.setAcmeNonceWriter(acmeNonceWriter);
     }
 
     @Test

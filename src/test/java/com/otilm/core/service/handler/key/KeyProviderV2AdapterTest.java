@@ -2366,18 +2366,53 @@ class KeyProviderV2AdapterTest {
         }
 
         @Test
-        void propagatesConnectorFailure_withoutPublishingDefinitions() throws Exception {
+        void replacesTheConnectorsWords_whenTheSchemaRequestFails() throws Exception {
             // given
             List<RequestAttribute> selection = SignatureAlgorithmMapping
                     .toAttributes(SignatureAlgorithm.SHA256_WITH_RSA);
-            ConnectorException expectedFailure = new ConnectorException("Provider unavailable");
-            when(operationsClient.listSignAttributes(any(), any())).thenThrow(expectedFailure);
+            var connectorsWords = "failed for " + TOKEN_SECRET;
+            when(operationsClient.listSignAttributes(any(), any())).thenThrow(new ConnectorException(connectorsWords));
 
             // when
             ThrowingCallable list = () -> adapter.listValidatedSignAttributes(v2KeyItem(metadata("handle")), selection);
 
             // then
-            assertThatThrownBy(list).isSameAs(expectedFailure);
+            assertThatThrownBy(list).isInstanceOf(ConnectorException.class).hasMessageNotContaining(TOKEN_SECRET);
+            verify(attributes, never()).updateDataAttributeDefinitions(any(), any(), any());
+        }
+
+        @Test
+        void replacesTheConnectorsWords_whenTheSchemaRequestIsRefusedAsInvalid() throws Exception {
+            // given
+            List<RequestAttribute> selection = SignatureAlgorithmMapping
+                    .toAttributes(SignatureAlgorithm.SHA256_WITH_RSA);
+            var connectorsWords = "refused for " + TOKEN_SECRET;
+            when(operationsClient.listSignAttributes(any(), any())).thenThrow(new ValidationException(connectorsWords));
+
+            // when
+            ThrowingCallable list = () -> adapter.listValidatedSignAttributes(v2KeyItem(metadata("handle")), selection);
+
+            // then
+            assertThatThrownBy(list).isInstanceOf(ValidationException.class).hasMessageNotContaining(TOKEN_SECRET);
+            verify(attributes, never()).updateDataAttributeDefinitions(any(), any(), any());
+        }
+
+        @Test
+        void refusesDefinitions_whenTheyEchoATokenValueStoredEncrypted() throws Exception {
+            // given
+            var tokenPin = "4815162342";
+            var pinRow = sealedRow("token-pin", tokenPin);
+            stubAttributes(Resource.TOKEN, profile.tokenInstanceReferenceUuid(), List.of(pinRow),
+                    List.of(resolvedFrom(pinRow, new StringAttributeContentV2(tokenPin))));
+            when(operationsClient.listSignAttributes(any(), any())).thenReturn(definitionsWithDefault(tokenPin));
+            List<RequestAttribute> selection = SignatureAlgorithmMapping
+                    .toAttributes(SignatureAlgorithm.SHA256_WITH_RSA);
+
+            // when
+            ThrowingCallable list = () -> adapter.listValidatedSignAttributes(v2KeyItem(metadata("handle")), selection);
+
+            // then
+            assertThatThrownBy(list).isInstanceOf(OutboundSecretLeakException.class);
             verify(attributes, never()).updateDataAttributeDefinitions(any(), any(), any());
         }
 

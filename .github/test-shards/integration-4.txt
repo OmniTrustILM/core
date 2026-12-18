@@ -1,3 +1,4 @@
+com/otilm/core/integration/api/acme/AcmeNonceHttpITest.java
 com/otilm/core/integration/api/web/RaProfileRenewalSettingsITest.java
 com/otilm/core/integration/attribute/engine/AttributeReferenceExpanderITest.java
 com/otilm/core/integration/attribute/engine/NestedReferenceResolutionITest.java
