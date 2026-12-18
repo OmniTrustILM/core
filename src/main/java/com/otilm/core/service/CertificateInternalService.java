@@ -112,6 +112,15 @@ public interface CertificateInternalService extends ResourceExtensionService {
     UUID addCertificateRequestToExisting(UUID certificateUuid, ClientCertificateIssueRequestDto issueRequest)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException;
 
+    /**
+     * As {@link #addCertificateRequestToExisting}, for a CSR that was signed with the keys the request names, which
+     * carries none itself: the CSR is linked to those keys, and the request's signature attributes are stored with it;
+     * the caller has them validated first.
+     */
+    UUID addSignedCertificateRequestToExisting(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest)
+            throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException;
+
     CertificateChainResponseDto getCertificateChain(SecuredUUID uuid, boolean withEndCertificate)
             throws NotFoundException;
 
@@ -149,6 +158,15 @@ public interface CertificateInternalService extends ResourceExtensionService {
     SigningCertificate getSigningCertificate(UUID certificateUuid) throws NotFoundException;
 
     void validate(Certificate certificate);
+
+    /**
+     * Validates the certificate now, unless the checks that decide whether scheduled validation validates a certificate
+     * exclude it, as they do when its RA profile disables validation. An excluded certificate keeps its stored status.
+     * No authorization check. Call it outside a transaction: validation may query OCSP responders and fetch CRLs.
+     *
+     * @throws NotFoundException if no certificate exists for the UUID
+     */
+    void validateIfEnabled(UUID certificateUuid) throws NotFoundException;
 
     /**
      * Creates the Certificate entity

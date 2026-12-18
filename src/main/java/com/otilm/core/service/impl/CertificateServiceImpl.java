@@ -75,6 +75,7 @@ import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.engine.AttributeColumnProjector;
 import com.otilm.core.attribute.engine.AttributeContentPurpose;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -1644,6 +1645,21 @@ public class CertificateServiceImpl
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void validate(Certificate certificate) {
+        validateWhenItsTypeIsValidated(certificate);
+    }
+
+    @Override
+    @OutsideTransaction
+    public void validateIfEnabled(UUID certificateUuid) throws NotFoundException {
+        Certificate certificate = certificateRepository
+                .findWithAssociationsByUuid(certificateUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+        if (CertificateUtil.isValidationEnabled(certificate, null)) {
+            validateWhenItsTypeIsValidated(certificate);
+        }
+    }
+
+    private void validateWhenItsTypeIsValidated(Certificate certificate) {
         if (!isValidated(certificate.getCertificateType())) {
             log.debug("Skipping validation of certificate {}: its type has no validation", certificate.getUuid());
             return;
@@ -1810,7 +1826,22 @@ public class CertificateServiceImpl
     @Transactional(rollbackFor = Exception.class)
     public UUID addCertificateRequestToExisting(UUID certificateUuid, ClientCertificateIssueRequestDto issueRequest)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
-        if (issueRequest == null || issueRequest.getRequest() == null || issueRequest.getRequest().isBlank()) {
+        String certificateRequest = issueRequest == null ? null : issueRequest.getRequest();
+        return attachCertificateRequest(certificateUuid, certificateRequest, issueRequest, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public UUID addSignedCertificateRequestToExisting(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest)
+            throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
+        return attachCertificateRequest(certificateUuid, certificateRequest, issueRequest, true);
+    }
+
+    private UUID attachCertificateRequest(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest, boolean signedWithNamedKeys)
+            throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException {
+        if (issueRequest == null || certificateRequest == null || certificateRequest.isBlank()) {
             throw new CertificateRequestException(
                     "A certificate signing request is required to complete a registered certificate");
         }
@@ -1860,7 +1891,7 @@ public class CertificateServiceImpl
         CertificateTypeHandler handler = typeHandlerRegistry.require(certificate.getCertificateType().getCode());
         ParsedRequest request;
         try {
-            request = handler.readRequest(issueRequest.getRequest(), issueRequest.getFormat());
+            request = handler.readRequest(certificateRequest, issueRequest.getFormat());
         } catch (IllegalArgumentException | CertificateRequestException e) {
             throw new CertificateRequestException(
                     "Error when creating a Certificate Request from provided content for certificate with UUID "
@@ -1888,12 +1919,21 @@ public class CertificateServiceImpl
         certificateRequestEntity.setContent(Base64.getEncoder().encodeToString(encoded));
         certificateRequestRepository.save(certificateRequestEntity);
 
+        // A request signed here belongs to the keys it names; an uploaded one is matched to the inventory by its
+        // public keys, whatever keys the completion names beside it.
+        UUID altKeyUuid = null;
+        if (signedWithNamedKeys) {
+            certificateRequestEntity.setKeyUuid(issueRequest.getKeyUuid());
+            altKeyUuid = issueRequest.getAltKeyUuid();
+            storeSignatureAttributes(certificateRequestEntity.getUuid(), issueRequest);
+        }
         certificate.setCertificateRequest(certificateRequestEntity);
         certificate.setCertificateRequestUuid(certificateRequestEntity.getUuid());
         certificate.setKeyUuid(getCertificateRequestKey(certificateRequestEntity, request.publicKey()));
         // Preserve the hybrid/PQC alternative key's inventory linkage, mirroring the canonical
         // CSR-attach path; the request entity is managed here, so its alt-key fields flush at commit.
-        setCertificateRequestAltKey(null, certificateRequestEntity, handler.alternativePublicKey(request).orElse(null));
+        setCertificateRequestAltKey(altKeyUuid, certificateRequestEntity,
+                handler.alternativePublicKey(request).orElse(null));
         certificateRepository.save(certificate);
         // The issue attributes commit with the request they were sent for; replacing them drops those of a completion
         // whose approval was refused.
@@ -1906,6 +1946,24 @@ public class CertificateServiceImpl
         // Completion request-attribute values are persisted by the caller (issueExistingCertificate) outside this
         // locked transaction; return the request entity so it can key the write.
         return certificateRequestEntity.getUuid();
+    }
+
+    /** Stores a completion's signature attributes under the connector of the key each belongs to. */
+    private void storeSignatureAttributes(UUID certificateRequestUuid, ClientCertificateIssueRequestDto issueRequest)
+            throws AttributeException {
+        attributeEngine
+                .createObjectDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(Resource.CERTIFICATE_REQUEST, certificateRequestUuid)
+                        .connector(cryptographicKeyService.getSignAttributeOwner(issueRequest.getKeyUuid()))
+                        .operation(AttributeOperation.SIGN)
+                        .build(), issueRequest.getSignatureAttributes());
+        attributeEngine
+                .createObjectDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(Resource.CERTIFICATE_REQUEST, certificateRequestUuid)
+                        .connector(cryptographicKeyService.getSignAttributeOwner(issueRequest.getAltKeyUuid()))
+                        .operation(AttributeOperation.SIGN)
+                        .purpose(AttributeContentPurpose.CERTIFICATE_REQUEST_ALT_KEY)
+                        .build(), issueRequest.getAltSignatureAttributes());
     }
 
     private void uploadCertificateKey(PublicKey publicKey, Certificate certificate, byte[] altPublicKeyEncoded) {
