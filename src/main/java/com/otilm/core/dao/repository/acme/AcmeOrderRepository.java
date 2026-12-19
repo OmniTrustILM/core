@@ -62,7 +62,7 @@ public interface AcmeOrderRepository extends SecurityFilterRepository<AcmeOrder,
     @Query(value = """
             WITH expired AS MATERIALIZED (
                 SELECT uuid FROM {h-schema}acme_order
-                WHERE account_uuid = :accountUuid AND expires <= CURRENT_TIMESTAMP AND status NOT IN ('INVALID', 'VALID')
+                WHERE account_uuid = :accountUuid AND expires <= statement_timestamp() AND status NOT IN ('INVALID', 'VALID')
                 ORDER BY uuid
                 FOR UPDATE
             )
