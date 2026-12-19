@@ -7,6 +7,7 @@ import com.otilm.api.interfaces.client.v1.NotificationInstanceSyncApiClient;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.events.data.CbomSyncedEventData;
 import com.otilm.api.model.common.events.data.CertificateEventData;
+import com.otilm.api.model.common.events.data.CertificateNotCompliantEventData;
 import com.otilm.api.model.common.events.data.CertificateRegisteredEventData;
 import com.otilm.api.model.common.events.data.CertificateRenewalDueEventData;
 import com.otilm.api.model.common.events.data.CommentEventData;
@@ -14,6 +15,7 @@ import com.otilm.api.model.common.events.data.CryptoAssetPqcNotReadyEventData;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.other.ResourceEvent;
+import com.otilm.api.model.core.workflows.NotificationDeliveryStatus;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.client.ConnectorApiFactory;
 import com.otilm.core.dao.entity.Comment;
@@ -69,6 +71,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -77,6 +80,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class NotificationListenerTest {
@@ -264,8 +268,11 @@ class NotificationListenerTest {
         verify(failingWriter)
                 .recordSent(eq(profileUuid), eq(Resource.CERTIFICATE), any(), eq(ResourceEvent.CERTIFICATE_EXPIRING),
                         eq(1), any(), any());
-        // The failed suppression write is not a delivery failure: trigger history stays untouched.
-        verifyNoInteractions(triggerService);
+        // The failed suppression write is not a delivery failure: trigger history records the delivery and no failure.
+        verify(triggerService)
+                .recordTriggerHistoryNotificationOutcome(message.getTriggerHistoryUuid(), null, profileUuid,
+                        NotificationDeliveryStatus.DELIVERED, null);
+        verifyNoMoreInteractions(triggerService);
     }
 
     @Test
@@ -540,6 +547,93 @@ class NotificationListenerTest {
 
             // then
             verifyNoInteractions(instanceRefRepository, apiClient, writer);
+        }
+
+        @Test
+        void recordsSuppressedOutcome_whenProfileSetsNoRemindersAndAlreadyNotified() {
+            // given
+            NotificationProfileVersion version = createVersion(null, null);
+            stubExistingRow(version, createPendingNotification(version, 1, OffsetDateTime.now().minusDays(30)));
+            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(message.getTriggerHistoryUuid(), null,
+                            version.getNotificationProfileUuid(), NotificationDeliveryStatus.SUPPRESSED, null);
+        }
+
+        @Test
+        void recordsDeliveredOutcome_whenInternalNotificationFailsAfterTheConnectorAccepted() throws Exception {
+            // given
+            // The message carries no event data, which the internal notification cannot be built from.
+            NotificationProfileVersion version = createVersion(null, null);
+            version.setInternalNotification(true);
+            stubFirstSend(version);
+            NotificationMessage message = createMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT, version);
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(eq(message.getTriggerHistoryUuid()), isNull(),
+                            eq(version.getNotificationProfileUuid()), eq(NotificationDeliveryStatus.DELIVERED),
+                            contains("Error in internal notification"));
+        }
+
+        @Test
+        void recordsFailedOutcomeWithReason_whenInternalOnlyProfileHasNoOwnerToNotify() {
+            // given
+            NotificationProfileVersion version = createVersion(null, null);
+            version.setRecipientType(RecipientType.OWNER);
+            version.setInternalNotification(true);
+            version.setNotificationInstanceRefUuid(null);
+            when(versionRepository
+                    .findTopByNotificationProfileUuidOrderByVersionDesc(version.getNotificationProfileUuid()))
+                    .thenReturn(Optional.of(version));
+            var data = new CertificateNotCompliantEventData();
+            data.setSubjectDn("CN=ownerless");
+            NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT,
+                    Resource.CERTIFICATE, UUID.randomUUID(), List.of(version.getNotificationProfileUuid()), List.of(),
+                    data, UUID.randomUUID(), null, null);
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(eq(message.getTriggerHistoryUuid()), isNull(),
+                            eq(version.getNotificationProfileUuid()), eq(NotificationDeliveryStatus.FAILED),
+                            contains("has no recipient to notify"));
+        }
+
+        @Test
+        void notifiesNextProfile_whenOutcomeOfThePreviousOneCannotBeRecorded() throws Exception {
+            // given
+            NotificationProfileVersion first = createVersion(null, null);
+            NotificationProfileVersion second = createVersion(null, null);
+            stubFirstSend(first);
+            stubFirstSend(second);
+            NotificationMessage message = new NotificationMessage(ResourceEvent.CERTIFICATE_NOT_COMPLIANT,
+                    Resource.CERTIFICATE, UUID.randomUUID(),
+                    List.of(first.getNotificationProfileUuid(), second.getNotificationProfileUuid()), List.of(), null,
+                    UUID.randomUUID(), null, null);
+            doThrow(new IllegalStateException("trigger history is gone"))
+                    .when(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(any(), any(), eq(first.getNotificationProfileUuid()),
+                            any(), any());
+
+            // when
+            listener.processMessage(message);
+
+            // then
+            verify(apiClient, times(2)).sendNotification(any(), any(), any());
+            verify(triggerService)
+                    .recordTriggerHistoryNotificationOutcome(message.getTriggerHistoryUuid(), null,
+                            second.getNotificationProfileUuid(), NotificationDeliveryStatus.DELIVERED, null);
         }
 
         @Test

@@ -37,6 +37,7 @@ import com.otilm.api.model.core.auth.UserDetailDto;
 import com.otilm.api.model.core.notification.NotificationDataCategory;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.other.ResourceEvent;
+import com.otilm.api.model.core.workflows.NotificationDeliveryStatus;
 import com.otilm.core.aop.ReadTimestamped;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeVersionHelper;
@@ -150,20 +151,24 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                 reportInternalNotificationGap(outcome,
                         "Event %s on %s %s"
                                 .formatted(message.getEvent(), message.getResource(), message.getObjectUuid()),
-                        message);
+                        message, new ArrayList<>());
             } catch (Exception e) {
                 logger.error("Error in internal notification: {}", e.toString());
             }
         } else {
             for (UUID notificationProfileUuid : message.getNotificationProfileUuids()) {
+                List<String> problems = new ArrayList<>();
+                NotificationDeliveryStatus status;
                 try {
-                    sendByNotificationProfile(notificationProfileUuid, message);
+                    status = sendByNotificationProfile(notificationProfileUuid, message, problems);
                 } catch (Exception e) {
                     handleNotificationErrorWithErrorLog(
                             "Error in sending notifications based on notification profile %s: %s"
                                     .formatted(notificationProfileUuid, e.getMessage()),
-                            message);
+                            message, problems);
+                    status = NotificationDeliveryStatus.FAILED;
                 }
+                recordNotificationOutcomeOnTriggerHistory(notificationProfileUuid, status, problems, message);
             }
 
         }
@@ -182,8 +187,13 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                 : recipients;
     }
 
-    private void sendByNotificationProfile(UUID notificationProfileUuid, NotificationMessage message)
-            throws NotFoundException {
+    /**
+     * @param problems collects what went wrong for the profile, whether or not its notification still went out
+     * @return delivered when the notification reached the connector or at least one internal recipient, suppressed when
+     * the profile's frequency or repetition settings withheld it, failed otherwise
+     */
+    private NotificationDeliveryStatus sendByNotificationProfile(UUID notificationProfileUuid,
+            NotificationMessage message, List<String> problems) throws NotFoundException {
         PendingNotification pendingNotification = message.getEvent().isMonitoring()
                 ? pendingNotificationRepository
                         .findByNotificationProfileUuidAndResourceAndObjectUuidAndEvent(notificationProfileUuid,
@@ -203,8 +213,8 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                     "Notification profile %s in event %s does not have assigned notification instance and internal notification is not enabled, notification cannot be sent."
                             .formatted(notificationProfileVersion.getNotificationProfile().getName(),
                                     message.getEvent()),
-                    message);
-            return;
+                    message, problems);
+            return NotificationDeliveryStatus.FAILED;
         }
 
         if (!proceedWithNotifying(message, notificationProfileVersion, pendingNotification)) {
@@ -214,7 +224,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                             notificationProfileVersion.getNotificationProfile().getName(), message.getEvent(),
                             pendingNotification.getEventCreated(), pendingNotification.getEventRead(),
                             pendingNotification.getLastSentAt(), pendingNotification.getRepetitions());
-            return;
+            return NotificationDeliveryStatus.SUPPRESSED;
         }
 
         EventData eventData = convertEventDataBestEffort(message);
@@ -225,7 +235,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
 
         // send external notification
         boolean notificationSent = sendExternalNotificationsForProfile(message, notificationProfileVersion, recipients,
-                subject, eventData);
+                subject, eventData, problems);
 
         // send internal notification when not Default recipient type. Default internal notifications for events are
         // sent in corresponding event handlers
@@ -236,12 +246,19 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                 InternalNotificationOutcome outcome = sendInternalNotifications(recipients,
                         getInternalNotificationData(message), target.resource(), target.objectUuid());
                 notificationSent = notificationSent || outcome.notified() > 0;
-                reportInternalNotificationGap(outcome, "Notification profile %s in event %s"
-                        .formatted(notificationProfileVersion.getNotificationProfile().getName(), message.getEvent()),
-                        message);
-            } catch (ValidationException e) {
+                String context = "Notification profile %s in event %s"
+                        .formatted(notificationProfileVersion.getNotificationProfile().getName(), message.getEvent());
+                if (outcome.total() == 0 && !notificationSent) {
+                    // Nothing went out on any channel, so the failed outcome needs its reason.
+                    handleNotificationErrorWithWarnLog(
+                            "%s notified no one; it has no recipient to notify.".formatted(context), message, problems);
+                } else {
+                    reportInternalNotificationGap(outcome, context, message, problems);
+                }
+            } catch (Exception e) {
+                // Whatever fails here must not undo the result of the external send above.
                 handleNotificationErrorWithErrorLog("Error in internal notification: %s".formatted(e.toString()),
-                        message);
+                        message, problems);
             }
         }
 
@@ -251,6 +268,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                 && (notificationSent || message.getEvent().isSingleNotificationWithoutReminders())) {
             recordSuppressionState(notificationProfileUuid, message, pendingNotification.getVersion());
         }
+        return notificationSent ? NotificationDeliveryStatus.DELIVERED : NotificationDeliveryStatus.FAILED;
     }
 
     /**
@@ -291,7 +309,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
 
     private boolean sendExternalNotificationsForProfile(NotificationMessage message,
             NotificationProfileVersion notificationProfileVersion, List<NotificationRecipient> recipients,
-            NotificationSubjectResolver.SubjectRef subject, EventData eventData) {
+            NotificationSubjectResolver.SubjectRef subject, EventData eventData, List<String> problems) {
         boolean notificationSent = false;
         if (notificationProfileVersion.getNotificationInstanceRefUuid() != null) {
             UUID notificationInstanceUUID = notificationProfileVersion.getNotificationInstanceRefUuid();
@@ -309,7 +327,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                             "Notification profile %s in event %s could not prepare all of its recipients for delivery."
                                     .formatted(notificationProfileVersion.getNotificationProfile().getName(),
                                             message.getEvent()),
-                            message);
+                            message, problems);
                 }
                 logger.debug("Sending notification message externally successful.");
                 notificationSent = true;
@@ -319,21 +337,21 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                                 .formatted(notificationInstanceUUID,
                                         notificationProfileVersion.getNotificationProfile().getName(),
                                         message.getEvent()),
-                        message);
+                        message, problems);
             } catch (ValidationException e) {
                 handleNotificationErrorWithWarnLog(
                         "Validation error in sending notification to connector of notification instance %s configured for notification profile %s in event %s: %s"
                                 .formatted(notificationInstanceUUID,
                                         notificationProfileVersion.getNotificationProfile().getName(),
                                         message.getEvent(), e.getMessage()),
-                        message);
+                        message, problems);
             } catch (Exception e) {
                 handleNotificationErrorWithErrorLog(
                         "Error in external notification with notification instance %s configured for notification profile %s in event %s: %s"
                                 .formatted(notificationInstanceUUID,
                                         notificationProfileVersion.getNotificationProfile().getName(),
                                         message.getEvent(), e.toString()),
-                        message);
+                        message, problems);
             }
         }
         return notificationSent;
@@ -387,26 +405,53 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
      * -- the external path reports its equivalent gap the same way.
      */
     private void reportInternalNotificationGap(InternalNotificationOutcome outcome, String context,
-            NotificationMessage message) {
+            NotificationMessage message, List<String> problems) {
         if (outcome.failed() > 0) {
             handleNotificationErrorWithWarnLog("%s could not notify %d of its %d internal recipient(s)."
-                    .formatted(context, outcome.failed(), outcome.total()), message);
+                    .formatted(context, outcome.failed(), outcome.total()), message, problems);
         } else if (outcome.notifiedNoOne()) {
             handleNotificationErrorWithWarnLog(
                     "%s notified no one internally; its %d recipient(s) resolved to no users."
                             .formatted(context, outcome.total()),
-                    message);
+                    message, problems);
         }
     }
 
-    private void handleNotificationErrorWithErrorLog(String errorMessage, NotificationMessage message) {
+    private void handleNotificationErrorWithErrorLog(String errorMessage, NotificationMessage message,
+            List<String> problems) {
         logger.error(errorMessage);
+        problems.add(errorMessage);
         recordNotificationFailureOnTriggerHistory(errorMessage, message);
     }
 
-    private void handleNotificationErrorWithWarnLog(String errorMessage, NotificationMessage message) {
+    private void handleNotificationErrorWithWarnLog(String errorMessage, NotificationMessage message,
+            List<String> problems) {
         logger.warn(errorMessage);
+        problems.add(errorMessage);
         recordNotificationFailureOnTriggerHistory(errorMessage, message);
+    }
+
+    /**
+     * Written in its own transaction, as the failure records are. A write that fails leaves the notification pending on
+     * the trigger history: the delivery already happened or failed, and neither can be undone from here.
+     */
+    private void recordNotificationOutcomeOnTriggerHistory(UUID notificationProfileUuid,
+            NotificationDeliveryStatus status, List<String> problems, NotificationMessage message) {
+        if (message.getTriggerHistoryUuid() == null) {
+            return;
+        }
+
+        String outcomeMessage = problems.isEmpty() ? null : String.join("\n", problems);
+        try {
+            transactionHandler
+                    .runInNewTransaction(() -> triggerService
+                            .recordTriggerHistoryNotificationOutcome(message.getTriggerHistoryUuid(),
+                                    message.getExecutionUuid(), notificationProfileUuid, status, outcomeMessage));
+        } catch (Exception e) {
+            logger
+                    .error("Could not record the {} outcome of notification profile {} on trigger history {}: {}",
+                            status, notificationProfileUuid, message.getTriggerHistoryUuid(), e.getMessage(), e);
+        }
     }
 
     /**
