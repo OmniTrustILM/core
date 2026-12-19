@@ -39,6 +39,7 @@ import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.AcmeProfileExternalService;
 import com.otilm.core.service.AcmeProfileInternalService;
 import com.otilm.core.service.CommentInternalService;
@@ -49,6 +50,8 @@ import com.otilm.core.service.acme.identifier.AcmeIdentifierPolicy;
 import com.otilm.core.service.model.SecuredList;
 import com.otilm.core.service.v2.ExtendedAttributeService;
 import com.otilm.core.util.ValidatorUtil;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -68,6 +71,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
     private static final Logger logger = LoggerFactory.getLogger(AcmeProfileServiceImpl.class);
     private final AcmeProfileRepository acmeProfileRepository;
+    @PersistenceContext
+    private EntityManager entityManager;
     private AcmeAccountRepository acmeAccountRepository;
     private RaProfileInternalService raProfileService;
     private AuthorityCertificateTypes authorityCertificateTypes;
@@ -223,8 +228,9 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         }
         acmeProfile = acmeProfileRepository.save(acmeProfile);
 
+        SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
         return updateAndMapDtoAttributes(acmeProfile, raProfile, request.getIssueCertificateAttributes(),
-                request.getRevokeCertificateAttributes(), request.getCustomAttributes());
+                request.getRevokeCertificateAttributes(), request.getCustomAttributes(), customAttributesFilter);
     }
 
     @Override
@@ -233,16 +239,6 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
             throws ConnectorException, AttributeException, NotFoundException {
         AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
         attributeEngine.validateCustomAttributesContent(Resource.ACME_PROFILE, request.getCustomAttributes());
-
-        if (request.isRequireContact() != null) {
-            acmeProfile.setRequireContact(request.isRequireContact());
-        }
-        if (request.isRequireTermsOfService() != null) {
-            acmeProfile.setRequireTermsOfService(request.isRequireTermsOfService());
-        }
-        if (request.isTermsOfServiceChangeDisable() != null) {
-            acmeProfile.setDisableNewOrders(request.isTermsOfServiceChangeDisable());
-        }
 
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null) {
@@ -255,6 +251,21 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                     .mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
             extendedAttributeService
                     .mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
+        }
+        Optional<List<UUID>> eabSecretUuids = Optional
+                .ofNullable(request.getEabSecretUuids())
+                .map(this::resolveEabSecrets);
+        SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+
+        acmeProfile = lockedAsItStands(acmeProfile).orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
+        if (request.isRequireContact() != null) {
+            acmeProfile.setRequireContact(request.isRequireContact());
+        }
+        if (request.isRequireTermsOfService() != null) {
+            acmeProfile.setRequireTermsOfService(request.isRequireTermsOfService());
+        }
+        if (request.isTermsOfServiceChangeDisable() != null) {
+            acmeProfile.setDisableNewOrders(request.isTermsOfServiceChangeDisable());
         }
 
         if (raProfile == null
@@ -318,9 +329,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
             acmeProfile.setRenewalInfoRetryAfter(request.getRenewalInfoRetryAfter());
         }
         acmeProfile.setTermsOfServiceChangeUrl(request.getTermsOfServiceChangeUrl());
-        if (request.getEabSecretUuids() != null) {
-            acmeProfile.setEabSecretUuids(resolveEabSecrets(request.getEabSecretUuids()));
-        }
+        eabSecretUuids.ifPresent(acmeProfile::setEabSecretUuids);
         requireTermsUrlWhenAgreementIsRequired(acmeProfile);
         if (request.getPreauthorizedIdentifiers() != null) {
             acmeProfile.setPreauthorizedIdentifiers(new ArrayList<>(request.getPreauthorizedIdentifiers()));
@@ -348,7 +357,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         }
 
         return updateAndMapDtoAttributes(acmeProfile, raProfile, request.getIssueCertificateAttributes(),
-                request.getRevokeCertificateAttributes(), request.getCustomAttributes());
+                request.getRevokeCertificateAttributes(), request.getCustomAttributes(), customAttributesFilter);
     }
 
     @Override
@@ -505,12 +514,13 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
     private AcmeProfileDto updateAndMapDtoAttributes(AcmeProfile acmeProfile, RaProfile raProfile,
             List<RequestAttribute> issueCertificateAttributes, List<RequestAttribute> revokeCertificateAttributes,
-            List<RequestAttribute> customAttributes) throws NotFoundException, AttributeException {
+            List<RequestAttribute> customAttributes, SecurityResourceFilter customAttributesFilter)
+            throws NotFoundException, AttributeException {
         AcmeProfileDto dto = acmeProfile.mapToDto();
         dto
                 .setCustomAttributes(attributeEngine
                         .updateObjectCustomAttributesContent(Resource.ACME_PROFILE, acmeProfile.getUuid(),
-                                customAttributes));
+                                customAttributes, customAttributesFilter));
         if (raProfile != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine
@@ -639,6 +649,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     public void updateRaProfile(SecuredUUID uuid, String raProfileUuid) throws NotFoundException {
         AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
         RaProfile newRaProfile = getX509RaProfile(raProfileUuid);
+        acmeProfile = lockedAsItStands(acmeProfile).orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
         acmeProfile.setRaProfile(newRaProfile);
         acmeProfileRepository.save(acmeProfile);
         acmeAccountRepository.updateRaProfileForDefaultAccounts(acmeProfile.getUuid(), newRaProfile.getUuid());
@@ -710,6 +721,19 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         return acmeProfileRepository.findByUuid(uuid).orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
     }
 
+    /**
+     * The profile re-read under the row lock newAccount takes before it binds a default account, so that deciding about
+     * the default RA Profile, moving the default accounts and deleting the profile cannot interleave with it or with
+     * each other. Taken after the connector and authorization calls, so that no lock is held across them. The copy read
+     * before is detached first: a locked read would otherwise hand back that same instance as it was then. Empty when
+     * the profile was deleted meanwhile.
+     */
+    private Optional<AcmeProfile> lockedAsItStands(AcmeProfile acmeProfile) {
+        UUID acmeProfileUuid = acmeProfile.getUuid();
+        entityManager.detach(acmeProfile);
+        return acmeProfileRepository.findAndLockByUuid(acmeProfileUuid);
+    }
+
     private void deleteAcmeProfile(AcmeProfile acmeProfile) {
         SecuredList<RaProfile> raProfiles = raProfileService
                 .listRaProfilesAssociatedWithAcmeProfile(acmeProfile.getUuid().toString(), SecurityFilter.create());
@@ -723,10 +747,14 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                                             .map(RaProfile::getName)
                                             .collect(Collectors.joining(",")))));
         } else {
-            attributeEngine.deleteObjectAttributeContent(Resource.ACME_PROFILE, acmeProfile.getUuid());
-            commentService.removeObjectComments(Resource.ACME_PROFILE, acmeProfile.getUuid());
-            acmeProfileRepository.delete(acmeProfile);
+            lockedAsItStands(acmeProfile).ifPresent(this::deleteWithItsContent);
         }
+    }
+
+    private void deleteWithItsContent(AcmeProfile locked) {
+        attributeEngine.deleteObjectAttributeContent(Resource.ACME_PROFILE, locked.getUuid());
+        commentService.removeObjectComments(Resource.ACME_PROFILE, locked.getUuid());
+        acmeProfileRepository.delete(locked);
     }
 
     @Autowired
