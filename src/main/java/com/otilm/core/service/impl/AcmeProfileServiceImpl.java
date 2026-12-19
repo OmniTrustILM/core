@@ -366,6 +366,14 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         return dto;
     }
 
+    /** The secrets an edit names, or empty when the edit leaves the profile's secrets as they are. */
+    private Optional<List<UUID>> resolveRequestedEabSecrets(List<UUID> requested) {
+        if (requested == null) {
+            return Optional.empty();
+        }
+        return Optional.of(resolveEabSecrets(requested));
+    }
+
     /**
      * Registering a secret as a binding key delegates a read of its content to the platform, which then performs that
      * read on every newAccount without a caller to authorize. The operator doing the registering must therefore be able
@@ -376,14 +384,6 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
      * Every UUID must also name a secret that exists, so a profile cannot advertise externalAccountRequired against a
      * key the platform could never read. Duplicates are folded away; order is not meaningful.
      */
-    /** The secrets an edit names, or empty when the edit leaves the profile's secrets as they are. */
-    private Optional<List<UUID>> resolveRequestedEabSecrets(List<UUID> requested) {
-        if (requested == null) {
-            return Optional.empty();
-        }
-        return Optional.of(resolveEabSecrets(requested));
-    }
-
     private List<UUID> resolveEabSecrets(List<UUID> requested) {
         if (requested == null || requested.isEmpty()) {
             return new ArrayList<>();
