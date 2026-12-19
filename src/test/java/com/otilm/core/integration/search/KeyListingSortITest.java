@@ -189,18 +189,22 @@ class KeyListingSortITest extends BaseSpringBootTest {
     @Test
     void fillsThePage_whenAKeyHasTwoMatchingGroups() throws Exception {
         // given
-        for (String name : List.of("A", "B")) {
+        String sharedGroup = "B";
+        var matchingGroups = List.of("A", sharedGroup);
+        String inBothGroups = "alpha";
+        String inSharedGroup = "bravo";
+        for (String name : matchingGroups) {
             var group = new Group();
             group.setName(name);
             UUID groupUuid = groups.save(group).getUuid();
-            associations.addGroup(Resource.CRYPTOGRAPHIC_KEY, seededKeyUuids.get("alpha"), groupUuid);
-            if (name.equals("B")) {
-                associations.addGroup(Resource.CRYPTOGRAPHIC_KEY, seededKeyUuids.get("bravo"), groupUuid);
+            associations.addGroup(Resource.CRYPTOGRAPHIC_KEY, seededKeyUuids.get(inBothGroups), groupUuid);
+            if (name.equals(sharedGroup)) {
+                associations.addGroup(Resource.CRYPTOGRAPHIC_KEY, seededKeyUuids.get(inSharedGroup), groupUuid);
             }
         }
         var request = aSearchRequest()
                 .withItemsPerPage(2)
-                .withFilter(aPropertyEqualsFilter(FilterField.CK_GROUP, new ArrayList<>(List.of("A", "B"))))
+                .withFilter(aPropertyEqualsFilter(FilterField.CK_GROUP, new ArrayList<>(matchingGroups)))
                 .build();
         request.setSort(sortByName(SortDirection.ASC));
 
@@ -210,7 +214,7 @@ class KeyListingSortITest extends BaseSpringBootTest {
                 .getCryptographicKeys();
 
         // then
-        assertThat(items).extracting(KeyItemDto::getName).containsExactly("alpha", "bravo");
+        assertThat(items).extracting(KeyItemDto::getName).containsExactly(inBothGroups, inSharedGroup);
     }
 
     @Test

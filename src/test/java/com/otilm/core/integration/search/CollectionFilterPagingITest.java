@@ -72,19 +72,21 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         // given
         Group a = persistGroup("A");
         Group b = persistGroup("B");
-        for (String name : List.of("alpha", "bravo", "charlie", "delta")) {
+        var expectedNames = List.of("alpha", "bravo", "charlie", "delta");
+        for (String name : expectedNames) {
             Certificate certificate = persistCertificate(name);
             assign(certificate, a, Resource.CERTIFICATE);
             if (name.equals(inBoth)) {
                 assign(certificate, b, Resource.CERTIFICATE);
             }
         }
-        assign(persistCertificate("outside"), persistGroup("C"), Resource.CERTIFICATE);
-        var matches = new ArrayList<>(List.of("A", "B"));
+        Group outside = persistGroup("C");
+        assign(persistCertificate("outside"), outside, Resource.CERTIFICATE);
+        var matches = new ArrayList<>(List.of(a.getName(), b.getName()));
         if (restricted) {
             restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST, List.of());
             restrictObjectAccess(Resource.GROUP, ResourceAction.MEMBERS, List.of(a.getUuid(), b.getUuid()));
-            matches.add("C");
+            matches.add(outside.getName());
         }
         var filter = aPropertyEqualsFilter(FilterField.GROUP_NAME, matches);
 
@@ -94,12 +96,14 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         CertificateResponseDto overflow = page(3, filter);
 
         // then
-        assertThat(first.getTotalItems()).isEqualTo(4L);
+        assertThat(first.getTotalItems()).isEqualTo((long) expectedNames.size());
         assertThat(first.getTotalPages()).isEqualTo(2);
-        assertThat(first.getCertificates()).extracting(CertificateDto::getCommonName).containsExactly("alpha", "bravo");
+        assertThat(first.getCertificates())
+                .extracting(CertificateDto::getCommonName)
+                .containsExactlyElementsOf(expectedNames.subList(0, 2));
         assertThat(second.getCertificates())
                 .extracting(CertificateDto::getCommonName)
-                .containsExactly("charlie", "delta");
+                .containsExactlyElementsOf(expectedNames.subList(2, 4));
         assertThat(overflow.getCertificates()).isEmpty();
     }
 
@@ -168,29 +172,35 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     @Test
     void excludesTheWholeCertificate_whenOneOfItsLocationsIsExcluded() {
         // given
+        String excludedLocation = "excluded";
+        String includedCertificate = "included";
+        String withoutLocation = "nowhere";
         Certificate both = persistCertificate("both");
-        locate(both, "excluded");
+        locate(both, excludedLocation);
         locate(both, "other");
-        locate(persistCertificate("included"), "third");
-        persistCertificate("nowhere");
+        locate(persistCertificate(includedCertificate), "third");
+        persistCertificate(withoutLocation);
 
         // when
-        CertificateResponseDto result = page(1, aPropertyNotEqualsFilter(FilterField.CERT_LOCATION_NAME, "excluded"));
+        CertificateResponseDto result = page(1,
+                aPropertyNotEqualsFilter(FilterField.CERT_LOCATION_NAME, excludedLocation));
 
         // then
         assertThat(result.getCertificates())
                 .extracting(CertificateDto::getCommonName)
-                .containsExactly("included", "nowhere");
+                .containsExactly(includedCertificate, withoutLocation);
     }
 
     @Test
     void excludesNamedLocationsFromEmpty_whenAnotherLocationHasNoName() {
         // given
+        String withUnnamedLocation = "unnamed";
+        String withoutLocation = "nowhere";
         Certificate both = persistCertificate("both");
         locate(both, "named");
         locate(both, null);
-        locate(persistCertificate("unnamed"), null);
-        persistCertificate("nowhere");
+        locate(persistCertificate(withUnnamedLocation), null);
+        persistCertificate(withoutLocation);
 
         // when
         CertificateResponseDto result = page(1, aPropertyEmptyFilter(FilterField.CERT_LOCATION_NAME));
@@ -198,7 +208,7 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         // then
         assertThat(result.getCertificates())
                 .extracting(CertificateDto::getCommonName)
-                .containsExactly("nowhere", "unnamed");
+                .containsExactly(withoutLocation, withUnnamedLocation);
     }
 
     @ParameterizedTest
@@ -206,10 +216,17 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     void keepsOneRowPerCertificate_whenTheOwnerIsStoredTwice(boolean restricted) {
         // given
         String matchingOwner = AuthHelper.getUserIdentification().getName();
-        Certificate first = persistCertificate("alpha");
+        String duplicateMatch = "alpha";
+        String conflictingOwners = "bravo";
+        Certificate first = persistCertificate(duplicateMatch);
         own(first, Resource.CERTIFICATE, matchingOwner);
         own(first, Resource.CERTIFICATE, matchingOwner);
-        own(persistCertificate("bravo"), Resource.CERTIFICATE, matchingOwner);
+        Certificate second = persistCertificate(conflictingOwners);
+        var smallerAssociation = new UUID(0, 1);
+        var largerAssociation = new UUID(0, 2);
+        var expectedOwnerUuid = new UUID(0, 20);
+        own(second, Resource.CERTIFICATE, largerAssociation, "other", new UUID(0, 10));
+        own(second, Resource.CERTIFICATE, smallerAssociation, matchingOwner, expectedOwnerUuid);
         persistCertificate("unowned");
         if (restricted) {
             restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST, List.of());
@@ -226,8 +243,9 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         assertThat(result.getTotalItems()).isEqualTo(2L);
         assertThat(result.getCertificates())
                 .extracting(CertificateDto::getCommonName)
-                .containsExactly("alpha", "bravo");
+                .containsExactly(duplicateMatch, conflictingOwners);
         assertThat(result.getCertificates()).extracting(CertificateDto::getOwner).containsOnly(matchingOwner);
+        assertThat(result.getCertificates().getLast().getOwnerUuid()).isEqualTo(expectedOwnerUuid.toString());
     }
 
     @Test
@@ -291,11 +309,17 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     }
 
     private void own(Certificate certificate, Resource resource, String username) {
+        own(certificate, resource, UUID.randomUUID(), username, UUID.randomUUID());
+    }
+
+    private void own(Certificate certificate, Resource resource, UUID associationUuid, String username,
+            UUID ownerUuid) {
         var owner = new OwnerAssociation();
+        owner.setUuid(associationUuid);
         owner.setResource(resource);
         owner.setObjectUuid(certificate.getUuid());
         owner.setOwnerUsername(username);
-        owner.setOwnerUuid(UUID.randomUUID());
+        owner.setOwnerUuid(ownerUuid);
         owners.save(owner);
     }
 }

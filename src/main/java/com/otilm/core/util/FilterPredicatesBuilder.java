@@ -105,6 +105,7 @@ public class FilterPredicatesBuilder {
                     AttributeContentType.TIME, AttributeContentType.DATETIME);
     private static final String JSONB_EXTRACT_PATH_TEXT_FUNCTION_NAME = "jsonb_extract_path_text";
     private static final String TEXTREGEXEQ_FUNCTION_NAME = "textregexeq";
+    private static final String CARDINALITY_FUNCTION_NAME = "cardinality";
     private static final String ARRAY_CONTAINS_FUNCTION_NAME = PostgresFunctionContributor.ARRAY_CONTAINS;
 
     public static final char LIKE_ESCAPE_CHAR = '\\';
@@ -684,7 +685,8 @@ public class FilterPredicatesBuilder {
                 if (filterField.isNativeArrayField()) {
                     predicate = criteriaBuilder
                             .or(criteriaBuilder.isNull(expression), criteriaBuilder
-                                    .equal(criteriaBuilder.function("cardinality", Integer.class, expression), 0));
+                                    .equal(criteriaBuilder
+                                            .function(CARDINALITY_FUNCTION_NAME, Integer.class, expression), 0));
                 } else {
                     predicate = getNotPresentPredicate(criteriaBuilder, from, expression, hasParent, bitEnumProperty,
                             isJsonArray);
@@ -694,7 +696,9 @@ public class FilterPredicatesBuilder {
                 if (filterField.isNativeArrayField()) {
                     predicate = criteriaBuilder
                             .and(criteriaBuilder.isNotNull(expression), criteriaBuilder
-                                    .greaterThan(criteriaBuilder.function("cardinality", Integer.class, expression),
+                                    .greaterThan(
+                                            criteriaBuilder
+                                                    .function(CARDINALITY_FUNCTION_NAME, Integer.class, expression),
                                             0));
                 } else {
                     predicate = criteriaBuilder
@@ -980,7 +984,7 @@ public class FilterPredicatesBuilder {
             case EMPTY,
                     NOT_EMPTY ->
                 field.isNativeArrayField()
-                        ? cb.greaterThan(cb.function("cardinality", Integer.class, value), 0)
+                        ? cb.greaterThan(cb.function(CARDINALITY_FUNCTION_NAME, Integer.class, value), 0)
                         : cb.isNotNull(value);
             default -> throw new ValidationException("Unexpected collection condition: " + condition);
         };
