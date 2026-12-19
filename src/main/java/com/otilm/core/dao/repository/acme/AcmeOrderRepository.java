@@ -1,10 +1,8 @@
 package com.otilm.core.dao.repository.acme;
 
-import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeOrder;
 import com.otilm.core.dao.repository.SecurityFilterRepository;
 import jakarta.persistence.LockModeType;
-import java.util.Date;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Lock;
@@ -53,11 +51,24 @@ public interface AcmeOrderRepository extends SecurityFilterRepository<AcmeOrder,
             """)
     void recordErrorDetailByCertificate(UUID certificateUuid, String errorDetail);
 
-    @Modifying
+    /**
+     * Marks the account's orders that expired before they were finalized invalid. The orders are locked in UUID order
+     * before any is written, the order every other path that locks several orders of one account takes them in, so this
+     * cannot hold one order while waiting for another that such a path holds.
+     *
+     * @return the number of orders marked invalid
+     */
+    @Modifying(flushAutomatically = true)
     @Query(value = """
-            UPDATE AcmeOrder ac SET status = ?#{T(com.otilm.api.model.core.acme.OrderStatus).INVALID}
-            WHERE ac.acmeAccount = :acmeAccount AND ac.expires <= :expires AND ac.status != ?#{T(com.otilm.api.model.core.acme.OrderStatus).INVALID}
-            AND ac.status != ?#{T(com.otilm.api.model.core.acme.OrderStatus).VALID}
-            """)
-    Integer invalidateExpiredOrders(AcmeAccount acmeAccount, Date expires);
+            WITH expired AS MATERIALIZED (
+                SELECT uuid FROM {h-schema}acme_order
+                WHERE account_uuid = :accountUuid AND expires <= CURRENT_TIMESTAMP AND status NOT IN ('INVALID', 'VALID')
+                ORDER BY uuid
+                FOR UPDATE
+            )
+            UPDATE {h-schema}acme_order SET status = 'INVALID', i_upd = CURRENT_TIMESTAMP
+            WHERE uuid IN (SELECT uuid FROM expired)
+            """,
+            nativeQuery = true)
+    int invalidateExpiredOrders(@Param("accountUuid") UUID accountUuid);
 }

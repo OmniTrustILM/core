@@ -27,7 +27,6 @@ import com.otilm.core.service.writer.AcmeChallengeWriter;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
-import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -176,7 +175,7 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
 
         // Counted in the database, so that viewing the account does not write it and conflict with a concurrent
         // change; the refresh brings the new count into the copy read above.
-        int invalidatedExpiredOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
+        int invalidatedExpiredOrders = acmeChallengeWriter.invalidateExpiredOrders(acmeAccount.getUuid());
         if (invalidatedExpiredOrders > 0) {
             acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), invalidatedExpiredOrders);
             entityManager.refresh(acmeAccount);
