@@ -11,7 +11,6 @@ import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeOrder;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.repository.AcmeProfileRepository;
-import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
 import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
 import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
@@ -22,6 +21,8 @@ import com.otilm.core.service.acme.AcmeExternalService;
 import com.otilm.core.service.acme.AcmeTestUtil;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LockContention;
+import com.otilm.core.util.seeders.AcmeAccountSeeder;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -55,8 +56,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class AcmeOrderLockOrderITest extends BaseSpringBootTest {
 
-    private static final String ACME_PROFILE_NAME = "lockOrderAcmeProfile";
     private static final String ACCOUNT_ID = "lockOrderAccount";
+    private static final String ACME_PROFILE_NAME = "acme-profile-" + ACCOUNT_ID;
     private static final UUID TAKEN_FIRST = UUID.fromString("10000000-0000-0000-0000-000000000001");
     private static final UUID TAKEN_LAST = UUID.fromString("90000000-0000-0000-0000-000000000002");
     private static final String LOCK_ORDER = "SELECT uuid FROM acme_order WHERE uuid = ? FOR UPDATE";
@@ -75,7 +76,9 @@ class AcmeOrderLockOrderITest extends BaseSpringBootTest {
     @Autowired
     private AcmeNonceRepository acmeNonceRepository;
     @Autowired
-    private RaProfileRepository raProfileRepository;
+    private EstRouteSeeder estRouteSeeder;
+    @Autowired
+    private AcmeAccountSeeder acmeAccountSeeder;
     @Autowired
     private LockContention lockContention;
     @Autowired
@@ -93,27 +96,16 @@ class AcmeOrderLockOrderITest extends BaseSpringBootTest {
         generator.initialize(2048);
         accountKeyPair = generator.generateKeyPair();
 
-        RaProfile raProfile = new RaProfile();
-        raProfile.setName("lockOrderRaProfile");
-        raProfile.setEnabled(true);
-        raProfileRepository.save(raProfile);
+        RaProfile raProfile = estRouteSeeder.seedRaProfileWithoutAuthority("lockOrderRaProfile");
+        account = acmeAccountSeeder.seedAcmeAccount(ACCOUNT_ID, raProfile);
+        account.setPublicKey(Base64.getEncoder().encodeToString(accountKeyPair.getPublic().getEncoded()));
+        acmeAccountRepository.save(account);
 
-        acmeProfile = new AcmeProfile();
-        acmeProfile.setName(ACME_PROFILE_NAME);
+        acmeProfile = account.getAcmeProfile();
         acmeProfile.setEnabled(true);
         acmeProfile.setDisableNewOrders(false);
         acmeProfile.setRaProfile(raProfile);
         acmeProfileRepository.save(acmeProfile);
-
-        account = new AcmeAccount();
-        account.setAccountId(ACCOUNT_ID);
-        account.setStatus(AccountStatus.VALID);
-        account.setEnabled(true);
-        account.setTermsOfServiceAgreed(true);
-        account.setAcmeProfile(acmeProfile);
-        account.setRaProfile(raProfile);
-        account.setPublicKey(Base64.getEncoder().encodeToString(accountKeyPair.getPublic().getEncoded()));
-        acmeAccountRepository.save(account);
 
         saveExpiredPendingOrder(TAKEN_LAST);
         saveExpiredPendingOrder(TAKEN_FIRST);
