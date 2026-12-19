@@ -12,7 +12,6 @@ import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.SortDirection;
 import com.otilm.core.dao.entity.Certificate;
-import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateLocation;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.GroupAssociation;
@@ -29,6 +28,7 @@ import com.otilm.core.enums.FilterField;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.impl.CertificateServiceImpl;
+import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,6 +40,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEmptyFilter;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEqualsFilter;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyFilter;
@@ -69,16 +70,16 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     @CsvSource({"false,alpha", "false,bravo", "true,alpha", "true,bravo"})
     void fillsBothPages_whenTwoGroupsMatchWithinOrAcrossPages(boolean restricted, String inBoth) {
         // given
-        Group a = group("A");
-        Group b = group("B");
+        Group a = persistGroup("A");
+        Group b = persistGroup("B");
         for (String name : List.of("alpha", "bravo", "charlie", "delta")) {
-            Certificate certificate = certificate(name);
+            Certificate certificate = persistCertificate(name);
             assign(certificate, a, Resource.CERTIFICATE);
             if (name.equals(inBoth)) {
                 assign(certificate, b, Resource.CERTIFICATE);
             }
         }
-        assign(certificate("outside"), group("C"), Resource.CERTIFICATE);
+        assign(persistCertificate("outside"), persistGroup("C"), Resource.CERTIFICATE);
         var matches = new ArrayList<>(List.of("A", "B"));
         if (restricted) {
             restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST, List.of());
@@ -105,12 +106,12 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     @Test
     void matchesBothGroups_whenEachHasItsOwnFilter() {
         // given
-        Group a = group("A");
-        Group b = group("B");
-        Certificate both = certificate("both");
+        Group a = persistGroup("A");
+        Group b = persistGroup("B");
+        Certificate both = persistCertificate("both");
         assign(both, a, Resource.CERTIFICATE);
         assign(both, b, Resource.CERTIFICATE);
-        assign(certificate("only-a"), a, Resource.CERTIFICATE);
+        assign(persistCertificate("only-a"), a, Resource.CERTIFICATE);
 
         // when
         CertificateResponseDto result = page(1, aPropertyEqualsFilter(FilterField.GROUP_NAME, "A"),
@@ -134,9 +135,9 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     void listsEachCertificateOnce_whenTheGroupConditionMatchesMultipleRows(FilterConditionOperator condition,
             String value) {
         // given
-        Certificate both = certificate("both");
-        assign(both, group("A"), Resource.CERTIFICATE);
-        assign(both, group("B"), Resource.CERTIFICATE);
+        Certificate both = persistCertificate("both");
+        assign(both, persistGroup("A"), Resource.CERTIFICATE);
+        assign(both, persistGroup("B"), Resource.CERTIFICATE);
         var filter = aPropertyFilter(FilterField.GROUP_NAME, condition, value);
 
         // when
@@ -154,8 +155,8 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     @CsvSource({"COUNT_EQUAL,0", "EMPTY,", "NOT_EQUALS,A"})
     void ignoresUnrelatedGroups_whenAnotherResourceSharesTheUuid(FilterConditionOperator condition, String value) {
         // given
-        Certificate ungrouped = certificate("ungrouped");
-        assign(ungrouped, group("A"), Resource.SECRET);
+        Certificate ungrouped = persistCertificate("ungrouped");
+        assign(ungrouped, persistGroup("A"), Resource.SECRET);
 
         // when
         CertificateResponseDto result = page(1, aPropertyFilter(FilterField.GROUP_NAME, condition, value));
@@ -167,11 +168,11 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     @Test
     void excludesTheWholeCertificate_whenOneOfItsLocationsIsExcluded() {
         // given
-        Certificate both = certificate("both");
+        Certificate both = persistCertificate("both");
         locate(both, "excluded");
         locate(both, "other");
-        locate(certificate("included"), "third");
-        certificate("nowhere");
+        locate(persistCertificate("included"), "third");
+        persistCertificate("nowhere");
 
         // when
         CertificateResponseDto result = page(1, aPropertyNotEqualsFilter(FilterField.CERT_LOCATION_NAME, "excluded"));
@@ -185,11 +186,11 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     @Test
     void excludesNamedLocationsFromEmpty_whenAnotherLocationHasNoName() {
         // given
-        Certificate both = certificate("both");
+        Certificate both = persistCertificate("both");
         locate(both, "named");
         locate(both, null);
-        locate(certificate("unnamed"), null);
-        certificate("nowhere");
+        locate(persistCertificate("unnamed"), null);
+        persistCertificate("nowhere");
 
         // when
         CertificateResponseDto result = page(1, aPropertyEmptyFilter(FilterField.CERT_LOCATION_NAME));
@@ -204,18 +205,19 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
     @ValueSource(booleans = {true, false})
     void keepsOneRowPerCertificate_whenTheOwnerIsStoredTwice(boolean restricted) {
         // given
-        Certificate first = certificate("alpha");
-        own(first, Resource.CERTIFICATE);
-        own(first, Resource.CERTIFICATE);
-        own(certificate("bravo"), Resource.CERTIFICATE);
-        certificate("unowned");
+        String matchingOwner = AuthHelper.getUserIdentification().getName();
+        Certificate first = persistCertificate("alpha");
+        own(first, Resource.CERTIFICATE, matchingOwner);
+        own(first, Resource.CERTIFICATE, matchingOwner);
+        own(persistCertificate("bravo"), Resource.CERTIFICATE, matchingOwner);
+        persistCertificate("unowned");
         if (restricted) {
             restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST, List.of());
             restrictObjectAccess(Resource.GROUP, ResourceAction.MEMBERS, List.of());
         }
         SearchFilterRequestDto[] filters = restricted
                 ? new SearchFilterRequestDto[0]
-                : new SearchFilterRequestDto[]{aPropertyEqualsFilter(FilterField.OWNER, "tst-user")};
+                : new SearchFilterRequestDto[]{aPropertyEqualsFilter(FilterField.OWNER, matchingOwner)};
 
         // when
         CertificateResponseDto result = page(1, filters);
@@ -225,13 +227,13 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         assertThat(result.getCertificates())
                 .extracting(CertificateDto::getCommonName)
                 .containsExactly("alpha", "bravo");
-        assertThat(result.getCertificates()).extracting(CertificateDto::getOwner).containsOnly("tst-user");
+        assertThat(result.getCertificates()).extracting(CertificateDto::getOwner).containsOnly(matchingOwner);
     }
 
     @Test
     void omitsAnUnrelatedOwner_whenAnotherResourceSharesTheUuid() {
         // given
-        own(certificate("unowned"), Resource.SECRET);
+        own(persistCertificate("unowned"), Resource.SECRET, AuthHelper.getUserIdentification().getName());
 
         // when
         CertificateResponseDto result = page(1, aPropertyEmptyFilter(FilterField.OWNER));
@@ -251,9 +253,8 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         return service.listCertificates(SecurityFilter.create(), request);
     }
 
-    private Certificate certificate(String name) {
-        var content = new CertificateContent();
-        content.setContent("content-" + name);
+    private Certificate persistCertificate(String name) {
+        var content = aCertificateContent().withContent("content-" + name).build();
         return certificates
                 .save(aCertificate()
                         .withCommonName(name)
@@ -266,7 +267,7 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
                         .build());
     }
 
-    private Group group(String name) {
+    private Group persistGroup(String name) {
         var group = new Group();
         group.setName(name);
         return groups.save(group);
@@ -289,11 +290,11 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         placements.save(link);
     }
 
-    private void own(Certificate certificate, Resource resource) {
+    private void own(Certificate certificate, Resource resource, String username) {
         var owner = new OwnerAssociation();
         owner.setResource(resource);
         owner.setObjectUuid(certificate.getUuid());
-        owner.setOwnerUsername("tst-user");
+        owner.setOwnerUsername(username);
         owner.setOwnerUuid(UUID.randomUUID());
         owners.save(owner);
     }

@@ -3,6 +3,7 @@ package com.otilm.core.integration.search;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.certificate.SearchSortRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
+import com.otilm.api.model.client.cryptography.CryptographicKeyResponseDto;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.core.auth.Resource;
@@ -29,9 +30,11 @@ import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.enums.FilterField;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
+import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
 import com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec;
@@ -48,6 +51,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEqualsFilter;
+import static com.otilm.core.util.builders.SearchRequestDtoBuilder.aSearchRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -194,10 +198,11 @@ class KeyListingSortITest extends BaseSpringBootTest {
                 associations.addGroup(Resource.CRYPTOGRAPHIC_KEY, seededKeyUuids.get("bravo"), groupUuid);
             }
         }
-        var request = new SearchRequestDto();
+        var request = aSearchRequest()
+                .withItemsPerPage(2)
+                .withFilter(aPropertyEqualsFilter(FilterField.CK_GROUP, new ArrayList<>(List.of("A", "B"))))
+                .build();
         request.setSort(sortByName(SortDirection.ASC));
-        request.setItemsPerPage(2);
-        request.setFilters(List.of(aPropertyEqualsFilter(FilterField.CK_GROUP, new ArrayList<>(List.of("A", "B")))));
 
         // when
         List<KeyItemListDto> items = cryptographicKeyService
@@ -206,6 +211,43 @@ class KeyListingSortITest extends BaseSpringBootTest {
 
         // then
         assertThat(items).extracting(KeyItemDto::getName).containsExactly("alpha", "bravo");
+    }
+
+    @Test
+    void listsOwnedItem_whenOnlyTheParentKeyGrantsAccess() {
+        // given
+        String ownedItem = "alpha";
+        UUID parentKey = seededKeyUuids.get(ownedItem);
+        var caller = AuthHelper.getUserIdentification();
+        associations
+                .setOwner(Resource.CRYPTOGRAPHIC_KEY, parentKey, UUID.fromString(caller.getUuid()), caller.getName());
+        restrictObjectAccess(Resource.CRYPTOGRAPHIC_KEY, ResourceAction.LIST, List.of());
+        restrictObjectAccess(Resource.GROUP, ResourceAction.MEMBERS, List.of());
+
+        // when
+        CryptographicKeyResponseDto result = cryptographicKeyService
+                .listCryptographicKeys(SecurityFilter.create(), aSearchRequest().build());
+
+        // then
+        assertOnlyItem(result, ownedItem, parentKey);
+    }
+
+    @Test
+    void listsMatchingItem_whenFilteringByParentKeyOwner() {
+        // given
+        String matchingItem = "bravo";
+        UUID parentKey = seededKeyUuids.get(matchingItem);
+        String matchingOwner = "owner-bravo";
+        associations.setOwner(Resource.CRYPTOGRAPHIC_KEY, parentKey, UUID.randomUUID(), matchingOwner);
+        associations.setOwner(Resource.CRYPTOGRAPHIC_KEY, seededKeyUuids.get("alpha"), UUID.randomUUID(), "other");
+        var request = aSearchRequest().withFilter(aPropertyEqualsFilter(FilterField.CK_OWNER, matchingOwner)).build();
+
+        // when
+        CryptographicKeyResponseDto result = cryptographicKeyService
+                .listCryptographicKeys(SecurityFilter.create(), request);
+
+        // then
+        assertOnlyItem(result, matchingItem, parentKey);
     }
 
     @Test
@@ -282,5 +324,15 @@ class KeyListingSortITest extends BaseSpringBootTest {
     @Test
     void aKeyWithoutCertificatesReportsNoAssociations() {
         Assertions.assertEquals(List.of(0, 0, 0, 0), listAssociations(sortByName(SortDirection.ASC)));
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static void assertOnlyItem(CryptographicKeyResponseDto result, String expectedName, UUID parentKey) {
+        assertThat(result.getTotalItems()).isOne();
+        assertThat(result.getCryptographicKeys()).singleElement().satisfies(item -> {
+            assertThat(item.getName()).isEqualTo(expectedName);
+            assertThat(item.getUuid()).isNotBlank().isNotEqualTo(parentKey.toString());
+        });
     }
 }

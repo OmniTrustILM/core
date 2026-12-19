@@ -119,6 +119,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
+import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyNotEqualsFilter;
+import static com.otilm.core.util.builders.SearchRequestDtoBuilder.aSearchRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -681,14 +683,6 @@ class SecretServiceITest extends BaseSpringBootTest {
         linkSyncProfile(secret, newVaultProfile);
     }
 
-    private void linkSyncProfile(Secret secret, VaultProfile newVaultProfile) {
-        Secret2SyncVaultProfile secret2SyncVaultProfile = new Secret2SyncVaultProfile();
-        secret2SyncVaultProfile.setId(new Secret2SyncVaultProfileId(secret.getUuid(), newVaultProfile.getUuid()));
-        secret2SyncVaultProfile.setSecret(secret);
-        secret2SyncVaultProfile.setVaultProfile(newVaultProfile);
-        secret2SyncVaultProfileRepository.save(secret2SyncVaultProfile);
-    }
-
     @Test
     void testDeleteSecret() throws NotFoundException, ConnectorException, AttributeException {
         SecretVersion latestVersion = secret.getLatestVersion();
@@ -1070,12 +1064,9 @@ class SecretServiceITest extends BaseSpringBootTest {
         addSyncVaultProfile(secret);
         var excluded = persistVaultProfileOnAnotherVault();
         linkSyncProfile(secret, excluded);
-        var request = new SearchRequestDto();
-        request
-                .setFilters(List
-                        .of(new SearchFilterRequestDto(FilterFieldSource.PROPERTY,
-                                FilterField.SECRET_SYNC_VAULT_PROFILE.name(), FilterConditionOperator.NOT_EQUALS,
-                                excluded.getName())));
+        var request = aSearchRequest()
+                .withFilter(aPropertyNotEqualsFilter(FilterField.SECRET_SYNC_VAULT_PROFILE, excluded.getName()))
+                .build();
 
         // when
         PaginationResponseDto<SecretDto> result = secretService.listSecrets(request, SecurityFilter.create());
@@ -1370,6 +1361,14 @@ class SecretServiceITest extends BaseSpringBootTest {
         } catch (NotFoundException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private void linkSyncProfile(Secret secret, VaultProfile profile) {
+        var link = new Secret2SyncVaultProfile();
+        link.setId(new Secret2SyncVaultProfileId(secret.getUuid(), profile.getUuid()));
+        link.setSecret(secret);
+        link.setVaultProfile(profile);
+        secret2SyncVaultProfileRepository.save(link);
     }
 
     private VaultProfile persistVaultProfileOnAnotherVault() {
