@@ -3176,8 +3176,7 @@ public class AttributeEngine {
         logger
                 .debug("Deleting the attribute content for resource {} with UUIDs: {}", objectType.getLabel(),
                         objectUuids);
-        Long deletedCount = attributeContent2ObjectRepository
-                .deleteByObjectTypeAndObjectUuidIn(objectType, objectUuids);
+        int deletedCount = attributeContent2ObjectRepository.deleteByObjectTypeAndObjectUuidIn(objectType, objectUuids);
         logger
                 .debug("Deleted {} attribute content items for {} with UUIDs {}", deletedCount, objectType.getLabel(),
                         objectUuids);

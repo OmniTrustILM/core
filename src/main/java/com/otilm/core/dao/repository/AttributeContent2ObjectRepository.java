@@ -430,7 +430,10 @@ public interface AttributeContent2ObjectRepository extends SecurityFilterReposit
     // Version-scoped bulk delete — removes all attribute rows for one specific version of a resource.
     Long deleteByObjectTypeAndObjectUuidAndObjectVersion(Resource objectType, UUID objectUuid, Integer objectVersion);
 
-    Long deleteByObjectTypeAndObjectUuidIn(Resource objectType, List<UUID> objectUuids);
+    @Modifying
+    @Query("DELETE FROM AttributeContent2Object a WHERE a.objectType = :objectType AND a.objectUuid IN :objectUuids")
+    int deleteByObjectTypeAndObjectUuidIn(@Param("objectType") Resource objectType,
+            @Param("objectUuids") List<UUID> objectUuids);
 
     void deleteByAttributeContentItemAttributeDefinitionTypeAndConnectorUuid(AttributeType attributeType,
             UUID connectorUuid);

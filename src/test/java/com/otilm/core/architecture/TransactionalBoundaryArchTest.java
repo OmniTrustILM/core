@@ -314,12 +314,22 @@ public class TransactionalBoundaryArchTest {
         JavaClasses imported = new ClassFileImporter().importClasses(StoreOnAStore.class, AStore.class);
 
         // when
-        EvaluationResult dependencies = stores_depend_only_on_stores_repositories_and_pure_helpers.evaluate(imported);
-        EvaluationResult cycles = stores_depend_on_each_other_without_cycles.evaluate(imported);
+        EvaluationResult result = stores_depend_only_on_stores_repositories_and_pure_helpers.evaluate(imported);
 
         // then
-        assertThat(dependencies.hasViolation()).isFalse();
-        assertThat(cycles.hasViolation()).isFalse();
+        assertThat(result.hasViolation()).isFalse();
+    }
+
+    @Test
+    void reportsNoCycle_whenOneStoreDependsOnAnother() {
+        // given
+        JavaClasses imported = new ClassFileImporter().importClasses(StoreOnAStore.class, AStore.class);
+
+        // when
+        EvaluationResult result = stores_depend_on_each_other_without_cycles.evaluate(imported);
+
+        // then
+        assertThat(result.hasViolation()).isFalse();
     }
 
     @Test

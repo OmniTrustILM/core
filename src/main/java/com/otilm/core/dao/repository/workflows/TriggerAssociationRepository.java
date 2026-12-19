@@ -7,6 +7,9 @@ import com.otilm.core.dao.repository.SecurityFilterRepository;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -31,7 +34,10 @@ public interface TriggerAssociationRepository extends SecurityFilterRepository<T
 
     Long deleteByResourceAndObjectUuid(Resource resource, UUID objectUuid);
 
-    Long deleteByResourceAndObjectUuidIn(Resource resource, List<UUID> objectUuids);
+    @Modifying
+    @Query("DELETE FROM TriggerAssociation a WHERE a.resource = :resource AND a.objectUuid IN :objectUuids")
+    int deleteByResourceAndObjectUuidIn(@Param("resource") Resource resource,
+            @Param("objectUuids") List<UUID> objectUuids);
 
     void deleteByEventAndResourceAndObjectUuid(ResourceEvent event, Resource resource, UUID objectUuid);
 

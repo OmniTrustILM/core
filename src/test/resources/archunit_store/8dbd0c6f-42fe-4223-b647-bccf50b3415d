@@ -1,4 +1,5 @@
 com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.deleteAllOperationAttributesByVersion() from neither a @Writer nor a @Store
+com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.deleteByObjectTypeAndObjectUuidIn() from neither a @Writer nor a @Store
 com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.deleteOperationObjectAttributesByVersion() from neither a @Writer nor a @Store
 com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.deleteOperationObjectAttributesUnversioned() from neither a @Writer nor a @Store
 com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.removeConnectorByConnectorUuid() from neither a @Writer nor a @Store
@@ -26,4 +27,5 @@ com.otilm.core.service.impl.CertificateServiceImpl calls @Modifying ScepProfileR
 com.otilm.core.service.impl.CertificateServiceImpl calls @Modifying X509CertificateRepository.insertWithFingerprintConflictResolve() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.CrlServiceImpl calls @Modifying CrlRepository.clearCaCertificateReferenceIn() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.LocationServiceImpl calls @Modifying CertificateLocationRepository.deleteByLocationUuid() from neither a @Writer nor a @Store
+com.otilm.core.service.impl.ResourceObjectAssociationServiceImpl calls @Modifying GroupAssociationRepository.deleteByResourceAndObjectUuidIn() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.TriggerServiceImpl calls @Modifying TriggerHistoryRepository.removeTriggerAssociation() from neither a @Writer nor a @Store

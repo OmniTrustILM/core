@@ -134,7 +134,8 @@ class TracingAspectTest {
 
     private static Span mockSpan() {
         Span span = mock(Span.class);
-        when(span.makeCurrent()).thenReturn(mock(Scope.class));
+        Scope scope = mock(Scope.class);
+        when(span.makeCurrent()).thenReturn(scope);
         return span;
     }
 

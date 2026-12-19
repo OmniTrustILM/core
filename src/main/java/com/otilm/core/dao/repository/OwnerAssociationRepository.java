@@ -5,6 +5,7 @@ import com.otilm.core.dao.entity.OwnerAssociation;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -20,7 +21,10 @@ public interface OwnerAssociationRepository extends JpaRepository<OwnerAssociati
 
     Long deleteByResourceAndObjectUuidInAndOwnerUuidNotNull(Resource resource, List<UUID> objectUuids);
 
-    Long deleteByResourceAndObjectUuidIn(Resource resource, List<UUID> objectUuids);
+    @Modifying
+    @Query("DELETE FROM OwnerAssociation a WHERE a.resource = :resource AND a.objectUuid IN :objectUuids")
+    int deleteByResourceAndObjectUuidIn(@Param("resource") Resource resource,
+            @Param("objectUuids") List<UUID> objectUuids);
 
     /**
      * Returns those of {@code resources} with at least one object owned by {@code ownerUuid}, or assigned to one of
