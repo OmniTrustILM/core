@@ -58,6 +58,9 @@ public interface RaProfileRepository extends SecurityFilterRepository<RaProfile,
             + "OR r.scepProfileUuid IS NOT NULL OR r.cmpProfileUuid IS NOT NULL OR r.estProfileUuid IS NOT NULL)")
     boolean isActivatedForAProtocol(@Param("uuid") UUID uuid);
 
+    /** Whether the RA Profile belongs to the ACME Profile, read from the row and not from a managed entity. */
+    boolean existsByUuidAndAcmeProfileUuid(UUID uuid, UUID acmeProfileUuid);
+
     Optional<RaProfile> findByName(String name);
 
     boolean existsByNameAndEstProfileUuidIsNotNull(String name);
