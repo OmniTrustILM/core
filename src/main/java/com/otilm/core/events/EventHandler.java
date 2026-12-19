@@ -247,7 +247,7 @@ public abstract class EventHandler<T extends UniquelyIdentifiedObject> implement
                 context
                         .getTriggerEvaluator()
                         .evaluateTrigger(trigger, triggerAssociation, resourceObject, null, eventData, eventHistory,
-                                pendingCustomAttributes);
+                                pendingCustomAttributes, context.getEventTimestamp());
                 logger
                         .debug("Trigger '{}' on {} object {} processed successfully", trigger.getName(),
                                 context.getResource().getLabel(), resourceObject.getUuid());
@@ -283,7 +283,7 @@ public abstract class EventHandler<T extends UniquelyIdentifiedObject> implement
                 TriggerHistory triggerHistory = context
                         .getTriggerEvaluator()
                         .evaluateTrigger(trigger, triggerAssociation, resourceObject, null, eventData, eventHistory,
-                                pendingCustomAttributes);
+                                pendingCustomAttributes, context.getEventTimestamp());
                 if (triggerHistory.isActionsPerformed()) {
                     isIgnored = true;
                 }

@@ -22,7 +22,7 @@ public final class EffectiveTimestampPolicy {
     }
 
     /** A blank policy ID names no policy, wherever it came from. */
-    private static Optional<String> usable(String policyId) {
+    public static Optional<String> usable(String policyId) {
         return Optional.ofNullable(policyId).filter(candidate -> !candidate.isBlank());
     }
 }

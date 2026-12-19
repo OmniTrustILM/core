@@ -34,6 +34,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -65,6 +66,9 @@ public interface CertificateInternalService extends ResourceExtensionService {
      */
     DiscoveredCertificateImport createDiscoveredCertificateAtomic(X509Certificate certificate)
             throws NoSuchAlgorithmException, CertificateEncodingException, NotFoundException;
+
+    /** Inserts the candidate prepared from staged content, or adopts the committed certificate with its fingerprint. */
+    DiscoveredCertificateImport storeDiscoveredCertificate(Certificate candidate) throws NotFoundException;
 
     /**
      * Creates a no-CSR placeholder certificate for a v3 authority registration: an identity-only record in state
@@ -108,8 +112,27 @@ public interface CertificateInternalService extends ResourceExtensionService {
     UUID addCertificateRequestToExisting(UUID certificateUuid, ClientCertificateIssueRequestDto issueRequest)
             throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException;
 
+    /**
+     * As {@link #addCertificateRequestToExisting}, for a CSR that was signed with the keys the request names, which
+     * carries none itself: the CSR is linked to those keys, and the request's signature attributes are stored with it;
+     * the caller has them validated first.
+     */
+    UUID addSignedCertificateRequestToExisting(UUID certificateUuid, String certificateRequest,
+            ClientCertificateIssueRequestDto issueRequest)
+            throws CertificateRequestException, NoSuchAlgorithmException, NotFoundException, AttributeException;
+
     CertificateChainResponseDto getCertificateChain(SecuredUUID uuid, boolean withEndCertificate)
             throws NotFoundException;
+
+    /**
+     * Returns the issuers of the certificate that the inventory holds, nearest first, for a client that may take them
+     * as trust anchors, as {@link com.otilm.core.service.handler.InventoryIssuerPathFinder#find} chooses them. Unlike
+     * {@link #getCertificateChain(SecuredUUID, boolean)}, it only reads: it links and downloads no issuer.
+     */
+    List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
+
+    /** Returns no issuers unless the inventory has an acceptable path all the way to a root. */
+    List<CertificateDetail> getCompleteIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
 
     /**
      * Hot-path variant for digital signing. Best-effort (no AIA fetch, no DB writes), no authorization — must not be
@@ -138,6 +161,15 @@ public interface CertificateInternalService extends ResourceExtensionService {
     SigningCertificate getSigningCertificate(UUID certificateUuid) throws NotFoundException;
 
     void validate(Certificate certificate);
+
+    /**
+     * Validates the certificate now, unless the checks that decide whether scheduled validation validates a certificate
+     * exclude it, as they do when its RA profile disables validation. An excluded certificate keeps its stored status.
+     * No authorization check. Call it outside a transaction: validation may query OCSP responders and fetch CRLs.
+     *
+     * @throws NotFoundException if no certificate exists for the UUID
+     */
+    void validateIfEnabled(UUID certificateUuid) throws NotFoundException;
 
     /**
      * Creates the Certificate entity
@@ -306,9 +338,11 @@ public interface CertificateInternalService extends ResourceExtensionService {
      * ones, else the inventory keys its public keys match.
      *
      * @param csr Base64-encoded certificate request, as passed to {@link #submitCertificateRequest}
+     * @param certificateType the type whose handler reads the request, or null for X.509
      */
     CertificateRequestKeys findRequestKeys(String csr, CertificateRequestFormat csrFormat, UUID keyUuid,
-            UUID altKeyUuid) throws NoSuchAlgorithmException, CertificateRequestException;
+            UUID altKeyUuid, CertificateType certificateType)
+            throws NoSuchAlgorithmException, CertificateRequestException;
 
     /**
      * Create certificate request entity and certificate in status New, store it in the database ready for issuing
@@ -331,14 +365,15 @@ public interface CertificateInternalService extends ResourceExtensionService {
      * @param altKeyUuid UUID of the alternative key used to sign the hybrid CSR
      * @param raProfileUuid UUID of the RA profile to be used to issue certificate
      * @param predecessorCertificateUuid UUID of the predecessor certificate specified in case of renew/rekey operation
+     * @param certificateType the type whose handler reads the request and supplies the entities, or null for X.509
      * return Certificate detail DTO
      */
     CertificateDetail submitCertificateRequest(String csr, CertificateRequestFormat csrFormat,
             List<RequestAttribute> signatureAttributes, List<RequestAttribute> altSignatureAttributes,
             List<RequestAttribute> csrAttributes, List<RequestAttribute> issueAttributes, UUID keyUuid, UUID altKeyUuid,
-            UUID raProfileUuid, UUID predecessorCertificateUuid, CertificateProtocolInfo protocolInfo)
-            throws NoSuchAlgorithmException, ConnectorException, AttributeException, CertificateRequestException,
-            NotFoundException;
+            UUID raProfileUuid, UUID predecessorCertificateUuid, CertificateProtocolInfo protocolInfo,
+            CertificateType certificateType) throws NoSuchAlgorithmException, ConnectorException, AttributeException,
+            CertificateRequestException, NotFoundException;
 
     /**
      * Function to change the Certificate Entity from CSR to Certificate
@@ -395,19 +430,25 @@ public interface CertificateInternalService extends ResourceExtensionService {
 
     /**
      * Find certificates which are expiring and not renewed and trigger event handling these certificates
+     *
+     * @param runTimestamp run timestamp carried by the raised events
      */
-    int handleExpiringCertificates();
+    int handleExpiringCertificates(OffsetDateTime runTimestamp);
 
     /**
      * Raise the renewal due event for certificates whose renewal window has started and that are not renewed yet
+     *
+     * @param runTimestamp run timestamp carried by the raised events; renewal windows are still checked against now
      */
-    int handleRenewalDueCertificates();
+    int handleRenewalDueCertificates(OffsetDateTime runTimestamp);
 
     /**
      * Raise the not compliant event again for certificates that are still not compliant and whose notification profile
      * is set to remind
+     *
+     * @param runTimestamp run timestamp the reminder frequency is checked against and the raised events carry
      */
-    int handleNonCompliantCertificatesReminders();
+    int handleNonCompliantCertificatesReminders(OffsetDateTime runTimestamp);
 
     /***
      * Update Subject DN and Issuer DN in certificates when there is a change in code

@@ -162,11 +162,12 @@ public class CertConfirmMessageHandler implements MessageHandler<PKIMessage> {
             }
         }
 
-        // check the fingerprint with the certificate stored in transaction
+        // check the fingerprint with the certificate stored in transaction; a transaction whose request was refused or
+        // replaced does not confirm the certificate a later attempt issued
         for (CmpTransaction cmpTransaction : relatedTransactions) {
             ASN1OctetString fingerprint = getFingerprint(tid, cmpTransaction.getCertificate());
             LOG.debug("TID={}, FP={}, CFP={} | compare fingerprints", tid, incomingFingerprint, fingerprint);
-            if (fingerprint.equals(incomingFingerprint)) {
+            if (fingerprint.equals(incomingFingerprint) && cmpTransaction.holdsSubmittedRequest()) {
                 cmpTransaction.setState(CmpTransactionState.CERT_CONFIRMED);
                 cmpTransactionService.save(cmpTransaction);
                 confirmed = true;

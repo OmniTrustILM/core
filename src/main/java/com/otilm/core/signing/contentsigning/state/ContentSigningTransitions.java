@@ -18,18 +18,7 @@ public final class ContentSigningTransitions {
                             new StateTransition<>(ContentSigningCursor.SIGNED,
                                     ContentSigningCursor.SIG_TIMESTAMP_ACQUIRED),
                             new StateTransition<>(ContentSigningCursor.SIG_TIMESTAMP_ACQUIRED,
-                                    ContentSigningCursor.TIMESTAMPED),
-                            new StateTransition<>(ContentSigningCursor.TIMESTAMPED, ContentSigningCursor.LONG_TERM),
-                            new StateTransition<>(ContentSigningCursor.LONG_TERM,
-                                    ContentSigningCursor.ARCHIVE_TIMESTAMP_ACQUIRED),
-                            new StateTransition<>(ContentSigningCursor.ARCHIVE_TIMESTAMP_ACQUIRED,
-                                    ContentSigningCursor.ARCHIVAL)));
-
-    /**
-     * The highest rung any step reaches today. Raising it requires the matching ladder steps to exist here and in the
-     * engine.
-     */
-    public static final SignatureLevel HIGHEST_EXECUTABLE_LEVEL = SignatureLevel.TIMESTAMPED;
+                                    ContentSigningCursor.TIMESTAMPED)));
 
     private ContentSigningTransitions() {
     }
@@ -43,8 +32,6 @@ public final class ContentSigningTransitions {
         return switch (level) {
             case SIGNED -> ContentSigningCursor.SIGNED;
             case TIMESTAMPED -> ContentSigningCursor.TIMESTAMPED;
-            case LONG_TERM -> ContentSigningCursor.LONG_TERM;
-            case ARCHIVAL -> ContentSigningCursor.ARCHIVAL;
         };
     }
 }

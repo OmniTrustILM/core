@@ -9,6 +9,7 @@ import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.asset.CryptoPropertiesDigest;
 import com.otilm.core.cbom.asset.identity.AssetReferences;
 import com.otilm.core.cbom.asset.identity.CbomAssetExtractor;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
 import com.otilm.core.cbom.pqc.PqcDecision;
 import com.otilm.core.cbom.pqc.PqcEvaluator;
 import com.otilm.core.cbom.pqc.PqcReferenceReader;
@@ -19,6 +20,7 @@ import com.otilm.core.dao.CryptoAssetConstraintTranslator;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
+import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
 import com.otilm.core.model.cbom.ResolvedAssetReference;
@@ -29,6 +31,7 @@ import com.otilm.core.service.writer.cbom.CbomIngestFindingWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetReferenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.OffsetDateTime;
@@ -44,6 +47,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -68,11 +72,13 @@ import org.springframework.transaction.annotation.Transactional;
  * {@link CbomAssetSyncStateWriter} is {@code REQUIRED} and would otherwise enrol the state in the very transaction that
  * is failing -- the failure would then roll back the record of itself, and the operator would see a CBOM that looks
  * untouched.</li>
- * <li>Each batch of asset writes runs in its own transaction and takes {@link #assetSyncLockKey(UUID) this CBOM's
- * asset-sync lock} inside it. That lock is transaction-scoped, so it is released at every batch commit rather than held
- * across the document: a second node can take it in the gap, and the first node then abandons the rest of the document
- * at its next batch. Safe, because every write is an idempotent upsert and the CBOM goes on owing an ingest -- but it
- * is why a batch is bounded by {@code cbomSyncAssetBatchSize} rather than by the document.</li>
+ * <li>Ordinary ingest writes each asset batch in its own transaction and takes {@link #assetSyncLockKey(UUID) this
+ * CBOM's asset-sync lock} inside it. That lock is transaction-scoped, so it is released at every batch commit rather
+ * than held across the document: a second node can take it in the gap, and the first node then abandons the rest of the
+ * document at its next batch. Safe, because every write is an idempotent upsert and the CBOM goes on owing an ingest --
+ * but it is why a batch is bounded by {@code cbomSyncAssetBatchSize} rather than by the document. A partial or
+ * refutable identity repair checks and writes the document's source assignments in one transaction so a refusal cannot
+ * strand new contributions.</li>
  * <li>Inside a batch, {@link CryptoAssetAliasWriter#ALIAS_DECISION_LOCK} is taken <b>before the first asset row
  * lock</b>. That lock outranks every {@code crypto_asset} row lock, so a transaction that upserts a source first and
  * stamps a guard second would deadlock against one doing the reverse.</li>
@@ -104,12 +110,8 @@ public class CbomAssetIngestService {
      * How many refusals earned by the document's own content a CBOM is offered before the backlog gives up on it.
      *
      * <p>
-     * Not an operator setting, and not one of the {@code cbomSync*} tunables: it is not a judgement about an estate but
-     * about the two refusals it bounds, both of which are verdicts on bytes that do not change between attempts. A
-     * repeated {@code bom-ref} is a pure function of the document and one attempt would do; an unavailable document
-     * scope is raised by an extraction that <em>threw</em>, which could have been the moment rather than the document,
-     * so the bound is the smallest number that gives that one a second and third chance rather than the smallest number
-     * that is correct for the other.
+     * A small retry budget lets an extraction failure recover without reading a deterministically refused document on
+     * every backlog run.
      *
      * <p>
      * Reaching it is not a state: the row stays {@code FAILED}, carrying the reason an operator can read and filter on,
@@ -339,27 +341,36 @@ public class CbomAssetIngestService {
                     "the document's cross-component scope could not be built, so its assets cannot be keyed safely");
         }
 
-        final List<CbomAssetExtractor.ExtractedAsset> assets = CbomAssetExtractor.ExtractedAsset
-                .coalesceByIdentity(extraction.assets(), CbomAssetIngestService::leafCountOf);
+        final AssetWriteResult assetWrite;
         try {
-            for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(assets, policy.assetBatchSize())) {
-                final BatchOutcome outcome = transactionHandler
-                        .runInNewTransaction(() -> writeBatchUnderClusterLock(cbomUuid, batch, seenAt));
-                if (outcome == BatchOutcome.LOCKED_ELSEWHERE) {
+            assetWrite = writeAssets(cbomUuid, document, extraction, seenAt, policy.assetBatchSize());
+            switch (assetWrite.outcome()) {
+                case LOCKED_ELSEWHERE -> {
                     return lockedElsewhere(cbomUuid, entryState);
                 }
-                if (outcome == BatchOutcome.SUPERSEDED) {
+                case SUPERSEDED -> {
                     return supersede(cbomUuid, entryState, policy);
                 }
-                if (outcome == BatchOutcome.DELETED) {
+                case DELETED -> {
                     log.debug("CBOM asset ingest: CBOM {} was deleted while its assets were being ingested", cbomUuid);
                     return IngestOutcome.DELETED;
                 }
-                if (outcome == BatchOutcome.ALREADY_SYNCED) {
+                case ALREADY_SYNCED -> {
                     return IngestOutcome.INGESTED;
                 }
+                case UNACCOUNTED_REKEY -> {
+                    String reason = "a partial extraction could not account for all prior sources";
+                    // A certificate's selected key can change as retained evidence from other CBOMs changes.
+                    return hasRefutableCertificateClaims(extraction)
+                            ? fail(cbomUuid, reason)
+                            : refuseForContent(cbomUuid, reason);
+                }
+                case WRITTEN -> {
+                    // The final asset set is ready to have its references written.
+                }
             }
-            final BatchOutcome referenced = writeReferences(cbomUuid, assets, seenAt, policy.assetBatchSize());
+            final BatchOutcome referenced = writeReferences(cbomUuid, assetWrite.assets(), seenAt,
+                    policy.assetBatchSize());
             if (referenced == BatchOutcome.LOCKED_ELSEWHERE) {
                 return lockedElsewhere(cbomUuid, entryState);
             }
@@ -383,7 +394,43 @@ public class CbomAssetIngestService {
             return fail(cbomUuid, "storing the cryptographic assets failed: " + safeReason(e));
         }
 
-        int transitioned = transactionHandler.runInNewTransaction(() -> stateWriter.markSynced(cbomUuid, seenAt));
+        int transitioned;
+        try {
+            List<String> completeLocations = assetWrite.partialExtraction()
+                    ? List.of()
+                    : CbomScanCoverage.read(document).completeLocations();
+            transitioned = transactionHandler.runInNewTransaction(() -> {
+                boolean repairingIdentity = cbomRepository.hasPendingAssetIdentityRepair(cbomUuid);
+                boolean previouslySynced = repairingIdentity && cbomRepository.hasCompletedAssetSync(cbomUuid);
+                int updated = stateWriter.markSynced(cbomUuid, seenAt, assetWrite.written());
+                if (updated != 0) {
+                    if (repairingIdentity) {
+                        // An already-synced revision supplies no new evidence of absence.
+                        detachService
+                                .reconcileRekeyedSources(cbomUuid, assetWrite.written(), completeLocations,
+                                        !previouslySynced,
+                                        partialRekeyRefs(document, assetWrite.assets(), assetWrite.partialExtraction()),
+                                        policy.assetBatchSize());
+                    } else if (extraction
+                            .assets()
+                            .stream()
+                            .anyMatch(asset -> asset.certificateClaim() != null
+                                    || asset.guard() == CryptoAssetIdentityGuard.REFUTED_CERTIFICATE_DIGEST)) {
+                        detachService
+                                .assessCertificateRevisionEvidence(cbomUuid, completeLocations, assetWrite.written(),
+                                        policy.assetBatchSize());
+                    } else {
+                        detachService.assessRevisionEvidence(cbomUuid, completeLocations, policy.assetBatchSize());
+                    }
+                }
+                return updated;
+            });
+        } catch (RuntimeException e) {
+            log
+                    .warn("CBOM asset ingest: finalizing revision evidence failed for CBOM {} ({})", cbomUuid,
+                            e.getClass().getSimpleName());
+            return fail(cbomUuid, "the cryptographic asset revision evidence could not be finalized");
+        }
         if (transitioned == 0 && cbomRepository.hasIngestedLaterVersion(cbomUuid)) {
             return supersede(cbomUuid, entryState, policy);
         }
@@ -394,9 +441,123 @@ public class CbomAssetIngestService {
             }
         }
         log
-                .debug("CBOM asset ingest: CBOM {} ingested {} assets, {} components skipped", cbomUuid, assets.size(),
-                        extraction.skips().size());
+                .debug("CBOM asset ingest: CBOM {} ingested {} assets, {} components skipped", cbomUuid,
+                        assetWrite.assets().size(), extraction.skips().size());
         return IngestOutcome.INGESTED;
+    }
+
+    private static boolean isPartial(CbomAssetExtractor.Extraction extraction) {
+        return !extraction.skips().isEmpty() || extraction.depthLimitReached();
+    }
+
+    private static boolean hasRefutableCertificateClaims(CbomAssetExtractor.Extraction extraction) {
+        return extraction
+                .assets()
+                .stream()
+                .map(CbomAssetExtractor.ExtractedAsset::certificateClaim)
+                .anyMatch(claim -> claim != null && !claim.facts().isEmpty());
+    }
+
+    private static Optional<Set<String>> partialRekeyRefs(JsonNode document,
+            List<CbomAssetExtractor.ExtractedAsset> assets, boolean partial) {
+        if (!partial) {
+            return Optional.empty();
+        }
+        // A missing or unrepresentable ref can belong to a component omitted from an old source's retained ref list.
+        if (!CbomAssetExtractor.hasStorableAssetRefs(document)) {
+            return Optional.of(Set.of());
+        }
+        return Optional.of(assets.stream().flatMap(asset -> asset.bomRefs().stream()).collect(Collectors.toSet()));
+    }
+
+    private record AssetWriteResult(BatchOutcome outcome, Set<UUID> written,
+            List<CbomAssetExtractor.ExtractedAsset> assets, boolean partialExtraction) {
+    }
+
+    private AssetWriteResult writeAssets(UUID cbomUuid, JsonNode document, CbomAssetExtractor.Extraction initial,
+            OffsetDateTime seenAt, int batchSize) {
+        if (cbomRepository.hasPendingAssetIdentityRepair(cbomUuid)
+                && (isPartial(initial) || hasRefutableCertificateClaims(initial))) {
+            return transactionHandler
+                    .runInNewTransaction(() -> writeAssetPasses(cbomUuid, document, initial, seenAt, batchSize, true));
+        }
+        return writeAssetPasses(cbomUuid, document, initial, seenAt, batchSize, false);
+    }
+
+    private AssetWriteResult writeAssetPasses(UUID cbomUuid, JsonNode document, CbomAssetExtractor.Extraction initial,
+            OffsetDateTime seenAt, int batchSize, boolean repairingIdentity) {
+        Set<String> refuted = new LinkedHashSet<>();
+        CbomAssetExtractor.Extraction extraction = initial;
+        while (true) {
+            List<CbomAssetExtractor.ExtractedAsset> assets = CbomAssetExtractor.ExtractedAsset
+                    .coalesceByIdentity(extraction.assets(), CbomAssetIngestService::leafCountOf);
+            boolean partial = isPartial(extraction);
+            // The repair transaction keeps retained certificate facts stable across refutations. Resolving the
+            // entire assignment before the first write also keeps asset row locks in UUID order across the document.
+            AssetBatchResult result = repairingIdentity
+                    ? writeBatchUnderClusterLock(cbomUuid, assets, seenAt, false,
+                            partialRekeyRefs(document, assets, partial), batchSize)
+                    : writeAssetBatches(cbomUuid, assets, seenAt, batchSize);
+            if (result.refuted().isEmpty()) {
+                if (result.outcome() == BatchOutcome.WRITTEN) {
+                    logTruncatedSources(cbomUuid, assets);
+                }
+                return new AssetWriteResult(result.outcome(), result.written(), assets, partial);
+            }
+            if (!refuted.addAll(result.refuted())) {
+                throw new IllegalStateException("Certificate digest refutation made no progress");
+            }
+            log
+                    .debug("CBOM asset ingest: CBOM {} had {} certificate claims refuted by retained evidence",
+                            cbomUuid, result.refuted().size());
+            // A fallback can coalesce with another component anywhere in the document. Rebuild the
+            // whole write set, so a committed batch can be replayed with the final combined source evidence.
+            extraction = extractor.extract(document, refuted);
+            if (extraction.documentScopeUnavailable()) {
+                throw new IllegalStateException("Certificate digest refutation could not rebuild the document scope");
+            }
+        }
+    }
+
+    private AssetBatchResult writeAssetBatches(UUID cbomUuid, List<CbomAssetExtractor.ExtractedAsset> assets,
+            OffsetDateTime seenAt, int batchSize) {
+        Set<UUID> written = new LinkedHashSet<>();
+        Set<String> refuted = new LinkedHashSet<>();
+        for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(assets, batchSize)) {
+            // After a conflict, collect the remaining known refutations before re-extracting the document.
+            boolean checkOnly = !refuted.isEmpty();
+            List<CbomAssetExtractor.ExtractedAsset> candidates = checkOnly ? batch.stream().filter(asset -> {
+                CbomAssetExtractor.CertificateClaim claim = asset.certificateClaim();
+                return claim != null && !claim.facts().isEmpty() && !refuted.contains(claim.digest());
+            }).toList() : batch;
+            if (candidates.isEmpty()) {
+                continue;
+            }
+            AssetBatchResult result = transactionHandler
+                    .runInNewTransaction(() -> writeBatchUnderClusterLock(cbomUuid, candidates, seenAt, checkOnly,
+                            Optional.empty(), batchSize));
+            if (result.outcome() != BatchOutcome.WRITTEN) {
+                return new AssetBatchResult(result.outcome(), Set.of(), Set.of());
+            }
+            refuted.addAll(result.refuted());
+            written.addAll(result.written());
+        }
+        if (!refuted.isEmpty()) {
+            return new AssetBatchResult(BatchOutcome.WRITTEN, Set.of(), refuted);
+        }
+        return new AssetBatchResult(BatchOutcome.WRITTEN, written, Set.of());
+    }
+
+    private static void logTruncatedSources(UUID cbomUuid, List<CbomAssetExtractor.ExtractedAsset> assets) {
+        long truncatedSources = assets
+                .stream()
+                .filter(asset -> asset.searchOccurrences().size() > OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS)
+                .count();
+        if (truncatedSources > 0) {
+            log
+                    .warn("CBOM asset ingest: CBOM {} exceeded {} search observations for {} asset sources", cbomUuid,
+                            OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS, truncatedSources);
+        }
     }
 
     /**
@@ -434,8 +595,8 @@ public class CbomAssetIngestService {
     }
 
     /**
-     * Hands the URN to this version: every earlier version's links are withdrawn, and the assets they leave without a
-     * source are settled by {@link CbomAssetDetachService}'s orphan rule.
+     * Hands the URN to this version. Each earlier revision's current links are withdrawn after its positive
+     * observations have been retained with their own provenance.
      *
      * <p>
      * After the new version's own sources are written, not before. A run that dies in between leaves an asset sourced
@@ -452,7 +613,7 @@ public class CbomAssetIngestService {
     private boolean withdrawSupersededVersions(UUID cbomUuid, CbomSyncPolicy policy) {
         for (UUID superseded : cbomRepository.findSupersededVersionUuids(cbomUuid)) {
             final CbomAssetDetachService.Withdrawal withdrawn = detachService
-                    .withdraw(superseded, policy.assetBatchSize());
+                    .withdrawSuperseded(superseded, cbomUuid, policy.assetBatchSize());
             if (withdrawn.detached() > 0) {
                 log
                         .debug("CBOM asset ingest: CBOM {} superseded version {}, withdrawing {} links ({} assets deleted, {} kept for an alias)",
@@ -471,6 +632,7 @@ public class CbomAssetIngestService {
 
     /** What one batch of asset writes did, for the loop that drives them. */
     private enum BatchOutcome {
+        /** The batch completed without a change in document state. */
         WRITTEN,
         /** Another node is ingesting the same CBOM: a skip, not a failure. The CBOM keeps owing an ingest. */
         LOCKED_ELSEWHERE,
@@ -479,7 +641,9 @@ public class CbomAssetIngestService {
         /** An operator deleted the CBOM header while this document was being written. */
         DELETED,
         /** Another attempt completed the same CBOM between batches. */
-        ALREADY_SYNCED
+        ALREADY_SYNCED,
+        /** Partial extraction could not establish a safe replacement for a prior source. */
+        UNACCOUNTED_REKEY
     }
 
     /**
@@ -492,11 +656,10 @@ public class CbomAssetIngestService {
         if (!clusterSynchronizer.tryLock(assetSyncLockKey(cbomUuid))) {
             return BatchOutcome.LOCKED_ELSEWHERE;
         }
-        // Re-read under the lock, not once at entry. The lock is transaction-scoped, so it is released at every batch
-        // commit -- and in that gap a newer revision can be stored, ingested, and withdraw everything this document has
-        // written so far. Resuming would then re-attach a superseded revision's links to assets the newer revision now
-        // owns, permanently: the newer row is SYNCED and never looks again, and the withdrawal is only ever driven by
-        // the ingesting version. One indexed lookup per batch closes it.
+        // A newer revision can commit while this batch waits for the alias lock. Check supersession only after
+        // both locks are held, before the first asset row lock. Newer finalization checks for earlier sources
+        // under the same alias lock.
+        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
         if (cbomRepository.hasIngestedLaterVersion(cbomUuid)) {
             return BatchOutcome.SUPERSEDED;
         }
@@ -510,20 +673,21 @@ public class CbomAssetIngestService {
         if (cbomRepository.findAssetSyncState(cbomUuid).orElse(null) == CbomAssetSyncState.SYNCED) {
             return BatchOutcome.ALREADY_SYNCED;
         }
-        // Before the first crypto_asset row lock any writer below will take. Re-entrant within the transaction, so
-        // taking it here costs the writers' own acquisitions nothing.
-        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
         return null;
     }
 
+    private record AssetBatchResult(BatchOutcome outcome, Set<UUID> written, Set<String> refuted) {
+    }
+
     /**
-     * One batch, inside the transaction that holds the cluster lock.
+     * Checks one batch under the cluster lock. Writes only when the pass still accepts sources and all claims hold.
      */
-    private BatchOutcome writeBatchUnderClusterLock(UUID cbomUuid, List<CbomAssetExtractor.ExtractedAsset> batch,
-            OffsetDateTime seenAt) {
+    private AssetBatchResult writeBatchUnderClusterLock(UUID cbomUuid, List<CbomAssetExtractor.ExtractedAsset> batch,
+            OffsetDateTime seenAt, boolean checkOnly, Optional<Set<String>> extractedRefsWhenPartial,
+            int verdictBatchSize) {
         final BatchOutcome refused = claimBatch(cbomUuid);
         if (refused != null) {
-            return refused;
+            return new AssetBatchResult(refused, Set.of(), Set.of());
         }
 
         // A set, not a list: the verdict pass reads each row back once, after every source of the batch has been
@@ -540,10 +704,22 @@ public class CbomAssetIngestService {
         // new -- which narrows the window rather than closing it, and is why the sweep's own retry-one-at-a-time path
         // stays the backstop.
         final Map<String, UUID> rows = new LinkedHashMap<>();
+        Set<String> refuted = new LinkedHashSet<>();
         for (CbomAssetExtractor.ExtractedAsset asset : batch) {
-            assetRepository
-                    .findUuidByIdentityKey(asset.identityKey())
-                    .ifPresent(uuid -> rows.put(asset.identityKey(), uuid));
+            assetRepository.findUuidByIdentityKey(asset.identityKey()).ifPresent(uuid -> {
+                rows.put(asset.identityKey(), uuid);
+                CbomAssetExtractor.CertificateClaim claim = asset.certificateClaim();
+                if (isRefutedCertificateClaim(claim, uuid)) {
+                    refuted.add(claim.digest());
+                }
+            });
+        }
+        if (checkOnly || !refuted.isEmpty()) {
+            return new AssetBatchResult(BatchOutcome.WRITTEN, Set.of(), refuted);
+        }
+        if (extractedRefsWhenPartial.isPresent()
+                && !detachService.canReconcilePartialRekey(cbomUuid, extractedRefsWhenPartial.get())) {
+            return new AssetBatchResult(BatchOutcome.UNACCOUNTED_REKEY, Set.of(), Set.of());
         }
         final List<CbomAssetExtractor.ExtractedAsset> ordered = batch
                 .stream()
@@ -556,21 +732,39 @@ public class CbomAssetIngestService {
                 .toList();
         for (CbomAssetExtractor.ExtractedAsset asset : ordered) {
             final UUID assetUuid = assetWriter.upsertIdentity(asset.identityKey(), fieldsOf(asset), asset.guard());
-            sourceWriter
-                    .upsertSource(assetUuid, cbomUuid, propertiesOf(asset), asset.evidence(),
-                            asset.reportedOccurrences(), asset.storedBomRefs(), seenAt);
+            if (asset.certificateClaim() == null) {
+                sourceWriter
+                        .upsertSource(
+                                assetUuid, cbomUuid, propertiesOf(asset), new SourceObservation(asset.evidence(),
+                                        asset.reportedOccurrences(), asset.application(), asset.searchOccurrences()),
+                                asset.storedBomRefs(), seenAt);
+            } else {
+                sourceWriter.upsertCertificateSource(assetUuid, cbomUuid, propertiesOf(asset), asset, seenAt);
+            }
             written.add(assetUuid);
         }
-        stampVerdicts(written);
-        return BatchOutcome.WRITTEN;
+        for (List<UUID> verdictBatch : batches(List.copyOf(written), verdictBatchSize)) {
+            stampVerdicts(new LinkedHashSet<>(verdictBatch));
+        }
+        return new AssetBatchResult(BatchOutcome.WRITTEN, written, Set.of());
     }
 
-    /** The kinds a certificate names one of; two of a kind are ambiguous and resolve to nothing. */
+    /** The alias decision lock keeps source facts stable until the checked attachments commit. */
+    private boolean isRefutedCertificateClaim(CbomAssetExtractor.CertificateClaim claim, UUID uuid) {
+        return claim != null && !claim.facts().isEmpty()
+                && sourceWriter
+                        .retainedCertificateFacts(uuid)
+                        .stream()
+                        .anyMatch(facts -> extractor.contradictsRetainedCertificate(claim, facts));
+    }
+
+    /** The kinds a certificate or key names one of; two of a kind are ambiguous and resolve to nothing. */
     private static final Set<CryptoAssetReferenceKind> SINGULAR_REFERENCES = Set
-            .of(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, CryptoAssetReferenceKind.SIGNATURE_ALGORITHM);
+            .of(CryptoAssetReferenceKind.SUBJECT_PUBLIC_KEY, CryptoAssetReferenceKind.SIGNATURE_ALGORITHM,
+                    CryptoAssetReferenceKind.KEY_ALGORITHM);
 
     /**
-     * Records every certificate's and protocol's references, resolved to the assets their targets became.
+     * Records every certificate's, key's and protocol's references, resolved to the assets their targets became.
      *
      * <p>
      * After every batch rather than inside one: a certificate's key may sit in a later batch, and until its row exists
@@ -583,23 +777,34 @@ public class CbomAssetIngestService {
         for (CbomAssetExtractor.ExtractedAsset asset : assets) {
             asset.bomRefs().forEach(ref -> assetByRef.put(ref, asset.identityKey()));
         }
-        final List<CbomAssetExtractor.ExtractedAsset> referrers = assets
+        final Map<Boolean, List<CbomAssetExtractor.ExtractedAsset>> referrers = assets
                 .stream()
                 .filter(CbomAssetIngestService::makesReferences)
-                .toList();
-        for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(referrers, batchSize)) {
-            final BatchOutcome outcome = transactionHandler
-                    .runInNewTransaction(() -> writeReferencesUnderClusterLock(cbomUuid, batch, seenAt, assetByRef));
-            if (outcome != BatchOutcome.WRITTEN) {
-                return outcome;
+                .collect(Collectors
+                        .partitioningBy(asset -> assetType(asset) == CryptographicAssetType.RELATED_CRYPTO_MATERIAL));
+        // Complete key references before stamping the certificates that read those keys.
+        for (List<CbomAssetExtractor.ExtractedAsset> stage : List.of(referrers.get(true), referrers.get(false))) {
+            for (List<CbomAssetExtractor.ExtractedAsset> batch : batches(stage, batchSize)) {
+                final BatchOutcome outcome = transactionHandler
+                        .runInNewTransaction(
+                                () -> writeReferencesUnderClusterLock(cbomUuid, batch, seenAt, assetByRef));
+                if (outcome != BatchOutcome.WRITTEN) {
+                    return outcome;
+                }
             }
         }
         return BatchOutcome.WRITTEN;
     }
 
     private static boolean makesReferences(CbomAssetExtractor.ExtractedAsset asset) {
-        final CryptographicAssetType type = PqcEvaluator.assetTypeOf(asset.normalized().assetType());
-        return type == CryptographicAssetType.CERTIFICATE || type == CryptographicAssetType.PROTOCOL;
+        return switch (assetType(asset)) {
+            case CERTIFICATE, PROTOCOL, RELATED_CRYPTO_MATERIAL -> true;
+            default -> false;
+        };
+    }
+
+    private static CryptographicAssetType assetType(CbomAssetExtractor.ExtractedAsset asset) {
+        return PqcEvaluator.assetTypeOf(asset.normalized().assetType());
     }
 
     /** In uuid order, the order every other inventory writer takes {@code crypto_asset} row locks in. */
@@ -768,11 +973,9 @@ public class CbomAssetIngestService {
      * Refuses the document for what the document says, and counts the refusal towards {@link #MAX_CONTENT_REFUSALS}.
      *
      * <p>
-     * Both callers are verdicts on the document rather than on the moment -- a repeated {@code bom-ref}, a
-     * cross-component scope that could not be built -- and the backlog would otherwise re-read, re-extract and
-     * re-refuse them every run for ever, because the asset ingest has no terminal state to settle at. The retry list
-     * stops offering a row at the bound; every transient failure still goes through {@link #refuse} and is retried as
-     * it always was.
+     * These refusals describe document content the backlog would otherwise read and refuse on every run because asset
+     * ingest has no terminal refusal state. The retry list stops offering a row at the bound; every transient failure
+     * still goes through {@link #refuse} and is retried as it always was.
      */
     private IngestOutcome refuseForContent(UUID cbomUuid, String reason) {
         runInOwnTransaction(() -> stateWriter.markRefusedForContent(cbomUuid, reason));
@@ -789,9 +992,8 @@ public class CbomAssetIngestService {
         transactionHandler.runInNewTransaction(write);
     }
 
-    private List<List<CbomAssetExtractor.ExtractedAsset>> batches(List<CbomAssetExtractor.ExtractedAsset> assets,
-            int batchSize) {
-        final List<List<CbomAssetExtractor.ExtractedAsset>> batches = new ArrayList<>();
+    private static <T> List<List<T>> batches(List<T> assets, int batchSize) {
+        final List<List<T>> batches = new ArrayList<>();
         for (int from = 0; from < assets.size(); from += batchSize) {
             batches.add(assets.subList(from, Math.min(from + batchSize, assets.size())));
         }

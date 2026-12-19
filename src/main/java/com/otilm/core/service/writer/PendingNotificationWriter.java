@@ -27,14 +27,18 @@ public class PendingNotificationWriter {
         this.pendingNotificationRepository = pendingNotificationRepository;
     }
 
+    /**
+     * @param eventCreated when the event the recorded notification stems from was created
+     * @param eventRead when the notification listener read the notification message from its queue
+     */
     @Transactional
     public void recordSent(UUID notificationProfileUuid, Resource resource, UUID objectUuid, ResourceEvent event,
-            int pinnedVersion) {
-        // Application clock, matching the frequency-eligibility comparison in the listener --
-        // one clock source for both the write and the read keeps suppression windows skew-free.
+            int pinnedVersion, OffsetDateTime eventCreated, OffsetDateTime eventRead) {
+        // Application clock, not database time: the frequency check compares last_sent_at, for a row without
+        // event_created, against the application clock of the deciding node.
         pendingNotificationRepository
                 .upsertSent(UUID.randomUUID(), notificationProfileUuid, resource.name(), objectUuid, event.name(),
-                        pinnedVersion, OffsetDateTime.now());
+                        pinnedVersion, OffsetDateTime.now(), eventCreated, eventRead);
     }
 
     @Transactional

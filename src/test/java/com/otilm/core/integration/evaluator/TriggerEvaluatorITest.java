@@ -17,6 +17,8 @@ import com.otilm.api.model.client.attribute.custom.CustomAttributeDefinitionDeta
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.notification.NotificationProfileDetailDto;
 import com.otilm.api.model.client.notification.NotificationProfileRequestDto;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
@@ -47,21 +49,28 @@ import com.otilm.api.model.core.workflows.ExecutionType;
 import com.otilm.api.model.core.workflows.TriggerType;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.type.Validity;
+import com.otilm.core.certificate.type.ValidityPrecision;
 import com.otilm.core.dao.entity.Approval;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
+import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateLocation;
 import com.otilm.core.dao.entity.CertificateProtocolAssociation;
 import com.otilm.core.dao.entity.CertificateRelation;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.Comment;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.Discovery;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
+import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.entity.workflows.Action;
 import com.otilm.core.dao.entity.workflows.ConditionItem;
@@ -80,6 +89,7 @@ import com.otilm.core.dao.repository.DiscoveryRepository;
 import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.LocationRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
+import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.dao.repository.workflows.ActionRepository;
 import com.otilm.core.dao.repository.workflows.ExecutionItemRepository;
 import com.otilm.core.dao.repository.workflows.ExecutionRepository;
@@ -87,11 +97,13 @@ import com.otilm.core.dao.repository.workflows.TriggerRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.evaluator.CertificateTriggerEvaluator;
 import com.otilm.core.evaluator.TriggerEvaluator;
+import com.otilm.core.messaging.model.NotificationMessage;
 import com.otilm.core.service.AttributeExternalService;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.service.NotificationProfileExternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.TriggerInternalService;
+import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.WireMockPorts;
@@ -99,6 +111,7 @@ import java.io.IOException;
 import java.security.cert.CertificateException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -111,6 +124,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -118,13 +132,25 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateRequestEntityBuilder.aCertificateRequest;
+import static com.otilm.core.util.builders.CryptographicKeyItemBuilder.aKeyItem;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@RecordApplicationEvents
 class TriggerEvaluatorITest extends BaseSpringBootTest {
+
+    @Autowired
+    private ApplicationEvents applicationEvents;
 
     @Autowired
     private TriggerEvaluator<CryptographicKeyItem> cryptographicKeyTriggerEvaluator;
@@ -183,6 +209,9 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
     private CertificateTriggerEvaluator certificateTriggerEvaluator;
 
     @Autowired
+    private TriggerEvaluator<CertificateRequestEntity> certificateRequestTriggerEvaluator;
+
+    @Autowired
     private NotificationProfileExternalService notificationProfileService;
 
     @Autowired
@@ -197,6 +226,12 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
     private ApprovalRepository approvalRepository;
     @Autowired
     private TriggerEvaluator<Approval> approvalTriggerEvaluator;
+    @Autowired
+    private TrustedCertificateWriter trustedCertificateWriter;
+    @Autowired
+    private X509CertificateRepository x509CertificateRepository;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     private X509CertificateEntity certificate;
 
@@ -346,6 +381,130 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         Assertions
                 .assertFalse(certificateTriggerEvaluator
                         .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "EQUALS, 2048, true",
+            "EQUALS, 4096, false",
+            "NOT_EQUALS, 2048, false",
+            "NOT_EQUALS, 4096, true",
+            "EQUALS, 02048, true",
+            "NOT_EQUALS, 02048, false",
+            "EQUALS, 2147483648, false",
+            "NOT_EQUALS, 2147483648, true"})
+    void comparesATypedKeySize_whenTheConditionHoldsOneValue(FilterConditionOperator operator, String typedKeySize,
+            boolean expected) throws Exception {
+        // given
+        certificate.setKeySize(2048);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(typedKeySize);
+
+        // when
+        boolean satisfied = certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThat(satisfied).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAKeySizeCondition_whenItHoldsNoValue(FilterConditionOperator operator) {
+        // given
+        certificate.setKeySize(2048);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAnAlternativeKeySizeCondition_whenItHoldsNoValueAndTheCertificateHasNone(
+            FilterConditionOperator operator) {
+        // given
+        certificate.setAltKeySize(null);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.ALT_KEY_SIZE.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FilterConditionOperator.class, names = {"EQUALS", "NOT_EQUALS"})
+    void rejectsAGroupCondition_whenItHoldsNoValueAndTheCertificateHasNoGroups(FilterConditionOperator operator) {
+        // given
+        certificate.setGroups(Set.of());
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.GROUP_NAME.name());
+        condition.setOperator(operator);
+        condition.setValue(null);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @Test
+    void refusesAFieldComparedWithAnExpectedValue_whenTheEvaluatorHasNoAnswerOfItsOwnForIt() {
+        // given — the base evaluator reads a field's value and cannot know what its expected value stands for
+        CryptographicKeyItem keyItem = aKeyItem().build();
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.PRIVATE_KEY.name());
+        condition.setOperator(FilterConditionOperator.EQUALS);
+        condition.setValue(true);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> cryptographicKeyTriggerEvaluator
+                .evaluateConditionItem(condition, keyItem, Resource.CRYPTOGRAPHIC_KEY);
+
+        // then
+        assertThatThrownBy(evaluateCondition)
+                .isInstanceOf(RuleException.class)
+                .hasMessageContaining("cannot be evaluated");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "EQUALS, SHA256withRSA, true",
+            "EQUALS, SHA512withRSA, false",
+            "NOT_EQUALS, SHA256withRSA, false",
+            "NOT_EQUALS, SHA512withRSA, true"})
+    void comparesATypedSignatureAlgorithm_whenTheConditionHoldsOneValue(FilterConditionOperator operator,
+            String typedAlgorithm, boolean expected) throws Exception {
+        // given
+        certificate.setSignatureAlgorithm("SHA256withRSA");
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.SIGNATURE_ALGORITHM.name());
+        condition.setOperator(operator);
+        condition.setValue(typedAlgorithm);
+
+        // when
+        boolean satisfied = certificateTriggerEvaluator
+                .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThat(satisfied).isEqualTo(expected);
     }
 
     @Test
@@ -708,6 +867,69 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         // when
         boolean matches = certificateTriggerEvaluator
                 .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThat(matches).isEqualTo(expectedMatch);
+    }
+
+    @ParameterizedTest
+    @MethodSource("keyUsageConditionCases")
+    void evaluatesKeyUsageOfACertificateRequest_whenConditionUsesCodes(FilterConditionOperator operator,
+            List<CertificateKeyUsage> requestedKeyUsages, boolean expectedMatch) throws Exception {
+        // given
+        var presentKeyUsages = EnumSet
+                .of(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.KEY_ENCIPHERMENT,
+                        CertificateKeyUsage.KEY_AGREEMENT);
+        X509CertificateRequestEntity request = aCertificateRequest().build();
+        request.setKeyUsage(BitMaskEnum.convertSetToBitMask(presentKeyUsages));
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.CERT_REQUEST_KEY_USAGE.name());
+        condition.setOperator(operator);
+        condition.setValue(requestedKeyUsages.stream().map(CertificateKeyUsage::getCode).toList());
+
+        // when
+        boolean matches = certificateRequestTriggerEvaluator
+                .evaluateConditionItem(condition, request, Resource.CERTIFICATE_REQUEST);
+
+        // then
+        assertThat(matches).isEqualTo(expectedMatch);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"EMPTY, true", "NOT_EMPTY, false"})
+    void evaluatesEmptiness_whenTheCertificateRequestAsksForNoKeyUsage(FilterConditionOperator operator,
+            boolean expectedMatch) throws Exception {
+        // given
+        var noKeyUsage = 0;
+        X509CertificateRequestEntity request = aCertificateRequest().build();
+        request.setKeyUsage(noKeyUsage);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.CERT_REQUEST_KEY_USAGE.name());
+        condition.setOperator(operator);
+
+        // when
+        boolean matches = certificateRequestTriggerEvaluator
+                .evaluateConditionItem(condition, request, Resource.CERTIFICATE_REQUEST);
+
+        // then
+        assertThat(matches).isEqualTo(expectedMatch);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"EMPTY, false", "NOT_EMPTY, true"})
+    void evaluatesEmptiness_whenTheCertificateRequestAsksForAKeyUsage(FilterConditionOperator operator,
+            boolean expectedMatch) throws Exception {
+        // given
+        var requestedKeyUsage = CertificateKeyUsage.DIGITAL_SIGNATURE;
+        X509CertificateRequestEntity request = aCertificateRequest().build();
+        request.setKeyUsage(requestedKeyUsage.getBit());
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.CERT_REQUEST_KEY_USAGE.name());
+        condition.setOperator(operator);
+
+        // when
+        boolean matches = certificateRequestTriggerEvaluator
+                .evaluateConditionItem(condition, request, Resource.CERTIFICATE_REQUEST);
 
         // then
         assertThat(matches).isEqualTo(expectedMatch);
@@ -1724,7 +1946,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         group2.setName("groupName2");
         group2 = groupRepository.save(group2);
         executionItem.setData(List.of(group.getUuid().toString(), group2.getUuid().toString()));
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<UUID> groupUuids = associationService.getGroupUuids(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertEquals(2, groupUuids.size());
@@ -1747,7 +1969,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
                         .get(WireMock.urlPathMatching("/auth/users/[^/]+"))
                         .willReturn(WireMock.okJson("{ \"username\": \"ownerName\"}")));
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         NameAndUuidDto owner = associationService.getOwner(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertNotNull(owner);
@@ -1795,7 +2017,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
 
         CertificateDetail certificateDetailDto = certificateService.getCertificate(certificate.getSecuredUuid());
         Assertions.assertNotNull(certificate);
@@ -1817,19 +2039,19 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setFieldSource(FilterFieldSource.CUSTOM);
         executionItem.setFieldIdentifier("custom|STRING");
         executionItem.setData(List.of(linkedHashSet));
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
         List<ResponseAttribute> responseAttributes = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertEquals(1, ((ResponseAttributeV3) responseAttributes.getFirst()).getContent().size());
 
         executionItem.setData(null);
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
         responseAttributes = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertTrue(responseAttributes.isEmpty());
 
         executionItem.setData(List.of());
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
         responseAttributes = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
         Assertions.assertTrue(responseAttributes.isEmpty());
@@ -1853,8 +2075,34 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
         Assertions.assertEquals(0, triggerHistory.getRecords().size());
+    }
+
+    @Test
+    void carriesTheEventTimestamp_whenTriggerSendsANotification() throws Exception {
+        // given
+        NotificationProfileRequestDto requestDto = new NotificationProfileRequestDto();
+        requestDto.setName("EventTimestampProfile");
+        requestDto.setRecipientType(RecipientType.NONE);
+        requestDto.setInternalNotification(true);
+        NotificationProfileDetailDto profile = notificationProfileService.createNotificationProfile(requestDto);
+        execution.setType(ExecutionType.SEND_NOTIFICATION);
+        executionRepository.save(execution);
+        executionItem.setNotificationProfileUuid(UUID.fromString(profile.getUuid()));
+        executionItemRepository.save(executionItem);
+        TriggerHistory triggerHistory = triggerService
+                .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
+        var eventTimestamp = OffsetDateTime.parse("2026-12-07T10:00:00Z");
+
+        // when
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, eventTimestamp);
+
+        // then
+        assertThat(applicationEvents.stream(NotificationMessage.class))
+                .singleElement()
+                .extracting(NotificationMessage::getEventTimestamp)
+                .isEqualTo(eventTimestamp);
     }
 
     @Test
@@ -1892,7 +2140,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setSourceFieldIdentifier("metaSource|STRING");
         executionItem.setData(null);
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -1951,7 +2199,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
 
         Assertions.assertEquals(1, triggerHistory.getRecords().size(), "the rejected mapping is recorded");
         ResponseAttributeV3 stored = (ResponseAttributeV3) attributeEngine
@@ -1990,7 +2238,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setSourceFieldIdentifier("customSource|STRING");
         executionItem.setData(null);
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -2020,7 +2268,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), null, certificate.getUuid(), null, null, Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, triggerHistory, certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -2068,7 +2316,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setSourceFieldIdentifier("dataSource|STRING");
         executionItem.setData(null);
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -2120,7 +2368,7 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         executionItem.setSourceFieldIdentifier("dataSourceV2|STRING");
         executionItem.setData(null);
 
-        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null);
+        certificateTriggerEvaluator.performActions(trigger, new TriggerHistory(), certificate, null, null);
 
         List<ResponseAttribute> result = attributeEngine
                 .getObjectCustomAttributesContent(Resource.CERTIFICATE, certificate.getUuid());
@@ -2132,7 +2380,149 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         Assertions.assertEquals("dataValueV2", attr.getContent().getFirst().getData().toString());
     }
 
+    @Test
+    void matchesTrustedForThePlatform_whenTheCertificateIsTrustedForThePlatform() {
+        // given
+        trustedCertificateWriter.insert(certificate, false, true, TrustedCertificatePlatformState.APPLIED);
+        ConditionItem trustedForPlatform = aTrustedForCondition(FilterConditionOperator.EQUALS,
+                TrustedCertificatePurpose.PLATFORM);
+
+        // when
+        boolean matched = evaluateOnStoredCertificate(trustedForPlatform, certificate.getUuid());
+
+        // then
+        assertThat(matched).isTrue();
+    }
+
+    @Test
+    void doesNotMatchTrustedForThePlatform_whenTheCertificateIsNotTrusted() {
+        // given — the certificate every test starts with has no trust row
+        ConditionItem trustedForPlatform = aTrustedForCondition(FilterConditionOperator.EQUALS,
+                TrustedCertificatePurpose.PLATFORM);
+
+        // when
+        boolean matched = evaluateOnStoredCertificate(trustedForPlatform, certificate.getUuid());
+
+        // then
+        assertThat(matched).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, NOT_EMPTY, true", "true, EMPTY, false", "false, NOT_EMPTY, false", "false, EMPTY, true"})
+    void answersWhetherTheCertificateIsTrustedAtAll_whenTheConditionAsksForAnyPurpose(boolean trusted,
+            FilterConditionOperator operator, boolean expected) {
+        // given
+        if (trusted) {
+            trustedCertificateWriter.insert(certificate, false, true, TrustedCertificatePlatformState.APPLIED);
+        }
+        ConditionItem anyPurpose = new ConditionItem();
+        anyPurpose.setFieldSource(FilterFieldSource.PROPERTY);
+        anyPurpose.setFieldIdentifier(FilterField.TRUSTED_FOR.name());
+        anyPurpose.setOperator(operator);
+
+        // when
+        boolean matched = evaluateOnStoredCertificate(anyPurpose, certificate.getUuid());
+
+        // then
+        assertThat(matched).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "CONTAINS, false",
+            "NOT_CONTAINS, true",
+            "EQUALS, false",
+            "NOT_EQUALS, true",
+            "EMPTY, true",
+            "NOT_EMPTY, false"})
+    void answersAsTheSearchDoes_whenTheCertificateHasNoTrustRow(FilterConditionOperator operator, boolean expected) {
+        // given — the certificate every test starts with has no trust row
+        ConditionItem validation = aTrustedForCondition(operator, TrustedCertificatePurpose.VALIDATION);
+
+        // when
+        boolean matched = evaluateOnStoredCertificate(validation, certificate.getUuid());
+
+        // then
+        assertThat(matched).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "CONTAINS, false",
+            "NOT_CONTAINS, true",
+            "EQUALS, false",
+            "NOT_EQUALS, true",
+            "EMPTY, true",
+            "NOT_EMPTY, false"})
+    void answersAsForNoPurpose_whenThePlatformRemovalIsPending(FilterConditionOperator operator, boolean expected) {
+        // given
+        TrustedCertificate row = trustedCertificateWriter
+                .insert(certificate, false, true, TrustedCertificatePlatformState.APPLIED);
+        trustedCertificateWriter.markRemovalPending(row.getUuid());
+        ConditionItem platform = aTrustedForCondition(operator, TrustedCertificatePurpose.PLATFORM);
+
+        // when
+        boolean matched = evaluateOnStoredCertificate(platform, certificate.getUuid());
+
+        // then
+        assertThat(matched).isEqualTo(expected);
+    }
+
+    @Test
+    void matchesNotContainsValidation_whenACvcCertificateIsEvaluated() {
+        // given
+        UUID cvcCertificateUuid = certificateRepository.save(aCvcCertificate()).getUuid();
+        ConditionItem notTrustedForValidation = aTrustedForCondition(FilterConditionOperator.NOT_CONTAINS,
+                TrustedCertificatePurpose.VALIDATION);
+
+        // when
+        boolean matched = evaluateOnStoredCertificate(notTrustedForValidation, cvcCertificateUuid);
+
+        // then
+        assertThat(matched).isTrue();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static ConditionItem aTrustedForCondition(FilterConditionOperator operator,
+            TrustedCertificatePurpose purpose) {
+        ConditionItem trustedFor = new ConditionItem();
+        trustedFor.setFieldSource(FilterFieldSource.PROPERTY);
+        trustedFor.setFieldIdentifier(FilterField.TRUSTED_FOR.name());
+        trustedFor.setOperator(operator);
+        trustedFor.setValue(List.of(purpose.getCode()));
+        return trustedFor;
+    }
+
+    /**
+     * Evaluates the condition on the certificate as a rule meets it: loaded in a transaction, so the trust row behind
+     * "Trusted for" is read through the certificate's lazy association.
+     */
+    private boolean evaluateOnStoredCertificate(ConditionItem conditionItem, UUID certificateUuid) {
+        Boolean matched = new TransactionTemplate(transactionManager).execute(status -> {
+            Certificate stored = certificateRepository.findById(certificateUuid).orElseThrow();
+            try {
+                return certificateTriggerEvaluator.evaluateConditionItem(conditionItem, stored, Resource.CERTIFICATE);
+            } catch (RuleException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        return Boolean.TRUE.equals(matched);
+    }
+
+    private static CvcCertificateEntity aCvcCertificate() {
+        CvcCertificateEntity cvc = new CvcCertificateEntity();
+        cvc.setFingerprint(UUID.randomUUID().toString());
+        cvc.setHolderReference("SEILMTERM00001");
+        cvc.setAuthorityReference("SEILMDV00001");
+        cvc.setRole("terminal");
+        cvc.setTerminalType("0.4.0.127.0.7.3.1.2.2");
+        cvc.setAccessRights("03");
+        cvc
+                .applyValidity(new Validity(Instant.parse("2026-01-15T00:00:00Z"),
+                        Instant.parse("2026-04-14T00:00:00Z"), ValidityPrecision.DATE));
+        return cvc;
+    }
 
     private static Stream<Arguments> keyUsageConditionCases() {
         return Stream

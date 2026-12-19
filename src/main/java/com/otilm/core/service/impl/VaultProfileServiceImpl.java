@@ -37,10 +37,12 @@ import com.otilm.core.enums.FilterField;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.CommentInternalService;
+import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.VaultProfileExternalService;
 import com.otilm.core.service.VaultProfileInternalService;
 import com.otilm.core.service.v2.ConnectorExternalService;
@@ -55,6 +57,7 @@ import jakarta.persistence.criteria.Root;
 import jakarta.transaction.Transactional;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.apache.commons.lang3.function.TriFunction;
@@ -83,6 +86,12 @@ public class VaultProfileServiceImpl implements VaultProfileExternalService, Vau
 
     private CommentInternalService commentService;
     private ComplianceProfileAssociationWriter complianceProfileAssociationWriter;
+    private ResourceInternalService resourceService;
+
+    @Autowired
+    public void setResourceService(ResourceInternalService resourceService) {
+        this.resourceService = resourceService;
+    }
 
     @Autowired
     public void setCommentService(CommentInternalService commentService) {
@@ -340,12 +349,15 @@ public class VaultProfileServiceImpl implements VaultProfileExternalService, Vau
                 .getResourceSearchableFields(Resource.VAULT_PROFILE, false);
         List<SearchFieldDataDto> fields = new ArrayList<>(List
                 .of(SearchHelper.prepareSearch(FilterField.VAULT_PROFILE_NAME),
-                        SearchHelper
-                                .prepareSearch(FilterField.VAULT_PROFILE_VAULT_INSTANCE,
-                                        vaultInstanceRepository.findAllNames())));
+                        resourceService.prepareFieldResourceSearch(FilterField.VAULT_PROFILE_VAULT_INSTANCE)));
         fields.sort(new SearchFieldDataComparator());
         searchFieldDataByGroupDtos.add(new SearchFieldDataByGroupDto(fields, FilterFieldSource.PROPERTY));
         return searchFieldDataByGroupDtos;
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional.of(new ListingParent(Resource.VAULT, ResourceAction.LIST, VaultProfile_.VAULT_INSTANCE_UUID));
     }
 
     @Override

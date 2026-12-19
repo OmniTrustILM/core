@@ -1,15 +1,20 @@
 package com.otilm.core.integration.repository;
 
+import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.est.EstProfile;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
+import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.dao.repository.est.EstProfileRepository;
+import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.sql.SQLException;
+import java.util.Base64;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -23,6 +28,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import static com.otilm.core.util.CvcFixtures.read;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.EstProfileBuilder.anEstProfile;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,6 +47,7 @@ public class PessimisticLockITest extends BaseSpringBootTest {
             .of("CertificateRepository#findAndLockWithAssociationsByUuid",
                     "CertificateBaseRepository#findAndLockWithAssociationsByUuid",
                     "X509CertificateRepository#findAndLockWithAssociationsByUuid",
+                    "CvcCertificateRepository#findAndLockWithAssociationsByUuid",
                     "CryptographicKeyRepository#findForUpdateByUuid", "RaProfileRepository#findWithLockByUuid",
                     "RaProfileRepository#findWithLockByEstProfileUuid");
 
@@ -52,6 +59,15 @@ public class PessimisticLockITest extends BaseSpringBootTest {
 
     @Autowired
     private X509CertificateRepository x509CertificateRepository;
+
+    @Autowired
+    private CvcCertificateRepository cvcCertificateRepository;
+
+    @Autowired
+    private CertificateUploadService certificateUploadService;
+
+    @Autowired
+    private CvcCertificateTypeHandler cvcCertificateTypeHandler;
 
     @Autowired
     private CryptographicKeyRepository cryptographicKeyRepository;
@@ -87,6 +103,25 @@ public class PessimisticLockITest extends BaseSpringBootTest {
 
         // when
         Runnable findForUpdate = () -> x509CertificateRepository.findAndLockWithAssociationsByUuid(uuid).orElseThrow();
+
+        // then
+        assertRowLockedWhile("certificate", uuid, findForUpdate);
+    }
+
+    @Test
+    void locksTheCertificateRow_whenFindingItForUpdateThroughTheCvcRepository() throws Exception {
+        // given
+        byte[] sample = read("cvca.cvc-der");
+        certificateUploadService.upload(Base64.getEncoder().encodeToString(sample), List.of(), true);
+        String fingerprint = cvcCertificateTypeHandler
+                .parseCertificate(sample)
+                .orElseThrow()
+                .properties()
+                .fingerprint();
+        UUID uuid = certificateRepository.findByFingerprint(fingerprint).orElseThrow().getUuid();
+
+        // when
+        Runnable findForUpdate = () -> cvcCertificateRepository.findAndLockWithAssociationsByUuid(uuid).orElseThrow();
 
         // then
         assertRowLockedWhile("certificate", uuid, findForUpdate);

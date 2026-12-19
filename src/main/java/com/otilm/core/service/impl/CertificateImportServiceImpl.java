@@ -28,6 +28,8 @@ import com.otilm.core.container.ContainerReader;
 import com.otilm.core.container.EntryReference;
 import com.otilm.core.container.KeyEntry;
 import com.otilm.core.container.SigningRequestEntry;
+import com.otilm.core.container.TypedCertificateEntry;
+import com.otilm.core.container.TypedRequestEntry;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.logging.LoggingHelper;
@@ -160,7 +162,7 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
                 if (selections.stream().anyMatch(Selection::registersCertificates)) {
                     authorizationEnforcer.enforce(Resource.CERTIFICATE, ResourceAction.CREATE);
                 }
-                Context context = new Context(request.getPassphrase(), request.getCustomAttributes(),
+                Context context = new Context(file, request.getPassphrase(), request.getCustomAttributes(),
                         requireProfiles(selections));
                 return responseOf(context, selections);
             } finally {
@@ -196,7 +198,7 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
         String reference = requested.getEntryReference();
         ContainerEntry entry = container.entry(reference).orElseThrow(() -> notHeld(reference));
         CertificateEntryKeyDestinationDto destination = requested.getKeyDestination();
-        if (entry instanceof SigningRequestEntry) {
+        if (entry instanceof SigningRequestEntry || entry instanceof TypedRequestEntry) {
             throw refusal(SIGNING_REQUEST, reference);
         }
         if (!(entry instanceof KeyEntry key)) {
@@ -322,6 +324,12 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
         if (selection.entry() instanceof KeyEntry key) {
             return key.leaf() == null ? null : registeredChain(key, context.certificateCustomAttributes());
         }
+        if (selection.entry() instanceof TypedCertificateEntry typed) {
+            // Such an entry is the whole file, so the file is uploaded as it is: the upload then reads what the
+            // handler read here, and arrives at the same fingerprint.
+            return registered(context.file(), typed.certificate().properties().fingerprint(),
+                    context.certificateCustomAttributes());
+        }
         CertificateEntry certificate = (CertificateEntry) selection.entry();
         return registered(certificate.certificate(), context.certificateCustomAttributes());
     }
@@ -376,22 +384,32 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
     }
 
     /**
+     * The X.509 certificate as the inventory holds it, uploaded as its DER and found by the fingerprint of that DER.
+     */
+    private Registered registered(X509CertificateHolder certificate, List<RequestAttribute> customAttributes)
+            throws CertificateException, IOException {
+        byte[] der = certificate.getEncoded();
+        return registered(der, EntryReference.of(der), customAttributes);
+    }
+
+    /**
      * The certificate as the inventory holds it: one already there is left as it is, custom attributes and all, and any
      * other is registered through the synchronous upload. The upload checks that the certificate is not there before it
      * inserts it, so another request registering it at the same time makes the upload fail on the unique fingerprint;
      * the certificate is then the one that request registered. A failure with no such certificate stands, as do the
      * upload's refusal of the certificate and a denial of permission, which no other request explains.
+     *
+     * @param encoded the certificate as it is uploaded
+     * @param fingerprint the fingerprint the inventory holds the certificate under
      */
-    private Registered registered(X509CertificateHolder certificate, List<RequestAttribute> customAttributes)
-            throws CertificateException, IOException {
-        byte[] der = certificate.getEncoded();
-        String fingerprint = EntryReference.of(der);
+    private Registered registered(byte[] encoded, String fingerprint, List<RequestAttribute> customAttributes)
+            throws CertificateException {
         Optional<Registered> existing = inventoried(fingerprint, ImportOutcome.EXISTING);
         if (existing.isPresent()) {
             return existing.get();
         }
         try {
-            certificateUploadService.upload(Base64.getEncoder().encodeToString(der), customAttributes, true);
+            certificateUploadService.upload(Base64.getEncoder().encodeToString(encoded), customAttributes, true);
         } catch (AlreadyExistException registeredMeanwhile) {
             // Another request registered the certificate since it was looked up.
             return inventoried(fingerprint, ImportOutcome.EXISTING)
@@ -503,7 +521,8 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
 
         /** Whether importing the entry registers a certificate: a certificate, or a key with its leaf. */
         boolean registersCertificates() {
-            return entry instanceof CertificateEntry || (entry instanceof KeyEntry key && key.leaf() != null);
+            return entry instanceof CertificateEntry || entry instanceof TypedCertificateEntry
+                    || (entry instanceof KeyEntry key && key.leaf() != null);
         }
     }
 
@@ -529,11 +548,14 @@ public class CertificateImportServiceImpl implements CertificateImportExternalSe
     /**
      * What the entries share.
      *
+     * @param file the uploaded file, which is the certificate itself when its entry is of a type other than X.509
      * @param passphrase the passphrase that opens the file, or {@code null}
      * @param certificateCustomAttributes the custom attributes of the certificates registered, or {@code null}
      * @param profiles the destination profiles of the entries, by UUID
      */
-    private record Context(Passphrase passphrase, List<RequestAttribute> certificateCustomAttributes,
+    // S6218: nothing compares, hashes or prints the context; it only carries what the entries share.
+    @SuppressWarnings("java:S6218")
+    private record Context(byte[] file, Passphrase passphrase, List<RequestAttribute> certificateCustomAttributes,
             Map<UUID, TokenProfileFullModel> profiles) {
     }
 }

@@ -3,15 +3,17 @@ package com.otilm.core.service.handler;
 import com.otilm.api.model.client.cryptography.key.KeyRequestType;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CryptographicKey;
+import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /**
  * Whether a certificate can be downloaded with its private key, for showing. A certificate without content, not issued
- * yet, is unavailable. Otherwise the key's token profile is read for what it exports from the recorded answer only,
- * without ever asking its connector. A profile whose answer is not recorded yet shows as available: the download asks
- * the connector, records its answer, and refuses a key the profile does not export.
+ * yet, is unavailable, and so is one that is not X.509, which a PKCS#12 keystore cannot hold. Otherwise the key's token
+ * profile is read for what it exports from the recorded answer only, without ever asking its connector. A profile whose
+ * answer is not recorded yet shows as available: the download asks the connector, records its answer, and refuses a key
+ * the profile does not export.
  */
 @Component
 public class KeystoreAvailability {
@@ -32,7 +34,7 @@ public class KeystoreAvailability {
      * @return whether a keystore download of the certificate can succeed, the caller's permissions aside
      */
     public boolean of(Certificate certificate) {
-        if (certificate.getCertificateContent() == null) {
+        if (certificate.getCertificateContent() == null || X509CertificateEntity.fromOrNull(certificate) == null) {
             return false;
         }
         return CertificateKeyPair

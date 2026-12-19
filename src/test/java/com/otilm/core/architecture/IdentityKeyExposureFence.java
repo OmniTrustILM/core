@@ -189,6 +189,9 @@ final class IdentityKeyExposureFence {
     static final Map<String, Pattern> SOURCE_ALLOWLIST = Map
             .ofEntries(storedValue("src/main/java/com/otilm/core/dao/entity/cbom/CryptoAsset.java"),
                     storedValue("src/main/java/com/otilm/core/dao/entity/cbom/CryptoAssetAlias.java"),
+                    storedValue("src/main/java/com/otilm/core/dao/entity/cbom/CryptoAssetRevisionEvidence.java"),
+                    storedValue(
+                            "src/main/java/com/otilm/core/dao/repository/cbom/CryptoAssetRevisionEvidenceRepository.java"),
                     storedValue("src/main/java/com/otilm/core/dao/repository/cbom/CryptoAssetRepository.java"),
                     storedValue("src/main/java/com/otilm/core/dao/repository/cbom/CryptoAssetAliasRepository.java"),
                     storedValue("src/main/java/com/otilm/core/service/writer/cbom/CryptoAssetWriter.java"),

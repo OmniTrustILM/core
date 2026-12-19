@@ -21,7 +21,7 @@ public final class AutoRenewalModeResolver {
 
     public static final String NO_KEY = "no key-generating location holds the certificate and the platform does not "
             + "hold its private key";
-    public static final String RENEWAL_NOT_SUPPORTED = "the certificate type does not support renewal";
+    public static final String RENEWAL_NOT_SUPPORTED = "the certificate type does not support automatic renewal";
     public static final String NO_STORED_REQUEST = "no stored certificate request";
 
     private AutoRenewalModeResolver() {

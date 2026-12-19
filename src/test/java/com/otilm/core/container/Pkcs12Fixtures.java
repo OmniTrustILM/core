@@ -175,7 +175,7 @@ public final class Pkcs12Fixtures {
     /** A reader as {@link #reader()} makes it, whose keys the normalizer given describes. */
     static ContainerReader reader(KeyNormalizer normalizer) {
         return new ContainerReader(List.of(new Pkcs12Format(), new PemFormat(), new DerFormat()),
-                new ContainerAssembler(normalizer));
+                new ContainerAssembler(normalizer), ContainerFixtures.typedEntryReaderWithNoHandlers());
     }
 
     /** The file with the safes given after its own, and without its MAC, which would no longer verify. */

@@ -90,6 +90,7 @@ import com.otilm.core.tasks.CryptoAssetPqcSweepTask;
 import com.otilm.core.tasks.DiscoveryCertificateTask;
 import com.otilm.core.tasks.ScheduledJobInfo;
 import com.otilm.core.tasks.SystemScheduledJobs;
+import com.otilm.core.tasks.TrustedCertificateReconcileTask;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
@@ -107,6 +108,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class SchedulerServiceITest extends BaseSpringBootTest {
 
@@ -503,28 +505,28 @@ class SchedulerServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testSystemScheduledJobsRegistration() throws SchedulerException {
+    void registersEverySystemJob_whenTheApplicationStarts() throws Exception {
+        // given
         schedulerMock
                 .stubFor(WireMock.post(WireMock.urlPathMatching("/v1/scheduler/create")).willReturn(WireMock.ok()));
-
         SystemScheduledJobs systemScheduledJobs = new SystemScheduledJobs();
         systemScheduledJobs.setSchedulerService(schedulerInternalService);
 
+        // when
         systemScheduledJobs.registerJobs();
 
-        // Registration runs during context refresh at boot; it does not read the scheduler's list.
+        // then — registration runs during context refresh at boot; it does not read the scheduler's list
         schedulerMock.verify(0, WireMock.getRequestedFor(WireMock.urlPathEqualTo("/v1/scheduler/list")));
         ScheduledJobsResponseDto jobs = schedulerService
                 .listScheduledJobs(SecurityFilter.create(), new PaginationRequestDto());
-
-        Assertions.assertEquals(6, jobs.getScheduledJobs().size());
-
-        List<String> jobClassNames = jobs.getScheduledJobs().stream().map(ScheduledJobDto::getJobName).toList();
-
-        Assertions.assertTrue(jobClassNames.stream().anyMatch(name -> name.contains(CbomSyncTask.NAME)));
-        Assertions.assertTrue(jobClassNames.stream().anyMatch(name -> name.contains(CbomReconcileTask.NAME)));
-        Assertions.assertTrue(jobClassNames.stream().anyMatch(name -> name.contains(CryptoAssetPqcSweepTask.NAME)));
-        Assertions.assertTrue(jobClassNames.stream().anyMatch(name -> name.contains(CbomSyncSkipRetentionTask.NAME)));
+        List<String> jobNames = jobs.getScheduledJobs().stream().map(ScheduledJobDto::getJobName).toList();
+        assertThat(jobNames)
+                .hasSize(7)
+                .anyMatch(name -> name.contains(CbomSyncTask.NAME))
+                .anyMatch(name -> name.contains(CbomReconcileTask.NAME))
+                .anyMatch(name -> name.contains(CryptoAssetPqcSweepTask.NAME))
+                .anyMatch(name -> name.contains(CbomSyncSkipRetentionTask.NAME))
+                .anyMatch(name -> name.contains(TrustedCertificateReconcileTask.NAME));
     }
 
     @Test

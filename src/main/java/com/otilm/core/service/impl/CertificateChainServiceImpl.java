@@ -1,6 +1,11 @@
 package com.otilm.core.service.impl;
 
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateType;
+import com.otilm.core.certificate.type.CertificateTypeHandler;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
+import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
@@ -8,6 +13,7 @@ import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.CertificateChainService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.CertificateChainWriter;
+import com.otilm.core.util.CaIssuerCheck;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LdapUtils;
 import com.otilm.core.util.OcspUtil;
@@ -22,11 +28,17 @@ import java.security.NoSuchAlgorithmException;
 import java.security.NoSuchProviderException;
 import java.security.SignatureException;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateExpiredException;
 import java.security.cert.CertificateFactory;
+import java.security.cert.CertificateNotYetValidException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
@@ -54,20 +66,27 @@ public class CertificateChainServiceImpl implements CertificateChainService {
     private final X509CertificateRepository x509CertificateRepository;
     private final CertificateChainWriter chainWriter;
     private final CertificateInternalService certificateService;
+    private final CertificateTypeHandlerRegistry typeHandlerRegistry;
 
     @Autowired
     public CertificateChainServiceImpl(CertificateRepository certificateRepository,
             X509CertificateRepository x509CertificateRepository, CertificateChainWriter chainWriter,
-            @Lazy CertificateInternalService certificateService) {
+            @Lazy CertificateInternalService certificateService,
+            @Lazy CertificateTypeHandlerRegistry typeHandlerRegistry) {
         this.certificateRepository = certificateRepository;
         this.x509CertificateRepository = x509CertificateRepository;
         this.chainWriter = chainWriter;
         this.certificateService = certificateService;
+        this.typeHandlerRegistry = typeHandlerRegistry;
     }
 
     @Override
     public void updateCertificateChain(Certificate certificate) throws CertificateException {
         if (certificate.getCertificateContent() == null) {
+            return;
+        }
+        if (certificate.getCertificateType() != CertificateType.X509) {
+            linkIssuerThroughHandler(certificate, new HashSet<>());
             return;
         }
         X509Certificate subCert;
@@ -84,19 +103,14 @@ public class CertificateChainServiceImpl implements CertificateChainService {
         if (isSelfSigned(subCert, certificate.getUuid())) {
             return;
         }
-        boolean issuerInInventory = false;
-        for (Certificate issuer : x509CertificateRepository
-                .findBySubjectDnNormalized(X509CertificateEntity.from(certificate).getIssuerDnNormalized())) {
-            X509Certificate issCert = parseOrNull(issuer.getCertificateContent().getContent());
-            if (issCert != null && verifySignature(subCert, issCert)) {
-                X509CertificateEntity.from(certificate).setIssuerSerialNumber(issuer.getSerialNumber());
-                certificate.setIssuerCertificateUuid(issuer.getUuid());
-                chainWriter.applyIssuerReference(certificate.getUuid(), issuer.getSerialNumber(), issuer.getUuid());
-                issuerInInventory = true;
-                if (issuer.getIssuerCertificateUuid() == null) {
-                    updateCertificateChain(issuer);
-                }
-                break;
+        Certificate issuer = findIssuerInInventory(certificate, subCert);
+        boolean issuerInInventory = issuer != null;
+        if (issuerInInventory) {
+            X509CertificateEntity.from(certificate).setIssuerSerialNumber(issuer.getSerialNumber());
+            certificate.setIssuerCertificateUuid(issuer.getUuid());
+            chainWriter.applyIssuerReference(certificate.getUuid(), issuer.getSerialNumber(), issuer.getUuid());
+            if (issuer.getIssuerCertificateUuid() == null) {
+                updateCertificateChain(issuer);
             }
         }
         if (!issuerInInventory) {
@@ -142,6 +156,9 @@ public class CertificateChainServiceImpl implements CertificateChainService {
 
     @Override
     public boolean completeCertificateChain(Certificate lastCertificate, List<Certificate> certificateChain) {
+        if (lastCertificate.getCertificateType() != CertificateType.X509) {
+            return completeChainThroughHandler(lastCertificate, certificateChain);
+        }
         try {
             X509Certificate x509 = CertificateUtil
                     .parseCertificate(lastCertificate.getCertificateContent().getContent());
@@ -190,12 +207,85 @@ public class CertificateChainServiceImpl implements CertificateChainService {
             } else {
                 // Dangling FK — clear the references and return an incomplete chain.
                 lastCertificate.setIssuerCertificateUuid(null);
-                X509CertificateEntity.from(lastCertificate).setIssuerSerialNumber(null);
-                chainWriter.clearIssuerReference(lastCertificate.getUuid());
+                X509CertificateEntity x509 = X509CertificateEntity.fromOrNull(lastCertificate);
+                if (x509 != null) {
+                    x509.setIssuerSerialNumber(null);
+                    chainWriter.clearIssuerReference(lastCertificate.getUuid());
+                } else {
+                    chainWriter.applyIssuerReference(lastCertificate.getUuid(), null);
+                }
                 break;
             }
         }
         return lastCertificate;
+    }
+
+    /**
+     * Finds the issuer of a certificate of a type other than X.509 among the candidates its handler names and links it,
+     * then does the same for the issuer, unless it is linked already. A candidate counts as the issuer only when its
+     * key verifies the certificate, which also tells apart certificates that share a reference.
+     */
+    private void linkIssuerThroughHandler(Certificate certificate, Set<UUID> visited) {
+        if (!visited.add(certificate.getUuid()) || certificate.getCertificateContent() == null) {
+            return;
+        }
+        Optional<CertificateTypeHandler> handler = typeHandlerRegistry.find(certificate.getCertificateType().getCode());
+        Optional<ParsedCertificate> parsed = handler.flatMap(h -> parsedOrEmpty(h, certificate));
+        if (parsed.isEmpty() || handler.get().isIssuedBy(parsed.get(), parsed.get())) {
+            return;
+        }
+        for (Certificate candidate : handler.get().issuerCandidates(certificate)) {
+            Optional<ParsedCertificate> issuer = parsedOrEmpty(handler.get(), candidate);
+            if (issuer.isPresent() && handler.get().isIssuedBy(parsed.get(), issuer.get())) {
+                // The link is the last write: a linked certificate is never linked again, so one that failed to get its
+                // algorithm after the link would keep none for good.
+                handler.get().signatureAlgorithmOf(issuer.get()).ifPresent(algorithm -> {
+                    certificate.setSignatureAlgorithm(algorithm);
+                    chainWriter.applySignatureAlgorithm(certificate.getUuid(), algorithm);
+                });
+                certificate.setIssuerCertificateUuid(candidate.getUuid());
+                chainWriter.applyIssuerReference(certificate.getUuid(), candidate.getUuid());
+                if (candidate.getIssuerCertificateUuid() == null) {
+                    linkIssuerThroughHandler(candidate, visited);
+                }
+                return;
+            }
+        }
+    }
+
+    private boolean completeChainThroughHandler(Certificate lastCertificate, List<Certificate> certificateChain) {
+        return completeChainThroughHandler(lastCertificate, certificateChain, new HashSet<>());
+    }
+
+    private boolean completeChainThroughHandler(Certificate lastCertificate, List<Certificate> certificateChain,
+            Set<UUID> reached) {
+        Optional<CertificateTypeHandler> handler = typeHandlerRegistry
+                .find(lastCertificate.getCertificateType().getCode());
+        if (handler.isEmpty() || lastCertificate.getCertificateContent() == null
+                || !reached.add(lastCertificate.getUuid())) {
+            return false;
+        }
+        Optional<ParsedCertificate> parsed = parsedOrEmpty(handler.get(), lastCertificate);
+        if (parsed.isPresent() && handler.get().isIssuedBy(parsed.get(), parsed.get())) {
+            return true;
+        }
+        linkIssuerThroughHandler(lastCertificate, new HashSet<>());
+        UUID issuerUuid = lastCertificate.getIssuerCertificateUuid();
+        if (issuerUuid == null || reached.contains(issuerUuid)
+                || certificateChain.stream().anyMatch(c -> issuerUuid.equals(c.getUuid()))) {
+            return false;
+        }
+        return completeChainThroughHandler(constructCertificateChainFromInventory(lastCertificate, certificateChain),
+                certificateChain, reached);
+    }
+
+    private static Optional<ParsedCertificate> parsedOrEmpty(CertificateTypeHandler handler, Certificate certificate) {
+        try {
+            return handler
+                    .parseCertificate(Base64.getDecoder().decode(certificate.getCertificateContent().getContent()));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     private boolean isSelfSigned(Certificate certificate) throws CertificateException {
@@ -219,6 +309,65 @@ public class CertificateChainServiceImpl implements CertificateChainService {
             return CertificateUtil.parseCertificate(content);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /**
+     * The inventory certificate whose key signed the certificate. When the inventory holds several, as after a CA
+     * renewal with the same key, the one the certificate's authority key identifier names goes first, then one that is
+     * not revoked and is valid now, then the first found; null when none signed it.
+     */
+    private Certificate findIssuerInInventory(Certificate certificate, X509Certificate subCert) {
+        Certificate chosen = null;
+        int chosenRank = -1;
+        for (Certificate issuer : x509CertificateRepository
+                .findBySubjectDnNormalized(X509CertificateEntity.from(certificate).getIssuerDnNormalized())) {
+            X509Certificate issCert = signerOrNull(issuer, subCert);
+            if (issCert == null) {
+                continue;
+            }
+            int rank = issuerRank(subCert, issuer, issCert);
+            if (rank == BEST_ISSUER_RANK) {
+                return issuer;
+            }
+            if (rank > chosenRank) {
+                chosen = issuer;
+                chosenRank = rank;
+            }
+        }
+        return chosen;
+    }
+
+    /** The candidate's certificate when it signed the certificate, or null. */
+    private X509Certificate signerOrNull(Certificate candidate, X509Certificate subCert) {
+        if (candidate.getCertificateContent() == null) {
+            // a request or registration that shares the issuer's subject
+            return null;
+        }
+        X509Certificate issCert = parseOrNull(candidate.getCertificateContent().getContent());
+        // a hybrid CA renewed with only another alternative key also verifies the conventional signature
+        if (issCert == null || !verifySignature(subCert, issCert)
+                || !CaIssuerCheck.alternativeSignatureMatches(subCert, issCert)) {
+            return null;
+        }
+        return issCert;
+    }
+
+    /** The rank of an issuer that the authority key identifier names, is not revoked and is valid now. */
+    private static final int BEST_ISSUER_RANK = 3;
+
+    private static int issuerRank(X509Certificate subCert, Certificate issuer, X509Certificate issCert) {
+        int named = CaIssuerCheck.namedByAuthorityKeyIdentifier(subCert, issCert) ? 2 : 0;
+        int usable = issuer.getState() != CertificateState.REVOKED && isValidNow(issCert) ? 1 : 0;
+        return named + usable;
+    }
+
+    private static boolean isValidNow(X509Certificate certificate) {
+        try {
+            certificate.checkValidity();
+            return true;
+        } catch (CertificateExpiredException | CertificateNotYetValidException e) {
+            return false;
         }
     }
 

@@ -5,6 +5,7 @@ import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.NotSupportedException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
@@ -342,7 +343,9 @@ public class VaultInstanceServiceImpl implements VaultInstanceExternalService, V
         return attributes;
     }
 
+    // A proxied vault is refused before anything is written, so the caller can still commit the failure it records
     @Override
+    @Transactional(noRollbackFor = NotSupportedException.class)
     public void loadAttributesForSecretOperation(ApiClientConnectorInfo connector, UUID vaultInstanceUuid,
             UUID vaultProfileUuid, SecretOperationRequest secretOperationRequest)
             throws NotFoundException, ConnectorException, AttributeException {

@@ -60,4 +60,8 @@ public class SecurityResourceFilter {
     public boolean areOnlySpecificObjectsAllowed() {
         return areOnlySpecificObjectsAllowed;
     }
+
+    public boolean allowsEveryObject() {
+        return !areOnlySpecificObjectsAllowed && forbiddenObjects.isEmpty();
+    }
 }

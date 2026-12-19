@@ -12,7 +12,10 @@ import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.cbom.asset.AssetRowKeys;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
+import com.otilm.core.cbom.asset.identity.CbomAssetExtractor;
 import com.otilm.core.cbom.asset.identity.IdentityRuleset;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection;
+import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection.Observation;
 import com.otilm.core.cbom.ingest.CbomAssetDetachService;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
 import com.otilm.core.cbom.ingest.CbomIngestTestFixtures;
@@ -34,12 +37,14 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.evaluator.CryptoAssetTriggerEvaluator;
 import com.otilm.core.model.cbom.CbomIngestFindingKind;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.service.CbomExternalService;
 import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
 import com.otilm.core.service.writer.cbom.CbomTombstoneWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -51,10 +56,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -113,6 +120,9 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     private CryptoAssetSourceWriter sourceWriter;
 
     @Autowired
+    private CbomAssetExtractor assetExtractor;
+
+    @Autowired
     private CryptoAssetAliasWriter aliasWriter;
 
     @Autowired
@@ -159,9 +169,9 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     @Test
     void onlyTheFirstSyncedStateTransitionCanPublishTheCbomEvent() {
         try (var events = new CommittedEventCapture(applicationContext)) {
-            assertThat(syncStateWriter.markSynced(UUID.randomUUID(), NOW)).isZero();
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW)).isEqualTo(1);
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW.plusMinutes(1))).isZero();
+            assertThat(syncStateWriter.markSynced(UUID.randomUUID(), NOW, Set.of())).isZero();
+            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isEqualTo(1);
+            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW.plusMinutes(1), Set.of())).isZero();
 
             assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).singleElement().satisfies(message -> {
                 assertThat(message.getResource()).isEqualTo(Resource.CBOM);
@@ -174,12 +184,50 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     }
 
     @Test
+    void completesRetry_whenAStaleSourceCoexistsWithTheWrittenSource() {
+        // given
+        UUID stale = upsert(rsa2048(), null);
+        sourceWriter.upsertSource(stale, leanCbom.getUuid(), Map.of(), List.of(), NOW.minusMinutes(1));
+        syncStateWriter.markFailed(leanCbom.getUuid(), "an earlier attempt stopped after writing a source");
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingestService
+                .ingest(leanCbom.getUuid(), CbomIngestTestFixtures.algorithmDocument("AES-256"), NOW, POLICY);
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(cbom(leanCbom.getUuid()).getAssetSyncState()).isEqualTo(CbomAssetSyncState.SYNCED);
+        assertThat(sourceRepository.findAssetUuidsByCbomUuid(leanCbom.getUuid()))
+                .containsExactlyInAnyOrder(stale, assetNamed("aes-256"));
+    }
+
+    @Test
+    void leavesSyncRetryable_whenAStaleSourceMasksAMissingWrittenSource() {
+        // given
+        UUID stale = upsert(rsa2048(), null);
+        UUID written = upsert(algorithm("DSA", "2048"), null);
+        sourceWriter.upsertSource(stale, leanCbom.getUuid(), Map.of(), List.of(), NOW.minusMinutes(1));
+        sourceWriter.upsertSource(written, richCbom.getUuid(), Map.of(), List.of(), NOW);
+        syncStateWriter.markInProgress(leanCbom.getUuid());
+
+        try (var events = new CommittedEventCapture(applicationContext)) {
+            // when
+            int transitioned = syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of(written));
+
+            // then
+            assertThat(transitioned).isZero();
+            assertThat(cbom(leanCbom.getUuid()).getAssetSyncState()).isEqualTo(CbomAssetSyncState.IN_PROGRESS);
+            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
+        }
+    }
+
+    @Test
     void aVersionCannotAnnounceSyncAfterANewerVersionAlreadySynced() {
         Cbom newer = cbom(leanCbom.getSerialNumber(), leanCbom.getVersion() + 1);
         try (var events = new CommittedEventCapture(applicationContext)) {
-            assertThat(syncStateWriter.markSynced(newer.getUuid(), NOW)).isEqualTo(1);
+            assertThat(syncStateWriter.markSynced(newer.getUuid(), NOW, Set.of())).isEqualTo(1);
 
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW)).isZero();
+            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isZero();
             assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
                     .extracting(message -> message.getObjectUuid())
                     .containsExactly(newer.getUuid());
@@ -192,7 +240,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     void aRolledBackCbomSyncCanPublishOnlyWhenItsRetryCommits() {
         try (var events = new CommittedEventCapture(applicationContext)) {
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW)).isEqualTo(1);
+                assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isEqualTo(1);
                 assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
                 status.setRollbackOnly();
             });
@@ -201,7 +249,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                     .isEqualTo(CbomAssetSyncState.PENDING);
             assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
 
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW)).isEqualTo(1);
+            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isEqualTo(1);
             assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
                     .extracting(message -> message.getObjectUuid())
                     .containsExactly(leanCbom.getUuid());
@@ -216,7 +264,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         try (var events = new CommittedEventCapture(applicationContext);
                 var workers = Executors.newFixedThreadPool(2)) {
             var newerResult = workers.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-                int transitioned = syncStateWriter.markSynced(newer.getUuid(), NOW);
+                int transitioned = syncStateWriter.markSynced(newer.getUuid(), NOW, Set.of());
                 newerWritten.countDown();
                 await().atMost(10, TimeUnit.SECONDS).until(() -> commitNewer.getCount() == 0);
                 return transitioned;
@@ -226,7 +274,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                 assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
                 var olderResult = workers
                         .submit(() -> new TransactionTemplate(transactionManager)
-                                .execute(status -> syncStateWriter.markSynced(leanCbom.getUuid(), NOW)));
+                                .execute(status -> syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())));
                 await()
                         .atMost(10, TimeUnit.SECONDS)
                         .until(() -> olderResult.isDone() || Boolean.TRUE
@@ -254,10 +302,10 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     void supersededAndWithdrawnCbomsDoNotAnnounceAnIngest() {
         try (var events = new CommittedEventCapture(applicationContext)) {
             assertThat(syncStateWriter.markSuperseded(leanCbom.getUuid())).isEqualTo(1);
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW)).isZero();
+            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isZero();
             assertThat(syncStateWriter.markInProgress(richCbom.getUuid())).isEqualTo(1);
             assertThat(syncStateWriter.markWithdrawnButNotDeleted(richCbom.getUuid())).isEqualTo(1);
-            assertThat(syncStateWriter.markSynced(richCbom.getUuid(), NOW)).isZero();
+            assertThat(syncStateWriter.markSynced(richCbom.getUuid(), NOW, Set.of())).isZero();
 
             assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
         }
@@ -266,12 +314,12 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     @Test
     void recoveryAfterWithdrawalDoesNotPublishASecondCbomSync() {
         try (var events = new CommittedEventCapture(applicationContext)) {
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW)).isEqualTo(1);
+            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isEqualTo(1);
             assertThat(syncStateWriter.markWithdrawnButNotDeleted(leanCbom.getUuid())).isEqualTo(1);
             assertThat(syncStateWriter.markInProgress(leanCbom.getUuid())).isEqualTo(1);
 
             OffsetDateTime recoveredAt = NOW.plusMinutes(1);
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), recoveredAt)).isEqualTo(1);
+            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), recoveredAt, Set.of())).isEqualTo(1);
 
             assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
                     .extracting(message -> message.getObjectUuid())
@@ -379,6 +427,68 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     }
 
     // ---- the merge and its provenance pointer ----
+
+    @Test
+    void projectsDistinctTextualCertificateFacts_whenRetainedSourcePayloadsDiffer() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        Cbom malformed = cbom("urn:uuid:malformed-certificate-facts", 1);
+        CertificateFactFields textual = new CertificateFactFields("CN=\"example\"", "CN=issuer", "00A1",
+                "2026-09-01T10:00:00Z", "2027-09-01T10:00:00Z", false, false);
+        Map<String, Object> certificate = Map
+                .of("subjectName", textual.subjectName(), "issuerName", textual.issuerName(), "serialNumber",
+                        textual.serialNumber(), "notValidBefore", textual.notValidBefore(), "notValidAfter",
+                        textual.notValidAfter());
+        Map<String, Object> nonTextFacts = Map
+                .of("subjectName", List.of(textual.subjectName()), "issuerName", Map.of("name", textual.issuerName()),
+                        "serialNumber", 161, "notValidBefore", true);
+        sourceWriter
+                .upsertSource(assetUuid, leanCbom.getUuid(), Map.of("certificateProperties", certificate), List.of(),
+                        NOW);
+        sourceWriter
+                .upsertSource(assetUuid, richCbom.getUuid(),
+                        Map.of("certificateProperties", certificate, "unrelatedData", List.of("different payload")),
+                        List.of(), NOW);
+        sourceWriter
+                .upsertSource(assetUuid, malformed.getUuid(), Map.of("certificateProperties", nonTextFacts), List.of(),
+                        NOW);
+
+        // when
+        List<CertificateFactFields> facts = sourceRepository.findCertificateFactsByAssetUuid(assetUuid);
+
+        // then
+        assertThat(facts)
+                .containsExactlyInAnyOrder(textual,
+                        new CertificateFactFields(null, null, null, null, null, false, false));
+    }
+
+    @Test
+    void retainsNewerCertificateFactsAndPayload_whenAnOlderObservationArrivesLater() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID cbomUuid = leanCbom.getUuid();
+        String newerSubject = "CN=newer.example";
+        String olderSubject = "CN=older.example";
+        Map<String, Object> newerPayload = Map.of("certificateProperties", Map.of("subjectName", newerSubject));
+        Map<String, Object> olderPayload = Map.of("certificateProperties", Map.of("subjectName", olderSubject));
+        sourceWriter
+                .upsertCertificateSource(assetUuid, cbomUuid, newerPayload, extractCertificateSource(newerSubject),
+                        NOW);
+
+        // when
+        sourceWriter
+                .upsertCertificateSource(assetUuid, cbomUuid, olderPayload, extractCertificateSource(olderSubject),
+                        NOW.minusSeconds(1));
+        List<CertificateFactFields> facts = sourceRepository.findCertificateFactsByAssetUuid(assetUuid);
+        CryptoAssetSource source = source(assetUuid, cbomUuid);
+
+        // then
+        assertThat(facts)
+                .containsExactly(
+                        new CertificateFactFields("2.5.4.3=newer.example", null, null, null, null, true, false));
+        assertThat(source.getOriginalCryptoProperties()).isEqualTo(newerPayload);
+        assertThat(source.getLastSeenAt()).isEqualTo(NOW);
+    }
 
     @Test
     void theMergedPayloadIsTheRichestSourcePayloadAndSaysWhichSourceItCameFrom() {
@@ -1076,7 +1186,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         assertThat(failed.getAssetsSyncedAt()).isNull();
 
         OffsetDateTime syncedAt = OffsetDateTime.now();
-        syncStateWriter.markSynced(leanCbom.getUuid(), syncedAt);
+        syncStateWriter.markSynced(leanCbom.getUuid(), syncedAt, Set.of());
         Cbom synced = cbom(leanCbom.getUuid());
         assertThat(synced.getAssetSyncState()).isEqualTo(CbomAssetSyncState.SYNCED);
         assertThat(synced.getAssetSyncError()).describedAs("a success clears the previous failure").isNull();
@@ -1217,26 +1327,31 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
      * without it the revision that last named an asset would go on sourcing it for ever.
      */
     @Test
-    void theNewVersionOfAUrnTakesTheInventoryFromTheOldOne() {
+    void retainsUnverifiedAssets_whenNewRevisionOmitsThem() {
+        // given
         Cbom first = cbom("urn:uuid:app", 1);
         assertThat(ingestService.ingest(first.getUuid(), twoAlgorithms(), NOW, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         assertThat(assetRepository.count()).isEqualTo(2);
 
         Cbom second = cbom("urn:uuid:app", 2);
-        assertThat(ingestService.ingest(second.getUuid(), oneAlgorithm(), NOW, POLICY))
-                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
 
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = ingestService
+                .ingest(second.getUuid(), oneAlgorithm(), NOW, POLICY);
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         assertThat(sourceRepository.findAssetUuidsByCbomUuid(first.getUuid()))
                 .describedAs("the superseded version sources nothing")
                 .isEmpty();
-        assertThat(assetRepository.findAll())
-                .describedAs("the asset the new version stopped naming is collected, the one it still names is not")
-                .singleElement()
-                .satisfies(surviving -> {
-                    assertThat(surviving.getName()).isEqualTo("aes-256");
-                    assertThat(surviving.getSourceCount()).isEqualTo(1);
-                });
+        assertThat(assetRepository.findAll()).satisfiesExactlyInAnyOrder(current -> {
+            assertThat(current.getName()).isEqualTo("aes-256");
+            assertThat(current.getSourceCount()).isEqualTo(1);
+        }, unverified -> {
+            assertThat(unverified.getName()).isEqualTo("rsa-2048");
+            assertThat(unverified.getSourceCount()).isZero();
+        });
         assertThat(cbom(first.getUuid()).getAssetSyncState())
                 .describedAs("SYNCED here means the row owes no ingest, not that its assets are in the inventory: it "
                         + "sources nothing at all, and the version that superseded it owns what it used to say")
@@ -1556,7 +1671,165 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         assertThat(storedRefs(assetUuid, leanCbom.getUuid())).isEmpty();
     }
 
-    // ---- helpers ----
+    @Test
+    void projectsExactDocument_whenCurrentRevisionIsReoffered() {
+        // given
+        UUID cbomUuid = leanCbom.getUuid();
+        String endpoint = "tcp://observed.test:8443";
+        Map<String, Object> document = Map
+                .of("metadata", Map.of("component", Map.of("type", "application", "name", "observed-app")), "services",
+                        List.of(Map.of("name", "fixture-listener", "endpoints", List.of(endpoint))), "components",
+                        List
+                                .of(Map
+                                        .of("type", "cryptographic-asset", "name", "AES-256", "bom-ref",
+                                                "observed-component", "cryptoProperties",
+                                                Map.of("assetType", "algorithm", "algorithmProperties", Map.of()),
+                                                "evidence",
+                                                Map.of("occurrences", List.of(Map.of("location", endpoint))))));
+        assertThat(ingestService.ingest(cbomUuid, document, NOW, POLICY))
+                .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        UUID assetUuid = assetNamed("aes-256");
+        UUID sourceUuid = source(assetUuid, cbomUuid).getUuid();
+        assertThat(projectedServices(sourceUuid)).containsExactly("fixture-listener");
+
+        jdbcTemplate
+                .update("UPDATE %s.cbom SET asset_sync_state = 'PENDING' WHERE uuid = ?".formatted(dbSchema), cbomUuid);
+        // when
+        CbomAssetIngestService.IngestOutcome replayed = ingestService
+                .ingest(cbomUuid, document, NOW.plusSeconds(1), POLICY);
+
+        // then
+        assertThat(replayed).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        assertThat(source(assetUuid, cbomUuid).getApplication()).isEqualTo("observed-app");
+        assertThat(projectedServices(sourceUuid)).containsExactly("fixture-listener");
+    }
+
+    @Test
+    void preservesSearchEvidence_whenSourceObservationIsStale() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID cbomUuid = leanCbom.getUuid();
+        var original = new Observation(0, "source-ref", 0, "tcp://observed.test:8443", "producer.test", "front-service",
+                8443);
+        OffsetDateTime observed = NOW.plusNanos(987_654_321);
+        seedSearchObservation(assetUuid, cbomUuid, "first-app", original, observed);
+        UUID sourceUuid = source(assetUuid, cbomUuid).getUuid();
+
+        // when
+        sourceWriter
+                .upsertSource(assetUuid, cbomUuid, null, new SourceObservation(List.of(), 0, "older-app", List.of()),
+                        List.of(), observed.minusSeconds(1));
+
+        // then
+        assertThat(source(assetUuid, cbomUuid).getApplication()).isEqualTo("first-app");
+        assertThat(projectedServices(sourceUuid)).containsExactly("front-service");
+    }
+
+    @Test
+    void replacesSearchEvidence_whenSourceObservationHasTheSameTimestamp() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID cbomUuid = leanCbom.getUuid();
+        var original = new Observation(0, "source-ref", 0, "tcp://observed.test:8443", "producer.test", "front-service",
+                8443);
+        var replacement = new Observation(0, "source-ref", 51, "tcp://observed.test:9443", null, "back-service", 9443);
+        OffsetDateTime observed = NOW.plusNanos(987_654_321);
+        seedSearchObservation(assetUuid, cbomUuid, "first-app", original, observed);
+        UUID sourceUuid = source(assetUuid, cbomUuid).getUuid();
+
+        // when
+        sourceWriter
+                .upsertSource(assetUuid, cbomUuid, null,
+                        new SourceObservation(List.of(), 52, "first-app", List.of(replacement)), List.of("source-ref"),
+                        observed);
+
+        // then
+        assertThat(projectedServices(sourceUuid)).containsExactly("back-service");
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT evidence_index, occurrence_index, location
+                FROM %s.crypto_asset_search_occurrence WHERE source_uuid = ?
+                """.formatted(dbSchema), sourceUuid))
+                .containsEntry("evidence_index", null)
+                .containsEntry("occurrence_index", 51)
+                .containsEntry("location", replacement.location());
+    }
+
+    @Test
+    void removesOnlyDetachedSearchEvidence_whenASecondSourceRemains() {
+        // given
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID firstCbom = leanCbom.getUuid();
+        UUID secondCbom = richCbom.getUuid();
+        var first = new Observation(0, "source-ref", 0, "tcp://observed.test:8443", "producer.test", "front-service",
+                8443);
+        var second = new Observation(0, "source-ref", 51, "tcp://observed.test:9443", null, "back-service", 9443);
+        seedSearchObservation(assetUuid, firstCbom, "first-app", first, NOW);
+        seedSearchObservation(assetUuid, secondCbom, "second-app", second, NOW);
+        UUID sourceUuid = source(assetUuid, firstCbom).getUuid();
+
+        // when
+        int detached = sourceWriter.detachCbom(assetUuid, firstCbom);
+
+        // then
+        assertThat(detached).isEqualTo(1);
+        assertThat(projectedServices(sourceUuid)).isEmpty();
+        assertThat(source(assetUuid, secondCbom).getApplication()).isEqualTo("second-app");
+        assertThat(projectedServices(source(assetUuid, secondCbom).getUuid())).containsExactly("back-service");
+    }
+
+    @Test
+    void boundsIndexedObservations_whenReportedCountExceedsTheLimit() {
+        // given
+        int limit = OccurrenceSearchProjection.MAX_INDEXED_OBSERVATIONS;
+        int reported = limit + 3;
+        UUID assetUuid = upsert(rsa2048(), null);
+        UUID cbomUuid = leanCbom.getUuid();
+        List<OccurrenceSearchProjection.Observation> observations = IntStream
+                .range(0, reported)
+                .mapToObj(index -> new OccurrenceSearchProjection.Observation(null, "source-ref", index,
+                        "tcp://endpoint.test:8443/" + index, null, null, 8443))
+                .toList();
+
+        // when
+        sourceWriter
+                .upsertSource(assetUuid, cbomUuid, null,
+                        new SourceObservation(List.of(), reported, "first-app", observations), List.of("source-ref"),
+                        NOW);
+
+        // then
+        CryptoAssetSource source = source(assetUuid, cbomUuid);
+        assertThat(source.getOccurrenceCount()).isEqualTo(reported);
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT occurrence_index FROM %s.crypto_asset_search_occurrence WHERE source_uuid = ?
+                ORDER BY occurrence_index
+                """.formatted(dbSchema), Integer.class, source.getUuid()))
+                .containsExactlyElementsOf(IntStream.range(0, limit).boxed().toList());
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private CbomAssetExtractor.ExtractedAsset extractCertificateSource(String subject) {
+        return assetExtractor.extract(CbomIngestTestFixtures.documentOf("""
+                {"type":"cryptographic-asset","name":"certificate",
+                 "cryptoProperties":{"assetType":"certificate","certificateProperties":{"subjectName":"%s"}},
+                 "properties":[{"name":"cdx:crypto:fingerprint","value":"%s"}]}
+                """.formatted(subject, "a".repeat(64)))).assets().getFirst();
+    }
+
+    private void seedSearchObservation(UUID assetUuid, UUID cbomUuid, String application, Observation observation,
+            OffsetDateTime observed) {
+        sourceWriter
+                .upsertSource(assetUuid, cbomUuid, null,
+                        new SourceObservation(List.of(Map.of("location", observation.location())), 1, application,
+                                List.of(observation)),
+                        List.of("source-ref"), observed);
+    }
+
+    private List<String> projectedServices(UUID sourceUuid) {
+        return jdbcTemplate.queryForList("""
+                SELECT service FROM %s.crypto_asset_search_occurrence WHERE source_uuid = ?
+                """.formatted(dbSchema), String.class, sourceUuid);
+    }
 
     private void assertKeysUnchanged(Map<UUID, String> keysBefore) {
         keysBefore

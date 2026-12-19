@@ -32,6 +32,7 @@ import com.otilm.api.model.connector.secrets.SecretResponseDto;
 import com.otilm.api.model.connector.secrets.SecretType;
 import com.otilm.api.model.connector.secrets.content.BasicAuthSecretContent;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.proxy.ProxyStatus;
 import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
@@ -46,6 +47,7 @@ import com.otilm.api.model.core.secret.SecretVersionDto;
 import com.otilm.core.dao.entity.Approval;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.Group;
+import com.otilm.core.dao.entity.Proxy;
 import com.otilm.core.dao.entity.Secret;
 import com.otilm.core.dao.entity.Secret2SyncVaultProfile;
 import com.otilm.core.dao.entity.Secret2SyncVaultProfileId;
@@ -57,6 +59,7 @@ import com.otilm.core.dao.repository.ComplianceProfileAssociationRepository;
 import com.otilm.core.dao.repository.ComplianceProfileRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.GroupRepository;
+import com.otilm.core.dao.repository.ProxyRepository;
 import com.otilm.core.dao.repository.Secret2SyncVaultProfileRepository;
 import com.otilm.core.dao.repository.SecretRepository;
 import com.otilm.core.dao.repository.SecretVersionRepository;
@@ -150,6 +153,8 @@ class SecretServiceITest extends BaseSpringBootTest {
     private GroupRepository groupRepository;
     @Autowired
     private ConnectorRepository connectorRepository;
+    @Autowired
+    private ProxyRepository proxyRepository;
     @Autowired
     private ApprovalRepository approvalRepository;
     @Autowired
@@ -395,6 +400,36 @@ class SecretServiceITest extends BaseSpringBootTest {
         SecretDetailDto created = secretService
                 .createSecret(request, vaultInstance.getSecuredParentUuid(), vaultProfile.getUuid());
         UUID createdUuid = UUID.fromString(created.getUuid());
+        ActionMessage creation = new ActionMessage();
+        creation.setResourceUuid(createdUuid);
+        creation.setResourceAction(ResourceAction.CREATE);
+        creation
+                .setData(SecretActionData
+                        .builder()
+                        .name(request.getName())
+                        .encryptedContent(encryptEmptyBasicAuthContent())
+                        .build());
+
+        // when
+        ThrowingCallable processSecretAction = () -> secretInternalService.processSecretAction(creation, true, true);
+
+        // then
+        assertThatThrownBy(processSecretAction).isInstanceOf(SecretOperationException.class);
+        Secret failed = secretRepository.findWithAssociationsByUuid(createdUuid).orElseThrow();
+        assertThat(failed.getState()).isEqualTo(SecretState.FAILED);
+    }
+
+    @Test
+    void marksTheSecretFailed_whenItsVaultIsReachedThroughAProxy() throws Exception {
+        // given
+        Mockito.doNothing().when(actionProducer).produceMessage(any());
+        var request = new SecretRequestDto();
+        request.setName("proxiedSecret");
+        request.setSecret(new BasicAuthSecretContent());
+        SecretDetailDto created = secretService
+                .createSecret(request, vaultInstance.getSecuredParentUuid(), vaultProfile.getUuid());
+        UUID createdUuid = UUID.fromString(created.getUuid());
+        routeConnectorThroughProxy();
         ActionMessage creation = new ActionMessage();
         creation.setResourceUuid(createdUuid);
         creation.setResourceAction(ResourceAction.CREATE);
@@ -1283,6 +1318,15 @@ class SecretServiceITest extends BaseSpringBootTest {
         approval.setCreatedAt(new Date());
         approval.setExpiryAt(Date.from(Instant.now().plus(7, ChronoUnit.DAYS)));
         approvalRepository.save(approval);
+    }
+
+    private void routeConnectorThroughProxy() {
+        Proxy proxy = new Proxy();
+        proxy.setName("secret-provider-proxy");
+        proxy.setCode("SECRET_PROVIDER_PROXY");
+        proxy.setStatus(ProxyStatus.CONNECTED);
+        connector.setProxy(proxyRepository.save(proxy));
+        connectorRepository.save(connector);
     }
 
     /** An action on the secret, as the broker hands it to the listener. */

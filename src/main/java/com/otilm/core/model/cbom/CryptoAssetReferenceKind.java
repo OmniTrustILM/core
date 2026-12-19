@@ -10,5 +10,11 @@ public enum CryptoAssetReferenceKind {
     /** The algorithm a certificate is signed with. */
     SIGNATURE_ALGORITHM,
     /** An algorithm one of a protocol's cipher suites names. */
-    CIPHER_SUITE_ALGORITHM
+    CIPHER_SUITE_ALGORITHM,
+    /** The algorithm for which a key was created. */
+    KEY_ALGORITHM,
+    /** An algorithm the protocol names outside a cipher suite. */
+    PROTOCOL_ALGORITHM,
+    /** An algorithm the protocol names as an IKEv2 key exchange transform. */
+    IKEV2_KEY_EXCHANGE
 }

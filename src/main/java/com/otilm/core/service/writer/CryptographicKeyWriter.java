@@ -167,17 +167,19 @@ public class CryptographicKeyWriter {
      *
      * @param spkiFingerprint the fingerprint of the key pair's public key, or null for a private key alone
      * @param items the key pair's items, as the connector listed them
+     * @param keyAttributes the key's Key Attributes, well formed and with stored definitions; empty for none
      * @param customAttributes the key's custom attributes, validated already, or {@code null} for none
      * @param customAttributePermissions permissions applied to the custom attributes, resolved before the transaction
      * since resolving them may ask the policy engine
      * @return the onboarded key, or nothing while an unsettled import may hold the key pair
-     * @throws AttributeException if storing an item's metadata or the custom attributes fails
+     * @throws AttributeException if storing an item's metadata, the Key Attributes or the custom attributes fails
      * @throws NotFoundException if a custom attribute's definition no longer exists
      */
     @Transactional(rollbackFor = Exception.class)
     public Optional<CryptographicKeyBasicModel> onboardUnlessImporting(String name, TokenProfileFullModel profile,
-            String spkiFingerprint, List<ProviderKeyItem> items, List<RequestAttribute> customAttributes,
-            SecurityResourceFilter customAttributePermissions) throws AttributeException, NotFoundException {
+            String spkiFingerprint, List<ProviderKeyItem> items, List<RequestAttribute> keyAttributes,
+            List<RequestAttribute> customAttributes, SecurityResourceFilter customAttributePermissions)
+            throws AttributeException, NotFoundException {
         if (!lockUnsettledImportsThatMayHold(spkiFingerprint, profile.tokenInstanceReferenceUuid()).isEmpty()) {
             return Optional.empty();
         }
@@ -188,6 +190,7 @@ public class CryptographicKeyWriter {
             createKeyContent(profile, profile.tokenInstance(), item, key, ONBOARDED_ENABLED, ONBOARDED_EXPORTABLE,
                     origin);
         }
+        storeKeyAttributes(profile, key.uuid(), keyAttributes);
         if (customAttributes != null) {
             attributeEngine
                     .updateObjectCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, key.uuid(), customAttributes,
@@ -206,22 +209,36 @@ public class CryptographicKeyWriter {
      * @param recordUuid UUID of the record
      * @param spkiFingerprint the fingerprint of the key pair's public key
      * @param items the key pair's items, as the connector listed them
+     * @param keyAttributes the record's Key Attributes, well formed and with stored definitions; empty for none
      * @return the record, or nothing while an unsettled import holds its public key
      * @throws ValidationException when the record gained a token or a private key meanwhile, or is no longer active
-     * @throws AttributeException if storing an item's metadata fails
+     * @throws AttributeException if storing an item's metadata or the Key Attributes fails
      */
     @Transactional(rollbackFor = Exception.class)
     public Optional<CryptographicKeyBasicModel> onboardIntoRecordUnlessImporting(UUID recordUuid,
-            TokenProfileFullModel profile, String spkiFingerprint, List<ProviderKeyItem> items)
-            throws AttributeException {
+            TokenProfileFullModel profile, String spkiFingerprint, List<ProviderKeyItem> items,
+            List<RequestAttribute> keyAttributes) throws AttributeException {
         if (!lockUnsettledImportsOf(spkiFingerprint).isEmpty()) {
             return Optional.empty();
         }
         CryptographicKey publicKeyRecord = lockAdoptableRecord(recordUuid);
         CryptographicKeyBasicModel key = joinRecord(publicKeyRecord, profile, items, ONBOARDED_ENABLED,
                 ONBOARDED_EXPORTABLE, onboardingOrigin(profile));
+        storeKeyAttributes(profile, key.uuid(), keyAttributes);
         failIfAKeyWasRegisteredMeanwhile();
         return Optional.of(key);
+    }
+
+    private void storeKeyAttributes(TokenProfileFullModel profile, UUID keyUuid, List<RequestAttribute> keyAttributes)
+            throws AttributeException {
+        if (keyAttributes.isEmpty()) {
+            return;
+        }
+        attributeEngine
+                .updateObjectReportedDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(Resource.CRYPTOGRAPHIC_KEY, keyUuid)
+                        .connector(profile.connectorUuid())
+                        .build(), keyAttributes);
     }
 
     /**

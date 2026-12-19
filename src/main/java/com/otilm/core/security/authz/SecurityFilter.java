@@ -16,4 +16,10 @@ public class SecurityFilter {
         return new SecurityFilter();
     }
 
+    /** Whether the filter hides no object, so values read across every row disclose nothing it would hide. */
+    public boolean allowsEveryObject() {
+        return resourceFilter != null && resourceFilter.allowsEveryObject()
+                && (parentResourceFilter == null || parentResourceFilter.allowsEveryObject());
+    }
+
 }

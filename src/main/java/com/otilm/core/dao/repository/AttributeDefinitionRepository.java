@@ -6,12 +6,15 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.model.AttributeDefinitionIdentity;
 import com.otilm.core.model.SearchFieldObject;
+import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -21,6 +24,11 @@ public interface AttributeDefinitionRepository extends SecurityFilterRepository<
     Optional<AttributeDefinition> findByUuidAndType(UUID uuid, AttributeType type);
 
     Optional<AttributeDefinition> findByUuidAndTypeAndGlobalTrue(UUID uuid, AttributeType type);
+
+    /** The global definition, locked until the transaction ends, for an edit that derives values from it. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT ad FROM AttributeDefinition ad WHERE ad.uuid = :uuid AND ad.type = :type AND ad.global = true")
+    Optional<AttributeDefinition> findGlobalForUpdate(@Param("uuid") UUID uuid, @Param("type") AttributeType type);
 
     Optional<AttributeDefinition> findByAttributeUuid(UUID uuid);
 

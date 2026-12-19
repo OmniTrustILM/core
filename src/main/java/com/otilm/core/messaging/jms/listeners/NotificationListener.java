@@ -37,15 +37,18 @@ import com.otilm.api.model.core.auth.UserDetailDto;
 import com.otilm.api.model.core.notification.NotificationDataCategory;
 import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.other.ResourceEvent;
+import com.otilm.core.aop.ReadTimestamped;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeVersionHelper;
 import com.otilm.core.client.ConnectorApiFactory;
+import com.otilm.core.dao.entity.Comment;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.notifications.NotificationInstanceMappedAttributes;
 import com.otilm.core.dao.entity.notifications.NotificationInstanceReference;
 import com.otilm.core.dao.entity.notifications.NotificationProfile;
 import com.otilm.core.dao.entity.notifications.NotificationProfileVersion;
 import com.otilm.core.dao.entity.notifications.PendingNotification;
+import com.otilm.core.dao.repository.CommentRepository;
 import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.notifications.NotificationInstanceReferenceRepository;
 import com.otilm.core.dao.repository.notifications.NotificationProfileVersionRepository;
@@ -53,9 +56,12 @@ import com.otilm.core.dao.repository.notifications.PendingNotificationRepository
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.messaging.model.NotificationMessage;
 import com.otilm.core.messaging.model.NotificationRecipient;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.notification.NotificationSubject;
 import com.otilm.core.security.authn.client.RoleManagementApiClient;
 import com.otilm.core.security.authn.client.UserManagementApiClient;
+import com.otilm.core.security.authz.AuthorizationEnforcer;
+import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.NotificationInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.TriggerInternalService;
@@ -111,6 +117,8 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
     private TransactionHandler transactionHandler;
     private PendingNotificationWriter pendingNotificationWriter;
     private NotificationObjectDataService notificationObjectDataService;
+    private CommentRepository commentRepository;
+    private AuthorizationEnforcer authorizationEnforcer;
 
     private static final Map<ResourceEvent, String> eventToLegacyNotificationTypeMapping = new EnumMap<>(
             ResourceEvent.class);
@@ -126,6 +134,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
     }
 
     @Override
+    @ReadTimestamped
     public void processMessage(NotificationMessage message) {
         // Log only identifiers, never the whole message: after the JMS round-trip `data` is an untyped map, so
         // a payload secret (e.g. a registration credential) would print in cleartext despite the DTO's toString
@@ -136,7 +145,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
 
         if (message.getNotificationProfileUuids() == null) {
             try {
-                InternalNotificationOutcome outcome = sendInternalNotifications(message.getRecipients(),
+                InternalNotificationOutcome outcome = sendInternalNotifications(recipientsOf(message),
                         getInternalNotificationData(message), message.getResource(), message.getObjectUuid());
                 reportInternalNotificationGap(outcome,
                         "Event %s on %s %s"
@@ -160,6 +169,17 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         }
 
         logger.debug("Notification message handled");
+    }
+
+    // A message that asks for the default recipients gets them when it is consumed, not when it was published.
+    private List<NotificationRecipient> recipientsOf(NotificationMessage message) {
+        List<NotificationRecipient> recipients = message.getRecipients();
+        boolean wantsDefaults = recipients != null
+                && recipients.stream().anyMatch(recipient -> recipient.getRecipientType() == RecipientType.DEFAULT);
+        return wantsDefaults
+                ? getDefaultRecipients(message.getEvent(), message.getData(), message.getResource(),
+                        message.getObjectUuid())
+                : recipients;
     }
 
     private void sendByNotificationProfile(UUID notificationProfileUuid, NotificationMessage message)
@@ -187,11 +207,12 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
             return;
         }
 
-        if (!proceedWithNotifying(message.getEvent(), notificationProfileVersion, pendingNotification)) {
+        if (!proceedWithNotifying(message, notificationProfileVersion, pendingNotification)) {
             logger
-                    .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Notification sent last time at {} and was repeated {} times.",
+                    .debug("Notification suppressed for {} with UUID {} by configuration of notification profile {} for event {}. Last recorded notification: event created at {}, message read at {}, sent at {}, repeated {} times.",
                             pendingNotification.getResource().getLabel(), pendingNotification.getObjectUuid(),
                             notificationProfileVersion.getNotificationProfile().getName(), message.getEvent(),
+                            pendingNotification.getEventCreated(), pendingNotification.getEventRead(),
                             pendingNotification.getLastSentAt(), pendingNotification.getRepetitions());
             return;
         }
@@ -259,7 +280,7 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         try {
             pendingNotificationWriter
                     .recordSent(notificationProfileUuid, message.getResource(), message.getObjectUuid(),
-                            message.getEvent(), pinnedVersion);
+                            message.getEvent(), pinnedVersion, message.getEventTimestamp(), message.getReadTimestamp());
         } catch (RuntimeException e) {
             logger
                     .error("Notification for profile {} event {} on {} {} was sent but recording suppression state failed",
@@ -429,24 +450,40 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         return pendingNotification;
     }
 
-    private boolean proceedWithNotifying(ResourceEvent event, NotificationProfileVersion notificationProfileVersion,
-            PendingNotification pendingNotification) {
+    private boolean proceedWithNotifying(NotificationMessage message,
+            NotificationProfileVersion notificationProfileVersion, PendingNotification pendingNotification) {
         if (pendingNotification == null) {
             return true;
         }
 
-        if (event.isSingleNotificationWithoutReminders() && notificationProfileVersion.getFrequency() == null
+        if (message.getEvent().isSingleNotificationWithoutReminders()
+                && notificationProfileVersion.getFrequency() == null
                 && notificationProfileVersion.getRepetitions() == null) {
             return pendingNotification.getRepetitions() < 1;
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
-        return (notificationProfileVersion.getFrequency() == null || pendingNotification.getLastSentAt() == null
-                || Duration
-                        .between(pendingNotification.getLastSentAt(), now)
-                        .compareTo(notificationProfileVersion.getFrequency()) > 0)
+        return frequencyElapsed(message, notificationProfileVersion.getFrequency(), pendingNotification)
                 && (notificationProfileVersion.getRepetitions() == null
                         || pendingNotification.getRepetitions() < notificationProfileVersion.getRepetitions());
+    }
+
+    /**
+     * Whether the frequency has passed since the last recorded notification. Compares the two events' timestamps, so a
+     * message delayed in the queues is judged by when its event was raised. Rows without {@code event_created} fall
+     * back to {@code last_sent_at} against now.
+     */
+    private static boolean frequencyElapsed(NotificationMessage message, Duration frequency,
+            PendingNotification pendingNotification) {
+        if (frequency == null || pendingNotification.getLastSentAt() == null) {
+            return true;
+        }
+
+        OffsetDateTime recordedEventTimestamp = pendingNotification.getEventCreated();
+        if (recordedEventTimestamp != null) {
+            return Duration.between(recordedEventTimestamp, message.getEventTimestamp()).compareTo(frequency) >= 0;
+        }
+
+        return Duration.between(pendingNotification.getLastSentAt(), OffsetDateTime.now()).compareTo(frequency) > 0;
     }
 
     private List<NotificationRecipient> getRecipients(RecipientType recipientType, List<UUID> recipientUuids,
@@ -566,6 +603,11 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
                 for (UUID groupUuid : resourceObjectAssociationService.getGroupUuids(resource, objectUuid)) {
                     recipients.add(new NotificationRecipient(RecipientType.GROUP, groupUuid));
                 }
+
+                if (event == ResourceEvent.COMMENT_CREATED) {
+                    findRepliedToAuthor(data, resource, objectUuid, ownerInfo)
+                            .ifPresent(author -> recipients.add(new NotificationRecipient(RecipientType.USER, author)));
+                }
             }
             case CERTIFICATE_DISCOVERED -> {
                 CertificateDiscoveredEventData eventData = (CertificateDiscoveredEventData) getEventData(event, data);
@@ -606,6 +648,26 @@ public class NotificationListener implements MessageProcessor<NotificationMessag
         }
 
         return recipients;
+    }
+
+    /**
+     * The author of the comment a reply answers, who asked and so waits for the answer without necessarily owning the
+     * object. Left out when they wrote the reply themselves or already receive the notification as the owner, and when
+     * they can no longer read the host object: a notification names the object and who acts on it.
+     */
+    private Optional<UUID> findRepliedToAuthor(Object data, Resource resource, UUID objectUuid,
+            NameAndUuidDto ownerInfo) {
+        CommentEventData eventData = (CommentEventData) getEventData(ResourceEvent.COMMENT_CREATED, data);
+        if (eventData == null || eventData.getParentUuid() == null) {
+            return Optional.empty();
+        }
+        UUID ownerUuid = ownerInfo == null ? null : UUID.fromString(ownerInfo.getUuid());
+        return commentRepository
+                .findById(eventData.getParentUuid())
+                .map(Comment::getAuthorUuid)
+                .filter(author -> !author.equals(eventData.getAuthorUuid()) && !author.equals(ownerUuid))
+                .filter(author -> authorizationEnforcer
+                        .isAuthorizedAs(author, resource, ResourceAction.DETAIL, SecuredUUID.fromUUID(objectUuid)));
     }
 
     /**

@@ -31,7 +31,7 @@ import com.otilm.core.dao.entity.workflows.EventHistory;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryRepository;
 import com.otilm.core.enums.FilterField;
-import com.otilm.core.evaluator.TriggerEvaluator;
+import com.otilm.core.evaluator.CertificateTriggerEvaluator;
 import com.otilm.core.events.EventContext;
 import com.otilm.core.events.EventHandler;
 import com.otilm.core.events.data.EventDataBuilder;
@@ -95,7 +95,7 @@ public class CertificateUploadedEventHandler extends EventHandler<Certificate> {
     }
 
     protected CertificateUploadedEventHandler(CertificateRepository repository,
-            TriggerEvaluator<Certificate> triggerEvaluator) {
+            CertificateTriggerEvaluator triggerEvaluator) {
         super(repository, triggerEvaluator);
         this.certificateRepository = repository;
     }
@@ -280,8 +280,8 @@ public class CertificateUploadedEventHandler extends EventHandler<Certificate> {
         final Certificate certificate = eventContext.getResourceObjects().getFirst();
         final Object eventData = getEventData(certificate, eventContext.getData());
         NotificationMessage notificationMessage = new NotificationMessage(eventContext.getEvent(), Resource.CERTIFICATE,
-                certificate.getUuid(), null,
-                NotificationRecipient.buildUserNotificationRecipient(certificate.getUserUuid()), eventData);
+                certificate.getUuid(), null, NotificationRecipient.buildDefaultNotificationRecipients(), eventData,
+                eventContext.getEventTimestamp());
         applicationEventPublisher.publishEvent(notificationMessage);
     }
 }

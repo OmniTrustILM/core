@@ -1,5 +1,5 @@
 # Optimize stage
-FROM eclipse-temurin:21-jdk-alpine AS optimize
+FROM eclipse-temurin:25-jdk-alpine AS optimize
 
 COPY data/target/*.jar /app/app.jar
 
@@ -29,7 +29,7 @@ RUN $JAVA_HOME/bin/jlink \
   --output /javaruntime
 
 # Package stage
-FROM alpine:3.24
+FROM alpine:3.25
 
 ENV JAVA_HOME=/opt/jre
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
@@ -43,7 +43,9 @@ LABEL org.opencontainers.image.authors="ILM <support@otilm.com>"
 # add non root user ilm
 RUN addgroup --system --gid 10001 ilm && adduser --system --home /opt/otilm --uid 10001 --ingroup ilm ilm
 
-# apk upgrade should be removed once CVEs will be fixed in eclipse-temurin:21-jdk-alpine-3.23
+# Pick up Alpine security fixes published after the alpine:3.25 image was built.
+# A per-run value stops the build cache replaying an upgrade layer made before those fixes existed.
+ARG APK_UPGRADE_RUN
 RUN apk update && \
   apk --no-cache upgrade && \
   apk add --no-cache curl

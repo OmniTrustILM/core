@@ -25,7 +25,8 @@ public class ClusterOperationSynchronizer {
         CRYPTO_ASSET_PQC_SWEEP(0x43_41_50_51_43_53_57_50L),
         CBOM_SYNC_SKIP_RETENTION(0x43_42_53_4B_52_45_54_4EL),
         KEY_IMPORT_SWEEP(0x4B_49_4D_50_53_57_45_50L),
-        RENEWAL_INFO_REFRESH_SWEEP(0x52_45_4E_49_4E_46_53_57L);
+        RENEWAL_INFO_REFRESH_SWEEP(0x52_45_4E_49_4E_46_53_57L),
+        TRUSTED_CERTIFICATE_RECONCILE(0x54_43_52_45_43_4F_4E_43L);
 
         private final long lockKey;
 
@@ -51,6 +52,22 @@ public class ClusterOperationSynchronizer {
     public boolean tryLock(Operation operation) {
         return (boolean) entityManager
                 .createNativeQuery("SELECT pg_try_advisory_xact_lock(:key)")
+                .setParameter("key", operation.lockKey)
+                .getSingleResult();
+    }
+
+    /**
+     * Acquires the cluster-wide lock for the given operation, blocking until it becomes available.
+     * <p>
+     * The waiting counterpart of {@link #tryLock(Operation)}, on the same lock: for an operation every node must run in
+     * turn rather than skip while another node runs it. The wait is bounded only by the surrounding transaction's
+     * timeout, which cancels the statement.
+     * <p>
+     * Must be called inside a transaction, for the reason {@link #tryLock(Operation)} gives.
+     */
+    public void lock(Operation operation) {
+        entityManager
+                .createNativeQuery("SELECT pg_advisory_xact_lock(:key)")
                 .setParameter("key", operation.lockKey)
                 .getSingleResult();
     }

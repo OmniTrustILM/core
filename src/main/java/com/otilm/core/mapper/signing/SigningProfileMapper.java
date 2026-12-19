@@ -208,7 +208,8 @@ public class SigningProfileMapper {
                 new ManagedContentSigningWorkflow(version.getSignatureFormattingConnectorUuid(),
                         cacheSafeList(signatureFormattingConnectorAttributes), version.getSignatureFamily(),
                         version.getSignatureLevel(), version.getTimestampSourceProfileUuid(),
-                        toCertificatePurpose(version), Set.copyOf(safeList(version.getAllowedRequestAttributes()))),
+                        toCertificatePurpose(version),
+                        Set.copyOf(safeList(version.getAllowedSigningRequestAttributes()))),
                 buildManagedSchemeModel(version, signingOperationAttributes), buildRecordPolicyModel(version));
     }
 
@@ -293,7 +294,9 @@ public class SigningProfileMapper {
         wf.setLevel(version.getSignatureLevel());
         wf.setRequireNonRepudiation(version.isRequireNonRepudiation());
         wf.setRequiredExtendedKeyUsageOids(new LinkedHashSet<>(safeList(version.getRequiredExtendedKeyUsageOids())));
-        wf.setAllowedRequestAttributes(new LinkedHashSet<>(safeList(version.getAllowedRequestAttributes())));
+        wf
+                .setAllowedSigningRequestAttributes(
+                        new LinkedHashSet<>(safeList(version.getAllowedSigningRequestAttributes())));
         if (version.getTimestampSourceProfileUuid() != null) {
             NameAndUuidDto timestampSourceProfile = new NameAndUuidDto();
             timestampSourceProfile.setUuid(version.getTimestampSourceProfileUuid().toString());
@@ -338,7 +341,7 @@ public class SigningProfileMapper {
                 version.getValidateTokenSignature());
     }
 
-    private static List<DigestAlgorithm> timestampingDigestAlgorithms(SigningProfileVersion version) {
+    public static List<DigestAlgorithm> timestampingDigestAlgorithms(SigningProfileVersion version) {
         return version.getAllowedDigestAlgorithms() != null
                 ? version.getAllowedDigestAlgorithms().stream().map(DigestAlgorithm::findByCode).toList()
                 : List.of();
@@ -348,7 +351,7 @@ public class SigningProfileMapper {
     // Model-layer scheme builder (read UUID columns only)
     // ──────────────────────────────────────────────────────────────────────────
 
-    private static ManagedSigning buildManagedSchemeModel(SigningProfileVersion version,
+    public static ManagedSigning buildManagedSchemeModel(SigningProfileVersion version,
             List<RequestAttribute> signingOperationAttributes) {
         if (version.getManagedSigningType() == null) {
             throw new IllegalStateException("MANAGED signing profile version has no managedSigningType");

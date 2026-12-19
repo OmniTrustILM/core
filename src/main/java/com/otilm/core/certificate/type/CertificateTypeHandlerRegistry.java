@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 import org.springframework.stereotype.Component;
 
 /** Finds the handler of a certificate type, by its code or by recognising the content of an uploaded certificate. */
@@ -59,8 +60,15 @@ public class CertificateTypeHandlerRegistry {
 
     /** The first handler that recognises the content as a certificate, with what it read. */
     public Optional<DetectedCertificate> detectCertificate(byte[] content) {
+        return detectCertificate(content, handler -> true);
+    }
+
+    /** The first of the handlers asked that recognises the content as a certificate, with what it read. */
+    public Optional<DetectedCertificate> detectCertificate(byte[] content, Predicate<CertificateTypeHandler> asked) {
         for (CertificateTypeHandler handler : handlersByTypeCode.values()) {
-            Optional<ParsedCertificate> parsed = handler.parseCertificate(content);
+            Optional<ParsedCertificate> parsed = asked.test(handler)
+                    ? handler.parseCertificate(content)
+                    : Optional.empty();
             if (parsed.isPresent()) {
                 return Optional.of(new DetectedCertificate(handler, parsed.get()));
             }
@@ -70,8 +78,13 @@ public class CertificateTypeHandlerRegistry {
 
     /** The first handler that recognises the content as a certificate request, with what it read. */
     public Optional<DetectedRequest> detectRequest(byte[] content) {
+        return detectRequest(content, handler -> true);
+    }
+
+    /** The first of the handlers asked that recognises the content as a certificate request, with what it read. */
+    public Optional<DetectedRequest> detectRequest(byte[] content, Predicate<CertificateTypeHandler> asked) {
         for (CertificateTypeHandler handler : handlersByTypeCode.values()) {
-            Optional<ParsedRequest> parsed = handler.parseRequest(content);
+            Optional<ParsedRequest> parsed = asked.test(handler) ? handler.parseRequest(content) : Optional.empty();
             if (parsed.isPresent()) {
                 return Optional.of(new DetectedRequest(handler, parsed.get()));
             }

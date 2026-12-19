@@ -41,7 +41,10 @@ import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -398,6 +401,93 @@ class ScepServiceImplRenewalAuthenticationTest {
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
 
         assertThrows(ScepException.class, () -> service.authenticateRenewal(renewalRequest("CN=somebody-else", true)));
+    }
+
+    // ── ValidityPeriod ────────────────────────────────────────────────────────
+
+    @Nested
+    class ValidityPeriod {
+
+        @ParameterizedTest
+        @EnumSource(value = CertificateValidationStatus.class, names = {"VALID", "NOT_CHECKED"})
+        void rejectsWithBadRequest_whenCertificateHasExpiredButItsRecordedStatusHasNot(
+                CertificateValidationStatus staleStatus) throws Exception {
+            // given
+            Certificate expired = inventoryCertificate(RA_PROFILE_UUID);
+            expired.setNotAfter(daysFromNow(-1));
+            expired.setValidationStatus(staleStatus);
+            when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(expired);
+            ScepRequest request = renewalRequest(SUBJECT_DN, true);
+
+            // when
+            ThrowingCallable authenticate = () -> service.authenticateRenewal(request);
+
+            // then
+            assertThatThrownBy(authenticate)
+                    .isInstanceOfSatisfying(ScepException.class,
+                            thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST))
+                    .hasMessageContaining("expired");
+        }
+
+        @Test
+        void rejectsWithBadRequest_whenCertificateIsNotYetValid() throws Exception {
+            // given
+            Certificate notYetValid = inventoryCertificate(RA_PROFILE_UUID);
+            notYetValid.setNotBefore(daysFromNow(1));
+            when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(notYetValid);
+            ScepRequest request = renewalRequest(SUBJECT_DN, true);
+
+            // when
+            ThrowingCallable authenticate = () -> service.authenticateRenewal(request);
+
+            // then
+            assertThatThrownBy(authenticate)
+                    .isInstanceOfSatisfying(ScepException.class,
+                            thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST))
+                    .hasMessageContaining("not yet valid");
+        }
+
+        @Test
+        void rejectsWithBadRequest_whenCertificateHasNoNotBefore() throws Exception {
+            // given
+            Certificate withoutNotBefore = inventoryCertificate(RA_PROFILE_UUID);
+            withoutNotBefore.setNotBefore(null);
+            when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(withoutNotBefore);
+            ScepRequest request = renewalRequest(SUBJECT_DN, true);
+
+            // when
+            ThrowingCallable authenticate = () -> service.authenticateRenewal(request);
+
+            // then
+            assertThatThrownBy(authenticate)
+                    .isInstanceOfSatisfying(ScepException.class,
+                            thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST))
+                    .hasMessageContaining("no validity period");
+        }
+
+        @Test
+        void rejectsWithBadRequest_whenCertificateHasNoNotAfter() throws Exception {
+            // given
+            Certificate withoutNotAfter = inventoryCertificate(RA_PROFILE_UUID);
+            withoutNotAfter.setNotAfter(null);
+            when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(withoutNotAfter);
+            ScepRequest request = renewalRequest(SUBJECT_DN, true);
+
+            // when
+            ThrowingCallable authenticate = () -> service.authenticateRenewal(request);
+
+            // then
+            assertThatThrownBy(authenticate)
+                    .isInstanceOfSatisfying(ScepException.class,
+                            thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST))
+                    .hasMessageContaining("no validity period");
+        }
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Date daysFromNow(long days) {
+        return new Date(System.currentTimeMillis() + days * 24 * 3600 * 1000);
     }
 
     private Certificate inventoryCertificate(UUID raProfileUuid) {

@@ -99,6 +99,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 
+import static com.otilm.core.util.builders.CryptographicKeyBuilder.aCryptographicKey;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
 
@@ -845,6 +846,25 @@ class CryptographicOperationServiceITest extends BaseSpringBootTest {
                 .assertNotNull(Arrays
                         .stream(pkcs10CertificationRequest.getAttributes())
                         .filter(attribute -> attribute.getAttrType().equals(Extension.altSignatureValue)));
+    }
+
+    @Test
+    void refusesToSignARequest_whenTheKeyIsKnownOnlyByItsPublicKey() {
+        // given — a key read from a certificate has no token profile
+        CryptographicKey publicOnlyKey = cryptographicKeyRepository
+                .saveAndFlush(aCryptographicKey().withName("public-only-key").build());
+        UUID keyUuid = publicOnlyKey.getUuid();
+        UUID tokenProfileUuid = tokenProfile.getUuid();
+        X500Principal principal = new X500Principal("CN=public-only");
+
+        // when
+        ThrowingCallable sign = () -> cryptographicOperationInternalService
+                .generateCsr(keyUuid, tokenProfileUuid, principal, null, List.of(), null, null, List.of());
+
+        // then
+        assertThatThrownBy(sign)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Key and Token Profile are not associated to each other");
     }
 
     @Test

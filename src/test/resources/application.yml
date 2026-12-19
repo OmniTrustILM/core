@@ -273,6 +273,9 @@ provisioning:
       delay: 500
       max-delay: 1000
       multiplier: 2
+  trusted-certificates:
+    enabled: true
+    reconcile-on-startup: false
 
 crypto-asset:
   pqc-sweep:

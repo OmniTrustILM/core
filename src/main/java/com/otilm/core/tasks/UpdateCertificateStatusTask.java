@@ -1,11 +1,14 @@
 package com.otilm.core.tasks;
 
 import com.otilm.api.model.scheduler.SchedulerJobExecutionStatus;
-import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
 import com.otilm.core.model.ScheduledTaskResult;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateInternalService;
+import com.otilm.core.service.writer.AcmeNonceWriter;
 import jakarta.transaction.Transactional;
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import lombok.NoArgsConstructor;
 import org.slf4j.Logger;
@@ -24,7 +27,8 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
 
     private ApprovalInternalService approvalService;
     private CertificateInternalService certificateService;
-    private AcmeNonceRepository acmeNonceRepository;
+    private AcmeNonceWriter acmeNonceWriter;
+    private Clock clock = Clock.systemDefaultZone();
 
     public String getDefaultJobName() {
         return JOB_NAME;
@@ -43,11 +47,13 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
     }
 
     public ScheduledTaskResult performJob(final ScheduledJobInfo scheduledJobInfo, final Object taskData) {
+        // Cron fires on whole minutes, so runs a period apart get run timestamps exactly a period apart.
+        OffsetDateTime runTimestamp = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MINUTES);
         int certificatesToValidate = certificateService.updateCertificatesStatusScheduled();
         int expiredApprovals = approvalService.checkApprovalsExpiration();
-        int expiringCertificates = certificateService.handleExpiringCertificates();
-        int renewalDueCertificates = certificateService.handleRenewalDueCertificates();
-        int nonCompliantReminders = certificateService.handleNonCompliantCertificatesReminders();
+        int expiringCertificates = certificateService.handleExpiringCertificates(runTimestamp);
+        int renewalDueCertificates = certificateService.handleRenewalDueCertificates(runTimestamp);
+        int nonCompliantReminders = certificateService.handleNonCompliantCertificatesReminders(runTimestamp);
 
         String message = "Queued %s certificates for status update.".formatted(certificatesToValidate);
         if (expiredApprovals > 0) {
@@ -65,7 +71,7 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
         }
 
         // clean up of ACME nonces
-        Long deletedAcmeNonces = acmeNonceRepository.deleteByExpiresBefore(new Date());
+        long deletedAcmeNonces = acmeNonceWriter.deleteExpired(new Date());
         if (deletedAcmeNonces > 0) {
             message += " Deleted %d expired ACME nonces.".formatted(deletedAcmeNonces);
         }
@@ -88,7 +94,12 @@ public class UpdateCertificateStatusTask implements ScheduledJobTask {
     }
 
     @Autowired
-    public void setAcmeNonceRepository(AcmeNonceRepository acmeNonceRepository) {
-        this.acmeNonceRepository = acmeNonceRepository;
+    public void setAcmeNonceWriter(AcmeNonceWriter acmeNonceWriter) {
+        this.acmeNonceWriter = acmeNonceWriter;
+    }
+
+    /** Replaces the clock the run timestamp is read from, for tests. */
+    void setClock(Clock clock) {
+        this.clock = clock;
     }
 }

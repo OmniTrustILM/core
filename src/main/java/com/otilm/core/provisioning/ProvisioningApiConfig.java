@@ -27,24 +27,32 @@ import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 @RequiredArgsConstructor
 public class ProvisioningApiConfig {
 
+    private static final String TRUSTED_CERTIFICATES_PATH = "/trusted-certificates";
+
     private final ProvisioningApiProperties provisioningApiProperties;
+
+    private static String bodyForLog(byte[] body, boolean sizeOnly) {
+        return sizeOnly ? body.length + " bytes" : new String(body, StandardCharsets.UTF_8);
+    }
 
     @Bean
     public ClientHttpRequestInterceptor provisioningHttpLoggingInterceptor() {
         Logger log = LoggerFactory.getLogger(ProvisioningApiConfig.class.getPackageName() + ".http");
         return (request, body, execution) -> {
             log.info(">>> {} {}", request.getMethod(), request.getURI());
+            // a trusted certificate's stored content is what was uploaded, which can carry a private key
+            boolean trustedCertificates = request.getURI().getPath().contains(TRUSTED_CERTIFICATES_PATH);
             if (log.isDebugEnabled() && body.length > 0) {
-                log.debug(">>> Body: {}", new String(body, StandardCharsets.UTF_8));
+                log.debug(">>> Body: {}", bodyForLog(body, trustedCertificates));
             }
 
             ClientHttpResponse response = execution.execute(request, body);
 
             log.info("<<< {}", response.getStatusCode());
             if (log.isDebugEnabled()) {
-                String responseBody = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
-                if (!responseBody.isEmpty()) {
-                    log.debug("<<< Body: {}", responseBody);
+                byte[] responseBody = response.getBody().readAllBytes();
+                if (responseBody.length > 0) {
+                    log.debug("<<< Body: {}", bodyForLog(responseBody, trustedCertificates));
                 }
             }
 

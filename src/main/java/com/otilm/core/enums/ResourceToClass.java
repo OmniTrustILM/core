@@ -26,6 +26,7 @@ import com.otilm.core.dao.entity.Secret;
 import com.otilm.core.dao.entity.Setting;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.entity.cbom.CryptoAsset;
@@ -67,6 +68,7 @@ public enum ResourceToClass {
     AUTHORITY(Resource.AUTHORITY, AuthorityInstanceReference.class),
     RA_PROFILE(Resource.RA_PROFILE, RaProfile.class),
     CERTIFICATE(Resource.CERTIFICATE, Certificate.class),
+    TRUSTED_CERTIFICATE(Resource.TRUSTED_CERTIFICATE, TrustedCertificate.class),
     CERTIFICATE_REQUEST(Resource.CERTIFICATE_REQUEST, CertificateRequestEntity.class),
     GROUP(Resource.GROUP, Group.class),
     COMPLIANCE_PROFILE(Resource.COMPLIANCE_PROFILE, ComplianceProfile.class),

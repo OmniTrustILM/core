@@ -5,6 +5,7 @@ com/otilm/core/integration/api/web/CommentControllerAuditITest.java
 com/otilm/core/integration/api/web/CommentSortDirectionBindingITest.java
 com/otilm/core/integration/api/web/CryptographicAssetAuthorizationHttpITest.java
 com/otilm/core/integration/api/web/CryptographicAssetControllerITest.java
+com/otilm/core/integration/api/web/CryptographicAssetObservationSearchHttpITest.java
 com/otilm/core/integration/api/web/CustomOidEntrySystemControllerITest.java
 com/otilm/core/integration/api/web/ExternalAuthorizationHttpITest.java
 com/otilm/core/integration/api/web/ListViewControllerAuditITest.java
@@ -18,6 +19,7 @@ com/otilm/core/integration/api/web/SettingControllerSigningITest.java
 com/otilm/core/integration/api/web/SigningProfileFormattingDiscoveryITest.java
 com/otilm/core/integration/api/web/SigningRecordStatisticsControllerITest.java
 com/otilm/core/integration/api/web/TokenKeyListingPageHttpITest.java
+com/otilm/core/integration/client/ConnectorApiFactoryProxyRoutingITest.java
 com/otilm/core/integration/cluster/ClusterOperationSynchronizerITest.java
 com/otilm/core/integration/config/ErrorDispatchStatusITest.java
 com/otilm/core/integration/config/JsonColumnFormatMapperITest.java
@@ -31,6 +33,7 @@ com/otilm/core/integration/dao/DatabaseConnectionHandlingITest.java
 com/otilm/core/integration/dao/entity/CertificatePendingRevokeFieldsITest.java
 com/otilm/core/integration/dao/entity/CertificateTypeViewITest.java
 com/otilm/core/integration/dao/entity/CryptographicKeyItemKeyMetaITest.java
+com/otilm/core/integration/dao/entity/CvcCertificateEntityITest.java
 com/otilm/core/integration/dao/entity/ProtocolCertificateAssociationsCustomAttributesITest.java
 com/otilm/core/integration/dao/entity/RaProfileProtocolAttributeUpdateITest.java
 com/otilm/core/integration/dao/entity/TokenInstanceReferenceConnectorInterfaceITest.java
@@ -60,6 +63,7 @@ com/otilm/core/integration/security/authz/ExternalAuthorizationDynamicITest.java
 com/otilm/core/integration/security/authz/ExternalAuthorizationStaticITest.java
 com/otilm/core/integration/security/authz/ObjectActionEnforcementITest.java
 com/otilm/core/integration/security/authz/ObjectActionResolverITest.java
+com/otilm/core/integration/security/authz/SearchableFieldsListingITest.java
 com/otilm/core/integration/service/AcmeServiceITest.java
 com/otilm/core/integration/service/AuthenticationCacheITest.java
 com/otilm/core/integration/service/AuthorizationCacheITest.java
@@ -67,11 +71,15 @@ com/otilm/core/integration/service/CbomSyncITest.java
 com/otilm/core/integration/service/CertificateImportITest.java
 com/otilm/core/integration/service/CmpProfileServiceITest.java
 com/otilm/core/integration/service/ConnectorServiceITest.java
+com/otilm/core/integration/service/ConnectorServiceV2ProxyITest.java
 com/otilm/core/integration/service/CoreCallbackServiceITest.java
 com/otilm/core/integration/service/CryptographicAssetOccurrencesITest.java
 com/otilm/core/integration/service/CryptographicKeyExportServiceV2ITest.java
 com/otilm/core/integration/service/CryptographicKeyImportServiceV2ITest.java
 com/otilm/core/integration/service/CryptographicKeyServiceITest.java
+com/otilm/core/integration/service/CvcCertificateDetectionITest.java
+com/otilm/core/integration/service/CvcCertificateValidationITest.java
+com/otilm/core/integration/service/CvcIssuerLinkITest.java
 com/otilm/core/integration/service/DiscoveryServiceITest.java
 com/otilm/core/integration/service/EstRouteResolverITest.java
 com/otilm/core/integration/service/KeyTransferCapabilityWriterConcurrencyITest.java

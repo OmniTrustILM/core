@@ -430,7 +430,7 @@ public class ApprovalServiceImpl implements ApprovalExternalService, ApprovalInt
         if (approvalOptional.isPresent()) {
             return approvalOptional.get();
         }
-        throw new NotFoundException("Unable to find approval with UUID: {}", uuid);
+        throw new NotFoundException(Approval.class, uuid);
     }
 
     private ApprovalResponseDto listOfApprovals(final SecurityFilter securityFilter,

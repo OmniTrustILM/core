@@ -5,11 +5,14 @@ import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ValidateProfileRequestDto;
-import com.otilm.api.model.connector.signatures.contentsigning.common.ValidateProfileResponseDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.SigningProfileAttributeErrorDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.ValidateSigningProfileRequestDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.ValidateSigningProfileResponseDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
 import com.otilm.core.client.ConnectorApiFactory;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -43,29 +46,33 @@ public class ConnectorProfileValidation {
      */
     public Set<DocumentTransferMode> validate(ApiClientConnectorInfo connector,
             ContentSigningWorkflowRequestDto workflow) throws ConnectorException {
-        ValidateProfileResponseDto judgement = connectorApiFactory
-                .getContentSigningFormattingApiClient(connector)
-                .validateProfile(connector, validateProfileRequest(workflow));
+        ValidateSigningProfileResponseDto judgement = connectorApiFactory
+                .getSignatureFormattingApiClientV2(connector)
+                .validateFormattingProfile(connector, validateProfileRequest(workflow));
         requireDeclaredModes(connector, workflow.getFamily(), judgement.getTransferModes());
         if (!judgement.getErrors().isEmpty()) {
-            throw new ValidationException(judgement
-                    .getErrors()
-                    .stream()
-                    .map(error -> ValidationError
-                            .create("Formatting connector refused attribute {}: {}", error.getAttributeName(),
-                                    error.getReason()))
-                    .toList());
+            throw new ValidationException(
+                    judgement.getErrors().stream().map(ConnectorProfileValidation::refusal).toList());
         }
         return judgement.getTransferModes();
     }
 
-    private static ValidateProfileRequestDto validateProfileRequest(ContentSigningWorkflowRequestDto workflow) {
-        ValidateProfileRequestDto request = new ValidateProfileRequestDto();
+    private static ValidationError refusal(SigningProfileAttributeErrorDto error) {
+        return new ValidationErrorWithProblemCause(ProblemCauseDto
+                .builder()
+                .name(error.getAttributeName())
+                .reason(error.getReason())
+                .fillableBy(error.getFillableBy())
+                .build());
+    }
+
+    private static ValidateSigningProfileRequestDto validateProfileRequest(ContentSigningWorkflowRequestDto workflow) {
+        ValidateSigningProfileRequestDto request = new ValidateSigningProfileRequestDto();
         request.setFamily(workflow.getFamily());
         request.setFormattingAttributes(new ArrayList<>(workflow.getSignatureFormattingConnectorAttributes()));
         request
-                .setAllowedRequestAttributes(
-                        new HashSet<>(Objects.requireNonNullElse(workflow.getAllowedRequestAttributes(), Set.of())));
+                .setAllowedSigningRequestAttributes(new HashSet<>(
+                        Objects.requireNonNullElse(workflow.getAllowedSigningRequestAttributes(), Set.of())));
         return request;
     }
 

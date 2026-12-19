@@ -5,8 +5,6 @@ import com.github.tomakehurst.wiremock.client.WireMock;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.CertificateOperationException;
-import com.otilm.api.exception.CertificateRequestException;
-import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.NotSupportedException;
 import com.otilm.api.exception.ValidationException;
@@ -19,6 +17,8 @@ import com.otilm.api.model.client.certificate.RemoveCertificateDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.UuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
@@ -32,6 +32,7 @@ import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.common.error.ErrorCode;
 import com.otilm.api.model.common.error.ProblemDetailExtended;
+import com.otilm.api.model.common.events.data.InternalNotificationEventData;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateChainResponseDto;
@@ -65,8 +66,18 @@ import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.api.model.core.logging.enums.AuditLogOutput;
 import com.otilm.api.model.core.logging.enums.AuthMethod;
+import com.otilm.api.model.core.notification.RecipientType;
 import com.otilm.api.model.core.oid.OidCategory;
+import com.otilm.api.model.core.search.FilterConditionOperator;
+import com.otilm.api.model.core.search.FilterFieldSource;
+import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
+import com.otilm.api.model.core.search.SearchFieldDataDto;
+import com.otilm.api.model.core.settings.SettingsSection;
+import com.otilm.api.model.core.settings.logging.AuditLoggingSettingsDto;
+import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
+import com.otilm.api.model.core.settings.logging.ResourceLoggingSettingsDto;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
 import com.otilm.core.attribute.CsrAttributes;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -82,6 +93,7 @@ import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateEventHistory;
+import com.otilm.core.dao.entity.CertificateLocation;
 import com.otilm.core.dao.entity.CertificateRegistrationAuthorization;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.CertificateRelationId;
@@ -91,15 +103,18 @@ import com.otilm.core.dao.entity.Connector2FunctionGroup;
 import com.otilm.core.dao.entity.Crl;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.EntityInstanceReference;
 import com.otilm.core.dao.entity.FunctionGroup;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.GroupAssociation;
+import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.OwnerAssociation;
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.RegistrationState;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
+import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
@@ -108,6 +123,7 @@ import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
+import com.otilm.core.dao.repository.CertificateLocationRepository;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
@@ -120,16 +136,24 @@ import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CrlRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
+import com.otilm.core.dao.repository.EntityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
 import com.otilm.core.dao.repository.GroupAssociationRepository;
 import com.otilm.core.dao.repository.GroupRepository;
+import com.otilm.core.dao.repository.LocationRepository;
 import com.otilm.core.dao.repository.OwnerAssociationRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
+import com.otilm.core.dao.repository.TrustedCertificateRepository;
+import com.otilm.core.dao.repository.X509CertificateRepository;
+import com.otilm.core.enums.FilterField;
+import com.otilm.core.exception.CertificateNotUploadedException;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.messaging.jms.producers.NotificationProducer;
+import com.otilm.core.messaging.model.NotificationMessage;
+import com.otilm.core.messaging.model.NotificationRecipient;
 import com.otilm.core.model.auth.CertificateProtocolInfo;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.signing.CertificatePurposeRequirements;
@@ -145,8 +169,11 @@ import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.AttributeExternalService;
 import com.otilm.core.service.CertificateEventHistoryExternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.service.handler.authority.lifecycle.InvalidTransitionException;
 import com.otilm.core.service.impl.CertificateServiceImpl;
+import com.otilm.core.service.writer.TrustedCertificateWriter;
+import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateTestData;
@@ -154,11 +181,13 @@ import com.otilm.core.util.CertificateTestUtil;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.WireMockPorts;
 import com.otilm.core.util.X509ObjectToString;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
 import com.otilm.core.util.seeders.CertificateUploadTriggerSeeder;
+import com.otilm.core.util.seeders.SigningProfileSeeder;
 import com.otilm.core.validation.certificate.ICertificateValidator;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -174,14 +203,17 @@ import java.security.SignatureException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -189,7 +221,12 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
@@ -203,6 +240,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
@@ -210,6 +248,7 @@ import org.springframework.cache.CacheManager;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
@@ -228,6 +267,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -263,6 +303,26 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateRepository certificateRepository;
+
+    @Autowired
+    private InventoryIssuerPathFinder issuerPathFinder;
+
+    @Autowired
+    private TrustedCertificateRepository trustedCertificateRepository;
+    @Autowired
+    private X509CertificateRepository x509CertificateRepository;
+
+    @Autowired
+    private TrustedCertificateWriter trustedCertificateWriter;
+
+    @Autowired
+    private LocationRepository locationRepository;
+
+    @Autowired
+    private CertificateLocationRepository certificateLocationRepository;
+
+    @Autowired
+    private EntityInstanceReferenceRepository entityInstanceReferenceRepository;
 
     @Autowired
     private CertificateRegistrationAuthorizationRepository authorizationRepository;
@@ -344,6 +404,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateUploadTriggerSeeder certificateUploadTriggerSeeder;
+
+    @Autowired
+    private SigningProfileSeeder signingProfileSeeder;
 
     @Autowired
     private CacheManager cacheManager;
@@ -657,6 +720,32 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
             // when / then
             assertThatCode(() -> certificateService.getSearchableFieldInformationByGroup()).doesNotThrowAnyException();
+        }
+
+        @Test
+        void offersTheTrustedForFilter_whenAskedForTheSearchableFields() {
+            // given
+            startAuthServiceWithNoUsers();
+
+            // when
+            List<SearchFieldDataByGroupDto> groups = certificateService.getSearchableFieldInformationByGroup();
+
+            // then
+            SearchFieldDataDto trustedFor = groups
+                    .stream()
+                    .filter(fieldGroup -> fieldGroup.getFilterFieldSource() == FilterFieldSource.PROPERTY)
+                    .flatMap(fieldGroup -> fieldGroup.getSearchFieldData().stream())
+                    .filter(field -> FilterField.TRUSTED_FOR.name().equals(field.getFieldIdentifier()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(trustedFor.getConditions())
+                    .containsExactlyInAnyOrder(FilterConditionOperator.CONTAINS, FilterConditionOperator.NOT_CONTAINS,
+                            FilterConditionOperator.EQUALS, FilterConditionOperator.NOT_EQUALS,
+                            FilterConditionOperator.EMPTY, FilterConditionOperator.NOT_EMPTY);
+            assertThat(trustedFor.getValue())
+                    .asInstanceOf(InstanceOfAssertFactories.LIST)
+                    .containsExactlyInAnyOrder(TrustedCertificatePurpose.VALIDATION.getCode(),
+                            TrustedCertificatePurpose.PLATFORM.getCode());
         }
 
         @ParameterizedTest
@@ -1074,11 +1163,14 @@ class CertificateServiceITest extends BaseSpringBootTest {
             certificateUploadTriggerSeeder.seedIgnoreTrigger();
             var request = anUploadCertificateRequest().withCertificate(x509Cert).build();
 
-            // when / then
-            assertThatThrownBy(() -> certificateService.uploadSync(request))
-                    .isInstanceOf(CertificateException.class)
-                    .hasMessage(
-                            "Certificate was not uploaded. See Certificate Uploaded Event History for more details.");
+            // when
+            ThrowingCallable uploadSync = () -> certificateService.uploadSync(request);
+
+            // then
+            assertThatThrownBy(uploadSync)
+                    .isInstanceOf(CertificateNotUploadedException.class)
+                    .hasMessageContaining("Certificate was not uploaded")
+                    .hasMessageContaining("See Certificate Uploaded Event History for more details.");
         }
 
         @Test
@@ -1174,6 +1266,102 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .forEach(uuid -> assertThatThrownBy(
                             () -> certificateService.getCertificate(SecuredUUID.fromString(uuid)))
                             .isInstanceOf(NotFoundException.class));
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void skipsUserBoundCertificate_whenBulkDeletingMixedCertificates(boolean alsoTrusted) {
+            // given
+            var boundUserUuid = UUID.randomUUID();
+            var requesterUuid = UUID.fromString(AuthHelper.getUserIdentification().getUuid());
+            var commonName = "User certificate";
+            certificate.setCommonName(commonName);
+            certificate.setUserUuid(boundUserUuid);
+            certificateRepository.save(certificate);
+            if (alsoTrusted) {
+                trustedCertificateWriter.insert(certificate, true, false, null);
+            }
+            var unbound = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+            var request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString(), unbound.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid()))
+                    .map(Certificate::getUserUuid)
+                    .contains(boundUserUuid);
+            assertThat(certificateRepository.existsById(unbound.getUuid())).isFalse();
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is currently used by some user");
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer).onNotificationMessage(published.capture());
+            NotificationMessage message = published.getValue();
+            assertThat(message.getResource()).isEqualTo(Resource.CERTIFICATE);
+            assertThat(message.getObjectUuid()).isEqualTo(certificate.getUuid());
+            assertThat(message.getRecipients())
+                    .extracting(NotificationRecipient::getRecipientType, NotificationRecipient::getRecipientUuid)
+                    .containsExactly(tuple(RecipientType.USER, requesterUuid));
+            assertThat(((InternalNotificationEventData) message.getData()).getDetail())
+                    .isEqualTo("Could not delete certificate %s with UUID %s: Certificate is used by some user."
+                            .formatted(commonName, certificate.getUuid()));
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Resource.class, names = {"CERTIFICATE", "RA_PROFILE"})
+        void sendsGenericRefusal_whenRequesterCannotReadCertificateDetails(Resource deniedResource) {
+            // given
+            certificate.setCommonName("User certificate");
+            certificate.setUserUuid(UUID.randomUUID());
+            certificateRepository.save(certificate);
+            if (deniedResource == Resource.CERTIFICATE) {
+                denyResourceAccess(Resource.CERTIFICATE, ResourceAction.DETAIL, certificate.getUuid());
+            } else {
+                denyResourceAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS, certificate.getRaProfileUuid());
+            }
+            var request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is currently used by some user");
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer).onNotificationMessage(published.capture());
+            InternalNotificationEventData notification = (InternalNotificationEventData) published.getValue().getData();
+            assertThat(notification.getText()).isEqualTo("Unable to delete certificate " + certificate.getUuid());
+            assertThat(notification.getDetail()).isEqualTo("The certificate could not be deleted.");
+        }
+
+        @Test
+        void usesPlaceholderInDeleteRefusal_whenUserBoundCertificateHasNoCommonName() {
+            // given
+            certificate.setCommonName(null);
+            certificate.setUserUuid(UUID.randomUUID());
+            certificateRepository.save(certificate);
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThatThrownBy(delete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(
+                            "Could not delete certificate <empty> with UUID %s: Certificate is used by some user.",
+                            certificate.getUuid());
         }
 
         @Test
@@ -1648,6 +1836,520 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void returnsTheIssuersTheInventoryHolds_whenTheyWereFoundValid() throws Exception {
+            // given
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=path root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=path CA");
+            Certificate rootStored = storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(caStored.getUuid().toString(), rootStored.getUuid().toString());
+        }
+
+        @Test
+        void linksNoIssuer_whenReadingTheIssuerChain() throws Exception {
+            // given
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=unlinked root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=unlinked CA");
+            storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isNull();
+            assertThat(certificateRepository.findByUuid(caStored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isNull();
+        }
+
+        @Test
+        void returnsTheIssuer_whenThePathEndsAtTheDepthLimit() throws Exception {
+            // given — the CA's own issuer is not in the inventory, read with a limit of one issuer
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=depth end root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=depth end CA");
+            Certificate issuer = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = readIssuersWithLimit(stored, "maxDepth", 1);
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(issuer.getUuid().toString());
+        }
+
+        @Test
+        void returnsAShorterPath_whenTheLongerLivedIssuersPathExceedsTheDepthLimit() throws Exception {
+            // given — the CA's longer-lived certificate leads to a path of three issuers, its other one to two
+            PkiFixtures.Ca deepRoot = PkiFixtures.rootCa("CN=depth sibling deep root");
+            PkiFixtures.Ca upper = PkiFixtures.intermediateCa(deepRoot, "CN=depth sibling upper");
+            PkiFixtures.Ca shortRoot = PkiFixtures.rootCa("CN=depth sibling short root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(shortRoot, "CN=depth sibling CA");
+            storeValidCertificate(deepRoot.certificate());
+            storeValidCertificate(upper.certificate());
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, upper));
+            Certificate shortCa = storeValidCertificate(ca.certificate());
+            Certificate shortRootStored = storeValidCertificate(shortRoot.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = readIssuersWithLimit(stored, "maxDepth", 2);
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(shortCa.getUuid().toString(), shortRootStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerWithTheNamedKeyIdentifier_whenALongerLivedOneHasNone() throws Exception {
+            // given — the root's name and key also come in a longer-lived certificate without a key identifier
+            PkiFixtures.Ca root = PkiFixtures.rootCaWithKeyIdentifier("CN=identified root");
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(root, root));
+            Certificate identified = storeValidCertificate(root.certificate());
+            byte[] rootKeyIdentifier = SubjectKeyIdentifier
+                    .getInstance(ASN1OctetString
+                            .getInstance(root.certificate().getExtensionValue(Extension.subjectKeyIdentifier.getId()))
+                            .getOctets())
+                    .getKeyIdentifier();
+            Certificate stored = storeCertificate(
+                    PkiFixtures.clientCertificateNamingKeyIdentifier(root, rootKeyIdentifier));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(identified.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerWhoseNameConstraintsAllowTheCertificate_whenALongerLivedOneExcludesIt() throws Exception {
+            // given — the CA's longer-lived certificate permits only example.com, the leaf is named in example.org
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=constraints root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=constraints CA");
+            storeValidCertificate(root.certificate());
+            storeValidCertificate(PkiFixtures
+                    .longerLivedCertificatePermittingOf(ca, root, new GeneralName(GeneralName.dNSName, "example.com")));
+            Certificate unconstrained = storeValidCertificate(ca.certificate());
+            GeneralName outsideTheDomain = new GeneralName(GeneralName.dNSName, "device.example.org");
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificateFor(ca, "CN=device", outsideTheDomain));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .first()
+                    .extracting(CertificateDetail::getUuid)
+                    .isEqualTo(unconstrained.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheLinkedIssuer_whenItsStoredNameDiffersFromTheIssuerNameInLetterCase() throws Exception {
+            // given — the chain is linked to the CA, whose stored subject differs from the leaf's issuer name in case
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=letter case root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=letter case CA");
+            storeValidCertificate(root.certificate());
+            Certificate linkedCa = storeValidCertificate(ca.certificate());
+            X509CertificateEntity caEntity = X509CertificateEntity.from(linkedCa);
+            caEntity.setSubjectDnNormalized(caEntity.getSubjectDnNormalized().toUpperCase(Locale.ROOT));
+            certificateRepository.save(linkedCa);
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+            stored.setIssuerCertificateUuid(linkedCa.getUuid());
+            certificateRepository.save(stored);
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(linkedCa.getUuid().toString());
+        }
+
+        @Test
+        void throwsSearchLimit_whenThePathIsLongerThanTheDepthLimit() throws Exception {
+            // given — a chain of three CAs read with a limit of one issuer
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=depth root");
+            PkiFixtures.Ca upper = PkiFixtures.intermediateCa(root, "CN=depth upper");
+            PkiFixtures.Ca lower = PkiFixtures.intermediateCa(upper, "CN=depth lower");
+            storeValidCertificate(root.certificate());
+            storeValidCertificate(upper.certificate());
+            storeValidCertificate(lower.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(lower));
+
+            // when
+            ThrowingCallable read = () -> readIssuersWithLimit(stored, "maxDepth", 1);
+
+            // then
+            assertThatThrownBy(read)
+                    .isInstanceOf(InventoryIssuerPathFinder.SearchLimitException.class)
+                    .hasMessageContaining("longer than 1");
+        }
+
+        @Test
+        void returnsTheIssuerValidNow_whenTheInventoryAlsoHoldsItsExpiredCertificate() throws Exception {
+            // given — the CA was renewed with the same name and key
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=renewal root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=renewal CA");
+            storeValidCertificate(root.certificate());
+            storeValidCertificate(PkiFixtures.expiredCertificateOf(ca, root));
+            Certificate renewed = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(renewed.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerThatMaySignCertificates_whenACertificateWithItsNameAndKeyIsNotACa() throws Exception {
+            // given
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=eligible root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=eligible CA");
+            storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            storeValidCertificate(PkiFixtures.endEntityCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(caStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerFoundValid_whenALongerLivedCertificateWithItsNameAndKeyWasNot() throws Exception {
+            // given — the longer-lived certificate's validation has not found it valid
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=validated root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=validated CA");
+            storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            storeCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(caStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerWhosePathLengthAllowsTheCasBelow_whenALongerLivedOneDoesNot() throws Exception {
+            // given — the longer-lived certificate of the upper CA allows no CA below it
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=path length root");
+            PkiFixtures.Ca upper = PkiFixtures.intermediateCa(root, "CN=path length upper");
+            PkiFixtures.Ca lower = PkiFixtures.intermediateCa(upper, "CN=path length lower");
+            storeValidCertificate(root.certificate());
+            Certificate upperStored = storeValidCertificate(upper.certificate());
+            storeValidCertificate(PkiFixtures.longerLivedLastCaCertificateOf(upper, root));
+            storeValidCertificate(lower.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(lower));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).contains(upperStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsAnotherIssuer_whenThePathPastTheLongerLivedOneEndsWithAnExpiredRoot() throws Exception {
+            // given — the longer-lived certificate of the CA was issued by a root the inventory holds only expired
+            PkiFixtures.Ca expiredRoot = PkiFixtures.rootCa("CN=backtrack expired root");
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=backtrack root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=backtrack CA");
+            storeValidCertificate(PkiFixtures.expiredCertificateOf(expiredRoot, expiredRoot));
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, expiredRoot));
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate rootStored = storeValidCertificate(root.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(caStored.getUuid().toString(), rootStored.getUuid().toString());
+        }
+
+        @Test
+        void endsWithTheRefusedIssuer_whenTheInventoryHoldsNoAcceptableOne() throws Exception {
+            // given — the only certificate of the CA has expired
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=refused root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=refused CA");
+            storeValidCertificate(root.certificate());
+            Certificate expired = storeValidCertificate(PkiFixtures.expiredCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(expired.getUuid().toString());
+        }
+
+        @Test
+        void returnsTheIssuerTheAuthorityKeyIdentifierNames_whenALongerLivedOneHasItsNameAndKey() throws Exception {
+            // given — the leaf names the serial number of the CA's first certificate
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=named serial root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=named serial CA");
+            storeValidCertificate(root.certificate());
+            Certificate named = storeValidCertificate(ca.certificate());
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificateNamingIssuerSerial(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(named.getUuid().toString());
+        }
+
+        @Test
+        void returnsAnotherIssuer_whenTheLongerLivedOneIsRevoked() throws Exception {
+            // given — the revocation is stored, the revalidation that updates the status has not run yet
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=revoked root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=revoked CA");
+            storeValidCertificate(root.certificate());
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate revoked = storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            revoked.setState(CertificateState.REVOKED);
+            certificateRepository.save(revoked);
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).first().extracting(CertificateDetail::getUuid).isEqualTo(caStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsThePathToARoot_whenTheLongerLivedIssuerLeadsToARootTheInventoryDoesNotHold() throws Exception {
+            // given — the longer-lived certificate of the CA was issued by a root the inventory does not hold
+            PkiFixtures.Ca absentRoot = PkiFixtures.rootCa("CN=complete absent root");
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=complete root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=complete CA");
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, absentRoot));
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate rootStored = storeValidCertificate(root.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(caStored.getUuid().toString(), rootStored.getUuid().toString());
+        }
+
+        @Test
+        void linksTheHybridIssuerThatSignedWithBothKeys_whenReadingTheChain() throws Exception {
+            // given — the CA's other certificate has its name and key but another alternative key
+            PkiFixtures.HybridCa hybridCa = PkiFixtures.hybridRootCa("linked hybrid CA");
+            storeCertificate(PkiFixtures.withAnotherAlternativeKey(hybridCa).ca().certificate());
+            Certificate signer = storeCertificate(hybridCa.ca().certificate());
+            Certificate stored = storeCertificate(PkiFixtures.hybridClientCertificate(hybridCa));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(signer.getUuid());
+        }
+
+        @Test
+        void endsWithTheRoot_whenItIsNoLongerMarkedAsTrusted() throws Exception {
+            // given — the trust was removed, the revalidation that updates the status has not run yet
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=untrusted root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=untrusted CA");
+            Certificate rootStored = storeValidCertificate(root.certificate());
+            X509CertificateEntity.from(rootStored).setTrustedCa(false);
+            certificateRepository.save(rootStored);
+            Certificate caStored = storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(caStored.getUuid().toString(), rootStored.getUuid().toString());
+            assertThat(((X509CertificateDetail) issuers.getLast()).getTrustedCa()).isFalse();
+        }
+
+        @Test
+        void linksTheIssuerThatIsNotRevoked_whenReadingTheChain() throws Exception {
+            // given — the CA's first certificate in the inventory is revoked, its reissue with the same key is not
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked revoked root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=linked revoked CA");
+            Certificate revoked = storeCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            revoked.setState(CertificateState.REVOKED);
+            certificateRepository.save(revoked);
+            Certificate reissued = storeCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(reissued.getUuid());
+        }
+
+        @Test
+        void linksTheIssuerValidNow_whenTheInventoryAlsoHoldsItsExpiredCertificate() throws Exception {
+            // given — the CA was renewed with the same name and key; its expired certificate was stored first
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked renewal root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=linked renewal CA");
+            storeCertificate(PkiFixtures.expiredCertificateOf(ca, root));
+            Certificate renewed = storeCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(renewed.getUuid());
+        }
+
+        @Test
+        void linksTheIssuer_whenARequestWithoutContentSharesItsSubject() throws Exception {
+            // given — a request has the issuer's subject but no certificate content to verify; the issuer is revoked,
+            // so no candidate ranks best and the lookup reads every one of them
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked placeholder root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=linked placeholder CA");
+            Certificate issuer = storeCertificate(ca.certificate());
+            issuer.setState(CertificateState.REVOKED);
+            certificateRepository.save(issuer);
+            certificateRepository
+                    .save(aCertificate()
+                            .withState(CertificateState.REQUESTED)
+                            .withSubjectDnNormalized(X509CertificateEntity.from(issuer).getSubjectDnNormalized())
+                            .build());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(issuer.getUuid());
+        }
+
+        @Test
+        void linksTheIssuerTheAuthorityKeyIdentifierNames_whenReadingTheChain() throws Exception {
+            // given — the leaf names the CA's first certificate, the inventory also holds its longer-lived reissue
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=linked named root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=linked named CA");
+            storeCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            Certificate named = storeCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificateNamingIssuerSerial(ca));
+
+            // when
+            certificateService.getCertificateChain(stored.getSecuredUuid(), false);
+
+            // then
+            assertThat(certificateRepository.findByUuid(stored.getUuid()).orElseThrow().getIssuerCertificateUuid())
+                    .isEqualTo(named.getUuid());
+        }
+
+        @Test
+        void endsWithTheIssuerWhoseAlternativeKeyDoesNotMatch_whenItIsTheOnlyOneWithItsKey() throws Exception {
+            // given — the inventory holds the hybrid CA's name and key only with another alternative key
+            PkiFixtures.HybridCa hybridCa = PkiFixtures.hybridRootCa("path hybrid CA");
+            Certificate renewed = storeValidCertificate(
+                    PkiFixtures.withAnotherAlternativeKey(hybridCa).ca().certificate());
+            Certificate stored = storeCertificate(PkiFixtures.hybridClientCertificate(hybridCa));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).extracting(CertificateDetail::getUuid).containsExactly(renewed.getUuid().toString());
+        }
+
+        @Test
+        void throwsSearchLimit_whenMoreCertificatesHaveTheIssuersNameThanALookupMayRead() throws Exception {
+            // given — two certificates of the CA, read with a limit of one per name
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=limited name root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=limited name CA");
+            storeValidCertificate(ca.certificate());
+            storeValidCertificate(PkiFixtures.longerLivedCertificateOf(ca, root));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            ThrowingCallable read = () -> readIssuersWithLimit(stored, "maxCandidatesPerName", 1);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(InventoryIssuerPathFinder.SearchLimitException.class);
+        }
+
+        @Test
+        void throwsSearchLimit_whenThePathNeedsMoreCandidatesThanASearchMayTry() throws Exception {
+            // given — a CA and its root, searched with one attempt
+            PkiFixtures.Ca root = PkiFixtures.rootCa("CN=limited attempts root");
+            PkiFixtures.Ca ca = PkiFixtures.intermediateCa(root, "CN=limited attempts CA");
+            storeValidCertificate(root.certificate());
+            storeValidCertificate(ca.certificate());
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(ca));
+
+            // when
+            ThrowingCallable read = () -> readIssuersWithLimit(stored, "maxAttempts", 1);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(InventoryIssuerPathFinder.SearchLimitException.class);
+        }
+
+        @Test
+        void returnsEachCaOnce_whenTwoCasCertifiedEachOther() throws Exception {
+            // given — each CA holds only a certificate the other one issued
+            PkiFixtures.Ca first = PkiFixtures.rootCa("CN=cross first");
+            PkiFixtures.Ca second = PkiFixtures.rootCa("CN=cross second");
+            Certificate firstStored = storeValidCertificate(PkiFixtures.crossCertificateOf(first, second));
+            Certificate secondStored = storeValidCertificate(PkiFixtures.crossCertificateOf(second, first));
+            Certificate stored = storeCertificate(PkiFixtures.clientCertificate(first));
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers)
+                    .extracting(CertificateDetail::getUuid)
+                    .containsExactly(firstStored.getUuid().toString(), secondStored.getUuid().toString());
+        }
+
+        @Test
+        void returnsNoIssuer_whenTheInventoryHoldsNone() throws Exception {
+            // given
+            Certificate stored = certificateService
+                    .createCertificate(Base64.getEncoder().encodeToString(x509Cert.getEncoded()), CertificateType.X509);
+
+            // when
+            List<CertificateDetail> issuers = certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+
+            // then
+            assertThat(issuers).isEmpty();
+        }
+
+        @Test
         void listsTheOperationsOfItsType_whenReadingTheDetailOfACertificate() throws Exception {
             // given
             var unsupported = CertificateOperation.REVOKE;
@@ -1714,6 +2416,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             var typeWithoutAnEntity = CertificateType.SSH;
             CertificateTypeHandler handlerWithoutAnEntity = mock(CertificateTypeHandler.class);
             when(handlerWithoutAnEntity.typeCode()).thenReturn(typeWithoutAnEntity.getCode());
+            when(handlerWithoutAnEntity.readCertificateForStorage(any())).thenCallRealMethod();
             certificateService
                     .setTypeHandlerRegistry(new CertificateTypeHandlerRegistry(List.of(handlerWithoutAnEntity)));
 
@@ -1910,8 +2613,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void appliesProtocolAssociations_whenSubmittingRequest() throws AlreadyExistException, AttributeException,
-                NotFoundException, NoSuchAlgorithmException, ConnectorException, CertificateRequestException {
+        void appliesProtocolAssociations_whenSubmittingRequest() throws Exception {
             // given
             mockUpdateUser();
             mockServer
@@ -1935,7 +2637,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             // when
             CertificateDetail certificateDetailDto = certificateService
                     .submitCertificateRequest(SAMPLE_PKCS10, CertificateRequestFormat.PKCS10, List.of(), List.of(),
-                            List.of(), List.of(), null, null, raProfile.getUuid(), null, protocolInfo);
+                            List.of(), List.of(), null, null, raProfile.getUuid(), null, protocolInfo, null);
             Certificate certificateToBeIssued = certificateRepository
                     .findWithAssociationsByUuid(UUID.fromString(certificateDetailDto.getUuid()))
                     .orElseThrow();
@@ -1953,12 +2655,12 @@ class CertificateServiceITest extends BaseSpringBootTest {
             // given
             CertificateDetail first = certificateService
                     .submitCertificateRequest(SAMPLE_PKCS10, CertificateRequestFormat.PKCS10, List.of(), List.of(),
-                            List.of(), List.of(), null, null, raProfile.getUuid(), null, null);
+                            List.of(), List.of(), null, null, raProfile.getUuid(), null, null, null);
 
             // when
             CertificateDetail second = certificateService
                     .submitCertificateRequest(SAMPLE_PKCS10, CertificateRequestFormat.PKCS10, List.of(), List.of(),
-                            List.of(), List.of(), null, null, raProfile.getUuid(), null, null);
+                            List.of(), List.of(), null, null, raProfile.getUuid(), null, null, null);
 
             // then
             assertThat(second.getCertificateRequest().getUuid()).isNotEqualTo(first.getCertificateRequest().getUuid());
@@ -1976,7 +2678,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             List<String> statements = SqlCapture
                     .during(() -> certificateService
                             .submitCertificateRequest(SAMPLE_PKCS10, CertificateRequestFormat.PKCS10, List.of(),
-                                    List.of(), List.of(), List.of(), null, null, raProfile.getUuid(), null, null))
+                                    List.of(), List.of(), List.of(), null, null, raProfile.getUuid(), null, null, null))
                     .statements();
 
             // then
@@ -1986,6 +2688,30 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        private Certificate storeCertificate(X509Certificate certificate) throws Exception {
+            return certificateService
+                    .createCertificate(Base64.getEncoder().encodeToString(certificate.getEncoded()),
+                            CertificateType.X509);
+        }
+
+        private List<CertificateDetail> readIssuersWithLimit(Certificate stored, String limit, int value)
+                throws Exception {
+            Object previous = ReflectionTestUtils.getField(issuerPathFinder, limit);
+            ReflectionTestUtils.setField(issuerPathFinder, limit, value);
+            try {
+                return certificateService.getIssuerChainFromInventory(stored.getSecuredUuid());
+            } finally {
+                ReflectionTestUtils.setField(issuerPathFinder, limit, previous);
+            }
+        }
+
+        private Certificate storeValidCertificate(X509Certificate certificate) throws Exception {
+            Certificate stored = storeCertificate(certificate);
+            stored.setValidationStatus(CertificateValidationStatus.VALID);
+            X509CertificateEntity.from(stored).setTrustedCa(true);
+            return certificateRepository.save(stored);
+        }
 
         private static Stream<Arguments> validatedTypeSelections() {
             return Stream
@@ -2028,6 +2754,588 @@ class CertificateServiceITest extends BaseSpringBootTest {
             X509CertificateTypeHandler handler = spy(x509Handler);
             doReturn(EnumSet.of(CertificateFormat.RAW)).when(handler).downloadFormats();
             return handler;
+        }
+    }
+
+    // ── TrustedCertificateGuards ─────────────────────────────────────────────
+    @Nested
+    class TrustedCertificateGuards {
+
+        @Test
+        void usesPlaceholderInDeleteRefusal_whenTrustedCertificateHasBlankCommonName() {
+            // given
+            var blankCommonName = "  ";
+            certificate.setCommonName(blankCommonName);
+            certificateRepository.save(certificate);
+            trustedCertificateWriter.insert(certificate, true, false, null);
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThatThrownBy(delete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Could not delete certificate <empty> with UUID %s: Certificate is trusted.",
+                            certificate.getUuid());
+        }
+
+        @Test
+        void refusesToDelete_whenTheCertificateIsTrusted() {
+            // given
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(uuid);
+
+            // then
+            assertThatThrownBy(delete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Certificate is trusted. Remove trust first.");
+            assertThat(certificateRepository.findByUuid(certificate.getUuid())).isPresent();
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isPresent();
+        }
+
+        @Test
+        void recordsFailedHistory_whenRefusingToDeleteATrustedCertificate() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(uuid);
+
+            // then
+            assertThatThrownBy(delete).isInstanceOf(ValidationException.class);
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is trusted. Remove trust first.");
+        }
+
+        @Test
+        void recordsFailedHistory_whenBulkDeletingATrustedCertificate() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            RemoveCertificateDto request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly("Certificate is trusted. Remove trust first.");
+        }
+
+        @Test
+        void reportsTheSkippedTrustedCertificate_whenBulkDeleting() {
+            // given
+            var trustedCaName = "Trusted Test CA";
+            certificate.setCommonName(trustedCaName);
+            certificateRepository.save(certificate);
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            X509CertificateEntity untrusted = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+            RemoveCertificateDto request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString(), untrusted.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid())).isPresent();
+            assertThat(certificateRepository.findByUuid(untrusted.getUuid())).isEmpty();
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer).onNotificationMessage(published.capture());
+            assertThat(published.getValue())
+                    .extracting(NotificationMessage::getResource, NotificationMessage::getObjectUuid,
+                            message -> ((InternalNotificationEventData) message.getData()).getText(),
+                            message -> ((InternalNotificationEventData) message.getData()).getDetail())
+                    .containsExactly(Resource.CERTIFICATE, certificate.getUuid(),
+                            "Unable to delete certificate " + certificate.getUuid(),
+                            "Could not delete certificate %s with UUID %s: Certificate is trusted. Remove trust first."
+                                    .formatted(trustedCaName, certificate.getUuid()));
+            verify(notificationProducer, never())
+                    .produceInternalNotificationMessage(any(), Mockito.eq(certificate.getUuid()), any(), any(), any());
+        }
+
+        @Test
+        void removesNothingFromLocations_whenTheCertificateIsTrusted() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            storeInLocation(certificate);
+            stubLocationRemoval();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable delete = () -> certificateService.deleteCertificate(uuid);
+
+            // then
+            assertThatThrownBy(delete).isInstanceOf(ValidationException.class);
+            mockServer.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH)));
+            assertThat(certificateLocationRepository.findByCertificateUuidIn(List.of(certificate.getUuid())))
+                    .hasSize(1);
+        }
+
+        @Test
+        void removesOnlyTheUntrustedCertificateFromLocations_whenBulkDeleting() {
+            // given
+            trustedCertificateWriter.insert(certificate, true, false, null);
+            X509CertificateEntity untrusted = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+            storeInLocation(certificate);
+            storeInLocation(untrusted);
+            stubLocationRemoval();
+            RemoveCertificateDto request = new RemoveCertificateDto();
+            request.setUuids(List.of(certificate.getUuid().toString(), untrusted.getUuid().toString()));
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            mockServer.verify(1, WireMock.postRequestedFor(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH)));
+            assertThat(certificateLocationRepository.findByCertificateUuidIn(List.of(certificate.getUuid())))
+                    .hasSize(1);
+            assertThat(certificateRepository.findByUuid(untrusted.getUuid())).isEmpty();
+        }
+
+        @Test
+        void keepsTheTrust_whenArchivingATrustedCertificate() throws Exception {
+            // given
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+
+            // when
+            certificateService.archiveCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().isArchived()).isTrue();
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isPresent();
+        }
+
+        @Test
+        void archivesTheTrustedCertificateWithTheOthers_whenBulkArchiving() {
+            // given
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+            X509CertificateEntity untrusted = certificateRepository
+                    .save(aCertificate()
+                            .withSerialNumber(UUID.randomUUID().toString())
+                            .withFingerprint(UUID.randomUUID().toString())
+                            .build());
+
+            // when
+            certificateService
+                    .bulkArchiveCertificates(List.of(certificate.getSecuredUuid(), untrusted.getSecuredUuid()));
+
+            // then
+            assertThat(certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().isArchived()).isTrue();
+            assertThat(certificateRepository.findByUuid(untrusted.getUuid()).orElseThrow().isArchived()).isTrue();
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isPresent();
+        }
+
+        @Test
+        void addsAValidationTrustRow_whenTrustedCaIsSet() throws Exception {
+            // given
+            makeTheCertificateACaValidFor(Duration.ofDays(365));
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid()))
+                    .hasValueSatisfying(trust -> {
+                        assertThat(trust.isValidation()).isTrue();
+                        assertThat(trust.isPlatform()).isFalse();
+                    });
+        }
+
+        @Test
+        void removesTheValidationOnlyTrustRow_whenTrustedCaIsCleared() throws Exception {
+            // given
+            certificate.setTrustedCa(false);
+            certificateRepository.save(certificate);
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(false).build();
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isEmpty();
+        }
+
+        @Test
+        void keepsThePlatformTrust_whenTrustedCaIsCleared() throws Exception {
+            // given
+            certificate.setTrustedCa(false);
+            certificateRepository.save(certificate);
+            TrustedCertificate trust = trustedCertificateWriter
+                    .insert(certificate, true, true, TrustedCertificatePlatformState.APPLIED);
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(false).build();
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            TrustedCertificate reloaded = trustedCertificateRepository.findById(trust.getUuid()).orElseThrow();
+            assertThat(reloaded.isValidation()).isFalse();
+            assertThat(reloaded.isPlatform()).isTrue();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────────
+
+        private static final String LOCATION_REMOVAL_PATH = "/v1/entityProvider/entities/[^/]+/locations/remove";
+
+        private void storeInLocation(X509CertificateEntity held) {
+            EntityInstanceReference entity = new EntityInstanceReference();
+            entity.setEntityInstanceUuid(UUID.randomUUID().toString());
+            entity.setConnector(connector);
+            entity = entityInstanceReferenceRepository.save(entity);
+            Location location = new Location();
+            location.setUuid(UUID.randomUUID());
+            location.setName("location of " + held.getUuid());
+            location.setEntityInstanceReference(entity);
+            location.setEnabled(true);
+            location.setSupportMultipleEntries(true);
+            CertificateLocation certificateLocation = new CertificateLocation();
+            certificateLocation.setCertificate(held);
+            certificateLocation.setLocation(location);
+            location.getCertificates().add(certificateLocation);
+            locationRepository.save(location);
+        }
+
+        private void stubLocationRemoval() {
+            mockServer
+                    .stubFor(WireMock
+                            .post(WireMock.urlPathMatching(LOCATION_REMOVAL_PATH))
+                            .willReturn(WireMock.okJson("{}")));
+        }
+    }
+
+    // ── TrustOnDetail ────────────────────────────────────────────────────────
+    @Nested
+    class TrustOnDetail {
+
+        @Test
+        void showsTheTrust_whenAnEndEntityIsTrustedForThePlatform() throws Exception {
+            // given — an end-entity certificate imported as platform-trusted still shows its trust
+            TrustedCertificate trust = trustedCertificateWriter
+                    .insert(certificate, false, true, TrustedCertificatePlatformState.APPLIED);
+
+            // when
+            CertificateDetail dto = certificateService.getCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(dto.getTrust()).isNotNull();
+            assertThat(dto.getTrust().getTrustedCertificateUuid()).isEqualTo(trust.getUuid().toString());
+            assertThat(dto.getTrust().getPurposes()).containsExactly(TrustedCertificatePurpose.PLATFORM);
+            assertThat(dto.getTrust().getPlatformState()).isEqualTo(TrustedCertificatePlatformState.APPLIED);
+        }
+
+        @Test
+        void showsNoTrust_whenTheCertificateIsNotTrusted() throws Exception {
+            // given — the certificate has no trust row
+
+            // when
+            CertificateDetail dto = certificateService.getCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(dto.getTrust()).isNull();
+        }
+    }
+
+    // ── SigningProfileHolds ──────────────────────────────────────────────────
+    @Nested
+    class SigningProfileHolds {
+
+        @Test
+        void refusesDelete_whenOnlyASupersededVersionHoldsTheCertificate() {
+            // given
+            Certificate renewedCertificate = saveCertificate("renewed");
+            signingProfileSeeder.seedRenewedOnto("renewed-profile", certificate, renewedCertificate);
+            SecuredUUID certificateUuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable deleteCertificate = () -> certificateService.deleteCertificate(certificateUuid);
+
+            // then
+            assertThatThrownBy(deleteCertificate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("it is kept by superseded versions of Signing Profile(s)"
+                            + " (released only by deleting the Signing Profile, which first requires deleting its signing records): renewed-profile.");
+            assertThat(certificateRepository.existsById(certificate.getUuid())).isTrue();
+        }
+
+        @Test
+        void refusesDelete_whenTheCurrentVersionHoldsTheCertificate() {
+            // given
+            signingProfileSeeder.seedSigningWith("signing-profile", certificate);
+            SecuredUUID certificateUuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable deleteCertificate = () -> certificateService.deleteCertificate(certificateUuid);
+
+            // then
+            assertThatThrownBy(deleteCertificate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("it is used by the current version of Signing Profile(s): signing-profile.");
+            assertThat(certificateRepository.existsById(certificate.getUuid())).isTrue();
+        }
+
+        @Test
+        void recordsFailedHistoryNamingTheProfile_whenRefusingDelete() {
+            // given
+            signingProfileSeeder.seedSigningWith("signing-profile", certificate);
+            SecuredUUID certificateUuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable deleteCertificate = () -> certificateService.deleteCertificate(certificateUuid);
+
+            // then
+            assertThatThrownBy(deleteCertificate).isInstanceOf(ValidationException.class);
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly(
+                            "Certificate is used by the current version of Signing Profile(s): signing-profile");
+        }
+
+        @Test
+        void deletesCertificate_whenNoSigningProfileVersionHoldsIt() throws Exception {
+            // given
+            Certificate otherCertificate = saveCertificate("other");
+            signingProfileSeeder.seedSigningWith("signing-profile", otherCertificate);
+
+            // when
+            certificateService.deleteCertificate(certificate.getSecuredUuid());
+
+            // then
+            assertThat(certificateRepository.existsById(certificate.getUuid())).isFalse();
+            assertThat(certificateRepository.existsById(otherCertificate.getUuid())).isTrue();
+        }
+
+        @Test
+        void deletesOnlyUnheldCertificates_whenBulkDeletingMixedCertificates() {
+            // given
+            Certificate heldByCurrentVersion = saveCertificate("held-by-current-version");
+            Certificate heldBySupersededVersion = saveCertificate("held-by-superseded-version");
+            Certificate unheld = saveCertificate("unheld");
+            signingProfileSeeder.seedSigningWith("signing-profile", heldByCurrentVersion);
+            signingProfileSeeder
+                    .seedRenewedOnto("renewed-profile", heldBySupersededVersion, saveCertificate("renewed"));
+            RemoveCertificateDto request = createRemovalRequest(certificate, heldByCurrentVersion, unheld,
+                    heldBySupersededVersion);
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateRepository.existsById(certificate.getUuid())).isFalse();
+            assertThat(certificateRepository.existsById(unheld.getUuid())).isFalse();
+            assertThat(certificateRepository.existsById(heldByCurrentVersion.getUuid())).isTrue();
+            assertThat(certificateRepository.existsById(heldBySupersededVersion.getUuid())).isTrue();
+            verify(notificationProducer, never())
+                    .produceInternalNotificationMessage(any(), any(), any(),
+                            Mockito.contains("Batch certificate deletion failed"), any());
+        }
+
+        @Test
+        void notifiesEachSkippedCertificateWithItsProfiles_whenBulkDeleting() {
+            // given
+            Certificate heldByCurrentVersion = saveCertificate("held-by-current-version");
+            Certificate heldBySupersededVersion = saveCertificate("held-by-superseded-version");
+            signingProfileSeeder.seedSigningWith("signing-profile", heldByCurrentVersion);
+            signingProfileSeeder
+                    .seedRenewedOnto("renewed-profile", heldBySupersededVersion, saveCertificate("renewed"));
+            RemoveCertificateDto request = createRemovalRequest(heldByCurrentVersion, heldBySupersededVersion);
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            UUID requesterUuid = UUID.fromString(AuthHelper.getUserIdentification().getUuid());
+            List<NotificationMessage> skipNotifications = captureInternalNotifications();
+            assertThat(skipNotifications)
+                    .extracting(NotificationMessage::getResource, NotificationMessage::getObjectUuid,
+                            message -> ((InternalNotificationEventData) message.getData()).getText(),
+                            message -> ((InternalNotificationEventData) message.getData()).getDetail())
+                    .containsExactlyInAnyOrder(tuple(Resource.CERTIFICATE, heldByCurrentVersion.getUuid(),
+                            "Unable to delete certificate " + heldByCurrentVersion.getUuid(),
+                            "Could not delete certificate held-by-current-version with UUID "
+                                    + heldByCurrentVersion.getUuid()
+                                    + ": it is used by the current version of Signing Profile(s): signing-profile."),
+                            tuple(Resource.CERTIFICATE, heldBySupersededVersion.getUuid(),
+                                    "Unable to delete certificate " + heldBySupersededVersion.getUuid(),
+                                    "Could not delete certificate held-by-superseded-version with UUID "
+                                            + heldBySupersededVersion.getUuid()
+                                            + ": it is kept by superseded versions of Signing Profile(s)"
+                                            + " (released only by deleting the Signing Profile, which first requires deleting its signing records): renewed-profile."));
+            assertThat(skipNotifications)
+                    .allSatisfy(message -> assertThat(message.getRecipients())
+                            .extracting(NotificationRecipient::getRecipientType,
+                                    NotificationRecipient::getRecipientUuid)
+                            .containsExactly(tuple(RecipientType.USER, requesterUuid)));
+        }
+
+        @Test
+        void recordsFailedHistoryNamingTheProfile_whenBulkDeleteSkipsACertificate() {
+            // given
+            signingProfileSeeder.seedSigningWith("signing-profile", certificate);
+            RemoveCertificateDto request = createRemovalRequest(certificate);
+
+            // when
+            certificateService.bulkDeleteCertificate(SecurityFilter.create(), request);
+
+            // then
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(certificate))
+                    .filteredOn(history -> history.getEvent() == CertificateEvent.DELETE
+                            && history.getStatus() == CertificateEventStatus.FAILED)
+                    .extracting(CertificateEventHistory::getMessage)
+                    .containsExactly(
+                            "Certificate is used by the current version of Signing Profile(s): signing-profile");
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────────
+
+        private Certificate saveCertificate(String commonName) {
+            return certificateRepository
+                    .save(X509CertificateEntity
+                            .from(aCertificate()
+                                    .withCommonName(commonName)
+                                    .withSerialNumber(UUID.randomUUID().toString())
+                                    .withFingerprint(UUID.randomUUID().toString())
+                                    .build()));
+        }
+
+        /** The internal notifications the mocked producer's after-commit listener received. */
+        private List<NotificationMessage> captureInternalNotifications() {
+            ArgumentCaptor<NotificationMessage> published = ArgumentCaptor.forClass(NotificationMessage.class);
+            verify(notificationProducer, Mockito.atLeastOnce()).onNotificationMessage(published.capture());
+            return published
+                    .getAllValues()
+                    .stream()
+                    .filter(message -> message.getData() instanceof InternalNotificationEventData)
+                    .toList();
+        }
+
+        private static RemoveCertificateDto createRemovalRequest(Certificate... certificates) {
+            RemoveCertificateDto request = new RemoveCertificateDto();
+            request.setUuids(Arrays.stream(certificates).map(certificate -> certificate.getUuid().toString()).toList());
+            return request;
+        }
+    }
+
+    // ── DeprecatedTrustedCa ──────────────────────────────────────────────────
+    @Nested
+    class DeprecatedTrustedCa {
+
+        @BeforeEach
+        void makeTheCertificateATrustableCa() {
+            makeTheCertificateACaValidFor(Duration.ofDays(365));
+        }
+
+        @Test
+        void throwsAccessDenied_whenSettingTrustedCaWithoutTrustedCertificateUpdate() {
+            // given
+            denyResourceAccess(Resource.TRUSTED_CERTIFICATE, ResourceAction.UPDATE);
+            turnOnAuditLogs();
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable update = () -> certificateService.updateCertificateObjects(uuid, request);
+
+            // then
+            assertThatThrownBy(update).isInstanceOf(AccessDeniedException.class);
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid())).isEmpty();
+            verify(auditLogsProducer, never())
+                    .produceMessage(argThat(
+                            message -> message.getLogRecord().resource().type() == Resource.TRUSTED_CERTIFICATE));
+        }
+
+        @Test
+        void leavesTheOwnerAsItWas_whenTrustedCaIsDenied() {
+            // given
+            denyResourceAccess(Resource.TRUSTED_CERTIFICATE, ResourceAction.UPDATE);
+            String ownerBefore = associationService.getOwner(Resource.CERTIFICATE, certificate.getUuid()).getUuid();
+            var request = aCertificateUpdateObjectsRequest()
+                    .withOwnerUuid(UUID.randomUUID().toString())
+                    .withTrustedCa(true)
+                    .build();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable update = () -> certificateService.updateCertificateObjects(uuid, request);
+
+            // then
+            assertThatThrownBy(update).isInstanceOf(AccessDeniedException.class);
+            NameAndUuidDto ownerAfter = associationService.getOwner(Resource.CERTIFICATE, certificate.getUuid());
+            assertThat(ownerAfter.getUuid()).isEqualTo(ownerBefore);
+        }
+
+        @Test
+        void refusesTheCertificate_whenTrustedCaIsSetOnAnExpiredCa() {
+            // given
+            makeTheCertificateACaValidFor(Duration.ofDays(-1));
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable update = () -> certificateService.updateCertificateObjects(uuid, request);
+
+            // then
+            assertThatThrownBy(update)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Certificate has expired");
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid())).isEmpty();
+        }
+
+        @Test
+        void dropsTheValidationTrust_whenTrustedCaIsClearedOnAnArchivedCa() throws Exception {
+            // given
+            TrustedCertificate trust = trustedCertificateWriter.insert(certificate, true, false, null);
+            Certificate archived = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+            archived.setArchived(true);
+            certificateRepository.saveAndFlush(archived);
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(false).build();
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            assertThat(trustedCertificateRepository.findById(trust.getUuid())).isEmpty();
+            assertThat(x509CertificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getTrustedCa())
+                    .isFalse();
+        }
+
+        @Test
+        void recordsOneTrustChange_whenTrustedCaIsSetTwice() throws Exception {
+            // given
+            turnOnAuditLogs();
+            var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // when
+            certificateService.updateCertificateObjects(certificate.getSecuredUuid(), request);
+
+            // then
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid()))
+                    .hasValueSatisfying(trust -> assertThat(trust.isValidation()).isTrue());
+            verify(auditLogsProducer, times(1))
+                    .produceMessage(argThat(
+                            message -> message.getLogRecord().resource().type() == Resource.TRUSTED_CERTIFICATE));
         }
     }
 
@@ -2229,11 +3537,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void updatesTrustedCaMark_whenNotArchived()
-                throws CertificateOperationException, NotFoundException, AttributeException {
-            // given - a certificate that is not yet a trusted CA
-            certificate.setTrustedCa(false);
-            certificateRepository.save(certificate);
+        void updatesTrustedCaMark_whenNotArchived() throws Exception {
+            // given - a CA that is not yet trusted
+            makeTheCertificateACaValidFor(Duration.ofDays(365));
             SecuredUUID uuid = certificate.getSecuredUuid();
             var request = aCertificateUpdateObjectsRequest().withTrustedCa(true).build();
 
@@ -3845,6 +5151,16 @@ class CertificateServiceITest extends BaseSpringBootTest {
                                 .okJson("{\"meta\":[{\"version\": 2,\"uuid\":\"b42ab690-60fd-11ed-9b6a-0242ac120002\",\"name\":\"ejbcaUsername\",\"description\":\"EJBCA Username\",\"content\":[{\"reference\":\"ShO0lp7qbnE=\",\"data\":\"ShO0lp7qbnE=\"}],\"type\":\"meta\",\"contentType\":\"string\",\"properties\":{\"label\":\"EJBCA Username\",\"visible\":true,\"group\":null,\"global\":false}}]}")));
     }
 
+    private void startAuthServiceWithNoUsers() {
+        authServiceMock = new WireMockServer(WireMockPorts.AUTH_SERVICE);
+        authServiceMock.start();
+        WireMock.configureFor("localhost", authServiceMock.port());
+        authServiceMock
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/auth/users"))
+                        .willReturn(WireMock.okJson("{ \"data\": [] }")));
+    }
+
     private WireMockServer mockUpdateUser() {
         authServiceMock = new WireMockServer(WireMockPorts.AUTH_SERVICE);
         authServiceMock.start();
@@ -4082,5 +5398,27 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     private static AuthenticationInfo fakeAuth() {
         return new AuthenticationInfo(AuthMethod.CERTIFICATE, UUID.randomUUID().toString(), "test-user", List.of());
+    }
+
+    // ── Shared trust helpers ─────────────────────────────────────────────────
+
+    private void makeTheCertificateACaValidFor(Duration validity) {
+        Instant now = Instant.now();
+        certificate.setSubjectType(CertificateSubjectType.ROOT_CA);
+        certificate.setNotBefore(Date.from(now.minus(Duration.ofDays(365))));
+        certificate.setNotAfter(Date.from(now.plus(validity)));
+        certificate.setTrustedCa(false);
+        certificate = certificateRepository.saveAndFlush(certificate);
+    }
+
+    private void turnOnAuditLogs() {
+        AuditLoggingSettingsDto auditLogs = new AuditLoggingSettingsDto();
+        auditLogs.setOutput(AuditLogOutput.ALL);
+        auditLogs.setLogAllModules(true);
+        auditLogs.setLogAllResources(true);
+        LoggingSettingsDto logging = new LoggingSettingsDto();
+        logging.setAuditLogs(auditLogs);
+        logging.setEventLogs(new ResourceLoggingSettingsDto());
+        new SettingsCache().cacheSettings(SettingsSection.LOGGING, logging);
     }
 }

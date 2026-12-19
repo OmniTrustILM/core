@@ -2,9 +2,11 @@ package com.otilm.core.cbom.ingest;
 
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
+import com.otilm.core.service.writer.cbom.CryptoAssetRevisionEvidenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import java.util.List;
@@ -40,6 +42,10 @@ class CbomAssetDetachServiceTest {
     private final CryptoAssetWriter assetWriter = mock(CryptoAssetWriter.class);
     private final CryptoAssetSourceRepository sourceRepository = mock(CryptoAssetSourceRepository.class);
     private final CryptoAssetRepository assetRepository = mock(CryptoAssetRepository.class);
+    private final CryptoAssetRevisionEvidenceRepository revisionEvidence = mock(
+            CryptoAssetRevisionEvidenceRepository.class);
+    private final CryptoAssetRevisionEvidenceWriter revisionEvidenceWriter = mock(
+            CryptoAssetRevisionEvidenceWriter.class);
     private final ClusterOperationSynchronizer synchronizer = mock(ClusterOperationSynchronizer.class);
 
     /**
@@ -306,6 +312,33 @@ class CbomAssetDetachServiceTest {
                 .matches(e -> !((CbomAssetDetachService.WithdrawalFailedException) e).withdrewSomething());
     }
 
+    @Test
+    void collectsOrphansInDatabaseOrder_whenAssessmentSpansMultipleBatches() {
+        // given
+        UUID low = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID middle = UUID.fromString("7fffffff-ffff-ffff-ffff-ffffffffffff");
+        UUID high = UUID.fromString("80000000-0000-0000-0000-000000000000");
+        when(revisionEvidence.unverifiedAssetsBefore(CBOM)).thenReturn(List.of(high, low, middle));
+        when(assetRepository.orphansWithoutUnverifiedEvidenceAmong(List.of(low, middle)))
+                .thenReturn(List
+                        .of(new CryptoAssetRepository.OrphanRow(middle, false),
+                                new CryptoAssetRepository.OrphanRow(low, false)));
+        when(assetRepository.orphansWithoutUnverifiedEvidenceAmong(List.of(high)))
+                .thenReturn(List.of(new CryptoAssetRepository.OrphanRow(high, false)));
+
+        // when
+        service().assessRevisionEvidence(CBOM, List.of(), 2);
+
+        // then
+        InOrder order = inOrder(assetRepository, assetWriter);
+        order.verify(assetRepository).orphansWithoutUnverifiedEvidenceAmong(List.of(low, middle));
+        order.verify(assetWriter).delete(low);
+        order.verify(assetWriter).delete(middle);
+        order.verify(assetRepository).orphansWithoutUnverifiedEvidenceAmong(List.of(high));
+        order.verify(assetWriter).delete(high);
+        order.verifyNoMoreInteractions();
+    }
+
     private UUID sourcedAsset() {
         UUID asset = UUID.randomUUID();
         pages(100, List.of(asset));
@@ -329,6 +362,6 @@ class CbomAssetDetachServiceTest {
 
     private CbomAssetDetachService service() {
         return new CbomAssetDetachService(sourceWriter, assetWriter, sourceRepository, assetRepository, synchronizer,
-                new TransactionHandler());
+                new TransactionHandler(), revisionEvidence, revisionEvidenceWriter);
     }
 }

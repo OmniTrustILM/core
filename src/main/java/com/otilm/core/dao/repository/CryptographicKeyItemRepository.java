@@ -1,5 +1,6 @@
 package com.otilm.core.dao.repository;
 
+import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.model.compliance.ComplianceResultDto;
@@ -157,6 +158,8 @@ public interface CryptographicKeyItemRepository extends ComplianceSubjectReposit
 
     boolean existsByKeyUuid(UUID keyUuid);
 
+    boolean existsByKeyUuidAndType(UUID keyUuid, KeyType type);
+
     /**
      * Returns the remote key reference UUIDs stored for the specified token instance, regardless of key state.
      *
@@ -247,6 +250,21 @@ public interface CryptographicKeyItemRepository extends ComplianceSubjectReposit
               AND item.type = com.otilm.api.model.common.enums.cryptography.KeyType.PRIVATE_KEY
             """)
     List<CryptographicKeyItemOperationRow> findPrivateOperationRowsByKeyUuid(@Param("keyUuid") UUID keyUuid);
+
+    @Query("""
+            SELECT new com.otilm.core.model.crypto.CryptographicKeyItemOperationRow(
+                item.uuid, item.enabled, item.keyAlgorithm, item.state, item.type, item.usage, item.keyData,
+                item.keyReferenceUuid, item.keyMeta, key.uuid, token.connectorUuid, token.tokenInstanceUuid,
+                iface.interfaceCode, iface.version, token.uuid, key.tokenProfileUuid)
+            FROM CryptographicKeyItem item
+            JOIN item.key key
+            JOIN key.tokenInstanceReference token
+            LEFT JOIN token.connectorInterface iface
+            WHERE key.uuid IN :keyUuids
+              AND item.type = com.otilm.api.model.common.enums.cryptography.KeyType.PRIVATE_KEY
+            """)
+    List<CryptographicKeyItemOperationRow> findPrivateOperationRowsByKeyUuidIn(
+            @Param("keyUuids") Collection<UUID> keyUuids);
 
     /** Returns the private item the signer uses, the first in {@link SigningCertificate#KEY_ITEM_ORDER}. */
     default Optional<CryptographicKeyItemOperationRow> findPrivateOperationRowByKeyUuid(UUID keyUuid) {

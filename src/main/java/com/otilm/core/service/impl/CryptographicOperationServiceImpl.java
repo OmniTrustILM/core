@@ -6,7 +6,6 @@ import com.otilm.api.exception.NotSupportedException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
-import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.cryptography.operations.CipherDataRequestDto;
 import com.otilm.api.model.client.cryptography.operations.DecryptDataResponseDto;
 import com.otilm.api.model.client.cryptography.operations.EncryptDataResponseDto;
@@ -26,6 +25,11 @@ import com.otilm.api.model.core.cryptography.key.KeyEvent;
 import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.api.model.core.logging.Sensitive;
+import com.otilm.core.certificate.type.cvc.CvcFormatException;
+import com.otilm.core.certificate.type.cvc.CvcPublicKey;
+import com.otilm.core.certificate.type.cvc.CvcRequestBuilder;
+import com.otilm.core.certificate.type.cvc.CvcSignatureAlgorithm;
+import com.otilm.core.certificate.type.cvc.CvcSigningKey;
 import com.otilm.core.config.TokenContentSigner;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
@@ -38,7 +42,6 @@ import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.crypto.AttributesWithOwner;
 import com.otilm.core.model.crypto.CryptographicKeyItemOperationModel;
 import com.otilm.core.model.crypto.TokenInstanceBasicModel;
-import com.otilm.core.model.crypto.TokenInstanceFullModel;
 import com.otilm.core.model.crypto.TokenProfileBasicModel;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
@@ -48,7 +51,8 @@ import com.otilm.core.service.CryptographicKeyEventHistoryService;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import com.otilm.core.service.CryptographicOperationExternalService;
 import com.otilm.core.service.CryptographicOperationInternalService;
-import com.otilm.core.service.handler.ConnectorCapabilityService;
+import com.otilm.core.service.handler.DataDigestSigningCapability;
+import com.otilm.core.service.handler.DataDigestSigningCapability.Support;
 import com.otilm.core.service.handler.key.KeyProviderAdapter;
 import com.otilm.core.service.handler.key.KeyProviderAdapterFactory;
 import com.otilm.core.service.handler.key.KeyProviderV1Adapter;
@@ -118,13 +122,13 @@ public class CryptographicOperationServiceImpl
 
     private KeyProviderAdapterFactory keyProviderAdapterFactory;
     private TokenProviderAdapterFactory tokenProviderAdapterFactory;
-    private ConnectorCapabilityService connectorCapabilityService;
+    private DataDigestSigningCapability dataDigestSigningCapability;
 
     // Setters
 
     @Autowired
-    public void setConnectorCapabilityService(ConnectorCapabilityService connectorCapabilityService) {
-        this.connectorCapabilityService = connectorCapabilityService;
+    public void setDataDigestSigningCapability(DataDigestSigningCapability dataDigestSigningCapability) {
+        this.dataDigestSigningCapability = dataDigestSigningCapability;
     }
 
     @Autowired
@@ -363,21 +367,22 @@ public class CryptographicOperationServiceImpl
         return executeSignData(adapter, keyItem, request, mode);
     }
 
-    // The flag is read from the token instance on every call: the cached key item is not refreshed when a
-    // connector's capabilities change.
+    // The raw run refuses such a key before it gets here, and within its request this read returns what that check
+    // read, so a provider that loses the capability in between is not refused here. A conforming provider then refuses
+    // the mode itself; the signer's check of each signature against its digest catches only one that signs the wrong
+    // bytes, such as a digest it hashed again. Anything but SUPPORTED is refused, so a Support value added later cannot
+    // let a digest through.
     private void requireDataDigestSigning(CryptographicKeyItemOperationModel keyItem) throws NotFoundException {
-        if (!keyItem.hasConnectorInterface()) {
-            throw new ValidationException("Key item " + keyItem.keyItemUuid()
-                    + " is served by a version 1 cryptography provider, which cannot sign data digests.");
+        Support support = dataDigestSigningCapability.of(keyItem);
+        if (support == Support.SUPPORTED) {
+            return;
         }
-        UUID tokenInstanceUuid = keyItem.tokenInstanceReferenceUuid();
-        TokenInstanceFullModel token = tokenInstanceReferenceRepository
-                .findFullModelByUuid(tokenInstanceUuid)
-                .orElseThrow(() -> new NotFoundException(TokenInstanceReference.class, tokenInstanceUuid));
-        if (!connectorCapabilityService.supports(token.connectorInterface(), FeatureFlag.DATA_DIGEST_SIGNING)) {
-            throw new ValidationException("The cryptography provider of key item " + keyItem.keyItemUuid()
-                    + " does not support data digest signing.");
-        }
+        String refusal = support == Support.VERSION_1_PROVIDER
+                ? "Key item " + keyItem.keyItemUuid()
+                        + " is served by a version 1 cryptography provider, which cannot sign data digests."
+                : "The cryptography provider of key item " + keyItem.keyItemUuid()
+                        + " does not support data digest signing.";
+        throw new ValidationException(refusal);
     }
 
     private SignDataResponseDto executeSignData(KeyProviderAdapter adapter, CryptographicKeyItemOperationModel keyItem,
@@ -604,6 +609,49 @@ public class CryptographicOperationServiceImpl
                 altKeyPair, altSignatureAttributes);
     }
 
+    @Override
+    // Reaches the crypto connector, so the DB connection is not held while it answers, like generateCsr.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public CvcSigningKey resolveCvcSigningKey(UUID keyUuid, UUID tokenProfileUuid,
+            List<RequestAttribute> signatureAttributes) throws NotFoundException {
+        CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
+        requireUsage(keyPair.privateKeyItem(), KeyUsage.SIGN);
+        AlgorithmIdentifier algorithm = adapterFor(keyPair.privateKeyItem())
+                .resolveSignatureAlgorithm(keyPair.privateKeyItem(), keyPair.publicKeyItem(), signatureAttributes)
+                .algorithmIdentifier();
+        try {
+            byte[] publicKeyInfo = Base64.getDecoder().decode(keyPair.publicKey());
+            CvcSignatureAlgorithm cvcAlgorithm = CvcRequestBuilder.algorithmOf(algorithm);
+            CvcRequestBuilder.keyOf(publicKeyInfo, cvcAlgorithm);
+            return new CvcSigningKey(publicKeyInfo, cvcAlgorithm);
+        } catch (CvcFormatException e) {
+            throw new ValidationException(ValidationError.create(e.getMessage()));
+        }
+    }
+
+    @Override
+    // Reaches the crypto connector, so the DB connection is not held while it signs, like generateCsr.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public byte[] signCvcRequestBody(UUID keyUuid, UUID tokenProfileUuid, List<RequestAttribute> signatureAttributes,
+            byte[] body) throws NotFoundException {
+        CsrKeyPair keyPair = getPublicAndPrivateKey(tokenProfileUuid, keyUuid);
+        requireUsage(keyPair.privateKeyItem(), KeyUsage.SIGN);
+        ContentSigner signer = csrSigner(keyPair, signatureAttributes);
+        try {
+            CvcPublicKey key = CvcRequestBuilder
+                    .keyOf(Base64.getDecoder().decode(keyPair.publicKey()),
+                            CvcRequestBuilder.algorithmOf(signer.getAlgorithmIdentifier()));
+            try (OutputStream out = signer.getOutputStream()) {
+                out.write(body);
+            }
+            return CvcRequestBuilder.plainSignature(signer.getSignature(), key);
+        } catch (CvcFormatException e) {
+            throw new ValidationException(ValidationError.create(e.getMessage()));
+        } catch (IOException e) {
+            throw new ValidationException(ValidationError.create("Failed to sign the CVC request: " + e.getMessage()));
+        }
+    }
+
     /**
      * A key pair to put in a certificate request: its public key and the operation snapshots of both items.
      */
@@ -614,6 +662,7 @@ public class CryptographicOperationServiceImpl
     /**
      * Requires both item snapshots to remain associated with the authorized CSR key and profile.
      */
+    // Access to the token profile is enough to sign a certificate request with its keys, for every certificate type.
     private CsrKeyPair getPublicAndPrivateKey(UUID tokenProfileUuid, UUID keyUuid) throws NotFoundException {
         authorizationEnforcer
                 .enforce(Resource.TOKEN_PROFILE, ResourceAction.DETAIL, SecuredUUID.fromUUID(tokenProfileUuid));
@@ -623,7 +672,8 @@ public class CryptographicOperationServiceImpl
                 .findWithKeyItemsAndTokenByUuid(keyUuid)
                 .orElseThrow(() -> new NotFoundException(CryptographicKey.class, keyUuid));
 
-        if (!key.getTokenProfile().getUuid().equals(tokenProfileUuid)) {
+        // a key known only by its public key has no token profile
+        if (!tokenProfileUuid.equals(key.getTokenProfileUuid())) {
             throw new ValidationException(
                     ValidationError.create("Key and Token Profile are not associated to each other"));
         }

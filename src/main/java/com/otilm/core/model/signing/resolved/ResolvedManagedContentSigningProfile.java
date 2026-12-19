@@ -4,8 +4,8 @@ import com.otilm.api.clients.ApiClientConnectorInfo;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureLevelDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.api.model.core.signing.SigningProtocol;
 import com.otilm.core.model.signing.CertificatePurposeRequirements;
 import com.otilm.core.signing.contentsigning.formatting.ContentSigningFormattingDefinitions;
@@ -23,8 +23,9 @@ import java.util.UUID;
  * @param enabled Whether the profile is enabled.
  * @param enabledProtocols Enabled protocols.
  * @param signatureFormattingConnectorAttributes Attributes controlling DTBS construction.
- * @param formattingDefinitions The formatter's listing of profile and request attributes.
- * @param allowedRequestAttributes Names of the groups and ungrouped request attributes a signing request may set.
+ * @param formattingDefinitions The formatter's listing of signing profile and signing request attributes.
+ * @param allowedSigningRequestAttributes Names of the permission groups and signing request attributes allowed by the
+ * Signing Profile.
  * @param familyDeclaration The formatting connector's declaration of the family this profile produces.
  * @param level Signature level at which the profile signs every document.
  * @param timestampSourceProfileName Name of the TIMESTAMPING profile that issues embedded timestamps, or {@code null}.
@@ -35,7 +36,7 @@ import java.util.UUID;
 public record ResolvedManagedContentSigningProfile(UUID uuid, String name, String description, int version,
         boolean enabled, List<SigningProtocol> enabledProtocols,
         List<RequestAttribute> signatureFormattingConnectorAttributes,
-        ContentSigningFormattingDefinitions formattingDefinitions, Set<String> allowedRequestAttributes,
+        ContentSigningFormattingDefinitions formattingDefinitions, Set<String> allowedSigningRequestAttributes,
         SignatureFamilyDeclarationDto familyDeclaration, SignatureLevel level, String timestampSourceProfileName,
         CertificatePurposeRequirements certificatePurpose, ApiClientConnectorInfo signatureFormattingConnector,
         ResolvedManagedScheme resolvedScheme) implements ResolvedSigningProfile {
@@ -49,7 +50,6 @@ public record ResolvedManagedContentSigningProfile(UUID uuid, String name, Strin
         return familyDeclaration.getCode();
     }
 
-    /** Returns what the family calls the profile's level, such as PAdES-B-T. */
     public String levelName() {
         return familyDeclaration
                 .getLevels()

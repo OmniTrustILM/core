@@ -336,7 +336,7 @@ class UpdateCertificateStatusTaskITest extends BaseSpringBootTest {
                         .build());
         pendingNotificationWriter
                 .recordSent(profile.getUuid(), Resource.CERTIFICATE, notCompliant.getUuid(),
-                        ResourceEvent.CERTIFICATE_NOT_COMPLIANT, 1);
+                        ResourceEvent.CERTIFICATE_NOT_COMPLIANT, 1, null, null);
 
         // when
         ScheduledTaskResult result = updateCertificateStatusTask.performJob(null, null);

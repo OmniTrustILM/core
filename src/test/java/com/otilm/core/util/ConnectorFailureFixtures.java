@@ -3,9 +3,11 @@ package com.otilm.core.util;
 import com.otilm.api.exception.ConnectorProblemException;
 import com.otilm.api.exception.ConnectorServerException;
 import com.otilm.api.model.common.error.ErrorCode;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.common.error.ProblemDetailExtended;
 import java.io.IOException;
 import java.net.URI;
+import java.util.List;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -19,6 +21,9 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  */
 public final class ConnectorFailureFixtures {
 
+    /** The detail every problem refusal here carries, so a test can tell whether an answer passed it on. */
+    public static final String CONNECTOR_DETAIL = "connector's own words";
+
     private static final URI CONNECTOR_URI = URI.create("http://connector.test/attributes");
 
     private ConnectorFailureFixtures() {
@@ -29,11 +34,16 @@ public final class ConnectorFailureFixtures {
         return problemRefusal(errorCode, errorCode.getStatus().value());
     }
 
+    public static ConnectorProblemException problemRefusal(ErrorCode errorCode, List<ProblemCauseDto> causes) {
+        return new ConnectorProblemException(
+                ProblemDetailExtended.withCauses(errorCode, CONNECTOR_DETAIL, null, null, causes));
+    }
+
     public static ConnectorProblemException problemRefusal(ErrorCode errorCode, int status) {
         ProblemDetailExtended problemDetail = new ProblemDetailExtended();
         problemDetail.setStatus(status);
         problemDetail.setErrorCode(errorCode);
-        problemDetail.setDetail("connector's own words");
+        problemDetail.setDetail(CONNECTOR_DETAIL);
         return new ConnectorProblemException(problemDetail);
     }
 

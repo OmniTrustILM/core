@@ -85,6 +85,8 @@ jobs:
       # Replaces the default rules, which would otherwise publish rolling
       # develop-latest and develop-<sha> tags onto the preview path.
       tag-rules: type=raw,value=pr-${{ inputs.pr_number }}-${{ inputs.head_sha }}
+      build-args: |
+        APK_UPGRADE_RUN=${{ github.run_id }}-${{ github.run_attempt }}
 
   finalize_check:
     name: Finalize GitHub Check

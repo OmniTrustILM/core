@@ -50,6 +50,7 @@ import com.otilm.core.util.FilterPredicatesBuilder;
 import jakarta.persistence.metamodel.Attribute;
 import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -73,6 +74,7 @@ import java.util.stream.Stream;
 import javax.xml.datatype.DatatypeFactory;
 import javax.xml.datatype.Duration;
 import org.apache.commons.beanutils.PropertyUtils;
+import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -115,7 +117,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
     @Override
     public TriggerHistory evaluateTrigger(Trigger trigger, TriggerAssociation triggerAssociation, T object,
             UUID referenceObjectUuid, Object data, EventHistory eventHistory,
-            List<RequestAttribute> pendingCustomAttributes) throws RuleException {
+            List<RequestAttribute> pendingCustomAttributes, OffsetDateTime eventTimestamp) throws RuleException {
         TriggerHistory triggerHistory = triggerService
                 .createTriggerHistory(trigger.getUuid(), triggerAssociation, object.getUuid(), referenceObjectUuid,
                         eventHistory, trigger.getResource());
@@ -127,7 +129,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                 }
                 triggerHistory.setActionsPerformed(true);
             } else {
-                performActions(trigger, triggerHistory, object, data);
+                performActions(trigger, triggerHistory, object, data, eventTimestamp);
                 triggerHistory.setActionsPerformed(triggerHistory.getRecords().isEmpty());
             }
         } else {
@@ -249,6 +251,12 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
         } catch (IllegalArgumentException e) {
             throw new RuleException("Field identifier '" + fieldIdentifier + "' is not supported.");
         }
+        if (filterField.getExpectedValue() != null) {
+            // Such a field asks whether the object holds one stored constant. Only the evaluator of its resource knows
+            // where to look; compared here, every value read would differ from the condition's true or false.
+            throw new RuleException("Condition on field '%s' cannot be evaluated on resource %s."
+                    .formatted(filterField.getLabel(), resource.getLabel()));
+        }
 
         List<Attribute> nestedJoinAttributes = null;
         List<Attribute> nonNestedJoinAttributes = null;
@@ -280,12 +288,17 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             throw new RuleException("Cannot resolve property " + fieldIdentifier + " on resource " + resource
                     + "; the object does not hold the association the condition reads through.");
         }
+        if (objectValue == null && filterField.isNativeArrayField()) {
+            // The search reads a missing array, such as the purposes of a certificate without a trust row, as empty
+            objectValue = List.of();
+        }
 
         FilterFieldType fieldType = filterField.getType().getFieldType();
 
         // Apply comparing function on value in object and value in condition, based on operator and field type, return
         // whether the condition is satisfied
         try {
+            requireListOperand(fieldType, operator, conditionValue);
             if (!(objectValue instanceof Collection<?> objectValues)) {
                 BiPredicate<Object, Object> comparison = comparisonFor(fieldType, operator, filterField.getLabel());
                 if (objectValue == null) {
@@ -294,8 +307,14 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                 if (filterField == FilterField.APPROVAL_STATUS) {
                     // ApprovalStatusEnum lacks @JsonValue, so rule filters store its constant names.
                     objectValue = ((Enum<?>) objectValue).name();
-                } else if (filterField.getEnumClass() != null) {
-                    objectValue = ((IPlatformEnum) objectValue).getCode();
+                } else if (filterField.getEnumClass() != null && !(objectValue instanceof String)) {
+                    // a text column already holds the code; any other value that is not an enum must still fail
+                    if (!(objectValue instanceof IPlatformEnum platformEnum)) {
+                        throw new RuleException("Condition on field '%s' cannot be evaluated: the property holds a "
+                                .formatted(filterField.getLabel())
+                                + "value that is not one of the identifiers of the field.");
+                    }
+                    objectValue = platformEnum.getCode();
                 }
                 return comparison.test(objectValue, conditionValue);
             }
@@ -321,6 +340,34 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             throw new RuleException(
                     "Condition on field '%s' is not set properly: value '%s' cannot be used with operator '%s'"
                             .formatted(filterField.getLabel(), conditionValue, operator.getLabel()));
+        }
+    }
+
+    /**
+     * Answers EQUALS and NOT_EQUALS on a field that is either true or false of the object, given the single boolean the
+     * listing filter accepts for the field, as a boolean or as text.
+     */
+    protected static boolean evaluateBooleanField(String fieldLabel, boolean fieldValue,
+            FilterConditionOperator operator, Object conditionValue) throws RuleException {
+        if (operator != FilterConditionOperator.EQUALS && operator != FilterConditionOperator.NOT_EQUALS) {
+            throw new RuleException(fieldLabel + " supports only the EQUALS and NOT_EQUALS operators.");
+        }
+        String text = conditionValue == null ? null : conditionValue.toString();
+        if (conditionValue instanceof Collection<?>
+                || !("true".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text))) {
+            throw new RuleException(fieldLabel + " accepts a single boolean value, true or false.");
+        }
+        boolean matches = fieldValue == Boolean.parseBoolean(text);
+        return operator == FilterConditionOperator.EQUALS ? matches : !matches;
+    }
+
+    // An absent value or an empty collection is decided without the comparator, so its operand check runs first.
+    private static void requireListOperand(FilterFieldType fieldType, FilterConditionOperator operator,
+            Object conditionValue) {
+        boolean listEquality = operator == FilterConditionOperator.EQUALS
+                || operator == FilterConditionOperator.NOT_EQUALS;
+        if (fieldType == FilterFieldType.LIST && listEquality && conditionValue == null) {
+            throw new IllegalArgumentException("A list condition needs a value to compare with.");
         }
     }
 
@@ -481,8 +528,8 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
     }
 
     @Override
-    public void performActions(Trigger trigger, TriggerHistory triggerHistory, T object, Object data)
-            throws RuleException {
+    public void performActions(Trigger trigger, TriggerHistory triggerHistory, T object, Object data,
+            OffsetDateTime eventTimestamp) throws RuleException {
         Class resourceClass = ResourceToClass.getClassByResource(trigger.getResource());
         if (resourceClass == null) {
             throw new RuleException("Unknown class for resource " + trigger.getResource().getLabel());
@@ -508,7 +555,7 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                             performRenewCertificateExecution(trigger, triggerHistory, execution, object);
                         } else {
                             performSendNotificationAction(trigger.getResource(), event, execution, object, data,
-                                    triggerHistory);
+                                    triggerHistory, eventTimestamp);
                         }
                         logger
                                 .debug("Execution '{}' of action '{}' has been performed.", action.getName(),
@@ -675,14 +722,14 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
      * trigger has its own transaction, each notification is released as that trigger commits.
      */
     protected void performSendNotificationAction(Resource resource, ResourceEvent event, Execution execution, T object,
-            Object data, TriggerHistory triggerHistory) {
+            Object data, TriggerHistory triggerHistory, OffsetDateTime eventTimestamp) {
         List<UUID> notificationProfileUuids = new ArrayList<>();
         for (ExecutionItem executionItem : execution.getItems()) {
             notificationProfileUuids.add(executionItem.getNotificationProfileUuid());
         }
 
         NotificationMessage message = new NotificationMessage(event, resource, object.getUuid(),
-                notificationProfileUuids, null, data, triggerHistory.getUuid(), execution.getUuid());
+                notificationProfileUuids, null, data, triggerHistory.getUuid(), execution.getUuid(), eventTimestamp);
         applicationEventPublisher.publishEvent(message);
     }
 
@@ -700,7 +747,11 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             throw new RuleException("Condition on field '%s' is not set properly: the field names no single property, "
                     .formatted(filterField.getLabel()) + "so it cannot be evaluated on one object");
         }
-        Object current = object;
+        Object entity = Hibernate.unproxy(object);
+        if (isDeclaredOnSubtypeThatObjectIsNot(entity, joinAttributes, fieldAttribute)) {
+            return null;
+        }
+        Object current = entity;
         for (String link : pathToProperty.split("\\.")) {
             if (current == null) {
                 return null;
@@ -708,6 +759,17 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
             current = PropertyUtils.getProperty(current, link);
         }
         return current;
+    }
+
+    /**
+     * A property only a subtype has, such as a CVC's holder reference on an X.509 certificate, is absent on an object
+     * of another subtype, as a column that is null on the other subtypes is absent in the listing, and it does not fail
+     * the condition.
+     */
+    private static boolean isDeclaredOnSubtypeThatObjectIsNot(Object object, List<Attribute> joinAttributes,
+            Attribute fieldAttribute) {
+        return fieldAttribute != null && (joinAttributes == null || joinAttributes.isEmpty())
+                && !fieldAttribute.getDeclaringType().getJavaType().isInstance(object);
     }
 
     private boolean getConditionEvaluationResult(ConditionItem conditionItem, T object, TriggerHistory triggerHistory,
@@ -865,12 +927,34 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
 
         listOperatorFunctionMap = new EnumMap<>(FilterConditionOperator.class);
         listOperatorFunctionMap.putAll(commonOperatorFunctionMap);
-        listOperatorFunctionMap.put(FilterConditionOperator.EQUALS, (o, c) -> ((Collection<?>) c).contains(o));
-        listOperatorFunctionMap.put(FilterConditionOperator.NOT_EQUALS, (o, c) -> !((Collection<?>) c).contains(o));
+        listOperatorFunctionMap.put(FilterConditionOperator.EQUALS, TriggerEvaluator::isListedValue);
+        listOperatorFunctionMap.put(FilterConditionOperator.NOT_EQUALS, (o, c) -> !isListedValue(o, c));
         fieldTypeToOperatorActionMap.put(FilterFieldType.LIST, listOperatorFunctionMap);
 
         fieldTypeToOperatorActionMap.put(FilterFieldType.BOOLEAN, commonOperatorFunctionMap);
 
+    }
+
+    // A list field whose stored values the caller may not see is offered as one typed value, so a condition saved
+    // from it holds a scalar, as text or as a number. An integral one is parsed as the listing filter parses it, in
+    // plain integer notation, but at any magnitude, so a value outside the field's range matches nothing.
+    private static boolean isListedValue(Object objectValue, Object conditionValue) {
+        if (conditionValue instanceof Collection<?> values) {
+            return values.contains(objectValue);
+        }
+        if (conditionValue == null) {
+            throw new IllegalArgumentException("A list condition needs a value to compare with.");
+        }
+        String typedValue = conditionValue.toString();
+        return switch (objectValue) {
+            case Integer integer -> isSameIntegral(integer, typedValue);
+            case Long longValue -> isSameIntegral(longValue, typedValue);
+            default -> typedValue.equals(objectValue.toString());
+        };
+    }
+
+    private static boolean isSameIntegral(long objectValue, String typedValue) {
+        return BigInteger.valueOf(objectValue).equals(new BigInteger(typedValue));
     }
 
     // Entity date attributes arrive as java.util.Date from the legacy columns and as OffsetDateTime or Instant from

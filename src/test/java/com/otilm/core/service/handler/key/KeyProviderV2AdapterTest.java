@@ -169,6 +169,7 @@ import static com.otilm.core.util.builders.ListKeysResponseV2DtoBuilder.aKeyList
 import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.aListedKeyPair;
 import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.anUnusableKey;
 import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.keyPairMetaOf;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static com.otilm.core.util.builders.ResolveKeysResponseV2DtoBuilder.aKeyResolutionResponse;
 import static com.otilm.core.util.builders.ResolveKeysResponseV2DtoBuilder.answered;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1391,6 +1392,47 @@ class KeyProviderV2AdapterTest {
             assertThat(resolved).singleElement().usingRecursiveComparison().isEqualTo(listed);
         }
 
+        @Test
+        void carriesTheCreateFormValues_whenAKeyPairIsFound() throws Exception {
+            // given
+            ListedKeyEntryV2Dto signer = aListedKeyPair().build();
+            ResolveKeysResponseV2Dto response = aKeyResolutionResponse().withAnswers(signer).build();
+            List<RequestAttribute> values = createRsaKeySizeValues(8192);
+            response.getResults().getFirst().setCreateKeyAttributes(values);
+            when(client.resolveKeys(any(), any())).thenReturn(response);
+
+            // when
+            List<ProviderKeyEntry> resolved = adapter.resolveKeyPairs(profile, List.of(keyPairMetaOf(signer)));
+
+            // then
+            assertThat(resolved.getFirst().createKeyAttributes()).isEqualTo(values);
+        }
+
+        @Test
+        void keepsEachKeysOwnCreateFormValues_whenTheConnectorAnswersOutOfOrder() throws Exception {
+            // given
+            ListedKeyEntryV2Dto smaller = aListedKeyPair().withStorageName("rsa-2048").build();
+            ListedKeyEntryV2Dto larger = aListedKeyPair().withStorageName("rsa-4096").build();
+            List<KeyResolutionV2Dto> inOrder = aKeyResolutionResponse()
+                    .withAnswers(smaller, larger)
+                    .build()
+                    .getResults();
+            List<RequestAttribute> smallerSize = createRsaKeySizeValues(2048);
+            List<RequestAttribute> largerSize = createRsaKeySizeValues(4096);
+            inOrder.getFirst().setCreateKeyAttributes(smallerSize);
+            inOrder.getLast().setCreateKeyAttributes(largerSize);
+            when(client.resolveKeys(any(), any())).thenReturn(new ResolveKeysResponseV2Dto(inOrder.reversed()));
+
+            // when
+            List<ProviderKeyEntry> resolved = adapter
+                    .resolveKeyPairs(profile, List.of(keyPairMetaOf(smaller), keyPairMetaOf(larger)));
+
+            // then
+            assertThat(resolved)
+                    .extracting(ProviderKeyEntry::createKeyAttributes)
+                    .containsExactly(smallerSize, largerSize);
+        }
+
         @ParameterizedTest
         @EnumSource(value = KeyEntryStatus.class,
                 names = {"NOT_FOUND", "UNADDRESSABLE", "UNREADABLE", "INVALID_HANDLE"})
@@ -1509,6 +1551,17 @@ class KeyProviderV2AdapterTest {
 
             // then
             assertThat(resolved.getFirst().diagnostic()).isNull();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static List<RequestAttribute> createRsaKeySizeValues(int bits) {
+            RequestAttribute keySize = aDataAttributeValue()
+                    .withUuid(UUID.randomUUID())
+                    .withName("rsaKeySize")
+                    .withIntegerContent(bits)
+                    .build();
+            return List.of(keySize);
         }
     }
 
@@ -2313,18 +2366,53 @@ class KeyProviderV2AdapterTest {
         }
 
         @Test
-        void propagatesConnectorFailure_withoutPublishingDefinitions() throws Exception {
+        void replacesTheConnectorsWords_whenTheSchemaRequestFails() throws Exception {
             // given
             List<RequestAttribute> selection = SignatureAlgorithmMapping
                     .toAttributes(SignatureAlgorithm.SHA256_WITH_RSA);
-            ConnectorException expectedFailure = new ConnectorException("Provider unavailable");
-            when(operationsClient.listSignAttributes(any(), any())).thenThrow(expectedFailure);
+            var connectorsWords = "failed for " + TOKEN_SECRET;
+            when(operationsClient.listSignAttributes(any(), any())).thenThrow(new ConnectorException(connectorsWords));
 
             // when
             ThrowingCallable list = () -> adapter.listValidatedSignAttributes(v2KeyItem(metadata("handle")), selection);
 
             // then
-            assertThatThrownBy(list).isSameAs(expectedFailure);
+            assertThatThrownBy(list).isInstanceOf(ConnectorException.class).hasMessageNotContaining(TOKEN_SECRET);
+            verify(attributes, never()).updateDataAttributeDefinitions(any(), any(), any());
+        }
+
+        @Test
+        void replacesTheConnectorsWords_whenTheSchemaRequestIsRefusedAsInvalid() throws Exception {
+            // given
+            List<RequestAttribute> selection = SignatureAlgorithmMapping
+                    .toAttributes(SignatureAlgorithm.SHA256_WITH_RSA);
+            var connectorsWords = "refused for " + TOKEN_SECRET;
+            when(operationsClient.listSignAttributes(any(), any())).thenThrow(new ValidationException(connectorsWords));
+
+            // when
+            ThrowingCallable list = () -> adapter.listValidatedSignAttributes(v2KeyItem(metadata("handle")), selection);
+
+            // then
+            assertThatThrownBy(list).isInstanceOf(ValidationException.class).hasMessageNotContaining(TOKEN_SECRET);
+            verify(attributes, never()).updateDataAttributeDefinitions(any(), any(), any());
+        }
+
+        @Test
+        void refusesDefinitions_whenTheyEchoATokenValueStoredEncrypted() throws Exception {
+            // given
+            var tokenPin = "4815162342";
+            var pinRow = sealedRow("token-pin", tokenPin);
+            stubAttributes(Resource.TOKEN, profile.tokenInstanceReferenceUuid(), List.of(pinRow),
+                    List.of(resolvedFrom(pinRow, new StringAttributeContentV2(tokenPin))));
+            when(operationsClient.listSignAttributes(any(), any())).thenReturn(definitionsWithDefault(tokenPin));
+            List<RequestAttribute> selection = SignatureAlgorithmMapping
+                    .toAttributes(SignatureAlgorithm.SHA256_WITH_RSA);
+
+            // when
+            ThrowingCallable list = () -> adapter.listValidatedSignAttributes(v2KeyItem(metadata("handle")), selection);
+
+            // then
+            assertThatThrownBy(list).isInstanceOf(OutboundSecretLeakException.class);
             verify(attributes, never()).updateDataAttributeDefinitions(any(), any(), any());
         }
 
@@ -2579,6 +2667,47 @@ class KeyProviderV2AdapterTest {
             assertThat(response.getSignatures().get(0).getIdentifier()).isNull();
             assertThat(response.getSignatures().get(0).getData())
                     .isEqualTo(Base64.getEncoder().encodeToString(new byte[]{7}));
+        }
+
+        @Test
+        void keepsTheErrorCodeOfARefusal_andDropsItsWords_whenTheConnectorRefusesToSign() throws Exception {
+            // given
+            when(operationsClient.listSignAttributes(any(), any()))
+                    .thenReturn(List.of(dataAttributeDefinition("digest", true)));
+            when(operationsClient.signData(any(), any()))
+                    .thenThrow(new ConnectorProblemException(ProblemDetailExtended
+                            .fromErrorCode(ErrorCode.ATTRIBUTES_REJECTED, "refused for " + TOKEN_SECRET, null, null)));
+
+            // when
+            ThrowingCallable signing = () -> adapter
+                    .signData(v2KeyItem(metadata("handle")), signRequest(List.of(stringAttribute("digest", "SHA256"))));
+
+            // then
+            assertThatThrownBy(signing)
+                    .isInstanceOfSatisfying(ConnectorProblemException.class,
+                            refused -> assertThat(refused.getProblemDetail().getErrorCode())
+                                    .isEqualTo(ErrorCode.ATTRIBUTES_REJECTED))
+                    .hasMessageNotContaining(TOKEN_SECRET);
+        }
+
+        @Test
+        void keepsTheErrorCodeOfARefusal_andDropsItsWords_whenTheConnectorRefusesTheSignatureSchema() throws Exception {
+            // given
+            when(operationsClient.listSignAttributes(any(), any()))
+                    .thenThrow(new ConnectorProblemException(ProblemDetailExtended
+                            .fromErrorCode(ErrorCode.VALIDATION_FAILED, "refused for " + TOKEN_SECRET, null, null)));
+
+            // when
+            ThrowingCallable signing = () -> adapter
+                    .signData(v2KeyItem(metadata("handle")), signRequest(List.of(stringAttribute("digest", "SHA256"))));
+
+            // then
+            assertThatThrownBy(signing)
+                    .isInstanceOfSatisfying(ConnectorProblemException.class,
+                            refused -> assertThat(refused.getProblemDetail().getErrorCode())
+                                    .isEqualTo(ErrorCode.VALIDATION_FAILED))
+                    .hasMessageNotContaining(TOKEN_SECRET);
+            verify(operationsClient, never()).signData(any(), any());
         }
 
         @Test

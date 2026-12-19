@@ -286,6 +286,11 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
     @ToString.Exclude
     private CertificateRenewalInfo renewalInfo;
 
+    /** What ILM trusts the certificate for, read by the "Trusted for" filter; {@code null} when it is not trusted. */
+    @OneToOne(fetch = FetchType.LAZY, mappedBy = "certificate")
+    @ToString.Exclude
+    private TrustedCertificate trust;
+
     @OneToMany(mappedBy = "certificate", fetch = FetchType.LAZY)
     @ToString.Exclude
     private Set<CertificateRenewalLocation> renewalLocations = new HashSet<>();
@@ -363,8 +368,12 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
         return TimeUnit.DAYS.convert(Math.abs(notAfter.getTime() - notBefore.getTime()), TimeUnit.MILLISECONDS);
     }
 
+    /**
+     * Whole days until {@code notAfter}, truncated toward zero: 0 within a day of it on either side, negative from a
+     * full day after it.
+     */
     public Long getExpiryInDays() {
-        return TimeUnit.DAYS.convert(Math.abs(notAfter.getTime() - new Date().getTime()), TimeUnit.MILLISECONDS);
+        return TimeUnit.DAYS.convert(notAfter.getTime() - new Date().getTime(), TimeUnit.MILLISECONDS);
     }
 
     public CertificateRequestEntity getCertificateRequest() {
@@ -411,5 +420,10 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
 
     public String toStringShort() {
         return String.format("Certificate(UUID=%s, serialNumber=%s, fingerprint=%s)", uuid, serialNumber, fingerprint);
+    }
+
+    /** What names the certificate in the audit log: its serial number, or what a type without one names it by. */
+    public String identityLabel() {
+        return serialNumber;
     }
 }

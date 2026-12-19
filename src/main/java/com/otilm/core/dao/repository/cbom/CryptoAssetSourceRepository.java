@@ -2,6 +2,7 @@ package com.otilm.core.dao.repository.cbom;
 
 import com.otilm.core.dao.entity.cbom.CryptoAssetSource;
 import com.otilm.core.dao.repository.SecurityFilterRepository;
+import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetSourceBomRefsRow;
 import java.time.OffsetDateTime;
 import java.util.Collection;
@@ -28,6 +29,46 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
     List<CryptoAssetSource> findByAssetUuidOrderByFirstSeenAt(UUID assetUuid);
 
     boolean existsByCbomUuid(UUID cbomUuid);
+
+    /** Projects distinct textual facts from every source. Binary collation preserves exact spellings for Java. */
+    @Query(value = """
+            SELECT DISTINCT
+                CASE WHEN jsonb_typeof(cert -> 'subjectName') = 'string'
+                    THEN cert ->> 'subjectName' END COLLATE "C" AS subject_name,
+                CASE WHEN jsonb_typeof(cert -> 'issuerName') = 'string'
+                    THEN cert ->> 'issuerName' END COLLATE "C" AS issuer_name,
+                CASE WHEN jsonb_typeof(cert -> 'serialNumber') = 'string'
+                    THEN cert ->> 'serialNumber' END COLLATE "C" AS serial_number,
+                CASE WHEN jsonb_typeof(cert -> 'notValidBefore') = 'string'
+                    THEN cert ->> 'notValidBefore' END COLLATE "C" AS not_valid_before,
+                CASE WHEN jsonb_typeof(cert -> 'notValidAfter') = 'string'
+                    THEN cert ->> 'notValidAfter' END COLLATE "C" AS not_valid_after,
+                normalized,
+                COALESCE(s.certificate_identity_facts -> 'nulEncoding' = '"percent"'::jsonb, FALSE) AS nul_escaped
+            FROM {h-schema}crypto_asset_source s
+            CROSS JOIN LATERAL (
+                SELECT COALESCE(s.certificate_identity_facts, s.original_crypto_properties -> 'certificateProperties')
+                    AS cert, s.certificate_identity_facts IS NOT NULL AS normalized
+            ) payload
+            WHERE s.asset_uuid = :assetUuid AND cert IS NOT NULL
+            """, nativeQuery = true)
+    List<CertificateFactFields> findCertificateFactsByAssetUuid(UUID assetUuid);
+
+    @Query("""
+            SELECT s.assetUuid FROM CryptoAssetSource s WHERE s.cbomUuid = :cbomUuid AND s.asset.assetType =
+            com.otilm.api.model.core.cryptoasset.CryptographicAssetType.CERTIFICATE
+            """)
+    List<UUID> findCertificateAssetUuidsByCbomUuid(UUID cbomUuid);
+
+    /** Checks only the source rows written by this ingest, allowing unrelated rows from earlier attempts. */
+    @Query(value = """
+            SELECT NOT EXISTS (
+                SELECT 1 FROM unnest(CAST(:assetUuids AS uuid[])) AS expected(asset_uuid)
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM {h-schema}crypto_asset_source s
+                    WHERE s.asset_uuid = expected.asset_uuid AND s.cbom_uuid = :cbomUuid))
+            """, nativeQuery = true)
+    boolean containsAllSources(@Param("cbomUuid") UUID cbomUuid, @Param("assetUuids") UUID[] assetUuids);
 
     /**
      * The detail endpoint's source list: every CBOM's contribution with its document header, oldest contribution first,
@@ -105,6 +146,10 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
      * document no longer carries.
      *
      * <p>
+     * Search evidence is replaced for the same accepted observations. The source row's returned timestamp equals the
+     * submitted timestamp on inserts, newer observations and ties. Older observations only widen the window.
+     *
+     * <p>
      * The comparison is {@code >=} rather than {@code >} deliberately. If the ingest path ends up deriving
      * {@code seenAt} from the document rather than from the extraction run, every re-ingest is a tie; under {@code >}
      * the content would then freeze forever and a re-extraction under upgraded code could never refresh the row. Under
@@ -112,16 +157,23 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
      */
     @Modifying
     @Query(value = """
-            INSERT INTO {h-schema}crypto_asset_source (uuid, asset_uuid, cbom_uuid, original_crypto_properties,
-                    properties_leaf_count, properties_hash, evidence, occurrence_count, bom_refs, first_seen_at,
-                    last_seen_at)
-            VALUES (:uuid, :assetUuid, :cbomUuid, CAST(:properties AS jsonb), :leafCount, :propertiesHash,
-                    CAST(:evidence AS jsonb), :occurrenceCount, :bomRefs, :seenAt, :seenAt)
-            ON CONFLICT (asset_uuid, cbom_uuid) DO UPDATE SET
+            WITH written_source AS (
+              INSERT INTO {h-schema}crypto_asset_source (uuid, asset_uuid, cbom_uuid, original_crypto_properties,
+                    certificate_identity_facts,
+                    properties_leaf_count, properties_hash, evidence, occurrence_count, bom_refs, application,
+                    first_seen_at, last_seen_at)
+              VALUES (:uuid, :assetUuid, :cbomUuid, CAST(:properties AS jsonb), CAST(:certificateFacts AS jsonb),
+                    :leafCount, :propertiesHash,
+                    CAST(:evidence AS jsonb), :occurrenceCount, :bomRefs, :application, :seenAt, :seenAt)
+              ON CONFLICT (asset_uuid, cbom_uuid) DO UPDATE SET
                 original_crypto_properties = CASE
                     WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
                         THEN EXCLUDED.original_crypto_properties
                     ELSE crypto_asset_source.original_crypto_properties END,
+                certificate_identity_facts = CASE
+                    WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
+                        THEN EXCLUDED.certificate_identity_facts
+                    ELSE crypto_asset_source.certificate_identity_facts END,
                 properties_leaf_count = CASE
                     WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
                         THEN EXCLUDED.properties_leaf_count
@@ -142,14 +194,34 @@ public interface CryptoAssetSourceRepository extends SecurityFilterRepository<Cr
                     WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
                         THEN EXCLUDED.bom_refs
                     ELSE crypto_asset_source.bom_refs END,
+                application = CASE
+                    WHEN EXCLUDED.last_seen_at >= crypto_asset_source.last_seen_at
+                        THEN EXCLUDED.application
+                    ELSE crypto_asset_source.application END,
                 first_seen_at = LEAST(crypto_asset_source.first_seen_at, EXCLUDED.first_seen_at),
                 last_seen_at = GREATEST(crypto_asset_source.last_seen_at, EXCLUDED.last_seen_at)
+              RETURNING uuid, last_seen_at
+            ), refreshed_source AS (
+              SELECT uuid FROM written_source WHERE last_seen_at = CAST(:seenAt AS timestamptz)
+            ), deleted_occurrences AS (
+              DELETE FROM {h-schema}crypto_asset_search_occurrence o USING refreshed_source s
+              WHERE o.source_uuid = s.uuid
+            )
+            INSERT INTO {h-schema}crypto_asset_search_occurrence (uuid, source_uuid, evidence_index,
+                component_ref, occurrence_index, location, producer_host, service, port)
+            SELECT gen_random_uuid(), s.uuid, o."evidenceIndex", o."componentRef", o."occurrenceIndex",
+                   o.location, o."producerHost", o.service, o.port
+            FROM refreshed_source s
+            CROSS JOIN LATERAL jsonb_to_recordset(CAST(:searchOccurrences AS jsonb)) AS
+                o("evidenceIndex" int, "componentRef" text, "occurrenceIndex" int, location text,
+                   "producerHost" text, service text, port int)
             """, nativeQuery = true)
     void upsertSource(@Param("uuid") UUID uuid, @Param("assetUuid") UUID assetUuid, @Param("cbomUuid") UUID cbomUuid,
             @Param("properties") String properties, @Param("leafCount") int leafCount,
             @Param("propertiesHash") String propertiesHash, @Param("evidence") String evidence,
             @Param("occurrenceCount") int occurrenceCount, @Param("bomRefs") String[] bomRefs,
-            @Param("seenAt") OffsetDateTime seenAt);
+            @Param("application") String application, @Param("searchOccurrences") String searchOccurrences,
+            @Param("seenAt") OffsetDateTime seenAt, @Param("certificateFacts") String certificateFacts);
 
     @Modifying
     @Query("DELETE FROM CryptoAssetSource s WHERE s.assetUuid = :assetUuid AND s.cbomUuid = :cbomUuid")

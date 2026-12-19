@@ -113,7 +113,7 @@ public class AutoRenewalAction {
     private Set<CertificateOperation> typeOperations(Certificate certificate) {
         return typeHandlerRegistry
                 .find(certificate.getCertificateType().getCode())
-                .map(CertificateTypeHandler::supportedOperations)
+                .map(CertificateTypeHandler::automaticRenewalOperations)
                 .orElseGet(() -> EnumSet.noneOf(CertificateOperation.class));
     }
 

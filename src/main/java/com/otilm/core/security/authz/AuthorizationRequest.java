@@ -36,6 +36,20 @@ public record AuthorizationRequest(Map<String, String> properties, List<SecuredU
     }
 
     /**
+     * Builds the request an {@code @ExternalAuthorization} with a parent resource and a {@code SecurityFilter} makes
+     * for a listing, so a denied vote falls back to the objects the principal owns or sees through a group.
+     */
+    public static AuthorizationRequest forListing(Resource resource, ResourceAction action, Resource parentResource,
+            ResourceAction parentAction) {
+        Map<String, String> properties = Map
+                .of(AuthorizationProperties.ACTION, action.getCode(), AuthorizationProperties.NAME, resource.getCode(),
+                        AuthorizationProperties.PARENT_ACTION, parentAction.getCode(),
+                        AuthorizationProperties.PARENT_NAME, parentResource.getCode());
+        return new AuthorizationRequest(properties, List.of(), List.of(), true, Optional.empty(), "%s:%s under %s:%s"
+                .formatted(resource.getCode(), action.getCode(), parentResource.getCode(), parentAction.getCode()));
+    }
+
+    /**
      * Builds the request an {@code @ExternalAuthorization} with a parent resource makes for one object and its parent.
      */
     public static AuthorizationRequest forParentCheck(Resource resource, ResourceAction action, SecuredUUID objectUuid,

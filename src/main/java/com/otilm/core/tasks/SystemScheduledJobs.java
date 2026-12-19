@@ -28,6 +28,7 @@ public class SystemScheduledJobs {
         schedulerService.registerScheduledJob(CbomReconcileTask.class);
         schedulerService.registerScheduledJob(CryptoAssetPqcSweepTask.class);
         schedulerService.registerScheduledJob(CbomSyncSkipRetentionTask.class);
+        schedulerService.registerScheduledJob(TrustedCertificateReconcileTask.class);
         return null;
     }
 }

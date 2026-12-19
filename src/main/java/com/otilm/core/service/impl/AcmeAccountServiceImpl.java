@@ -13,18 +13,21 @@ import com.otilm.api.model.core.scheduler.PaginationRequestDto;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeAccount_;
 import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
-import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.AcmeAccountExternalService;
 import com.otilm.core.service.AcmeAccountInternalService;
+import com.otilm.core.service.writer.AcmeChallengeWriter;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
-import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -39,8 +42,11 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     private static final Logger logger = LoggerFactory.getLogger(AcmeAccountServiceImpl.class);
 
     private AcmeAccountRepository acmeAccountRepository;
-    private AcmeOrderRepository acmeOrderRepository;
     private AuthorizationEnforcer authorizationEnforcer;
+    private AcmeChallengeWriter acmeChallengeWriter;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Autowired
     public void setAuthorizationEnforcer(AuthorizationEnforcer authorizationEnforcer) {
@@ -53,8 +59,8 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     }
 
     @Autowired
-    public void setAcmeOrderRepository(AcmeOrderRepository acmeOrderRepository) {
-        this.acmeOrderRepository = acmeOrderRepository;
+    public void setAcmeChallengeWriter(AcmeChallengeWriter acmeChallengeWriter) {
+        this.acmeChallengeWriter = acmeChallengeWriter;
     }
 
     @Override
@@ -160,11 +166,15 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
         AcmeAccount acmeAccount = getAcmeAccountEntity(uuid);
         requireUnderAcmeProfile(acmeAccount, acmeProfileUuid, uuid);
 
-        Integer invalidatedExpiredOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
-        acmeAccount.setFailedOrders(acmeAccount.getFailedOrders() + invalidatedExpiredOrders);
-        acmeAccountRepository.save(acmeAccount);
+        // Counted in the database, so that viewing the account does not write it and conflict with a concurrent
+        // change; the refresh brings the new count into the copy read above.
+        int invalidatedExpiredOrders = acmeChallengeWriter.invalidateExpiredOrders(acmeAccount.getUuid());
+        if (invalidatedExpiredOrders > 0) {
+            acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), invalidatedExpiredOrders);
+            entityManager.refresh(acmeAccount);
+        }
 
-        return getAcmeAccountEntity(uuid).mapToDtoForUi();
+        return acmeAccount.mapToDtoForUi();
     }
 
     private AcmeAccount getAcmeAccountEntity(SecuredUUID uuid) throws NotFoundException {
@@ -191,6 +201,11 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
         account.setStatus(AccountStatus.REVOKED);
         account.setEnabled(false);
         acmeAccountRepository.save(account);
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional.of(new ListingParent(Resource.ACME_PROFILE, ResourceAction.LIST, "acmeProfileUuid"));
     }
 
     @Override

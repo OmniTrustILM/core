@@ -1,7 +1,7 @@
 package com.otilm.core.signing.contentsigning.declaration;
 
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.ContentSigningDeclarationDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.config.cache.ReadThroughCache;
@@ -33,9 +33,11 @@ public class ContentSigningDeclarations {
         this.declarationCache = ReadThroughCache.from(cacheManager, CacheConfig.CONTENT_SIGNING_DECLARATION_CACHE);
     }
 
-    /** Families the connector declared, empty for a connector that serves no content signing. */
+    /**
+     * Families the connector declared, with every level named; empty for a connector that serves no content signing.
+     */
     public List<SignatureFamilyDeclarationDto> families(UUID connectorUuid) {
-        return declaration(connectorUuid).map(ContentSigningDeclarationDto::getFamilies).orElse(List.of());
+        return declaration(connectorUuid).map(SignatureFormattingDeclarationDto::getFamilies).orElse(List.of());
     }
 
     public Optional<SignatureFamilyDeclarationDto> family(UUID connectorUuid, String family) {
@@ -47,11 +49,12 @@ public class ContentSigningDeclarations {
         cacheEvictor.evict(CacheConfig.CONTENT_SIGNING_DECLARATION_CACHE, changed.connectorUuid());
     }
 
-    private Optional<ContentSigningDeclarationDto> declaration(UUID connectorUuid) {
+    private Optional<SignatureFormattingDeclarationDto> declaration(UUID connectorUuid) {
         return declarationCache
                 .getOrLoad(connectorUuid,
                         () -> repository
                                 .findById(connectorUuid)
-                                .map(ConnectorContentSigningDeclaration::getDeclaration));
+                                .map(ConnectorContentSigningDeclaration::getDeclaration)
+                                .map(SignatureLevelNames::withEveryLevelNamed));
     }
 }

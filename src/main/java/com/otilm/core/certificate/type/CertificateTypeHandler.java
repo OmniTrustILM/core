@@ -11,10 +11,16 @@ import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateRequestDetail;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.core.certificate.request.RequestAttributePolicyViolationException;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.util.CertificateUtil;
+import java.security.NoSuchAlgorithmException;
+import java.security.PublicKey;
 import java.security.cert.CertificateException;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -37,8 +43,28 @@ public interface CertificateTypeHandler {
     /** The format a request of this type is read in when the client does not name one. */
     CertificateRequestFormat defaultRequestFormat();
 
+    /** The formats a request of this type can be in; a request in another format is refused. */
+    default Set<CertificateRequestFormat> supportedRequestFormats() {
+        return Set.of(defaultRequestFormat());
+    }
+
+    /**
+     * The content read as a certificate of the type; empty when it is not one, which includes a certificate request of
+     * the type, so that the same content can then be offered to {@link #parseRequest}.
+     */
     Optional<ParsedCertificate> parseCertificate(byte[] content);
 
+    /** Reads the inventory or wire content as a certificate of this declared type. */
+    default ParsedCertificate readCertificateForStorage(String content) {
+        if (!storesCertificates()) {
+            throw UnsupportedCertificateTypeException.notStored(typeCode());
+        }
+        return parseCertificate(CertificateUtil.decodeCertificateContent(content))
+                .orElseThrow(() -> new CertificateTypeHandlerException(
+                        "Failed to parse the certificate: the content is not a certificate of type " + typeCode()));
+    }
+
+    /** The content read as a certificate request of the type; empty when it is not one. */
     Optional<ParsedRequest> parseRequest(byte[] content);
 
     /**
@@ -52,12 +78,16 @@ public interface CertificateTypeHandler {
     /**
      * Builds the request for a new certificate from its request attributes and signs it.
      *
-     * @param definitions the definitions of the request attributes of the RA profile
+     * @param definitions the definitions the request attributes are validated against, which the type fixes itself or
+     * the RA profile resolves
+     * @param issuerChain the issuing certificate of the authority first, for a type whose requests name their issuer
+     * (see {@link #needsIssuerChain()}); empty for any other
      * @return the request in Base64
      * @throws CertificateException when no request of the format can be built from the attributes
      */
     String generateRequest(List<DataAttributeV3> definitions, List<RequestAttribute> requestAttributes,
-            CertificateRequestFormat format, RequestSigning signing) throws NotFoundException, CertificateException;
+            CertificateRequestFormat format, RequestSigning signing, List<ParsedCertificate> issuerChain)
+            throws NotFoundException, CertificateException;
 
     /**
      * Builds the request that asks for the current certificate again for another key and signs it.
@@ -84,6 +114,14 @@ public interface CertificateTypeHandler {
      */
     boolean verifySignature(ParsedRequest request, ParsedCertificate current);
 
+    /**
+     * The signature algorithm a certificate signed by the key of the issuer has. Empty by default, for a type whose
+     * certificates name their own signature algorithm.
+     */
+    default Optional<String> signatureAlgorithmOf(ParsedCertificate issuer) {
+        return Optional.empty();
+    }
+
     /** Whether the issuer issued the certificate; false for a type that links no issuer. */
     boolean isIssuedBy(ParsedCertificate certificate, ParsedCertificate issuer);
 
@@ -94,6 +132,14 @@ public interface CertificateTypeHandler {
      * more than one.
      */
     byte[] encode(List<ParsedCertificate> certificates, CertificateFormat format, CertificateFormatEncoding encoding);
+
+    /**
+     * The attributes of a request of the type when they are fixed by the type itself, which the attribute set of an RA
+     * profile does not replace; empty for a type whose request attributes the RA profile configures.
+     */
+    default Optional<List<DataAttributeV3>> fixedRequestAttributes() {
+        return Optional.empty();
+    }
 
     /** Whether certificates of the type can be stored; a type without an entity cannot, which is the default. */
     default boolean storesCertificates() {
@@ -107,6 +153,61 @@ public interface CertificateTypeHandler {
      */
     default Certificate newCertificate() {
         throw UnsupportedCertificateTypeException.notStored(typeCode());
+    }
+
+    /**
+     * Fills the certificate with what the type stores about a certificate that is requested and not yet issued, and
+     * returns it as the entity of the type. The state of the certificate is left as it is.
+     */
+    Certificate stampRequested(Certificate certificate, ParsedRequest request)
+            throws CertificateRequestException, NoSuchAlgorithmException;
+
+    /**
+     * A new request entity of the type, filled with what the type stores about the request. The content, the
+     * fingerprint and the keys of the request are left to the caller.
+     */
+    CertificateRequestEntity newCertificateRequest(ParsedRequest request)
+            throws CertificateRequestException, NoSuchAlgorithmException;
+
+    /**
+     * The public key of the request, decoded for a caller that needs the reason when it cannot be. By default the key
+     * the request was read with, which is null when it could not be decoded; a type that can tell why overrides this to
+     * throw.
+     */
+    default PublicKey publicKeyOf(ParsedRequest request) throws CertificateRequestException, NoSuchAlgorithmException {
+        return request.publicKey();
+    }
+
+    /** The alternative public key of the request, for a type whose requests can carry one. By default none. */
+    default Optional<PublicKey> alternativePublicKey(ParsedRequest request)
+            throws CertificateRequestException, NoSuchAlgorithmException {
+        return Optional.empty();
+    }
+
+    /**
+     * Checks what the request asks for against the request attributes of the RA profile, for a type that has such
+     * attributes. By default nothing is checked.
+     *
+     * @return the warnings about the request; empty when there are none
+     * @throws CertificateException when the request attributes of the RA profile cannot be resolved
+     * @throws RequestAttributePolicyViolationException when a strict profile refuses the request
+     */
+    default List<String> validateRequestAttributes(ParsedRequest request, RaProfile raProfile)
+            throws CertificateException {
+        return List.of();
+    }
+
+    /**
+     * Whether the two stored certificates of the type name the same holder and the same issuer, as a certificate and
+     * the one that renews or rekeys it do. By default they do not, so that one replaces the other.
+     */
+    default boolean sameHolderAndIssuer(Certificate certificate, Certificate other) {
+        return false;
+    }
+
+    /** Whether the two stored certificates of the type certify the same keys. By default the public key decides. */
+    default boolean sameKeys(Certificate certificate, Certificate other) {
+        return Objects.equals(certificate.getPublicKeyFingerprint(), other.getPublicKeyFingerprint());
     }
 
     /**
@@ -131,6 +232,56 @@ public interface CertificateTypeHandler {
      */
     default void setAlternativeSignatureAttributes(CertificateRequestDetail request,
             List<ResponseAttribute> attributes) {
+    }
+
+    /**
+     * The operations the type supports for renewals that the platform starts by itself. By default those it supports at
+     * all; a type whose requests the platform cannot build leaves renewal out, since a renewal needs a new request.
+     */
+    default Set<CertificateOperation> automaticRenewalOperations() {
+        return supportedOperations();
+    }
+
+    /**
+     * Refuses a request that replaces the current certificate unless it is authenticated as the type requires, for a
+     * type whose requests for a successor must prove that the applicant holds the current certificate. By default
+     * nothing is refused; a refusal is a validation exception.
+     */
+    default void checkSuccessiveRequest(ParsedRequest request, ParsedCertificate current) {
+    }
+
+    /**
+     * Whether a renewal that carries no request may reuse the stored request of the certificate. By default it may; a
+     * type whose renewal needs a request authenticated with the current certificate says no.
+     */
+    default boolean reusesStoredRequest() {
+        return true;
+    }
+
+    /**
+     * The certificates of the inventory that may have issued the certificate, in the order of preference: the caller
+     * links the first one that {@link #isIssuedBy} confirms. By default there are none, for a type whose issuer is
+     * found another way.
+     */
+    default List<Certificate> issuerCandidates(Certificate certificate) {
+        return List.of();
+    }
+
+    /**
+     * Whether requests of the type are checked against the certificate chain of the authority, which then is asked of
+     * the authority before a request is sent. By default they are not, and the authority is not asked.
+     */
+    default boolean needsIssuerChain() {
+        return false;
+    }
+
+    /**
+     * Refuses a request that the issuers of the authority cannot honour, for a type whose requests depend on them. By
+     * default nothing is refused.
+     *
+     * @param issuerChain the issuing certificate first and the root last
+     */
+    default void checkRequestForIssuer(ParsedRequest request, List<ParsedCertificate> issuerChain) {
     }
 
     /** The reasons the request exceeds the limits of the RA profile for this type; empty when it is within them. */

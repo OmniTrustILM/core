@@ -1,7 +1,5 @@
 package com.otilm.core.messaging.jms.configuration;
 
-import com.azure.core.credential.TokenCredential;
-import com.azure.identity.ClientSecretCredentialBuilder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import jakarta.jms.ConnectionFactory;
@@ -46,9 +44,9 @@ public class JmsConfig {
     }
 
     private ConnectionFactory createServiceBusConnectionFactory(MessagingProperties props) {
-        // Use the broker URL as-is for ServiceBus — it may contain a failover:(...) scheme
-        // that UriComponentsBuilder cannot parse.
-        String brokerUrl = props.getEffectiveBrokerUrl();
+        // Only Service Bus closes connections on its own, at token expiry; with other brokers a send on a broken
+        // connection fails at once instead of waiting for a reconnect.
+        String brokerUrl = FailoverBrokerUrl.resolve(props.getEffectiveBrokerUrl());
         logger.info("Connecting to ServiceBus broker: {}", brokerUrl);
 
         JmsConnectionFactory factory = new JmsConnectionFactory(brokerUrl);
@@ -104,17 +102,13 @@ public class JmsConfig {
 
     private void configureServiceBusAuthentication(JmsConnectionFactory factory, MessagingProperties props) {
         if (props.aadAuth() != null && props.aadAuth().isEnabled()) {
-            // AAD (Entra ID) OAuth2 authentication
-            logger.info("Connecting to ServiceBus: {} using AAD authentication", props.getEffectiveBrokerUrl());
+            ServiceBusCredential credential = ServiceBusCredential.select(props.aadAuth(), System::getenv);
+            logger
+                    .info("Connecting to ServiceBus: {} using AAD authentication with {} credential",
+                            props.getEffectiveBrokerUrl(), props.aadAuth().credentialType());
 
-            TokenCredential credential = new ClientSecretCredentialBuilder()
-                    .tenantId(props.aadAuth().tenantId())
-                    .clientId(props.aadAuth().clientId())
-                    .clientSecret(props.aadAuth().clientSecret())
-                    .build();
-
-            AadTokenProvider tokenProvider = new AadTokenProvider(credential, props.aadAuth().tokenRefreshInterval(),
-                    props.aadAuth().tokenGettingTimeout());
+            AadTokenProvider tokenProvider = new AadTokenProvider(credential::build,
+                    props.aadAuth().tokenRefreshInterval(), props.aadAuth().tokenGettingTimeout());
 
             // ServiceBus requires "$jwt" username for OAuth2 token authentication
             factory.setUsername("$jwt");

@@ -1,6 +1,10 @@
 com/otilm/core/integration/ApplicationITest.java
 com/otilm/core/integration/api/tsp/TspControllerITest.java
 com/otilm/core/integration/api/tsp/TspSigningProfileControllerITest.java
+com/otilm/core/integration/api/web/SchedulerControllerHttpITest.java
+com/otilm/core/integration/api/web/SchedulerCronExpressionHttpITest.java
+com/otilm/core/integration/attribute/AttributeSchemaVersionUpgradeITest.java
+com/otilm/core/integration/attribute/CvcRequestAttributesRegistrationITest.java
 com/otilm/core/integration/auth/oauth2/OAuth2LoginControllerITest.java
 com/otilm/core/integration/cbom/CbomSyncSkipRetentionSweeperITest.java
 com/otilm/core/integration/cbom/CryptoAssetInventoryITest.java
@@ -8,6 +12,7 @@ com/otilm/core/integration/cbom/CryptoAssetListQueryITest.java
 com/otilm/core/integration/cbom/CryptoAssetPqcSweepITest.java
 com/otilm/core/integration/cbom/CryptoAssetReferenceIngestITest.java
 com/otilm/core/integration/cbom/PqcStoredRowRoundTripITest.java
+com/otilm/core/integration/discovery/CertificateDiscoveredDefaultRecipientITest.java
 com/otilm/core/integration/discovery/CheckpointedDeliveryITest.java
 com/otilm/core/integration/discovery/CheckpointedDrainRaceITest.java
 com/otilm/core/integration/discovery/CheckpointedRefusalITest.java
@@ -41,9 +46,12 @@ com/otilm/core/integration/migration/CertificateRequestPerCertificateMigrationIT
 com/otilm/core/integration/migration/CertificateTypeDiscriminatorMigrationITest.java
 com/otilm/core/integration/migration/CrlDropUnverifiedMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetInventoryMigrationITest.java
+com/otilm/core/integration/migration/CryptoAssetOccurrenceSearchMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetPqcRuleSetReviewMigrationITest.java
+com/otilm/core/integration/migration/DiscoveryCertificateTypeMigrationITest.java
 com/otilm/core/integration/migration/DiscoveryProtectedMetadataMigrationITest.java
 com/otilm/core/integration/migration/ListViewAttributeBindingMigrationITest.java
+com/otilm/core/integration/migration/PendingNotificationEventAuditMigrationITest.java
 com/otilm/core/integration/migration/PendingNotificationUniqueMigrationITest.java
 com/otilm/core/integration/migration/RegistrationSubjectDnNormalizedMigrationITest.java
 com/otilm/core/integration/migration/TokenInstanceConnectorInterfaceMigrationITest.java
@@ -77,10 +85,13 @@ com/otilm/core/integration/service/CredentialServiceITest.java
 com/otilm/core/integration/service/CryptographicAssetSearchableFieldsITest.java
 com/otilm/core/integration/service/CryptographicOperationServiceITest.java
 com/otilm/core/integration/service/CustomAttributeServiceITest.java
+com/otilm/core/integration/service/DeploymentBundleSyncITest.java
 com/otilm/core/integration/service/GlobalMetadataServiceITest.java
 com/otilm/core/integration/service/OAuth2LoginServiceImplITest.java
+com/otilm/core/integration/service/ProtocolRaProfileCertificateTypesITest.java
 com/otilm/core/integration/service/ProtocolServiceRequestScopeITest.java
 com/otilm/core/integration/service/ProxyServiceITest.java
+com/otilm/core/integration/service/RaProfileProtocolActivationCertificateTypesITest.java
 com/otilm/core/integration/service/RaProfileServiceITest.java
 com/otilm/core/integration/service/ResourceServiceITest.java
 com/otilm/core/integration/service/SettingServiceITest.java
@@ -90,6 +101,7 @@ com/otilm/core/integration/service/TimeQualityConfigurationServiceJmsITest.java
 com/otilm/core/integration/service/TokenInstanceServiceV2ITest.java
 com/otilm/core/integration/service/TokenKeyOnboardingServiceITest.java
 com/otilm/core/integration/service/TokenProfileImportableFilterITest.java
+com/otilm/core/integration/service/TrustedCertificateSelfHostedITest.java
 com/otilm/core/integration/service/TspProfileBasicCredentialServiceImplITest.java
 com/otilm/core/integration/service/TspProfileServiceImplITest.java
 com/otilm/core/integration/service/UserManagementServiceCacheEvictionITest.java

@@ -16,15 +16,15 @@ import java.util.Objects;
  * @param digestAlgorithm the algorithm of every authorized digest and of every digest the batch sends; {@code null} for
  * an inline batch without authorized digests
  * @param items the documents in request order
- * @param requestAttributes the values the request sets for the formatter's request attributes
+ * @param signingRequestAttributes the values the request sets for the formatter's signing request attributes
  */
 public record ContentSigningRequest(DocumentTransferMode transferMode, DigestAlgorithm digestAlgorithm,
-        List<ContentSigningItem> items, List<RequestAttribute> requestAttributes) {
+        List<ContentSigningItem> items, List<RequestAttribute> signingRequestAttributes) {
 
     public ContentSigningRequest {
         Objects.requireNonNull(transferMode, "transferMode");
         items = List.copyOf(items);
-        requestAttributes = List.copyOf(requestAttributes);
+        signingRequestAttributes = List.copyOf(signingRequestAttributes);
         if (items.isEmpty()) {
             throw new IllegalArgumentException("A content-signing batch has no document");
         }

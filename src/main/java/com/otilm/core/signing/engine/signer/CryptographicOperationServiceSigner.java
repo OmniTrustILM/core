@@ -97,6 +97,7 @@ public class CryptographicOperationServiceSigner implements Signer {
             return signatures;
 
         } catch (ConnectorException | ValidationException e) {
+            // The signing request carries the token's PIN, so the caller reads none of the provider's own text.
             Classification classification = ConnectorRefusalClassifier.classify(e, UNCLASSIFIED);
             throw new SigningEngineException(classification.failure(), "Signing failed: " + e.getMessage(), e,
                     classification.clientMessage());

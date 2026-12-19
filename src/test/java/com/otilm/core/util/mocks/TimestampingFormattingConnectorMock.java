@@ -37,8 +37,8 @@ public class TimestampingFormattingConnectorMock extends BaseConnectorMock {
                 .of(interfaceInfo(ConnectorInterface.INFO, List.of()),
                         interfaceInfo(ConnectorInterface.HEALTH, List.of()),
                         interfaceInfo(ConnectorInterface.METRICS, List.of()),
-                        interfaceInfo(ConnectorInterface.ATTRIBUTES, List.of()),
-                        interfaceInfo(ConnectorInterface.SIGNATURE_FORMATTING, List.of(FeatureFlag.TIMESTAMPING))));
+                        interfaceInfo(ConnectorInterface.ATTRIBUTES, List.of()), interfaceInfo(
+                                ConnectorInterface.SIGNATURE_FORMATTING, "v1", List.of(FeatureFlag.TIMESTAMPING))));
     }
 
     /** Stubs the Attributes interface with an empty definition list. */

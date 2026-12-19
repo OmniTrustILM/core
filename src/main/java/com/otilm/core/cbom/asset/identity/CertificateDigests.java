@@ -7,28 +7,28 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** The content digests a certificate claims, in preference order, reduced to one spelling. */
 public final class CertificateDigests {
+
+    private static final String SHA_256 = "SHA-256";
+    private static final String SHA_256_LABEL = "sha-256";
+    private static final String FINGERPRINT_PROPERTY = "cdx:crypto:fingerprint";
+    private static final Pattern SHA_256_HEX = Pattern.compile("[0-9a-f]{64}");
 
     /**
      * Preferred first, which is not strongest first: {@code SHA-256} leads because it is what producers actually emit,
      * and reordering would re-key every certificate claiming more than one digest. SHA-1 is last but still accepted --
      * a weak digest still identifies, and refusing it loses a row.
      */
-    private static final List<String> PREFERENCE = List.of("SHA-256", "SHA-384", "SHA-512", "SHA-1");
+    private static final List<String> PREFERENCE = List.of(SHA_256, "SHA-384", "SHA-512", "SHA-1");
 
     private CertificateDigests() {
     }
 
     /**
      * The 1.7 fingerprint field's digest, or {@code null} when the field is absent or carries no content.
-     *
-     * <p>
-     * Named rather than inlined because the chain step is derived from it: labelling a key {@code crt:fingerprint} on
-     * the mere presence of a {@code fingerprint} node reported that step for a key actually built from
-     * {@code component.hashes[]}, whenever the node was present but unusable. Comparing against this value cannot drift
-     * from the digest spelling the key used.
      */
     public static String fingerprintDigest(JsonNode certificateProperties) {
         JsonNode fingerprint = certificateProperties == null ? null : certificateProperties.get("fingerprint");
@@ -54,7 +54,7 @@ public final class CertificateDigests {
         // spellings of the same silence. Blank-checked after the fold, the way the content is twelve lines up.
         JsonNode algorithm = fingerprint.get("alg");
         String label = algorithm != null && algorithm.isTextual() ? canonicalLabel(algorithm.textValue()) : "";
-        return claim(label.isEmpty() ? AsciiText.fold("sha-256") : label, content);
+        return claim(label.isEmpty() ? SHA_256_LABEL : label, content);
     }
 
     /**
@@ -77,26 +77,68 @@ public final class CertificateDigests {
         return AsciiText.fold(AsciiText.strip(label));
     }
 
-    /**
-     * Every digest this certificate claims, the 1.7 {@code fingerprint} field first and {@code component.hashes[]}
-     * second.
-     *
-     * <p>
-     * They collapse into <b>one</b> content-digest tier rather than two. Tagging the 1.7 field differently from an
-     * identical {@code component.hashes[]} digest would fork the same certificate between a 1.6 and a 1.7 producer on
-     * the strength of <em>where</em> the same bytes were written.
-     */
+    /** Digests eligible for the content-digest tier and for document and batch refutation. */
     public static List<String> claimed(JsonNode component, JsonNode certificateProperties) {
-        List<String> digests = new ArrayList<>();
+        return claims(component, certificateProperties).stream().map(Claim::digest).toList();
+    }
+
+    record Claim(String digest, ChainStep step) {
+
+        String sha256() {
+            String prefix = SHA_256_LABEL + ":";
+            return digest.startsWith(prefix) && SHA_256_HEX.matcher(digest.substring(prefix.length())).matches()
+                    ? digest
+                    : null;
+        }
+    }
+
+    /**
+     * Standard certificate fingerprint first, preferred component hash second, and the namespaced SHA-256 property
+     * last. Equal digests across sources use the same identity pre-image.
+     */
+    static List<Claim> claims(JsonNode component, JsonNode certificateProperties) {
+        List<Claim> digests = new ArrayList<>();
         String fromFingerprint = fingerprintDigest(certificateProperties);
         if (fromFingerprint != null) {
-            digests.add(fromFingerprint);
+            digests.add(new Claim(fromFingerprint, ChainStep.CRT_FINGERPRINT));
         }
-        String fromComponent = componentHash(component);
+        Set<String> contradicted = new HashSet<>();
+        Map<String, String> byAlgorithm = collectHashes(component, contradicted);
+        String fromComponent = componentHash(byAlgorithm, contradicted);
         if (fromComponent != null) {
-            digests.add(fromComponent);
+            digests.add(new Claim(fromComponent, ChainStep.CRT_COMPONENT_HASH));
+        }
+        // A standard SHA-256 claim already decides whether this digest can be used, even if it is later refuted.
+        // A contradicted algorithm remains in the map so the property cannot restore a rejected SHA-256.
+        if ((fromFingerprint == null || !fromFingerprint.startsWith(SHA_256_LABEL + ":"))
+                && !byAlgorithm.containsKey(SHA_256)) {
+            String fromProperty = fingerprintProperty(component);
+            if (fromProperty != null) {
+                digests.add(new Claim(fromProperty, ChainStep.CRT_FINGERPRINT));
+            }
         }
         return digests;
+    }
+
+    /** Accepts a component's unambiguous SHA-256 fingerprint of the complete certificate DER. */
+    private static String fingerprintProperty(JsonNode component) {
+        JsonNode properties = component == null ? null : component.get("properties");
+        if (properties == null || !properties.isArray()) {
+            return null;
+        }
+        String fingerprint = null;
+        for (JsonNode property : properties) {
+            JsonNode name = property.get("name");
+            if (name == null || !name.isTextual() || !FINGERPRINT_PROPERTY.equals(name.textValue())) {
+                continue;
+            }
+            String content = textual(property.get("value"));
+            if (!SHA_256_HEX.matcher(content).matches() || (fingerprint != null && !fingerprint.equals(content))) {
+                return null;
+            }
+            fingerprint = content;
+        }
+        return fingerprint == null ? null : claim(SHA_256_LABEL, fingerprint);
     }
 
     /**
@@ -107,12 +149,11 @@ public final class CertificateDigests {
      * over the full DER, lowercase hex -- which makes a future correlation a one-line equijoin instead of a backfill.
      */
     public static String componentHash(JsonNode component) {
-        JsonNode hashes = component == null ? null : component.get("hashes");
-        if (hashes == null || !hashes.isArray()) {
-            return null;
-        }
         Set<String> contradicted = new HashSet<>();
-        Map<String, String> byAlgorithm = collectHashes(hashes, contradicted);
+        return componentHash(collectHashes(component, contradicted), contradicted);
+    }
+
+    private static String componentHash(Map<String, String> byAlgorithm, Set<String> contradicted) {
         for (String algorithm : PREFERENCE) {
             String content = byAlgorithm.get(algorithm);
             if (content != null && !contradicted.contains(algorithm)) {
@@ -131,7 +172,11 @@ public final class CertificateDigests {
      * demote an algorithm to the next preference and a leading one cannot suppress the real digest behind it. Empty is
      * not a contradiction either: a producer that said nothing has not said something different.
      */
-    private static Map<String, String> collectHashes(JsonNode hashes, Set<String> contradicted) {
+    private static Map<String, String> collectHashes(JsonNode component, Set<String> contradicted) {
+        JsonNode hashes = component == null ? null : component.get("hashes");
+        if (hashes == null || !hashes.isArray()) {
+            return Map.of();
+        }
         Map<String, String> byAlgorithm = new LinkedHashMap<>();
         for (JsonNode hash : hashes) {
             String content = hash.isObject() ? textual(hash.get("content")) : "";

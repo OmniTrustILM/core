@@ -1,9 +1,11 @@
 package com.otilm.core.integration.service;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.otilm.api.exception.ConnectorServerException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.interfaces.core.web.CryptographicKeyController;
 import com.otilm.api.model.client.attribute.RequestAttribute;
+import com.otilm.api.model.client.attribute.RequestAttributeV2;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttributeV3;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
@@ -14,10 +16,14 @@ import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
+import com.otilm.api.model.common.attribute.common.content.data.CodeBlockAttributeContentData;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
 import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
+import com.otilm.api.model.common.attribute.v2.content.IntegerAttributeContentV2;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
+import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
+import com.otilm.api.model.common.attribute.v3.content.BaseAttributeContentV3;
 import com.otilm.api.model.common.attribute.v3.content.IntegerAttributeContentV3;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
@@ -71,12 +77,14 @@ import com.otilm.core.model.crypto.TokenProfileFullModel;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.SettingExternalService;
 import com.otilm.core.service.TokenKeyOnboardingExternalService;
 import com.otilm.core.service.TokenProfileExternalService;
 import com.otilm.core.service.handler.KeyImportGates;
+import com.otilm.core.service.handler.key.OnboardedKeyAttributes;
 import com.otilm.core.service.writer.CertificateKeyWriter;
 import com.otilm.core.service.writer.CryptographicKeyWriter;
 import com.otilm.core.service.writer.KeyImportWriter;
@@ -94,6 +102,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.PublicKey;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -130,6 +139,7 @@ import static com.otilm.core.util.TestPublicKeys.ecPublicKey;
 import static com.otilm.core.util.TestPublicKeys.rsaPublicKey;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
 import static com.otilm.core.util.builders.KeyPairRequestDtoBuilder.aKeyPairRequest;
 import static com.otilm.core.util.builders.ListKeysResponseV2DtoBuilder.aKeyListing;
 import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.aListedKeyPair;
@@ -137,8 +147,13 @@ import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.anUnusable
 import static com.otilm.core.util.builders.ListedKeyEntryV2DtoBuilder.keyPairMetaOf;
 import static com.otilm.core.util.builders.ProviderKeyPairBuilder.aProviderKeyPair;
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static com.otilm.core.util.builders.ResolveKeysResponseV2DtoBuilder.aKeyResolutionResponse;
 import static com.otilm.core.util.builders.ResolveKeysResponseV2DtoBuilder.answered;
+import static java.util.stream.Collectors.flatMapping;
+import static java.util.stream.Collectors.groupingBy;
+import static java.util.stream.Collectors.toList;
+import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
@@ -174,6 +189,8 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
     private KeyImportWriter keyImportWriter;
     @Autowired
     private CryptographicKeyWriter cryptographicKeyWriter;
+    @Autowired
+    private OnboardedKeyAttributes onboardedKeyAttributes;
     @Autowired
     private TokenProfileRepository tokenProfileRepository;
     @Autowired
@@ -1152,6 +1169,20 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void storesTheCreateFormValuesAsItsKeyAttributes_whenItCreatesTheKey() throws Exception {
+            // given
+            DataAttributeV3 keySize = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            tokenListsDescribedAs(aListedKeyPair().build(), createIntegerValue(keySize, 2048));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
         void namesTheKeyWithALongerFingerprintPrefix_whenKeysHaveTheStorageNameAndItsShortPrefix() throws Exception {
             // given
             var storageName = "signer";
@@ -1357,6 +1388,325 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
 
             // then
             assertThat(readHandleDigest(publicKeyRecord)).isNotNull().isEqualTo(digestHandleOfKeyId(keyId));
+        }
+
+        @Test
+        void storesTheCreateFormValuesAsItsKeyAttributes_whenItJoinsTheRecord() throws Exception {
+            // given
+            DataAttributeV3 keySize = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            var publicKey = rsaPublicKey();
+            var publicKeyRecord = recordHolding("certKey_signer", publicKey);
+            tokenListsDescribedAs(aListedKeyPair().withPublicKey(publicKey).build(), createIntegerValue(keySize, 2048));
+            var selection = theFirstListedPair();
+
+            // when
+            onboard(selection);
+
+            // then
+            assertThat(readKeyAttributes(publicKeyRecord)).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void storesTheValueTheTokenHolds_whenTheFormDoesNotOfferIt() throws Exception {
+            // given
+            DataAttributeV3 keySize = storeCreateFormDefinitionOffering("rsaKeySize", 2048, 3072, 4096);
+            var sizeOutsideTheForm = 8192;
+            tokenListsDescribedAs(aListedKeyPair().build(), createIntegerValue(keySize, sizeOutsideTheForm));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid()))
+                    .containsExactly(Map.entry("rsaKeySize", sizeOutsideTheForm));
+        }
+
+        @Test
+        void storesAValueOfADefinitionCoreHasNotSeen_whenTheConnectorsRegistryPublishesIt() throws Exception {
+            // given
+            DataAttributeV3 curve = aDataAttribute().withName("ecCurve").build();
+            connectorMock.stubAttributeRegistry(curve);
+            RequestAttribute curveValue = aDataAttributeValue()
+                    .withUuid(curve.getUuid())
+                    .withName(curve.getName())
+                    .withStringContent("secp384r1")
+                    .build();
+            tokenListsDescribedAs(aListedKeyPair().build(), curveValue);
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("ecCurve", "secp384r1"));
+        }
+
+        @Test
+        void storesTheOtherValues_whenTheRegistryCannotBeReached() throws Exception {
+            // given
+            DataAttributeV3 unstoredCurve = aDataAttribute().withName("ecCurve").build();
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            RequestAttribute curveValue = aDataAttributeValue()
+                    .withUuid(unstoredCurve.getUuid())
+                    .withName(unstoredCurve.getName())
+                    .withStringContent("secp384r1")
+                    .build();
+            connectorMock.failAttributeRegistry();
+            tokenListsDescribedAs(aListedKeyPair().build(), curveValue, createIntegerValue(size, 2048));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void asksTheRegistryOnce_whenTwoKeysReportTheSameUnresolvableValue() throws Exception {
+            // given
+            DataAttributeV3 unstoredCurve = aDataAttribute().withName("ecCurve").build();
+            RequestAttribute curveValue = aDataAttributeValue()
+                    .withUuid(unstoredCurve.getUuid())
+                    .withName(unstoredCurve.getName())
+                    .withStringContent("secp384r1")
+                    .build();
+            connectorMock.failAttributeRegistry();
+            tokenListsEachDescribedAs(List
+                    .of(aListedKeyPair().withKeyId("signer-id").build(),
+                            aListedKeyPair().withKeyId("archive-id").build()),
+                    curveValue);
+            var signer = new TokenKeySelectionDto(keyIdMeta("signer-id"), null);
+            var archive = new TokenKeySelectionDto(keyIdMeta("archive-id"), null);
+
+            // when
+            List<TokenKeyOnboardingResultDto> results = onboardTogether(signer, archive);
+
+            // then
+            assertThat(results)
+                    .extracting(TokenKeyOnboardingResultDto::getOutcome)
+                    .containsExactly(TokenKeyOnboardingOutcome.ONBOARDED, TokenKeyOnboardingOutcome.ONBOARDED);
+            connectorMock.verifyAttributeRegistryRequests(1);
+        }
+
+        @Test
+        void storesTheFirstValue_whenTwoValuesShareADefinition() throws Exception {
+            // given
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            var firstReported = 2048;
+            tokenListsDescribedAs(aListedKeyPair().build(), createIntegerValue(size, firstReported),
+                    createIntegerValue(size, 4096));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(readKeyAttributeContents(result.getKeyUuid()))
+                    .containsExactly(Map.entry("rsaKeySize", List.of(firstReported)));
+        }
+
+        @Test
+        void onboardsTheKeyWithoutAValue_whenItsDefinitionIsRemovedAfterSelection() throws Exception {
+            // given
+            DataAttributeV3 curveSize = storeCreateFormDefinition("ecKeySize", AttributeContentType.INTEGER);
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            var profile = profileModel();
+            var keyAttributes = selectKeyAttributes(profile, createIntegerValue(curveSize, 384),
+                    createIntegerValue(size, 2048));
+            removeDefinition(curveSize);
+            var publicKey = rsaPublicKey();
+            var items = aProviderKeyPair().withPublicKey(publicKey).build().toOnboardedItems("signer");
+
+            // when
+            Optional<CryptographicKeyBasicModel> onboarded = cryptographicKeyWriter
+                    .onboardUnlessImporting("signer", profile, fingerprintOf(publicKey), items, keyAttributes, null,
+                            null);
+
+            // then
+            assertThat(readKeyAttributes(onboarded.orElseThrow().uuid()))
+                    .containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void joinsTheRecordWithoutAValue_whenItsDefinitionIsRemovedAfterSelection() throws Exception {
+            // given
+            DataAttributeV3 curveSize = storeCreateFormDefinition("ecKeySize", AttributeContentType.INTEGER);
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            var profile = profileModel();
+            var keyAttributes = selectKeyAttributes(profile, createIntegerValue(curveSize, 384),
+                    createIntegerValue(size, 2048));
+            removeDefinition(curveSize);
+            var publicKey = rsaPublicKey();
+            var publicKeyRecord = recordHolding("certKey_signer", publicKey);
+            var items = aProviderKeyPair().withPublicKey(publicKey).build().toOnboardedItems("certKey_signer");
+
+            // when
+            Optional<CryptographicKeyBasicModel> onboarded = cryptographicKeyWriter
+                    .onboardIntoRecordUnlessImporting(publicKeyRecord, profile, fingerprintOf(publicKey), items,
+                            keyAttributes);
+
+            // then
+            assertThat(onboarded).isPresent();
+            assertThat(readKeyAttributes(publicKeyRecord)).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void onboardsTheKeyWithoutTheValue_whenAValueNamesNoDefinitionUuid() throws Exception {
+            // given
+            RequestAttribute unidentified = aDataAttributeValue()
+                    .withUuid((UUID) null)
+                    .withName("rsaKeySize")
+                    .withIntegerContent(2048)
+                    .build();
+            tokenListsDescribedAs(aListedKeyPair().build(), unidentified);
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).isEmpty();
+        }
+
+        @Test
+        void storesNoKeyAttributes_whenTheTokenReportsNoValues() throws Exception {
+            // given
+            tokenLists(aListedKeyPair().build());
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).isEmpty();
+        }
+
+        @Test
+        void storesTheOtherValues_whenAValueCarriesContentOfAnotherType() throws Exception {
+            // given
+            DataAttributeV3 label = storeCreateFormDefinition("keyLabel", AttributeContentType.STRING);
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            tokenListsDescribedAs(aListedKeyPair().build(), createIntegerValue(label, 7),
+                    createIntegerValue(size, 2048));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void storesTheOtherValues_whenAValueHasNoName() throws Exception {
+            // given
+            DataAttributeV3 label = storeCreateFormDefinition("keyLabel", AttributeContentType.INTEGER);
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            RequestAttribute nameless = aDataAttributeValue()
+                    .withUuid(label.getUuid())
+                    .withName(null)
+                    .withIntegerContent(7)
+                    .build();
+            connectorMock.stubAttributeRegistry(label);
+            tokenListsDescribedAs(aListedKeyPair().build(), nameless, createIntegerValue(size, 2048));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void storesTheOtherValues_whenAValueIsInAnotherVersionThanItsDefinition() throws Exception {
+            // given
+            DataAttributeV3 curveSize = storeCreateFormDefinition("ecKeySize", AttributeContentType.INTEGER);
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            RequestAttribute v2Value = new RequestAttributeV2(UUID.fromString(curveSize.getUuid()), curveSize.getName(),
+                    AttributeContentType.INTEGER, List.of(new IntegerAttributeContentV2(384)));
+            tokenListsDescribedAs(aListedKeyPair().build(), v2Value, createIntegerValue(size, 2048));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void storesTheOtherValues_whenAValueStatesANullVersion() throws Exception {
+            // given
+            DataAttributeV3 curveSize = storeCreateFormDefinition("ecKeySize", AttributeContentType.INTEGER);
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            RequestAttribute v2Value = new RequestAttributeV2(UUID.fromString(curveSize.getUuid()), curveSize.getName(),
+                    AttributeContentType.INTEGER, List.of(new IntegerAttributeContentV2(384)));
+            ListedKeyEntryV2Dto pair = aListedKeyPair().build();
+            var answer = aKeyResolutionResponse()
+                    .withAnswers(pair)
+                    .withCreateKeyAttributes(List.of(v2Value, createIntegerValue(size, 2048)))
+                    .build();
+            ObjectNode answerWithNullVersion = ObjectMapperFactory.wire().valueToTree(answer);
+            ((ObjectNode) answerWithNullVersion.at("/results/0/createKeyAttributes/0")).putNull("version");
+            connectorMock.stubKeyListing(aKeyListing().withEntries(pair).build());
+            connectorMock.stubKeyResolution(answerWithNullVersion);
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void storesTheOtherValues_whenAValueCarriesNoData() throws Exception {
+            // given
+            DataAttributeV3 curveSize = storeCreateFormDefinition("ecKeySize", AttributeContentType.INTEGER);
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            RequestAttribute empty = createIntegerValue(curveSize, null);
+            tokenListsDescribedAs(aListedKeyPair().build(), empty, createIntegerValue(size, 2048));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("rsaKeySize", 2048));
+        }
+
+        @Test
+        void storesTheOtherValues_whenAValueCarriesMalformedData() throws Exception {
+            // given
+            DataAttributeV3 policy = storeCreateFormDefinition("usagePolicy", AttributeContentType.CODEBLOCK);
+            DataAttributeV3 size = storeCreateFormDefinition("rsaKeySize", AttributeContentType.INTEGER);
+            var codeWithoutLanguage = new CodeBlockAttributeContentData(null, "allow sign");
+            RequestAttribute malformed = aDataAttributeValue()
+                    .withUuid(policy.getUuid())
+                    .withName(policy.getName())
+                    .withCodeBlockContent(codeWithoutLanguage)
+                    .build();
+            tokenListsDescribedAs(aListedKeyPair().build(), malformed, createIntegerValue(size, 2048));
+            var selection = theFirstListedPair();
+
+            // when
+            TokenKeyOnboardingResultDto result = onboard(selection);
+
+            // then
+            assertThat(result.getOutcome()).isEqualTo(TokenKeyOnboardingOutcome.ONBOARDED);
+            assertThat(readKeyAttributes(result.getKeyUuid())).containsExactly(Map.entry("rsaKeySize", 2048));
         }
 
         @Test
@@ -2279,7 +2629,7 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
                             () -> jdbcTemplate
                                     .queryForList("SELECT uuid FROM key_import WHERE uuid = ? FOR UPDATE", attempt),
                             () -> cryptographicKeyWriter
-                                    .onboardUnlessImporting(name, profile, fingerprint, items, null, null));
+                                    .onboardUnlessImporting(name, profile, fingerprint, items, List.of(), null, null));
 
             // then
             assertThat(onboarding.get(10, TimeUnit.SECONDS)).isEmpty();
@@ -2300,7 +2650,7 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
                             () -> jdbcTemplate
                                     .queryForList("SELECT uuid FROM key_import WHERE uuid = ? FOR UPDATE", attempt),
                             () -> cryptographicKeyWriter
-                                    .onboardUnlessImporting(name, profile, null, items, null, null));
+                                    .onboardUnlessImporting(name, profile, null, items, List.of(), null, null));
 
             // then
             assertThat(onboarding.get(10, TimeUnit.SECONDS)).isEmpty();
@@ -2827,6 +3177,85 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
         connectorMock.stubKeyResolution(aKeyResolutionResponse().withAnswers(answers).build());
     }
 
+    /** The token lists the key pair. Resolving it reports the create-form values. */
+    private void tokenListsDescribedAs(ListedKeyEntryV2Dto pair, RequestAttribute... values) throws Exception {
+        tokenListsEachDescribedAs(List.of(pair), values);
+    }
+
+    /** The token lists the key pairs. Resolving each of them reports the same create-form values. */
+    private void tokenListsEachDescribedAs(List<ListedKeyEntryV2Dto> pairs, RequestAttribute... values)
+            throws Exception {
+        var entries = pairs.toArray(ListedKeyEntryV2Dto[]::new);
+        connectorMock.stubKeyListing(aKeyListing().withEntries(entries).build());
+        connectorMock
+                .stubKeyResolution(
+                        aKeyResolutionResponse().withAnswers(entries).withCreateKeyAttributes(List.of(values)).build());
+    }
+
+    private List<RequestAttribute> selectKeyAttributes(TokenProfileFullModel profile, RequestAttribute... reported) {
+        return onboardedKeyAttributes.forProfile(profile).storable(List.of(reported));
+    }
+
+    private void removeDefinition(DataAttributeV3 definition) throws Exception {
+        attributeEngine
+                .deleteAttributeDefinition(AttributeType.DATA, profileModel().tokenInstance().connectorUuid(),
+                        UUID.fromString(definition.getUuid()), definition.getName());
+    }
+
+    /** A create-form definition Core stored when a user opened the form. */
+    private DataAttributeV3 storeCreateFormDefinition(String name, AttributeContentType contentType) throws Exception {
+        DataAttributeV3 definition = aDataAttribute().withName(name).withContentType(contentType).build();
+        attributeEngine
+                .updateDataAttributeDefinitions(profileModel().tokenInstance().connectorUuid(), null,
+                        List.of(definition));
+        return definition;
+    }
+
+    /** A create-form definition that restricts its values to the options it offers. */
+    private DataAttributeV3 storeCreateFormDefinitionOffering(String name, int... options) throws Exception {
+        DataAttributeV3 definition = aDataAttribute()
+                .withName(name)
+                .withContentType(AttributeContentType.INTEGER)
+                .build();
+        definition.getProperties().setList(true);
+        definition
+                .setContent(Arrays
+                        .stream(options)
+                        .<BaseAttributeContentV3<?>>mapToObj(IntegerAttributeContentV3::new)
+                        .toList());
+        attributeEngine
+                .updateDataAttributeDefinitions(profileModel().tokenInstance().connectorUuid(), null,
+                        List.of(definition));
+        return definition;
+    }
+
+    private static RequestAttribute createIntegerValue(DataAttributeV3 definition, Integer value) {
+        return aDataAttributeValue()
+                .withUuid(definition.getUuid())
+                .withName(definition.getName())
+                .withIntegerContent(value)
+                .build();
+    }
+
+    private Map<String, Object> readKeyAttributes(UUID keyUuid) throws Exception {
+        return keyDetail(keyUuid)
+                .getAttributes()
+                .stream()
+                .collect(toMap(ResponseAttribute::getName,
+                        attribute -> ((ResponseAttributeV3) attribute).getContent().getFirst().getData()));
+    }
+
+    private Map<String, List<Object>> readKeyAttributeContents(UUID keyUuid) throws Exception {
+        return keyDetail(keyUuid)
+                .getAttributes()
+                .stream()
+                .collect(groupingBy(ResponseAttribute::getName,
+                        flatMapping(attribute -> ((ResponseAttributeV3) attribute)
+                                .getContent()
+                                .stream()
+                                .map(content -> (Object) content.getData()), toList())));
+    }
+
     private void connectorDeclaresAnUnlistableToken() {
         v2TokenFixture.declare(v2Token, FeatureFlag.STATELESS, FeatureFlag.UNLISTABLE_TOKEN);
     }
@@ -2937,7 +3366,8 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
         try {
             var items = aProviderKeyPair().withPublicKey(publicKey).build().toOnboardedItems("joined meanwhile");
             cryptographicKeyWriter
-                    .onboardIntoRecordUnlessImporting(recordUuid, profileModel(), fingerprintOf(publicKey), items);
+                    .onboardIntoRecordUnlessImporting(recordUuid, profileModel(), fingerprintOf(publicKey), items,
+                            List.of());
             cryptographicKeyItemRepository.flush();
         } catch (Exception e) {
             throw new IllegalStateException(e);

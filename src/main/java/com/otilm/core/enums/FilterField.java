@@ -6,6 +6,8 @@ import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePurpose;
 import com.otilm.api.model.common.enums.IPlatformEnum;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyFormat;
@@ -20,6 +22,7 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.certificate.CvcTerminalType;
 import com.otilm.api.model.core.certificate.RenewalWindowSource;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.connector.AuthType;
@@ -57,6 +60,7 @@ import com.otilm.core.dao.entity.ConnectorInterfaceEntity_;
 import com.otilm.core.dao.entity.Connector_;
 import com.otilm.core.dao.entity.CryptographicKeyItem_;
 import com.otilm.core.dao.entity.CryptographicKey_;
+import com.otilm.core.dao.entity.CvcCertificateEntity_;
 import com.otilm.core.dao.entity.Discovery_;
 import com.otilm.core.dao.entity.EntityInstanceReference_;
 import com.otilm.core.dao.entity.FunctionGroup_;
@@ -70,12 +74,15 @@ import com.otilm.core.dao.entity.Secret2SyncVaultProfile_;
 import com.otilm.core.dao.entity.Secret_;
 import com.otilm.core.dao.entity.TokenInstanceReference_;
 import com.otilm.core.dao.entity.TokenProfile_;
+import com.otilm.core.dao.entity.TrustedCertificate_;
 import com.otilm.core.dao.entity.VaultInstance_;
 import com.otilm.core.dao.entity.VaultProfile_;
 import com.otilm.core.dao.entity.X509CertificateEntity_;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity_;
 import com.otilm.core.dao.entity.acme.AcmeAccount_;
 import com.otilm.core.dao.entity.acme.AcmeProfile_;
+import com.otilm.core.dao.entity.cbom.CryptoAssetSearchOccurrence_;
+import com.otilm.core.dao.entity.cbom.CryptoAssetSource_;
 import com.otilm.core.dao.entity.cbom.CryptoAsset_;
 import com.otilm.core.dao.entity.cmp.CmpProfile_;
 import com.otilm.core.dao.entity.est.EstProfile_;
@@ -88,6 +95,7 @@ import com.otilm.core.dao.entity.signing.TimeQualityConfiguration_;
 import com.otilm.core.dao.entity.signing.TspProfile_;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
+import jakarta.persistence.Entity;
 import jakarta.persistence.metamodel.Attribute;
 import java.util.Arrays;
 import java.util.Collection;
@@ -95,13 +103,14 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import lombok.Getter;
+import org.hibernate.Hibernate;
 
 @Getter
 public enum FilterField {
 
     // Certificate
     COMMON_NAME(Resource.CERTIFICATE, null, null, Certificate_.commonName, "Common Name", SearchFieldTypeEnum.STRING),
-    SERIAL_NUMBER(Resource.CERTIFICATE, null, null, Certificate_.serialNumber, "Serial Number",
+    SERIAL_NUMBER(Resource.CERTIFICATE, null, null, Certificate_.serialNumber, Constants.SERIAL_NUMBER,
             SearchFieldTypeEnum.STRING),
     RA_PROFILE_NAME(Resource.CERTIFICATE, Resource.RA_PROFILE, List.of(Certificate_.raProfile), RaProfile_.name,
             "RA Profile", SearchFieldTypeEnum.LIST, null, null, true, null),
@@ -138,11 +147,20 @@ public enum FilterField {
             SearchFieldTypeEnum.LIST),
     KEY_USAGE(Resource.CERTIFICATE, null, null, X509CertificateEntity_.keyUsage, Constants.KEY_USAGE,
             SearchFieldTypeEnum.LIST, CertificateKeyUsage.class),
+    HOLDER_REFERENCE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.holderReference, "Holder Reference",
+            SearchFieldTypeEnum.STRING),
+    AUTHORITY_REFERENCE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.authorityReference,
+            "Authority Reference", SearchFieldTypeEnum.STRING),
+    CVC_ROLE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.role, "CVC Role", SearchFieldTypeEnum.LIST),
+    CVC_ACCESS_RIGHT(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.accessRights, "CVC Access Right",
+            SearchFieldTypeEnum.LIST),
+    CVC_TERMINAL_TYPE(Resource.CERTIFICATE, null, null, CvcCertificateEntity_.terminalType, "CVC Terminal Type",
+            SearchFieldTypeEnum.LIST, CvcTerminalType.class),
     SUBJECT_TYPE(Resource.CERTIFICATE, null, null, Certificate_.subjectType, "Subject Type", SearchFieldTypeEnum.LIST,
             CertificateSubjectType.class),
     SUBJECT_ALTERNATIVE_NAMES(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectAlternativeNames,
             "Subject Alternative Name", SearchFieldTypeEnum.STRING),
-    SUBJECTDN(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectDn, "Subject DN",
+    SUBJECTDN(Resource.CERTIFICATE, null, null, X509CertificateEntity_.subjectDn, Constants.SUBJECT_DN,
             SearchFieldTypeEnum.STRING),
     ISSUERDN(Resource.CERTIFICATE, null, null, X509CertificateEntity_.issuerDn, "Issuer DN",
             SearchFieldTypeEnum.STRING),
@@ -162,6 +180,9 @@ public enum FilterField {
             false, null),
     TRUSTED_CA(Resource.CERTIFICATE, null, null, X509CertificateEntity_.trustedCa, "Trusted CA",
             SearchFieldTypeEnum.BOOLEAN),
+    /** The purposes the certificate's trust row holds; a certificate without a trust row holds none. */
+    TRUSTED_FOR(Resource.CERTIFICATE, null, List.of(Certificate_.trust), TrustedCertificate_.purposes, "Trusted for",
+            SearchFieldTypeEnum.NATIVE_ARRAY, TrustedCertificatePurpose.class),
     CERTIFICATE_PROTOCOL(Resource.CERTIFICATE, null, List.of(Certificate_.protocolAssociation),
             CertificateProtocolAssociation_.protocol, "Certificate Protocol", SearchFieldTypeEnum.LIST,
             CertificateProtocol.class),
@@ -204,7 +225,7 @@ public enum FilterField {
     CERT_REQUEST_FORMAT(Resource.CERTIFICATE_REQUEST, null, null, CertificateRequestEntity_.certificateRequestFormat,
             "Format", SearchFieldTypeEnum.LIST, CertificateRequestFormat.class),
     CERT_REQUEST_SUBJECT_DN(Resource.CERTIFICATE_REQUEST, null, null, X509CertificateRequestEntity_.subjectDn,
-            "Subject DN", SearchFieldTypeEnum.STRING),
+            Constants.SUBJECT_DN, SearchFieldTypeEnum.STRING),
     CERT_REQUEST_PUBLIC_KEY_ALGORITHM(Resource.CERTIFICATE_REQUEST, null, null,
             CertificateRequestEntity_.publicKeyAlgorithm, "Public Key Algorithm", SearchFieldTypeEnum.LIST),
     CERT_REQUEST_ALT_PUBLIC_KEY_ALGORITHM(Resource.CERTIFICATE_REQUEST, null, null,
@@ -412,7 +433,8 @@ public enum FilterField {
             "Sync Vault Profile", SearchFieldTypeEnum.LIST),
 
     // CBOM
-    CBOM_SERIAL_NUMBER(Resource.CBOM, null, null, Cbom_.serialNumber, "Serial Number", SearchFieldTypeEnum.STRING),
+    CBOM_SERIAL_NUMBER(Resource.CBOM, null, null, Cbom_.serialNumber, Constants.SERIAL_NUMBER,
+            SearchFieldTypeEnum.STRING),
     CBOM_VERSION(Resource.CBOM, null, null, Cbom_.version, "Version", SearchFieldTypeEnum.NUMBER),
     CBOM_TIMESTAMP(Resource.CBOM, null, null, Cbom_.timestamp, "Timestamp", SearchFieldTypeEnum.DATETIME),
     CBOM_SOURCE(Resource.CBOM, null, null, Cbom_.source, "Source", SearchFieldTypeEnum.STRING),
@@ -475,6 +497,15 @@ public enum FilterField {
     CBOM_ASSET_SOURCE_CBOM(Resource.CRYPTO_ASSET, Resource.CBOM, null, Cbom_.serialNumber, "Source CBOM",
             SearchFieldTypeEnum.LIST),
 
+    CBOM_ASSET_APPLICATION(Resource.CRYPTO_ASSET, Resource.CBOM, null, CryptoAssetSource_.application, "Application",
+            SearchFieldTypeEnum.LIST),
+    CBOM_ASSET_PRODUCER_HOST(Resource.CRYPTO_ASSET, Resource.CBOM, null, CryptoAssetSearchOccurrence_.producerHost,
+            "Producer Host", SearchFieldTypeEnum.LIST),
+    CBOM_ASSET_SERVICE(Resource.CRYPTO_ASSET, Resource.CBOM, null, CryptoAssetSearchOccurrence_.service,
+            "Observed Service", SearchFieldTypeEnum.LIST),
+    CBOM_ASSET_PORT(Resource.CRYPTO_ASSET, Resource.CBOM, null, CryptoAssetSearchOccurrence_.port, "Observed Port",
+            SearchFieldTypeEnum.NUMBER),
+
     // Signing Profile
     SIGNING_PROFILE_NAME(Resource.SIGNING_PROFILE, null, null, SigningProfile_.name, "Name",
             SearchFieldTypeEnum.STRING),
@@ -523,7 +554,26 @@ public enum FilterField {
     SIGNING_RECORD_SIGNED_DOCUMENT_RETRIEVED_AT(Resource.SIGNING_RECORD, null, null,
             SigningRecord_.signedDocumentRetrievedAt, "Signed Document Retrieved At", SearchFieldTypeEnum.DATETIME),
     SIGNING_RECORD_CREATED(Resource.SIGNING_RECORD, null, null, Audited_.created, Constants.CREATED_AT,
-            SearchFieldTypeEnum.DATETIME);
+            SearchFieldTypeEnum.DATETIME),
+
+    // Trusted Certificate. A trust row joins the inventory certificate it trusts.
+    TRUSTED_CERTIFICATE_SUBJECT_DN(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            X509CertificateEntity_.subjectDn, Constants.SUBJECT_DN, SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_ISSUER_DN(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            X509CertificateEntity_.issuerDn, "Issuer DN", SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_SERIAL_NUMBER(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.serialNumber, Constants.SERIAL_NUMBER, SearchFieldTypeEnum.STRING),
+    TRUSTED_CERTIFICATE_FINGERPRINT(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.fingerprint, "Fingerprint", SearchFieldTypeEnum.STRING),
+    /** The row's purposes, from the column the database derives from its two purpose flags. */
+    TRUSTED_CERTIFICATE_PURPOSE(Resource.TRUSTED_CERTIFICATE, null, null, TrustedCertificate_.purposes, "Purpose",
+            SearchFieldTypeEnum.NATIVE_ARRAY, TrustedCertificatePurpose.class),
+    TRUSTED_CERTIFICATE_PLATFORM_STATE(Resource.TRUSTED_CERTIFICATE, null, null, TrustedCertificate_.platformState,
+            "Platform State", SearchFieldTypeEnum.LIST, TrustedCertificatePlatformState.class),
+    TRUSTED_CERTIFICATE_ARCHIVED(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.archived, "Archived", SearchFieldTypeEnum.BOOLEAN),
+    TRUSTED_CERTIFICATE_EXPIRES(Resource.TRUSTED_CERTIFICATE, null, List.of(TrustedCertificate_.certificate),
+            Certificate_.notAfter, "Expires At", SearchFieldTypeEnum.DATETIME);
 
     private static final FilterField[] VALUES;
 
@@ -595,6 +645,38 @@ public enum FilterField {
         this.expectedValue = expectedValue;
     }
 
+    public boolean isObservationSearch() {
+        return switch (this) {
+            case CBOM_ASSET_APPLICATION, CBOM_ASSET_PRODUCER_HOST, CBOM_ASSET_SERVICE, CBOM_ASSET_PORT -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Whether the field exists on the given subject. A field declared by a subtype of an entity hierarchy, such as the
+     * key usage of an X.509 certificate, does not exist on a subject of a sibling subtype; every other field does.
+     */
+    public boolean appliesTo(Object subject) {
+        Attribute<?, ?> rootAttribute = joinAttributes != null && !joinAttributes.isEmpty()
+                ? joinAttributes.getFirst()
+                : fieldAttribute;
+        if (subject == null || rootAttribute == null || rootAttribute.getDeclaringType() == null) {
+            return true;
+        }
+        Class<?> declaringClass = rootAttribute.getDeclaringType().getJavaType();
+        Class<?> subjectClass = Hibernate.getClass(subject);
+        return declaringClass.isAssignableFrom(subjectClass) || !sharesEntityHierarchy(declaringClass, subjectClass);
+    }
+
+    private static boolean sharesEntityHierarchy(Class<?> declaringClass, Class<?> subjectClass) {
+        for (Class<?> type = declaringClass; type != null; type = type.getSuperclass()) {
+            if (type.isAnnotationPresent(Entity.class) && type.isAssignableFrom(subjectClass)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The values a list field backed by an enum offers: the subset it declares, or every constant otherwise. */
     public IPlatformEnum[] getEnumValues() {
         return enumValues != null ? enumValues : enumClass.getEnumConstants();
@@ -621,6 +703,8 @@ public enum FilterField {
         public static final String ENABLED = "Enabled";
         public static final String STATUS = "Status";
         public static final String CREATED_AT = "Created At";
+        public static final String SERIAL_NUMBER = "Serial Number";
+        public static final String SUBJECT_DN = "Subject DN";
     }
 
 }

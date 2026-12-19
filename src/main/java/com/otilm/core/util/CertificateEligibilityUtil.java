@@ -6,6 +6,7 @@ import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
@@ -61,8 +62,8 @@ public class CertificateEligibilityUtil {
     }
 
     public static boolean isCertificateScepCaCertAcceptable(Certificate certificate, boolean intuneEnabled) {
-        if (certificate.isArchived() || certificate.getKey() == null
-                || !certificate.getState().equals(CertificateState.ISSUED)
+        if (certificate.getCertificateType() != CertificateType.X509 || certificate.isArchived()
+                || certificate.getKey() == null || !certificate.getState().equals(CertificateState.ISSUED)
                 || (!certificate.getValidationStatus().equals(CertificateValidationStatus.VALID)
                         && !certificate.getValidationStatus().equals(CertificateValidationStatus.EXPIRING))) {
             return false;
@@ -184,6 +185,7 @@ public class CertificateEligibilityUtil {
 
             return cb
                     .and(cb.not(root.get(Certificate_.ARCHIVED)), cb.isNotNull(root.get(Certificate_.KEY_UUID)),
+                            cb.equal(root.get(Certificate_.CERTIFICATE_TYPE), CertificateType.X509),
                             cb.equal(root.get(Certificate_.STATE), CertificateState.ISSUED),
                             root
                                     .get(Certificate_.VALIDATION_STATUS)
@@ -270,6 +272,7 @@ public class CertificateEligibilityUtil {
 
             return cb
                     .and(cb.not(root.get(Certificate_.ARCHIVED)), cb.isNotNull(root.get(Certificate_.KEY_UUID)),
+                            cb.equal(root.get(Certificate_.CERTIFICATE_TYPE), CertificateType.X509),
                             cb.equal(root.get(Certificate_.STATE), CertificateState.ISSUED),
                             root
                                     .get(Certificate_.VALIDATION_STATUS)
@@ -281,7 +284,7 @@ public class CertificateEligibilityUtil {
     }
 
     public static boolean isCertificateCmpAcceptable(Certificate certificate) {
-        if (certificate.isArchived()) {
+        if (certificate.isArchived() || certificate.getCertificateType() != CertificateType.X509) {
             return false;
         }
         if (certificate.getKey() == null || !certificate.getState().equals(CertificateState.ISSUED)

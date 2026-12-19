@@ -45,6 +45,11 @@ public class TokenProfileSeeder {
     private TokenProfileRepository tokenProfileRepository;
 
     public TokenProfile seedTokenProfile() {
+        return seedTokenProfile("test-profile");
+    }
+
+    /** Seeds an enabled token profile on a connected token instance of its own. */
+    public TokenProfile seedTokenProfile(String name) {
         String uniqueUrl = "http://provider-" + UUID.randomUUID() + ".test";
         Connector connector = connectorRepository
                 .saveAndFlush(
@@ -58,7 +63,7 @@ public class TokenProfileSeeder {
         tokenInstanceReferenceRepository.saveAndFlush(tokenInstance);
 
         TokenProfile tokenProfile = new TokenProfile();
-        tokenProfile.setName("test-profile");
+        tokenProfile.setName(name);
         tokenProfile.setTokenInstanceReference(tokenInstance);
         tokenProfile.setTokenInstanceName(tokenInstance.getName());
         tokenProfile.setEnabled(true);

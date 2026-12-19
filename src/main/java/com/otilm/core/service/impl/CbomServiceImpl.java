@@ -37,6 +37,8 @@ import com.otilm.core.cbom.client.BomSearchPage;
 import com.otilm.core.cbom.client.CbomRepositoryClient;
 import com.otilm.core.cbom.ingest.CbomAssetDetachService;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
+import com.otilm.core.cbom.ingest.CbomRevisionEvidenceReader;
+import com.otilm.core.cbom.ingest.CbomScanCoverageDetail;
 import com.otilm.core.cbom.sync.CbomSyncPolicy;
 import com.otilm.core.cbom.sync.CbomSyncPolicyProvider;
 import com.otilm.core.cbom.sync.CbomSyncSkipSearch;
@@ -201,6 +203,8 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
 
     private CbomAssetDetachService assetDetachService;
 
+    private CbomRevisionEvidenceReader revisionEvidenceReader;
+
     private CbomTombstoneWriter tombstoneWriter;
 
     private CbomTombstoneRepository tombstoneRepository;
@@ -212,6 +216,11 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
     private AuditorAware<String> auditorAware;
 
     private CryptographicAssetExternalService cryptographicAssetService;
+
+    @Autowired
+    public void setRevisionEvidenceReader(CbomRevisionEvidenceReader revisionEvidenceReader) {
+        this.revisionEvidenceReader = revisionEvidenceReader;
+    }
 
     @Autowired
     public void setCbomRepository(CbomRepository cbomRepository) {
@@ -361,6 +370,14 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
         CbomDto cbomDto = cbom.mapToDto();
         CbomDetailDto detailDto = new CbomDetailDto();
         detailDto.setContent(response);
+        CbomScanCoverageDetail coverage = CbomScanCoverageDetail.read(response);
+        detailDto.setScanCoverage(coverage.scopes());
+        detailDto.setScanCoverageGroups(coverage.groups());
+        detailDto.setScanCoverageOccurrenceLinks(coverage.occurrenceLinks().items());
+        detailDto.setScanCoverageOccurrenceLinksTruncated(coverage.occurrenceLinks().truncated());
+        CbomRevisionEvidenceReader.EvidencePage retained = revisionEvidenceReader.forCbom(cbom.getUuid());
+        detailDto.setRevisionEvidence(retained.items());
+        detailDto.setRevisionEvidenceTruncated(retained.truncated());
         // cbom dto
         detailDto.setUuid(cbomDto.getUuid());
         detailDto.setCreatedAt(cbomDto.getCreatedAt());
@@ -739,6 +756,7 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
             return;
         }
         attributeEngine.deleteObjectAttributeContent(Resource.CBOM, uuid);
+        assetDetachService.removeRevisionEvidence(uuid, syncPolicyProvider.current().assetBatchSize());
         cbomRepository.delete(cbom);
         cbomRepository.flush();
         tombstoneWriter
@@ -1923,6 +1941,12 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
                             cbom.getSerialNumber(), cbom.getVersion(), e);
             run.ingestUnavailable++;
             assetSyncStateWriter.markFailed(cbom.getUuid(), "the document could not be read (see the Core log)");
+            return;
+        }
+        if (cbom.isAssetIdentityRepairPending() && (!cbom.getSerialNumber().equals(document.get("serialNumber"))
+                || !Integer.toString(cbom.getVersion()).equals(Objects.toString(document.get("version"), null)))) {
+            assetSyncStateWriter.markFailed(cbom.getUuid(), "the CBOM Repository returned a different revision");
+            run.ingestFailed++;
             return;
         }
         countIngest(assetIngestService.ingest(cbom.getUuid(), document, run.startedAt, run.policy), run);

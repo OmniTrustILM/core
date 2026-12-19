@@ -29,7 +29,6 @@ import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyFormat;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.auth.Resource;
-import com.otilm.api.model.core.auth.UserDto;
 import com.otilm.api.model.core.cryptography.key.KeyDetailDto;
 import com.otilm.api.model.core.cryptography.key.KeyDto;
 import com.otilm.api.model.core.cryptography.key.KeyEvent;
@@ -57,13 +56,11 @@ import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.CryptographicKeyItem_;
 import com.otilm.core.dao.entity.CryptographicKey_;
-import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
-import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.enums.FilterField;
@@ -84,9 +81,10 @@ import com.otilm.core.model.crypto.RemoteKeyReference;
 import com.otilm.core.model.crypto.TokenInstanceFullModel;
 import com.otilm.core.model.crypto.TokenProfileBasicModel;
 import com.otilm.core.model.crypto.TokenProfileFullModel;
-import com.otilm.core.security.authn.client.UserManagementApiClient;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
+import com.otilm.core.security.authz.ExternalAuthorizationProgrammatic;
+import com.otilm.core.security.authz.ListingParent;
 import com.otilm.core.security.authz.ObjectFilterAspect;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
@@ -95,6 +93,7 @@ import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.CryptographicKeyEventHistoryService;
 import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
+import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.handler.KeyCreationRules;
 import com.otilm.core.service.handler.KeyRemovalGates;
@@ -171,13 +170,13 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
 
     private KeyCreationRules keyCreationRules;
     private AuthorizationEnforcer authorizationEnforcer;
+    private ResourceInternalService resourceService;
     private ResourceObjectAssociationService objectAssociationService;
     private NotificationProducer notificationProducer;
     private KeyProviderAdapterFactory keyProviderAdapterFactory;
     private CryptographicKeyWriter cryptographicKeyWriter;
     private CertificateKeyWriter certificateKeyWriter;
     private KeyRemovalGates keyRemovalGates;
-    private UserManagementApiClient userManagementApiClient;
     private CacheEvictor cacheEvictor;
     private KeyOperationCache keyOperationCache;
     // --------------------------------------------------------------------------------
@@ -187,7 +186,6 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     private CryptographicKeyItemRepository cryptographicKeyItemRepository;
     private TokenProfileRepository tokenProfileRepository;
     private TokenInstanceReferenceRepository tokenInstanceReferenceRepository;
-    private GroupRepository groupRepository;
     private CertificateRepository certificateRepository;
 
     private static TriFunction<Root<CryptographicKeyItem>, CriteriaBuilder, CriteriaQuery<?>, Predicate> createAdditionalWhereClauseForBulkDeleteBatch(
@@ -207,11 +205,6 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     @Autowired
     public void setKeyProviderAdapterFactory(KeyProviderAdapterFactory keyProviderAdapterFactory) {
         this.keyProviderAdapterFactory = keyProviderAdapterFactory;
-    }
-
-    @Autowired
-    public void setUserManagementApiClient(UserManagementApiClient userManagementApiClient) {
-        this.userManagementApiClient = userManagementApiClient;
     }
 
     @Autowired
@@ -247,6 +240,11 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     @Autowired
     public void setAuthorizationEnforcer(AuthorizationEnforcer authorizationEnforcer) {
         this.authorizationEnforcer = authorizationEnforcer;
+    }
+
+    @Autowired
+    public void setResourceService(ResourceInternalService resourceService) {
+        this.resourceService = resourceService;
     }
 
     @Autowired
@@ -292,11 +290,6 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     @Autowired
     public void setTokenProfileRepository(TokenProfileRepository tokenProfileRepository) {
         this.tokenProfileRepository = tokenProfileRepository;
-    }
-
-    @Autowired
-    public void setGroupRepository(GroupRepository groupRepository) {
-        this.groupRepository = groupRepository;
     }
 
     @Autowired
@@ -968,9 +961,10 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     }
 
     @Override
-    @ExternalAuthorization(resource = Resource.CRYPTOGRAPHIC_KEY, action = ResourceAction.LIST)
+    @ExternalAuthorizationProgrammatic(resource = Resource.CRYPTOGRAPHIC_KEY, action = ResourceAction.LIST)
     public List<SearchFieldDataByGroupDto> getSearchableFieldInformation() {
-        return getSearchableFieldsMap();
+        authorizationEnforcer.enforceListing(Resource.CRYPTOGRAPHIC_KEY);
+        return getSearchableFieldsMap(resourceService.listsEveryObject(Resource.CRYPTOGRAPHIC_KEY));
     }
 
     @Override
@@ -1257,6 +1251,13 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     private void evictKeyItemCache(UUID keyItemUuid) {
         cacheEvictor.evict(CacheConfig.CRYPTOGRAPHIC_KEY_ITEM_CACHE, keyItemUuid);
         keyOperationCache.forgetSignAttributeDefinitions();
+    }
+
+    @Override
+    public Optional<ListingParent> listingParent() {
+        return Optional
+                .of(new ListingParent(Resource.TOKEN, ResourceAction.MEMBERS,
+                        CryptographicKey_.tokenInstanceReferenceUuid.getName()));
     }
 
     @Override
@@ -1675,30 +1676,21 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
         return true;
     }
 
-    private List<SearchFieldDataByGroupDto> getSearchableFieldsMap() {
+    private List<SearchFieldDataByGroupDto> getSearchableFieldsMap(boolean storedValuesVisible) {
         final List<SearchFieldDataByGroupDto> searchFieldDataByGroupDtos = attributeEngine
                 .getResourceSearchableFields(Resource.CRYPTOGRAPHIC_KEY, false);
 
         List<SearchFieldDataDto> fields = List
                 .of(SearchHelper.prepareSearch(FilterField.CKI_NAME),
-                        SearchHelper
-                                .prepareSearch(FilterField.CK_GROUP,
-                                        groupRepository.findAll().stream().map(Group::getName).toList()),
-                        SearchHelper
-                                .prepareSearch(FilterField.CK_OWNER,
-                                        userManagementApiClient
-                                                .getUsers()
-                                                .getData()
-                                                .stream()
-                                                .map(UserDto::getUsername)
-                                                .toList()),
+                        resourceService.prepareFieldResourceSearch(FilterField.CK_GROUP),
+                        resourceService.prepareFieldResourceSearch(FilterField.CK_OWNER),
                         SearchHelper
                                 .prepareSearch(FilterField.CKI_USAGE,
                                         Arrays.stream(KeyUsage.values()).map(KeyUsage::getCode).toList()),
                         SearchHelper.prepareSearch(FilterField.CKI_LENGTH),
                         SearchHelper
-                                .prepareSearch(FilterField.CKI_PARAMETER_SET,
-                                        cryptographicKeyItemRepository.findStoredParameterSets()),
+                                .prepareStoredValueSearch(FilterField.CKI_PARAMETER_SET, storedValuesVisible,
+                                        cryptographicKeyItemRepository::findStoredParameterSets),
                         SearchHelper.prepareSearch(FilterField.CKI_ENABLED),
                         SearchHelper.prepareSearch(FilterField.CKI_CREATED),
                         SearchHelper
@@ -1713,16 +1705,8 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
                         SearchHelper
                                 .prepareSearch(FilterField.CKI_CRYPTOGRAPHIC_ALGORITHM,
                                         Arrays.stream(KeyAlgorithm.values()).map(KeyAlgorithm::getCode).toList()),
-                        SearchHelper
-                                .prepareSearch(FilterField.CK_TOKEN_PROFILE,
-                                        tokenProfileRepository.findAll().stream().map(TokenProfile::getName).toList()),
-                        SearchHelper
-                                .prepareSearch(FilterField.CK_TOKEN_INSTANCE,
-                                        tokenInstanceReferenceRepository
-                                                .findAll()
-                                                .stream()
-                                                .map(TokenInstanceReference::getName)
-                                                .toList())
+                        resourceService.prepareFieldResourceSearch(FilterField.CK_TOKEN_PROFILE),
+                        resourceService.prepareFieldResourceSearch(FilterField.CK_TOKEN_INSTANCE)
 
                 );
         fields = new ArrayList<>(fields);

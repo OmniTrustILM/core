@@ -5,6 +5,7 @@ import java.math.BigInteger;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
@@ -19,6 +20,7 @@ import org.bouncycastle.asn1.ASN1Encoding;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.AccessDescription;
 import org.bouncycastle.asn1.x509.AuthorityInformationAccess;
+import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier;
 import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.CRLDistPoint;
 import org.bouncycastle.asn1.x509.CRLNumber;
@@ -29,17 +31,23 @@ import org.bouncycastle.asn1.x509.ExtendedKeyUsage;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.asn1.x509.GeneralSubtree;
 import org.bouncycastle.asn1.x509.KeyPurposeId;
 import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.asn1.x509.NameConstraints;
+import org.bouncycastle.asn1.x509.SubjectAltPublicKeyInfo;
 import org.bouncycastle.cert.X509v2CRLBuilder;
 import org.bouncycastle.cert.X509v3CertificateBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.cert.ocsp.CertificateID;
 import org.bouncycastle.cert.ocsp.OCSPException;
 import org.bouncycastle.cert.ocsp.OCSPReq;
 import org.bouncycastle.cert.ocsp.OCSPReqBuilder;
+import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
@@ -71,6 +79,10 @@ public final class PkiFixtures {
 
     /** A certificate authority: the key pair it signs with and its certificate. */
     public record Ca(KeyPair keyPair, X509Certificate certificate) {
+    }
+
+    /** A CA with an alternative key, which a hybrid certificate's alternative signature verifies with. */
+    public record HybridCa(Ca ca, KeyPair alternativeKeyPair) {
     }
 
     /**
@@ -137,12 +149,28 @@ public final class PkiFixtures {
         }
     }
 
+    /** An elliptic curve key pair of the named curve, which may be one the default provider does not offer. */
+    public static KeyPair keyPair(String curve) {
+        try {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", new BouncyCastleProvider());
+            generator.initialize(new ECGenParameterSpec(curve));
+            return generator.generateKeyPair();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("The test key pair cannot be generated", e);
+        }
+    }
+
     /** A self-signed root CA. */
     public static Ca rootCa(String commonName) {
+        return rootCa(commonName, RevocationSources.NONE);
+    }
+
+    /** A self-signed root CA advertising its own revocation sources. */
+    public static Ca rootCa(String commonName, RevocationSources sources) {
         KeyPair keyPair = keyPair();
         X500Name name = new X500Name("CN=" + commonName);
-        X509Certificate certificate = issue(name, keyPair, name, keyPair.getPublic(), Usage.CA, validNow(),
-                RevocationSources.NONE, List.of());
+        X509Certificate certificate = issue(name, keyPair, name, keyPair.getPublic(), Usage.CA, validNow(), sources,
+                List.of());
         return new Ca(keyPair, certificate);
     }
 
@@ -156,9 +184,185 @@ public final class PkiFixtures {
         return issueSigner(issuer, commonName, Usage.CA, validNow(), sources);
     }
 
+    /** An intermediate with explicit validity dates and revocation sources. */
+    public static Ca intermediateCa(Ca issuer, String commonName, RevocationSources sources, Instant notBefore,
+            Instant notAfter) {
+        return issueSigner(issuer, commonName, Usage.CA, new Validity(notBefore, notAfter), sources);
+    }
+
+    /** A CA that the issuer certified, whose name constraints permit only names within the permitted name. */
+    public static Ca intermediateCaPermitting(Ca issuer, String commonName, GeneralName permitted) {
+        KeyPair keyPair = keyPair();
+        X509Certificate certificate = issue(subjectOf(issuer), issuer.keyPair(), new X500Name("CN=" + commonName),
+                keyPair.getPublic(), Usage.CA, validNow(), RevocationSources.NONE, List.of(),
+                List.of(permittingOnly(permitted)));
+        return new Ca(keyPair, certificate);
+    }
+
+    /** The CA under a new key, certified by its current key under its own name: a self-issued key rollover. */
+    public static Ca selfIssuedRolloverOf(Ca ca) {
+        KeyPair newKeyPair = keyPair();
+        X509Certificate certificate = issue(subjectOf(ca), ca.keyPair(), subjectOf(ca), newKeyPair.getPublic(),
+                Usage.CA, validNow(), RevocationSources.NONE, List.of());
+        return new Ca(newKeyPair, certificate);
+    }
+
+    /** A CA that the issuer certified, whose name constraints exclude names within the excluded name. */
+    public static Ca intermediateCaExcluding(Ca issuer, String commonName, GeneralName excluded) {
+        KeyPair keyPair = keyPair();
+        X509Certificate certificate = issue(subjectOf(issuer), issuer.keyPair(), new X500Name("CN=" + commonName),
+                keyPair.getPublic(), Usage.CA, validNow(), RevocationSources.NONE, List.of(),
+                List.of(excludingOnly(excluded)));
+        return new Ca(keyPair, certificate);
+    }
+
+    /** A CA that the issuer certified, whose name constraints permit the name with a maximum, as RFC 5280 forbids. */
+    public static Ca intermediateCaWithBoundedSubtree(Ca issuer, String commonName, GeneralName permitted) {
+        KeyPair keyPair = keyPair();
+        GeneralSubtree bounded = new GeneralSubtree(permitted, BigInteger.ZERO, BigInteger.ONE);
+        try {
+            Extension constraints = Extension
+                    .create(Extension.nameConstraints, true, new NameConstraints(new GeneralSubtree[]{bounded}, null));
+            X509Certificate certificate = issue(subjectOf(issuer), issuer.keyPair(), new X500Name("CN=" + commonName),
+                    keyPair.getPublic(), Usage.CA, validNow(), RevocationSources.NONE, List.of(), List.of(constraints));
+            return new Ca(keyPair, certificate);
+        } catch (IOException e) {
+            throw new IllegalStateException("The name constraints cannot be encoded", e);
+        }
+    }
+
+    /**
+     * A certificate for the name and key of a CA, issued by another CA, valid for longer than the CA's own, whose name
+     * constraints permit only names within the permitted name.
+     */
+    public static X509Certificate longerLivedCertificatePermittingOf(Ca ca, Ca issuer, GeneralName permitted) {
+        return issue(subjectOf(issuer), issuer.keyPair(), subjectOf(ca), ca.keyPair().getPublic(), Usage.CA,
+                validLonger(), RevocationSources.NONE, List.of(), List.of(permittingOnly(permitted)));
+    }
+
     /** A CA that the issuer certified, naming no revocation source, whose validity ended a day ago. */
     public static Ca expiredIntermediateCa(Ca issuer, String commonName) {
         return issueSigner(issuer, commonName, Usage.CA, endedADayAgo(), RevocationSources.NONE);
+    }
+
+    /** A certificate for the name and key of a CA, issued by another CA, as a cross-certificate is. */
+    public static X509Certificate crossCertificateOf(Ca ca, Ca issuer) {
+        return issue(issuer, X500Name.getInstance(ca.certificate().getSubjectX500Principal().getEncoded()),
+                ca.keyPair().getPublic(), Usage.CA, validNow(), RevocationSources.NONE);
+    }
+
+    /** A certificate for the name and key of a CA, issued by its issuer, whose basic constraints deny it a CA. */
+    public static X509Certificate endEntityCertificateOf(Ca ca, Ca issuer) {
+        return issue(issuer, X500Name.getInstance(ca.certificate().getSubjectX500Principal().getEncoded()),
+                ca.keyPair().getPublic(), Usage.END_ENTITY_ISSUER, validNow(), RevocationSources.NONE);
+    }
+
+    /**
+     * The certificate of a CA issued again by its issuer, for the same name and key, with a validity that has ended.
+     */
+    public static X509Certificate expiredCertificateOf(Ca ca, Ca issuer) {
+        return issue(issuer, X500Name.getInstance(ca.certificate().getSubjectX500Principal().getEncoded()),
+                ca.keyPair().getPublic(), Usage.CA, endedADayAgo(), RevocationSources.NONE);
+    }
+
+    /** A certificate for the name and key of a CA, issued by another CA, valid for longer than the CA's own. */
+    public static X509Certificate longerLivedCertificateOf(Ca ca, Ca issuer) {
+        return issue(issuer, subjectOf(ca), ca.keyPair().getPublic(), Usage.CA, validLonger(), RevocationSources.NONE);
+    }
+
+    /**
+     * A certificate for the name and key of a CA, valid for longer than the CA's own, whose path length allows no CA
+     * below it.
+     */
+    public static X509Certificate longerLivedLastCaCertificateOf(Ca ca, Ca issuer) {
+        return issue(issuer, subjectOf(ca), ca.keyPair().getPublic(), Usage.LAST_CA, validLonger(),
+                RevocationSources.NONE);
+    }
+
+    /** An end-entity certificate whose authority key identifier names the serial number of the issuer's certificate. */
+    public static X509Certificate clientCertificateNamingIssuerSerial(Ca issuer) {
+        return clientCertificateNamingIssuer(issuer,
+                X500Name.getInstance(issuer.certificate().getIssuerX500Principal().getEncoded()));
+    }
+
+    /**
+     * An end-entity certificate whose authority key identifier names the serial number of the issuer's certificate and,
+     * as the issuer of that certificate, the given name.
+     */
+    public static X509Certificate clientCertificateNamingIssuer(Ca issuer, X500Name issuersIssuer) {
+        return clientCertificateNamingIssuer(issuer, new GeneralName(issuersIssuer));
+    }
+
+    /**
+     * An end-entity certificate whose authority key identifier names the serial number of the issuer's certificate and,
+     * as the issuer of that certificate, the given general name.
+     */
+    public static X509Certificate clientCertificateNamingIssuer(Ca issuer, GeneralName issuersIssuer) {
+        try {
+            AuthorityKeyIdentifier authorityKey = new AuthorityKeyIdentifier(new GeneralNames(issuersIssuer),
+                    issuer.certificate().getSerialNumber());
+            Extension namingSerial = Extension.create(Extension.authorityKeyIdentifier, false, authorityKey);
+            return issue(subjectOf(issuer), issuer.keyPair(), new X500Name(CLIENT_SUBJECT), keyPair().getPublic(),
+                    Usage.CLIENT, validNow(), RevocationSources.NONE, List.of(), List.of(namingSerial));
+        } catch (IOException e) {
+            throw new IllegalStateException("The authority key identifier cannot be encoded", e);
+        }
+    }
+
+    /** A self-signed root CA whose certificate carries the subject key identifier of its key. */
+    public static Ca rootCaWithKeyIdentifier(String commonName) {
+        KeyPair keyPair = keyPair();
+        X500Name name = new X500Name(commonName);
+        try {
+            Extension keyIdentifier = Extension
+                    .create(Extension.subjectKeyIdentifier, false,
+                            new JcaX509ExtensionUtils().createSubjectKeyIdentifier(keyPair.getPublic()));
+            X509Certificate certificate = issue(name, keyPair, name, keyPair.getPublic(), Usage.CA, validNow(),
+                    RevocationSources.NONE, List.of(), List.of(keyIdentifier));
+            return new Ca(keyPair, certificate);
+        } catch (IOException | NoSuchAlgorithmException e) {
+            throw new IllegalStateException("The subject key identifier cannot be encoded", e);
+        }
+    }
+
+    /** An end-entity certificate whose authority key identifier names the given key identifier only. */
+    public static X509Certificate clientCertificateNamingKeyIdentifier(Ca issuer, byte[] keyIdentifier) {
+        try {
+            Extension namingKey = Extension
+                    .create(Extension.authorityKeyIdentifier, false, new AuthorityKeyIdentifier(keyIdentifier));
+            return issue(subjectOf(issuer), issuer.keyPair(), new X500Name(CLIENT_SUBJECT), keyPair().getPublic(),
+                    Usage.CLIENT, validNow(), RevocationSources.NONE, List.of(), List.of(namingKey));
+        } catch (IOException e) {
+            throw new IllegalStateException("The authority key identifier cannot be encoded", e);
+        }
+    }
+
+    /** A self-signed root CA with an alternative key, as a hybrid CA has, that signs with both keys. */
+    public static HybridCa hybridRootCa(String commonName) {
+        return hybridRootCa(keyPair(), new X500Name("CN=" + commonName));
+    }
+
+    /** The certificate of a hybrid CA for its name and key with another alternative key. */
+    public static HybridCa withAnotherAlternativeKey(HybridCa hybridCa) {
+        return hybridRootCa(hybridCa.ca().keyPair(), subjectOf(hybridCa.ca()));
+    }
+
+    /** An end-entity certificate that the hybrid CA signed with both of its keys. */
+    public static X509Certificate hybridClientCertificate(HybridCa issuer) {
+        X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(subjectOf(issuer.ca()),
+                new BigInteger(64, RANDOM), Date.from(validNow().notBefore()), Date.from(validNow().notAfter()),
+                new X500Name(CLIENT_SUBJECT), keyPair().getPublic());
+        return signedWithBothKeys(builder, issuer.ca().keyPair(), issuer.alternativeKeyPair());
+    }
+
+    /** A CA that the issuer certified whose path length allows no CA below it. */
+    public static Ca lastCa(Ca issuer, String commonName) {
+        return issueSigner(issuer, commonName, Usage.LAST_CA, validNow(), RevocationSources.NONE);
+    }
+
+    /** A CA that the issuer certified whose key usage allows only CRL signing, not certificate signing. */
+    public static Ca crlSigningCa(Ca issuer, String commonName) {
+        return issueSigner(issuer, commonName, Usage.CRL_SIGNING_CA, validNow(), RevocationSources.NONE);
     }
 
     /**
@@ -177,6 +381,12 @@ public final class PkiFixtures {
     /** A certificate for TLS client authentication that names the revocation sources. */
     public static X509Certificate clientCertificate(Ca issuer, RevocationSources sources) {
         return issueEndEntity(issuer, Usage.CLIENT, validNow(), sources);
+    }
+
+    /** A TLS client certificate with the given revocation sources and validity period. */
+    public static X509Certificate clientCertificate(Ca issuer, RevocationSources sources, Instant notBefore,
+            Instant notAfter) {
+        return issueEndEntity(issuer, Usage.CLIENT, new Validity(notBefore, notAfter), sources);
     }
 
     /**
@@ -341,7 +551,11 @@ public final class PkiFixtures {
         X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(issuer, new BigInteger(64, RANDOM),
                 Date.from(validity.notBefore()), Date.from(validity.notAfter()), subject, subjectKey);
         try {
-            builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(usage == Usage.CA));
+            builder.addExtension(Extension.basicConstraints, true, switch (usage) {
+                case CA, CRL_SIGNING_CA -> new BasicConstraints(true);
+                case LAST_CA -> new BasicConstraints(0);
+                default -> new BasicConstraints(false);
+            });
             builder.addExtension(Extension.keyUsage, true, usage.keyUsage());
             if (usage.purposes().length > 0) {
                 builder.addExtension(Extension.extendedKeyUsage, false, new ExtendedKeyUsage(usage.purposes()));
@@ -375,6 +589,26 @@ public final class PkiFixtures {
             return new JcaX509CertificateConverter().getCertificate(builder.build(signer(issuerKeyPair)));
         } catch (IOException | GeneralSecurityException e) {
             throw new IllegalStateException("The test certificate cannot be issued", e);
+        }
+    }
+
+    private static Extension permittingOnly(GeneralName permitted) {
+        try {
+            return Extension
+                    .create(Extension.nameConstraints, true,
+                            new NameConstraints(new GeneralSubtree[]{new GeneralSubtree(permitted)}, null));
+        } catch (IOException e) {
+            throw new IllegalStateException("The name constraints cannot be encoded", e);
+        }
+    }
+
+    private static Extension excludingOnly(GeneralName excluded) {
+        try {
+            return Extension
+                    .create(Extension.nameConstraints, true,
+                            new NameConstraints(null, new GeneralSubtree[]{new GeneralSubtree(excluded)}));
+        } catch (IOException e) {
+            throw new IllegalStateException("The name constraints cannot be encoded", e);
         }
     }
 
@@ -462,6 +696,51 @@ public final class PkiFixtures {
         return new Validity(now.minus(CLOCK_LEEWAY), now.plus(VALIDITY));
     }
 
+    private static Validity validLonger() {
+        Instant now = Instant.now();
+        return new Validity(now.minus(CLOCK_LEEWAY), now.plus(VALIDITY.multipliedBy(2)));
+    }
+
+    private static HybridCa hybridRootCa(KeyPair keyPair, X500Name name) {
+        KeyPair alternativeKeyPair = mlDsaKeyPair();
+        X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(name, new BigInteger(64, RANDOM),
+                Date.from(validNow().notBefore()), Date.from(validNow().notAfter()), name, keyPair.getPublic());
+        try {
+            builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
+            builder.addExtension(Extension.keyUsage, true, Usage.CA.keyUsage());
+            builder
+                    .addExtension(Extension.subjectAltPublicKeyInfo, false,
+                            SubjectAltPublicKeyInfo.getInstance(alternativeKeyPair.getPublic().getEncoded()));
+        } catch (IOException e) {
+            throw new IllegalStateException("The hybrid CA certificate cannot be built", e);
+        }
+        X509Certificate certificate = signedWithBothKeys(builder, keyPair, alternativeKeyPair);
+        return new HybridCa(new Ca(keyPair, certificate), alternativeKeyPair);
+    }
+
+    private static X509Certificate signedWithBothKeys(X509v3CertificateBuilder builder, KeyPair keyPair,
+            KeyPair alternativeKeyPair) {
+        try {
+            ContentSigner alternativeSigner = new JcaContentSignerBuilder("ML-DSA")
+                    .setProvider(new BouncyCastleProvider())
+                    .build(alternativeKeyPair.getPrivate());
+            return new JcaX509CertificateConverter()
+                    .getCertificate(builder.build(signer(keyPair), false, alternativeSigner));
+        } catch (GeneralSecurityException | OperatorCreationException e) {
+            throw new IllegalStateException("The hybrid certificate cannot be signed", e);
+        }
+    }
+
+    private static KeyPair mlDsaKeyPair() {
+        try {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-DSA", new BouncyCastleProvider());
+            generator.initialize(MLDSAParameterSpec.ml_dsa_44);
+            return generator.generateKeyPair();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("The alternative key pair cannot be generated", e);
+        }
+    }
+
     private static Validity endedADayAgo() {
         Instant now = Instant.now();
         return new Validity(now.minus(VALIDITY), now.minus(Duration.ofDays(1)));
@@ -477,6 +756,8 @@ public final class PkiFixtures {
     private enum Usage {
 
         CA(KeyUsage.keyCertSign | KeyUsage.cRLSign),
+        CRL_SIGNING_CA(KeyUsage.cRLSign),
+        LAST_CA(KeyUsage.keyCertSign | KeyUsage.cRLSign),
         CLIENT(KeyUsage.digitalSignature, KeyPurposeId.id_kp_clientAuth),
         RA(KeyUsage.digitalSignature, KeyPurposeId.id_kp_clientAuth, KeyPurposeId.id_kp_cmcRA),
         SERVER(KeyUsage.digitalSignature, KeyPurposeId.id_kp_serverAuth),

@@ -55,6 +55,9 @@ certificate:
     # of the CA at the cut and stores a fresh result for it, which postpones that CA's own scheduled validation, so
     # EST can still trust a revoked CA there as an anchor.
     max-depth: 20
+    # Limits of the read-only issuer search that builds CMP caPubs; a search that would pass them is refused.
+    max-issuer-candidates-per-name: 100
+    max-issuer-search-attempts: 1000
   validation:
     batch-size: 10
 
@@ -353,6 +356,7 @@ spring:
           preferred_duration_jdbc_type: INTERVAL_SECOND
   messaging:
     broker-type: ${BROKER_TYPE:RABBITMQ}  # RABBITMQ or SERVICEBUS
+    # SERVICEBUS connects through failover:(...) and bounds reconnects and send/request time-outs unless the URL sets them
     broker-url: ${BROKER_URL:}
     # Legacy RabbitMQ connection properties (used if broker-url is not set)
     host: ${BROKER_HOST:}
@@ -364,9 +368,14 @@ spring:
     username: ${BROKER_USERNAME:}
     password: ${BROKER_PASSWORD:}
     aad-auth: # Azure Active Directory (Entra) authentication for ServiceBus
+      # client-secret, workload-identity or managed-identity; unset, client-secret when tenant-id, client-id and
+      # client-secret are all set.
+      credential-type: ${BROKER_AZURE_CREDENTIAL_TYPE:}
       tenant-id: ${BROKER_AZURE_TENANT_ID:}
       client-id: ${BROKER_AZURE_CLIENT_ID:}
       client-secret: ${BROKER_AZURE_CLIENT_SECRET:}
+      # Not a periodic refresh: a new connection requests a new token once the cached one expires within this many
+      # seconds, or is past half its lifetime. A managed identity may answer with the token it already has.
       token-refresh-interval: ${BROKER_AZURE_TOKEN_REFRESH_INTERVAL:300} # seconds
       token-getting-timeout: ${BROKER_AZURE_TOKEN_GETTING_TIMEOUT:30} # seconds
     amqp-idle-timeout: ${BROKER_AMQP_IDLE_TIMEOUT:120000} # 2 min, AMQP transport-level heartbeat
@@ -466,6 +475,13 @@ provisioning:
       delay: ${PROVISIONING_RETRY_DELAY:1000}
       max-delay: ${PROVISIONING_RETRY_MAX_DELAY:5000}
       multiplier: ${PROVISIONING_RETRY_MULTIPLIER:2}
+  trusted-certificates:
+    # true only where a provisioning service with the trusted-certificate API applies platform trust;
+    # the helm value global.provisioning.trustedCertificates.enabled sets it
+    enabled: ${PROVISIONING_TRUSTED_CERTIFICATES_ENABLED:false}
+    # at startup, compare with the platform (besides the hourly job) or, without provisioning, sync the
+    # deployment's trusted certificates; false turns off both
+    reconcile-on-startup: true
 
 validation:
   crl:

@@ -99,14 +99,20 @@ public class CertificateGeneratorHelper {
     }
 
     public static X509Certificate generateCACertificate(KeyPair caKeyPair, String subjectDn) throws Exception {
+        Date start = new Date();
+        Date end = new Date(System.currentTimeMillis() + 3650 * 86400000L); // 10 year
+        return generateCACertificate(caKeyPair, subjectDn, start, end);
+    }
+
+    /** A self-signed CA certificate valid from {@code start} to {@code end}, which may lie in the past. */
+    public static X509Certificate generateCACertificate(KeyPair caKeyPair, String subjectDn, Date start, Date end)
+            throws Exception {
         if (caKeyPair == null) {
             caKeyPair = generateKeyPair(KeyAlgorithm.RSA, null);
         }
 
         X500Name issuer = new X500Name(subjectDn);
         BigInteger serial = BigInteger.valueOf(System.currentTimeMillis());
-        Date start = new Date();
-        Date end = new Date(System.currentTimeMillis() + 3650 * 86400000L); // 10 year
 
         X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(issuer, serial, start, end, issuer,
                 caKeyPair.getPublic());

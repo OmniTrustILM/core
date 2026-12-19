@@ -7,22 +7,31 @@ import com.otilm.api.model.client.attribute.ResponseAttributeV3;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
+import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateSubjectType;
 import com.otilm.api.model.core.certificate.X509CertificateDetail;
 import com.otilm.api.model.core.certificate.X509CertificateRequestDetail;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.oid.OidCategory;
+import com.otilm.core.certificate.request.ProtocolRequestAttributeValidator;
 import com.otilm.core.certificate.type.stub.StubCertificateTypeHandler;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
+import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
+import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.helpers.CertificateGeneratorHelper;
 import com.otilm.core.helpers.CertificateGeneratorHelper.CertificateChainInfo;
+import com.otilm.core.model.request.CertificateRequest;
 import com.otilm.core.oid.OidHandler;
 import com.otilm.core.oid.OidRecord;
+import com.otilm.core.service.CertificateChainService;
 import com.otilm.core.service.CryptographicOperationInternalService;
 import com.otilm.core.util.CertificateTestUtil;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.builders.CertificateBuilder;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -31,6 +40,7 @@ import java.io.OutputStreamWriter;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
+import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.security.Security;
 import java.security.cert.CertificateException;
@@ -43,7 +53,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.asn1.ASN1Encoding;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.DERBitString;
 import org.bouncycastle.asn1.crmf.CertReqMessages;
@@ -52,6 +64,9 @@ import org.bouncycastle.asn1.pkcs.CertificationRequestInfo;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.ExtensionsGenerator;
+import org.bouncycastle.asn1.x509.KeyUsage;
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.cert.crmf.CertificateRequestMessageBuilder;
@@ -65,15 +80,21 @@ import org.bouncycastle.util.io.pem.PemObject;
 import org.bouncycastle.util.io.pem.PemReader;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static com.otilm.core.util.StubCertificateFixtures.certificate;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class X509CertificateTypeHandlerTest {
@@ -764,7 +785,8 @@ class X509CertificateTypeHandlerTest {
                 .thenReturn(signedRequest);
 
         // when
-        String generated = handler.generateRequest(List.of(), List.of(), CertificateRequestFormat.PKCS10, signing);
+        String generated = handler
+                .generateRequest(List.of(), List.of(), CertificateRequestFormat.PKCS10, signing, List.of());
 
         // then
         assertThat(generated).isEqualTo(signedRequest);
@@ -777,12 +799,13 @@ class X509CertificateTypeHandlerTest {
         var unsupportedFormat = CertificateRequestFormat.CRMF;
 
         // when
-        ThrowingCallable generate = () -> handler.generateRequest(List.of(), List.of(), unsupportedFormat, signing);
+        ThrowingCallable generate = () -> handler
+                .generateRequest(List.of(), List.of(), unsupportedFormat, signing, List.of());
 
         // then
         assertThatThrownBy(generate)
                 .isInstanceOf(CertificateException.class)
-                .hasMessageContaining("CRMF format is not supported");
+                .hasMessageContaining(unsupportedFormat.name() + " format is not supported");
     }
 
     @Test
@@ -833,6 +856,223 @@ class X509CertificateTypeHandlerTest {
         assertThat(requested.getSubjectDn()).contains("handler-test-holder");
         assertThat(requested.getNotAfter()).isEqualTo(issuedCertificate.getNotAfter());
         assertThat(requested.getState()).isEqualTo(CertificateState.PENDING_ISSUE);
+    }
+
+    @Test
+    void fillsTheRequestedIdentity_whenStampingARequestedCertificate() throws Exception {
+        // given
+        KeyPair holderKeys = chain.getEndEntityCertificateKeyPair();
+        ParsedRequest request = parsePkcs10(holderKeys, SUBJECT_DN);
+        var placeholder = aCertificate().withState(CertificateState.REQUESTED).build();
+
+        // when
+        Certificate stamped = handler.stampRequested(placeholder, request);
+
+        // then
+        assertThat(stamped).isSameAs(placeholder);
+        assertThat(placeholder.getSubjectDn()).contains("handler-test-holder");
+        assertThat(placeholder.getCommonName()).isEqualTo("handler-test-holder");
+        assertThat(placeholder.getPublicKeyFingerprint()).isNotBlank();
+        assertThat(placeholder.getState()).isEqualTo(CertificateState.REQUESTED);
+    }
+
+    @Test
+    void throwsNoSuchAlgorithm_whenStampingARequestWhoseKeyAlgorithmIsUnknown() throws Exception {
+        // given
+        ParsedRequest unknownKeyAlgorithm = handler
+                .readRequest(Base64.getEncoder().encodeToString(createPkcs10WithUnknownKeyAlgorithm(SUBJECT_DN)),
+                        CertificateRequestFormat.PKCS10);
+        var placeholder = aCertificate().build();
+
+        // when
+        ThrowingCallable stamp = () -> handler.stampRequested(placeholder, unknownKeyAlgorithm);
+
+        // then
+        assertThatThrownBy(stamp).isInstanceOf(NoSuchAlgorithmException.class);
+        assertThat(placeholder.getSubjectDn()).isNull();
+    }
+
+    @Test
+    void createsAnX509RequestWithItsIdentityFormatAndSignatureAlgorithm_whenAskedForANewCertificateRequest()
+            throws Exception {
+        // given
+        ParsedRequest request = parsePkcs10(chain.getEndEntityCertificateKeyPair(), SUBJECT_DN);
+
+        // when
+        CertificateRequestEntity created = handler.newCertificateRequest(request);
+
+        // then
+        assertThat(created).isInstanceOfSatisfying(X509CertificateRequestEntity.class, x509Request -> {
+            assertThat(x509Request.getSubjectDn()).contains("handler-test-holder");
+            assertThat(x509Request.getCommonName()).isEqualTo("handler-test-holder");
+            assertThat(x509Request.getCertificateRequestFormat()).isEqualTo(CertificateRequestFormat.PKCS10);
+            assertThat(x509Request.getSignatureAlgorithm()).isEqualTo("SHA256withRSA");
+            assertThat(x509Request.getAltSignatureAlgorithm()).isNull();
+        });
+    }
+
+    @Test
+    void recordsTheRequestedKeyUsage_whenTheRequestCarriesTheKeyUsageExtension() throws Exception {
+        // given
+        var requestedKeyUsages = Set.of(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.KEY_ENCIPHERMENT);
+        ParsedRequest request = parsePkcs10WithKeyUsage(KeyUsage.digitalSignature | KeyUsage.keyEncipherment);
+
+        // when
+        CertificateRequestEntity created = handler.newCertificateRequest(request);
+
+        // then
+        assertThat(created)
+                .isInstanceOfSatisfying(X509CertificateRequestEntity.class,
+                        x509Request -> assertThat(x509Request.getKeyUsage()).isEqualTo(requestedKeyUsages));
+    }
+
+    @Test
+    void recordsNoKeyUsage_whenTheRequestCarriesNoKeyUsageExtension() throws Exception {
+        // given
+        ParsedRequest withoutKeyUsage = parsePkcs10(chain.getEndEntityCertificateKeyPair(), SUBJECT_DN);
+
+        // when
+        CertificateRequestEntity created = handler.newCertificateRequest(withoutKeyUsage);
+
+        // then
+        assertThat(created)
+                .isInstanceOfSatisfying(X509CertificateRequestEntity.class,
+                        x509Request -> assertThat(x509Request.getKeyUsageBitMask()).isZero());
+    }
+
+    @ParameterizedTest
+    @MethodSource("unreadableKeyUsages")
+    void refusesTheRequest_whenItsKeyUsageCannotBeRead(byte[] unreadableKeyUsage) throws Exception {
+        // given
+        ParsedRequest request = parsePkcs10WithKeyUsage(unreadableKeyUsage);
+
+        // when
+        ThrowingCallable create = () -> handler.newCertificateRequest(request);
+
+        // then
+        assertThatThrownBy(create).isInstanceOf(CertificateRequestException.class).hasMessageContaining("Key Usage");
+    }
+
+    @Test
+    void throwsNoSuchAlgorithm_whenAskedForThePublicKeyOfARequestWhoseKeyAlgorithmIsUnknown() throws Exception {
+        // given
+        ParsedRequest unknownKeyAlgorithm = handler
+                .readRequest(Base64.getEncoder().encodeToString(createPkcs10WithUnknownKeyAlgorithm(SUBJECT_DN)),
+                        CertificateRequestFormat.PKCS10);
+
+        // when
+        ThrowingCallable decode = () -> handler.publicKeyOf(unknownKeyAlgorithm);
+
+        // then
+        assertThatThrownBy(decode).isInstanceOf(NoSuchAlgorithmException.class);
+    }
+
+    @Test
+    void reportsNoAlternativeKey_whenTheRequestCarriesNone() throws Exception {
+        // given
+        ParsedRequest request = parsePkcs10(chain.getEndEntityCertificateKeyPair(), SUBJECT_DN);
+
+        // when
+        Optional<PublicKey> alternativeKey = handler.alternativePublicKey(request);
+
+        // then
+        assertThat(alternativeKey).isEmpty();
+    }
+
+    @Test
+    void returnsTheWarningsOfTheValidator_whenValidatingRequestAttributes() throws Exception {
+        // given
+        var policyWarning = "the request asks for a name the profile does not allow";
+        var raProfile = new RaProfile();
+        var validator = mock(ProtocolRequestAttributeValidator.class);
+        when(validator.validate(any(CertificateRequest.class), eq(raProfile))).thenReturn(List.of(policyWarning));
+        handler.setRequestAttributeValidator(validator);
+        ParsedRequest request = parsePkcs10(chain.getEndEntityCertificateKeyPair(), SUBJECT_DN);
+
+        // when
+        List<String> warnings = handler.validateRequestAttributes(request, raProfile);
+
+        // then
+        assertThat(warnings).containsExactly(policyWarning);
+    }
+
+    @Test
+    void recognisesTheSameHolderAndIssuer_whenTheNamesAndTheIssuerSerialNumberMatch() {
+        // given
+        var sameSubject = "cn=holder";
+        var certificate = anIssuedCertificate(sameSubject).build();
+        var renewed = anIssuedCertificate(sameSubject).build();
+
+        // when
+        boolean same = handler.sameHolderAndIssuer(certificate, renewed);
+
+        // then
+        assertThat(same).isTrue();
+    }
+
+    @Test
+    void recognisesAnotherHolder_whenTheSubjectNamesDiffer() {
+        // given
+        var otherSubject = "cn=another-holder";
+        var certificate = anIssuedCertificate("cn=holder").build();
+        var otherHolder = anIssuedCertificate(otherSubject).build();
+
+        // when
+        boolean same = handler.sameHolderAndIssuer(certificate, otherHolder);
+
+        // then
+        assertThat(same).isFalse();
+    }
+
+    @Test
+    void linksTheIssuer_whenTheIssuerSerialNumberOfAnEndEntityIsUnknown() throws Exception {
+        // given
+        var chainService = mock(CertificateChainService.class);
+        handler.setChainService(chainService);
+        var unlinked = anIssuedCertificate("cn=holder").withIssuerSerialNumber(null).build();
+        var linked = anIssuedCertificate("cn=holder").build();
+
+        // when
+        handler.sameHolderAndIssuer(unlinked, linked);
+
+        // then
+        verify(chainService).updateCertificateChain(unlinked);
+        verify(chainService, never()).updateCertificateChain(linked);
+    }
+
+    @Test
+    void recognisesTheSameKeys_whenThePublicAndAlternativeKeyFingerprintsMatch() {
+        // given
+        var sameKey = "key";
+        var sameAlternativeKey = "alt-key";
+        var certificate = aCertificate()
+                .withPublicKeyFingerprint(sameKey)
+                .withAltKeyFingerprint(sameAlternativeKey)
+                .build();
+        var renewed = aCertificate()
+                .withPublicKeyFingerprint(sameKey)
+                .withAltKeyFingerprint(sameAlternativeKey)
+                .build();
+
+        // when
+        boolean same = handler.sameKeys(certificate, renewed);
+
+        // then
+        assertThat(same).isTrue();
+    }
+
+    @Test
+    void recognisesOtherKeys_whenOnlyTheAlternativeKeyFingerprintDiffers() {
+        // given
+        var newAlternativeKey = "new-alt-key";
+        var certificate = aCertificate().withPublicKeyFingerprint("key").withAltKeyFingerprint("alt-key").build();
+        var rekeyed = aCertificate().withPublicKeyFingerprint("key").withAltKeyFingerprint(newAlternativeKey).build();
+
+        // when
+        boolean same = handler.sameKeys(certificate, rekeyed);
+
+        // then
+        assertThat(same).isFalse();
     }
 
     @Test
@@ -979,6 +1219,41 @@ class X509CertificateTypeHandlerTest {
             }
         }
         return blocks;
+    }
+
+    private ParsedRequest parsePkcs10(KeyPair keys, String subjectDn) throws Exception {
+        return handler
+                .readRequest(Base64.getEncoder().encodeToString(pkcs10(keys, subjectDn)),
+                        CertificateRequestFormat.PKCS10);
+    }
+
+    private static Stream<Arguments> unreadableKeyUsages() {
+        return Stream
+                .of(Arguments.of(named("a bit past the nine of X.509", new byte[]{0x03, 0x03, 0x04, 0x00, 0x40})),
+                        Arguments.of(named("a value that is not a bit string", new byte[]{0x05, 0x00})));
+    }
+
+    private ParsedRequest parsePkcs10WithKeyUsage(int keyUsageBits) throws Exception {
+        return parsePkcs10WithKeyUsage(new KeyUsage(keyUsageBits).getEncoded(ASN1Encoding.DER));
+    }
+
+    private ParsedRequest parsePkcs10WithKeyUsage(byte[] encodedKeyUsage) throws Exception {
+        KeyPair keys = chain.getEndEntityCertificateKeyPair();
+        var extensions = new ExtensionsGenerator();
+        extensions.addExtension(Extension.keyUsage, true, encodedKeyUsage);
+        byte[] csr = new JcaPKCS10CertificationRequestBuilder(new X500Name(SUBJECT_DN), keys.getPublic())
+                .addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest, extensions.generate())
+                .build(new JcaContentSignerBuilder("SHA256WithRSA").build(keys.getPrivate()))
+                .getEncoded();
+        return handler.readRequest(Base64.getEncoder().encodeToString(csr), CertificateRequestFormat.PKCS10);
+    }
+
+    private static CertificateBuilder anIssuedCertificate(String subjectDnNormalized) {
+        return aCertificate()
+                .withSubjectType(CertificateSubjectType.END_ENTITY)
+                .withSubjectDnNormalized(subjectDnNormalized)
+                .withIssuerDnNormalized("cn=issuer")
+                .withIssuerSerialNumber("0a");
     }
 
     private ParsedCertificate parsedCertificate(X509Certificate certificate) throws Exception {

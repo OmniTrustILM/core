@@ -17,8 +17,11 @@ com/otilm/core/integration/client/ConnectorApiFactoryDiscoveryV2ITest.java
 com/otilm/core/integration/client/ConnectorApiFactoryDiscoveryV2NoProxyITest.java
 com/otilm/core/integration/client/ConnectorApiFactorySignatureFormattingITest.java
 com/otilm/core/integration/evaluator/CryptoAssetTriggerEvaluatorITest.java
+com/otilm/core/integration/evaluator/CvcConditionEvaluationITest.java
+com/otilm/core/integration/evaluator/HasPrivateKeyConditionITest.java
 com/otilm/core/integration/evaluator/ProtocolProfileConditionITest.java
 com/otilm/core/integration/evaluator/TriggerEvaluatorITest.java
+com/otilm/core/integration/events/CertificateUploadTriggerITest.java
 com/otilm/core/integration/events/CommentEventHandlersITest.java
 com/otilm/core/integration/events/CommentEventITest.java
 com/otilm/core/integration/events/EventHandlersITest.java
@@ -31,6 +34,7 @@ com/otilm/core/integration/migration/AlignCertificateSchemaWithEntitiesITest.jav
 com/otilm/core/integration/migration/AttributeContentItemDropUnmappedMigrationITest.java
 com/otilm/core/integration/migration/CertificateRequestKeyIndexesMigrationITest.java
 com/otilm/core/integration/migration/ComplianceProfileAssociationDropOrphanedMigrationITest.java
+com/otilm/core/integration/migration/CryptoAssetCertificateFactsMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetSourceBomRefsMigrationITest.java
 com/otilm/core/integration/migration/EnumCollectionsColumnsBitmaskITest.java
 com/otilm/core/integration/migration/KeyImportMigrationITest.java
@@ -41,6 +45,7 @@ com/otilm/core/integration/model/request/CertificateRequestITest.java
 com/otilm/core/integration/search/AttributeColumnProjectionITest.java
 com/otilm/core/integration/search/AttributeColumnSortITest.java
 com/otilm/core/integration/search/AttributeFilterAuthorizationITest.java
+com/otilm/core/integration/search/CertificateCvcFilterITest.java
 com/otilm/core/integration/search/CertificateListingSortITest.java
 com/otilm/core/integration/search/CertificateValidationCheckFilterITest.java
 com/otilm/core/integration/search/ColumnCatalogueFlagsITest.java
@@ -64,6 +69,7 @@ com/otilm/core/integration/service/CbomServiceITest.java
 com/otilm/core/integration/service/CertificateChainLinkingITest.java
 com/otilm/core/integration/service/CertificateChainParityITest.java
 com/otilm/core/integration/service/CertificateValidationITest.java
+com/otilm/core/integration/service/ClientOperationServiceCvcRequestITest.java
 com/otilm/core/integration/service/ClientOperationServiceRegisterITest.java
 com/otilm/core/integration/service/ClientOperationServiceV1ITest.java
 com/otilm/core/integration/service/CommentAuthorizationITest.java
@@ -90,6 +96,7 @@ com/otilm/core/integration/service/TimeQualityConfigurationServiceImplITest.java
 com/otilm/core/integration/service/TokenInstanceServiceITest.java
 com/otilm/core/integration/service/VaultProfileServiceITest.java
 com/otilm/core/integration/service/X509CertificateRepositoryITest.java
+com/otilm/core/integration/service/X509RevocationResultITest.java
 com/otilm/core/integration/service/acme/AcmeEabAccountITest.java
 com/otilm/core/integration/service/acme/AcmeEabAuthorizationITest.java
 com/otilm/core/integration/service/acme/AcmeFinalizeRequestAttributeValidationITest.java

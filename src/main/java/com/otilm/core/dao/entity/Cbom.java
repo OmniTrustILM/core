@@ -86,6 +86,9 @@ public class Cbom extends UniquelyIdentified implements DtoMapper<CbomDto> {
     @Column(name = "assets_synced_at")
     private OffsetDateTime assetsSyncedAt;
 
+    @Column(name = "asset_identity_repair_pending", nullable = false)
+    private boolean assetIdentityRepairPending;
+
     /**
      * When asset ingest last touched this row, whether it succeeded or not -- which is what a run needs to decide
      * whether a claim is stale, and {@link #assetsSyncedAt} cannot answer because it only records success.

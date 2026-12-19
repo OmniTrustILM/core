@@ -1,11 +1,12 @@
 package com.otilm.core.util.builders;
 
+import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.ContentSigningDeclarationDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureFamilyDeclarationDto;
-import com.otilm.api.model.connector.signatures.contentsigning.declaration.SignatureLevelDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFamilyDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureLevelDeclarationDto;
 import com.otilm.core.util.SignatureFamilyFixtures;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Builds a family declaration the way a connector serving the family would send it, by default PAdES up to ARCHIVAL
+ * Builds a family declaration the way a connector serving the family would send it, by default PAdES up to TIMESTAMPED
  * with no algorithm list, which accepts every algorithm. An AdES family carries its ETSI label and baseline level
  * names, and PAdES accepts only the document itself where other families also accept its digest.
  */
@@ -27,13 +28,14 @@ public final class SignatureFamilyDeclarationDtoBuilder {
                     SignatureFamilyFixtures.CADES, "CAdES", SignatureFamilyFixtures.JADES, "JAdES");
 
     private static final Map<SignatureLevel, String> BASELINE_SUFFIXES = Map
-            .of(SignatureLevel.SIGNED, "B", SignatureLevel.TIMESTAMPED, "T", SignatureLevel.LONG_TERM, "LT",
-                    SignatureLevel.ARCHIVAL, "LTA");
+            .of(SignatureLevel.SIGNED, "B", SignatureLevel.TIMESTAMPED, "T");
 
     private String code = SignatureFamilyFixtures.PADES;
-    private SignatureLevel highestLevel = SignatureLevel.ARCHIVAL;
+    private SignatureLevel highestLevel = SignatureLevel.TIMESTAMPED;
     private Set<DocumentTransferMode> transferModes;
     private Set<SignatureAlgorithm> signatureAlgorithms;
+    private Set<SignatureAlgorithm> timestampSignatureAlgorithms;
+    private Set<DigestAlgorithm> timestampImprintDigestAlgorithms;
     private final Map<SignatureLevel, String> levelNames = new EnumMap<>(SignatureLevel.class);
 
     public static SignatureFamilyDeclarationDtoBuilder aFamilyDeclaration() {
@@ -64,6 +66,18 @@ public final class SignatureFamilyDeclarationDtoBuilder {
         return this;
     }
 
+    public SignatureFamilyDeclarationDtoBuilder withTimestampSignatureAlgorithms(
+            Set<SignatureAlgorithm> timestampSignatureAlgorithms) {
+        this.timestampSignatureAlgorithms = timestampSignatureAlgorithms;
+        return this;
+    }
+
+    public SignatureFamilyDeclarationDtoBuilder withTimestampImprintDigestAlgorithms(
+            Set<DigestAlgorithm> timestampImprintDigestAlgorithms) {
+        this.timestampImprintDigestAlgorithms = timestampImprintDigestAlgorithms;
+        return this;
+    }
+
     public SignatureFamilyDeclarationDtoBuilder withLevelName(SignatureLevel level, String name) {
         this.levelNames.put(level, name);
         return this;
@@ -85,11 +99,13 @@ public final class SignatureFamilyDeclarationDtoBuilder {
                 .levels(new ArrayList<>(levels))
                 .transferModes(transferModes != null ? transferModes : defaultTransferModes())
                 .signatureAlgorithms(signatureAlgorithms)
+                .timestampSignatureAlgorithms(timestampSignatureAlgorithms)
+                .timestampImprintDigestAlgorithms(timestampImprintDigestAlgorithms)
                 .build();
     }
 
-    public ContentSigningDeclarationDto buildDeclaration() {
-        return new ContentSigningDeclarationDto(new ArrayList<>(List.of(build())));
+    public SignatureFormattingDeclarationDto buildDeclaration() {
+        return new SignatureFormattingDeclarationDto(new ArrayList<>(List.of(build())));
     }
 
     private Set<DocumentTransferMode> defaultTransferModes() {

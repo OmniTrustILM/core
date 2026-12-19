@@ -44,6 +44,7 @@ import com.otilm.api.model.common.attribute.v3.mapping.MappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.RdnMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.SanMappedField;
 import com.otilm.api.model.common.attribute.v3.mapping.ValueSourceType;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.api.model.core.auth.AttributeResource;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateKeyUsage;
@@ -65,6 +66,7 @@ import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AttributeContentItemRepository;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.AttributeRelationRepository;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.extension.ExtensionValues;
 import com.otilm.core.extension.JerCodec;
 import com.otilm.core.model.AttributeDefinitionIdentity;
@@ -85,6 +87,7 @@ import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import com.otilm.core.util.StructuredExtensionCodec;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import java.time.DateTimeException;
 import java.util.ArrayList;
@@ -93,6 +96,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -535,7 +539,9 @@ public class AttributeEngine {
             });
 
             // Add content (requires raw cast because generics are invariant)
-            ((List) attribute.getContent()).add(contentItem);
+            ((List) attribute.getContent())
+                    .add(AttributeVersionHelper
+                            .toVersion(contentItem, definition.getVersion(), definition.getContentType()));
         }
 
         return mapping.values().stream().toList();
@@ -836,23 +842,121 @@ public class AttributeEngine {
         }
     }
 
+    /**
+     * Moves the definition's stored content up to the schema version its connector now declares, so that content is
+     * still read in its definition's version after a connector promotes the attribute. Plaintext rows are rewritten in
+     * place in one statement, which keeps their mappings and scales with the number of values. A row whose new value
+     * the definition already stores is folded into that value's row instead. An encrypted row converts only its
+     * placeholder.
+     */
+    private void convertStoredContentVersion(AttributeDefinition attributeDefinition, int version) {
+        if (attributeDefinition.getUuid() == null || attributeDefinition.getVersion() >= version) {
+            return;
+        }
+        logger
+                .info("Converting stored content of {} attribute {} with UUID {} of connector {} from version {} to {}",
+                        attributeDefinition.getType().getLabel(), attributeDefinition.getName(),
+                        attributeDefinition.getAttributeUuid(), attributeDefinition.getConnectorUuid(),
+                        attributeDefinition.getVersion(), version);
+        Map<UUID, AttributeContent> plaintext = new LinkedHashMap<>();
+        for (AttributeContentItemRepository.StoredValue stored : attributeContentItemRepository
+                .findByAttributeDefinitionUuidOrderByUuid(attributeDefinition.getUuid())) {
+            AttributeContent converted = AttributeVersionHelper
+                    .toVersion(stored.getJson(), version, attributeDefinition.getContentType());
+            if (converted == stored.getJson()) {
+                continue;
+            }
+            if (stored.getEncryptedData() != null) {
+                attributeContentItemWriter.replaceEncryptedPlaceholder(stored.getUuid(), converted);
+            } else {
+                plaintext.put(stored.getUuid(), converted);
+            }
+        }
+        int rewritten = attributeContentItemWriter.rewritePlaintext(plaintext);
+        if (rewritten < plaintext.size()) {
+            foldUnconvertedRows(attributeDefinition, version);
+        }
+    }
+
+    /**
+     * Folds each plaintext row still in the older version into the row holding its value in the new version. New values
+     * are stored in the order writes of the definition's content store them, so a promotion and a write storing the
+     * same new values wait on each other instead of each holding one the other needs.
+     */
+    private void foldUnconvertedRows(AttributeDefinition attributeDefinition, int version) {
+        List<ConvertedValue> unconverted = new ArrayList<>();
+        for (AttributeContentItemRepository.StoredValue stored : attributeContentItemRepository
+                .findByAttributeDefinitionUuidOrderByUuid(attributeDefinition.getUuid())) {
+            AttributeContent converted = AttributeVersionHelper
+                    .toVersion(stored.getJson(), version, attributeDefinition.getContentType());
+            if (converted != stored.getJson() && stored.getEncryptedData() == null) {
+                unconverted.add(new ConvertedValue(stored.getUuid(), converted));
+            }
+        }
+        unconverted.sort(Comparator.comparing(value -> AttributeContentJson.canonical(value.converted())));
+        Set<UUID> survivors = new HashSet<>();
+        for (ConvertedValue value : unconverted) {
+            attributeContentItemWriter.insertIfAbsent(attributeDefinition.getUuid(), value.converted());
+            UUID convertedUuid = attributeContentItemRepository
+                    .findPlaintextUuid(attributeDefinition.getUuid(), AttributeContentJson.render(value.converted()));
+            attributeContentItemWriter.foldInto(value.storedUuid(), convertedUuid);
+            survivors.add(convertedUuid);
+        }
+        survivors.forEach(attributeContentItemWriter::dropRepeatedMappings);
+    }
+
+    private record ConvertedValue(UUID storedUuid, AttributeContent converted) {
+    }
+
+    /**
+     * Content stored in a newer schema version cannot be read in an older one, so a data definition never moves back.
+     */
+    private static void refuseVersionDowngrade(AttributeDefinition attributeDefinition, DataAttribute dataAttribute,
+            UUID connectorUuid) throws AttributeException {
+        if (dataAttribute.getVersion() < attributeDefinition.getVersion()) {
+            throw new AttributeException(String
+                    .format("Connector attribute version changed to %d while stored attribute definition has version %d",
+                            dataAttribute.getVersion(), attributeDefinition.getVersion()),
+                    dataAttribute.getUuid(), dataAttribute.getName(), dataAttribute.getType(),
+                    connectorUuid == null ? null : connectorUuid.toString());
+        }
+    }
+
+    /** Content sent in an older schema version than its definition's, moved up to the definition's version. */
+    private static List<AttributeContent> inDefinitionVersion(AttributeDefinition attributeDefinition,
+            List<? extends AttributeContent> contentItems) {
+        return contentItems
+                .stream()
+                .map(item -> AttributeVersionHelper
+                        .toVersion(item, attributeDefinition.getVersion(), attributeDefinition.getContentType()))
+                .toList();
+    }
+
     private static List<AttributeContent> encryptDefaultAttributeContent(BaseAttribute baseAttribute,
             AttributeDefinition attributeDefinition, ProtectionLevel protectionLevel) throws AttributeException {
         if (protectionLevel == ProtectionLevel.ENCRYPTED && baseAttribute.getContent() != null) {
             List<String> encryptedContents = new ArrayList<>();
-            List<AttributeContent> encryptedContentItems = new ArrayList<>();
             for (AttributeContent contentItem : (List<AttributeContent>) baseAttribute.getContent()) {
                 encryptedContents.add(encryptAttributeContent(attributeDefinition, contentItem));
-                encryptedContentItems
-                        .add(AttributeVersionHelper
-                                .createEncryptedContent(contentItem.getReference(),
-                                        attributeDefinition.getContentType(), attributeDefinition.getVersion()));
             }
             attributeDefinition.setEncryptedData(encryptedContents);
-            return encryptedContentItems;
+            return encryptedContentPlaceholders(baseAttribute, attributeDefinition);
         } else {
             return baseAttribute.getContent();
         }
+    }
+
+    /** The placeholders a definition stores, and hands back to its caller, in place of encrypted default content. */
+    private static List<AttributeContent> encryptedContentPlaceholders(BaseAttribute baseAttribute,
+            AttributeDefinition attributeDefinition) {
+        List<AttributeContent> placeholders = new ArrayList<>();
+        for (AttributeContent contentItem : (List<AttributeContent>) baseAttribute.getContent()) {
+            placeholders
+                    .add(AttributeVersionHelper
+                            .createEncryptedContent(contentItem.getReference(), attributeDefinition.getContentType(),
+                                    attributeDefinition.getVersion()));
+        }
+        return placeholders;
     }
 
     public void validateUpdateDataAttributes(UUID connectorUuid, String operation,
@@ -860,6 +964,138 @@ public class AttributeEngine {
             throws AttributeException {
         updateDataAttributeDefinitions(connectorUuid, operation, attributes);
         validateDataAttributesContent(connectorUuid, operation, attributes, requestAttributes);
+    }
+
+    /** Checks the values a connector reports about the objects it holds. */
+    public ReportedValuesChecker reportedValuesChecker(UUID connectorUuid) {
+        return new ReportedValuesChecker(connectorUuid);
+    }
+
+    /**
+     * Keeps the first reported value of each definition when the stored definition accepts it, and reads each
+     * definition once.
+     */
+    public final class ReportedValuesChecker {
+
+        private final UUID connectorUuid;
+        private final Map<DefinitionReference, Optional<AttributeDefinition>> definitions = new HashMap<>();
+
+        private ReportedValuesChecker(UUID connectorUuid) {
+            this.connectorUuid = connectorUuid;
+        }
+
+        public List<RequestAttribute> wellFormed(List<RequestAttribute> values) {
+            List<RequestAttribute> wellFormed = new ArrayList<>();
+            Set<UUID> definitionsWithAValue = new HashSet<>();
+            for (RequestAttribute value : values) {
+                Optional<AttributeDefinition> definition = definitions
+                        .computeIfAbsent(DefinitionReference.of(value),
+                                reference -> findDataAttributeDefinition(connectorUuid, value));
+                if (definition.isEmpty()) {
+                    logger
+                            .warn("Reported value of attribute {} is dropped: it identifies no stored definition",
+                                    value.getName());
+                } else if (isWellFormed(definition.get(), value)
+                        && firstOfItsDefinition(definitionsWithAValue, definition.get(), value)) {
+                    wellFormed.add(value);
+                }
+            }
+            return wellFormed;
+        }
+
+        private static boolean isWellFormed(AttributeDefinition definition, RequestAttribute value) {
+            try {
+                requireWellFormed(definition, value);
+                return true;
+            } catch (AttributeException e) {
+                logger.warn("Reported value of attribute {} is dropped: {}", value.getName(), e.getMessage());
+                return false;
+            }
+        }
+
+        /** A later value of the same definition would show on the object as a second value. */
+        private static boolean firstOfItsDefinition(Set<UUID> definitionsWithAValue, AttributeDefinition definition,
+                RequestAttribute value) {
+            if (definitionsWithAValue.add(definition.getUuid())) {
+                return true;
+            }
+            logger
+                    .warn("Reported value of attribute {} is dropped: an earlier value of its definition is kept",
+                            value.getName());
+            return false;
+        }
+    }
+
+    private record DefinitionReference(UUID uuid, String name) {
+
+        static DefinitionReference of(RequestAttribute value) {
+            return new DefinitionReference(value.getUuid(), value.getName());
+        }
+    }
+
+    private static void requireWellFormed(AttributeDefinition definition, RequestAttribute value)
+            throws AttributeException {
+        String connectorUuidStr = definition.getConnectorUuid() == null
+                ? null
+                : definition.getConnectorUuid().toString();
+        if (value.getVersion() == null || value.getVersion().getVersion() != definition.getVersion()) {
+            throw new AttributeException("Attribute content is in another version than its definition",
+                    definition.getUuid().toString(), definition.getName(), definition.getType(), connectorUuidStr);
+        }
+        List<? extends AttributeContent> content = Objects.requireNonNullElse(value.getContent(), List.of());
+        for (AttributeContent item : content) {
+            if (item == null || item.getData() == null) {
+                throw new AttributeException("Attribute content is malformed and does not contain data",
+                        definition.getUuid().toString(), definition.getName(), definition.getType(), connectorUuidStr);
+            }
+            requireContentTypeOfDefinition(definition, item, connectorUuidStr);
+            validateContentData(definition, item, connectorUuidStr);
+        }
+    }
+
+    /**
+     * A v3 item must declare its definition's content type. A v2 item is checked by converting it to the definition's
+     * content class instead.
+     */
+    private static void requireContentTypeOfDefinition(AttributeDefinition definition, AttributeContent item,
+            String connectorUuidStr) throws AttributeException {
+        if (item.getContentType() == null) {
+            validateConvertingContentItemsToClasses(definition, item, connectorUuidStr);
+        } else if (item.getContentType() != definition.getContentType()) {
+            throw new AttributeException(
+                    "Wrong content for attribute of content type " + definition.getContentType().getLabel(),
+                    definition.getUuid().toString(), definition.getName(), definition.getType(), connectorUuidStr);
+        }
+    }
+
+    /**
+     * Stores the values a connector reports about an object it holds, in place of the object's data attribute content.
+     * They are stored as reported, so they must come from a {@link ReportedValuesChecker}.
+     */
+    @Transactional(rollbackFor = AttributeException.class)
+    public void updateObjectReportedDataAttributesContent(ObjectAttributeContentInfo info,
+            List<RequestAttribute> values) throws AttributeException {
+        deleteOperationObjectAttributesContent(AttributeType.DATA, info);
+        for (var write : inDefinitionOrder(reportedContentWrites(info, values))) {
+            storeUnvalidatedObjectAttributeContent(write.definition(), info,
+                    write.content() == null ? null : inDefinitionVersion(write.definition(), write.content()));
+        }
+    }
+
+    /** Skips a value whose definition was removed after the check, so the object is stored without it. */
+    private List<ContentWrite> reportedContentWrites(ObjectAttributeContentInfo info, List<RequestAttribute> values) {
+        List<ContentWrite> writes = new ArrayList<>();
+        for (RequestAttribute value : values) {
+            Optional<AttributeDefinition> definition = findDataAttributeDefinition(info.connectorUuid(), value);
+            if (definition.isPresent()) {
+                writes.add(new ContentWrite(definition.get(), value.getContent()));
+            } else {
+                logger
+                        .warn("Reported value of attribute {} is dropped: its definition was removed meanwhile",
+                                value.getName());
+            }
+        }
+        return writes;
     }
 
     private void validateDataAttributesContent(UUID connectorUuid, String operation,
@@ -950,20 +1186,21 @@ public class AttributeEngine {
 
     /** Why a data attribute identifies no definition, naming the attribute. */
     private ValidationError dataAttributeMatchError(UUID connectorUuid, RequestAttribute requestAttribute) {
+        String name = requestAttribute.getName();
         if (requestAttribute.getUuid() == null) {
-            return ValidationError
-                    .create("Attribute {} has no uuid; provide the uuid of the attribute", requestAttribute.getName());
+            return ValidationErrorWithProblemCause
+                    .naming(name, "Attribute {} has no uuid; provide the uuid of the attribute", name);
         }
         boolean nameKnown = !attributeDefinitionRepository
-                .findAllByTypeAndConnectorUuidAndName(AttributeType.DATA, connectorUuid, requestAttribute.getName())
+                .findAllByTypeAndConnectorUuidAndName(AttributeType.DATA, connectorUuid, name)
                 .isEmpty();
         if (nameKnown) {
-            return ValidationError
-                    .create("Attribute {} is sent with uuid {}, which is not the uuid of its definition",
-                            requestAttribute.getName(), requestAttribute.getUuid());
+            return ValidationErrorWithProblemCause
+                    .naming(name, "Attribute {} is sent with uuid {}, which is not the uuid of its definition", name,
+                            requestAttribute.getUuid());
         }
-        return ValidationError
-                .create("Content for attribute {} is provided but definition is not found", requestAttribute.getName());
+        return ValidationErrorWithProblemCause
+                .naming(name, "Content for attribute {} is provided but definition is not found", name);
     }
 
     private AttributeDefinition requireDataAttributeDefinition(UUID connectorUuid, RequestAttribute requestAttribute) {
@@ -1021,7 +1258,11 @@ public class AttributeEngine {
             if (definition == null || !(definition.getDefinition() instanceof DataAttributeV3 v3)) {
                 continue;
             }
-            errors.addAll(validateJsonExtensionValues(v3, requestAttribute));
+            validateJsonExtensionValues(v3, requestAttribute)
+                    .stream()
+                    .map(error -> ValidationErrorWithProblemCause
+                            .naming(v3.getName(), "{}", error.getErrorDescription()))
+                    .forEach(errors::add);
         }
         return errors;
     }
@@ -1162,7 +1403,7 @@ public class AttributeEngine {
         if (attributeDefinition == null) {
             attributeDefinition = registerNew(newGroupDefinition(connectorUuid, attribute), lookup);
         }
-        attributeDefinition.setDefinition(attribute);
+        replaceDefinitionIfChanged(attributeDefinition, attribute);
         attributeDefinitionRepository.save(attributeDefinition);
     }
 
@@ -1193,6 +1434,7 @@ public class AttributeEngine {
                             dataAttribute.getUuid(), dataAttribute.getName(), connectorUuid);
             attributeDefinition = registerNew(newDataDefinition(connectorUuid, operation, dataAttribute), lookup);
         }
+        lockUnlessUnchanged(attributeDefinition, dataAttribute, operation);
         // update definition when it was migrated from RequestAttribute
         if (attributeDefinition.getLabel().isEmpty() && attributeDefinition
                 .getDefinition()
@@ -1209,29 +1451,101 @@ public class AttributeEngine {
                     dataAttribute.getUuid(), dataAttribute.getName(), dataAttribute.getType(),
                     connectorUuid == null ? null : connectorUuid.toString());
         }
+        refuseVersionDowngrade(attributeDefinition, dataAttribute, connectorUuid);
         claimUnknownOperation(attributeDefinition, operation);
 
+        convertStoredContentVersion(attributeDefinition, dataAttribute.getVersion());
         attributeDefinition.setVersion(dataAttribute.getVersion());
         attributeDefinition.setLabel(dataAttribute.getProperties().getLabel());
         attributeDefinition.setRequired(dataAttribute.getProperties().isRequired());
         attributeDefinition.setReadOnly(dataAttribute.getProperties().isReadOnly());
 
-        encryptOrDecryptExistingContent(attributeDefinition, dataAttribute.getProperties().getProtectionLevel());
-        attributeDefinition.setProtectionLevel(dataAttribute.getProperties().getProtectionLevel());
+        ProtectionLevel protectionLevel = dataAttribute.getProperties().getProtectionLevel();
+        encryptOrDecryptExistingContent(attributeDefinition, protectionLevel);
+        attributeDefinition.setProtectionLevel(protectionLevel);
 
         // Persist the definition without extensible-list options, but do NOT strip them from the
         // caller's attribute: a listing endpoint returns that same object and the UI needs the
         // options as suggestions. (Secret containment on callback responses is handled separately.)
         if (!Boolean.TRUE.equals(attributeDefinition.isReadOnly())
                 && dataAttribute.getProperties().isExtensibleList()) {
-            attributeDefinition.setDefinition(copyWithoutContent(dataAttribute));
+            replaceDefinitionIfChanged(attributeDefinition, copyWithoutContent(dataAttribute));
+        } else if (storedDefinitionMatches(attributeDefinition, dataAttribute)) {
+            // The caller still gets placeholders in place of encrypted default content, as when it is written.
+            if (protectionLevel == ProtectionLevel.ENCRYPTED && dataAttribute.getContent() != null) {
+                dataAttribute.setContent(encryptedContentPlaceholders(dataAttribute, attributeDefinition));
+            }
         } else {
             dataAttribute
-                    .setContent(encryptDefaultAttributeContent(dataAttribute, attributeDefinition,
-                            dataAttribute.getProperties().getProtectionLevel()));
+                    .setContent(encryptDefaultAttributeContent(dataAttribute, attributeDefinition, protectionLevel));
             attributeDefinition.setDefinition(dataAttribute);
         }
         attributeDefinitionRepository.save(attributeDefinition);
+    }
+
+    /**
+     * Connectors declare the same definitions on every use, such as the issue attributes on every issuance. A new
+     * instance always differs from the stored one by {@code equals}, so replacing an unchanged definition would write
+     * the row each time.
+     */
+    private static void replaceDefinitionIfChanged(AttributeDefinition attributeDefinition, BaseAttribute candidate) {
+        if (!AttributeDefinitionValues.sameValue(attributeDefinition.getDefinition(), candidate)) {
+            attributeDefinition.setDefinition(candidate);
+        }
+    }
+
+    /**
+     * Returns whether the row stores the definition the connector sent. Encrypted default content is compared by the
+     * text it is encrypted from, as the ciphertext differs on every encryption, and a value decrypted into a typed one
+     * need not render as the connector sent it, like a date with milliseconds or a decimal beyond float precision. The
+     * rest of the definition is compared with the placeholders the row stores in place of that content.
+     */
+    private static boolean storedDefinitionMatches(AttributeDefinition attributeDefinition, DataAttribute dataAttribute)
+            throws AttributeException {
+        if (attributeDefinition.getProtectionLevel() != ProtectionLevel.ENCRYPTED
+                || dataAttribute.getContent() == null) {
+            return AttributeDefinitionValues.sameValue(attributeDefinition.getDefinition(), dataAttribute);
+        }
+        Optional<List<String>> storedPlaintexts = decryptedDefaultContent(attributeDefinition);
+        List<String> sentPlaintexts = plaintextsOf(dataAttribute, attributeDefinition);
+        if (storedPlaintexts.isEmpty() || !storedPlaintexts.get().equals(sentPlaintexts)) {
+            return false;
+        }
+        DataAttribute sentWithPlaceholders = copyWithoutContent(dataAttribute);
+        sentWithPlaceholders.setContent(encryptedContentPlaceholders(dataAttribute, attributeDefinition));
+        return AttributeDefinitionValues.sameValue(attributeDefinition.getDefinition(), sentWithPlaceholders);
+    }
+
+    /**
+     * Returns the text each stored default content item was encrypted from. A missing entry, or one that does not
+     * decrypt, such as after a key change, returns nothing, so the definition counts as changed and is written again.
+     */
+    private static Optional<List<String>> decryptedDefaultContent(AttributeDefinition attributeDefinition) {
+        List<String> encryptedData = attributeDefinition.getEncryptedData();
+        if (encryptedData == null || encryptedData.stream().anyMatch(Objects::isNull)) {
+            return Optional.empty();
+        }
+        List<String> plaintexts = new ArrayList<>();
+        for (String ciphertext : encryptedData) {
+            try {
+                plaintexts.add(SecretsUtil.decodeAndDecryptSecretString(ciphertext, SecretEncodingVersion.V1));
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                logger
+                        .debug("Default content of attribute definition {} does not decrypt; writing the definition",
+                                attributeDefinition.getName(), e);
+                return Optional.empty();
+            }
+        }
+        return Optional.of(plaintexts);
+    }
+
+    private static List<String> plaintextsOf(BaseAttribute baseAttribute, AttributeDefinition attributeDefinition)
+            throws AttributeException {
+        List<String> plaintexts = new ArrayList<>();
+        for (AttributeContent contentItem : (List<AttributeContent>) baseAttribute.getContent()) {
+            plaintexts.add(plaintextOf(attributeDefinition, contentItem));
+        }
+        return plaintexts;
     }
 
     /**
@@ -1280,7 +1594,7 @@ public class AttributeEngine {
 
     /**
      * The first row of a data definition carries it without content: the registration that follows encrypts default
-     * content into the caller's attribute and writes the full definition, as it does for every registration.
+     * content into the caller's attribute and writes the full definition when it differs from this row.
      */
     private static AttributeDefinition newDataDefinition(UUID connectorUuid, String operation,
             DataAttribute dataAttribute) {
@@ -1390,10 +1704,25 @@ public class AttributeEngine {
         // Skip the write when nothing changed. The entity's protection level is compared explicitly:
         // rows written before the level was persisted have it unset even though the serialized
         // definition already declares it, and those must fall through to be reconciled below.
-        if (Objects.equals(attributeDefinition.getLabel(), label)
-                && attributeDefinition.getProtectionLevel() == protectionLevel
-                && sameSerializedDefinition(attributeDefinition.getDefinition(), definitionCopy)) {
+        if (declarationChangesNothing(attributeDefinition, label, protectionLevel, definitionCopy)) {
             return attributeDefinition;
+        }
+        lockForUpdate(attributeDefinition);
+        reconcileMetadataVersion(attributeDefinition);
+        if (declarationChangesNothing(attributeDefinition, label, protectionLevel, definitionCopy)) {
+            return attributeDefinition;
+        }
+        // Metadata may be declared in different versions, as global metadata is by the connectors sharing it. It keeps
+        // the newest version and its definition, and content sent in an older version is moved up when it is stored.
+        if (definitionCopy.getVersion() < attributeDefinition.getVersion()) {
+            MetadataAttribute retained = ((MetadataAttribute) attributeDefinition.getDefinition()).copy();
+            applyNormalizedProtectionLevel(retained, protectionLevel);
+            retained.getProperties().setLabel(label);
+            attributeDefinition.setDefinition(retained);
+        } else {
+            convertStoredContentVersion(attributeDefinition, definitionCopy.getVersion());
+            attributeDefinition.setVersion(definitionCopy.getVersion());
+            attributeDefinition.setDefinition(definitionCopy);
         }
         // Re-protect stored content when the declared level diverges from the persisted one. This also
         // heals definitions whose content was stored in plaintext before the metadata protection level
@@ -1401,10 +1730,75 @@ public class AttributeEngine {
         encryptOrDecryptExistingContent(attributeDefinition, protectionLevel);
         attributeDefinition.setProtectionLevel(protectionLevel);
         attributeDefinition.setLabel(label);
-        attributeDefinition.setDefinition(definitionCopy);
         attributeDefinitionRepository.save(attributeDefinition);
 
         return attributeDefinition;
+    }
+
+    private void lockUnlessUnchanged(AttributeDefinition attributeDefinition, DataAttribute dataAttribute,
+            String operation) throws AttributeException {
+        if (!dataDeclarationChangesNothing(attributeDefinition, dataAttribute, operation)) {
+            lockForUpdate(attributeDefinition);
+        }
+    }
+
+    /**
+     * Whether a data declaration leaves its stored definition as it is, so registering it again needs no lock on the
+     * row. Connectors declare the same definitions on every use. Claiming an operation the definition has none for
+     * writes the row too.
+     */
+    private static boolean dataDeclarationChangesNothing(AttributeDefinition attributeDefinition,
+            DataAttribute dataAttribute, String operation) throws AttributeException {
+        DataAttributeProperties properties = dataAttribute.getProperties();
+        if (operation != null && attributeDefinition.getOperation() == null
+                || attributeDefinition.getVersion() != dataAttribute.getVersion()
+                || attributeDefinition.getContentType() != dataAttribute.getContentType()
+                || !Objects.equals(attributeDefinition.getLabel(), properties.getLabel())
+                || !Objects.equals(attributeDefinition.isRequired(), properties.isRequired())
+                || !Objects.equals(attributeDefinition.isReadOnly(), properties.isReadOnly())
+                || attributeDefinition.getProtectionLevel() != properties.getProtectionLevel()) {
+            return false;
+        }
+        if (!Boolean.TRUE.equals(attributeDefinition.isReadOnly()) && properties.isExtensibleList()) {
+            return AttributeDefinitionValues
+                    .sameValue(attributeDefinition.getDefinition(), copyWithoutContent(dataAttribute));
+        }
+        return storedDefinitionMatches(attributeDefinition, dataAttribute);
+    }
+
+    /**
+     * Metadata registered before its {@code version} column followed the declarations can hold a newer definition and
+     * content than the column says. The column and the content are brought up to the stored definition's version, so a
+     * declaration is compared with the version the definition really has.
+     */
+    private void reconcileMetadataVersion(AttributeDefinition attributeDefinition) {
+        int definitionVersion = attributeDefinition.getDefinition().getVersion();
+        if (definitionVersion > attributeDefinition.getVersion()) {
+            convertStoredContentVersion(attributeDefinition, definitionVersion);
+            attributeDefinition.setVersion(definitionVersion);
+        }
+    }
+
+    /**
+     * Whether a metadata declaration leaves its stored definition as it is. A declaration in an older version than the
+     * stored one only carries its label and protection level, since the definition keeps its newest version.
+     */
+    private static boolean declarationChangesNothing(AttributeDefinition attributeDefinition, String label,
+            ProtectionLevel protectionLevel, MetadataAttribute declaration) {
+        boolean sameVersion = attributeDefinition.getVersion() == declaration.getVersion();
+        return Objects.equals(attributeDefinition.getLabel(), label)
+                && attributeDefinition.getProtectionLevel() == protectionLevel
+                && (declaration.getVersion() < attributeDefinition.getVersion() || sameVersion
+                        && AttributeDefinitionValues.sameValue(attributeDefinition.getDefinition(), declaration));
+    }
+
+    /**
+     * Locks the definition's row and reloads it, so a registration decides on the version, protection level and content
+     * that another registration committed meanwhile, and saves nothing over them. It runs before any change to the
+     * entity, since reloading discards changes not yet written.
+     */
+    private void lockForUpdate(AttributeDefinition attributeDefinition) {
+        entityManager.refresh(attributeDefinition, LockModeType.PESSIMISTIC_WRITE);
     }
 
     /**
@@ -1445,24 +1839,6 @@ public class AttributeEngine {
             default ->
                 throw new IllegalStateException("Unsupported MetadataAttribute version for properties normalization: "
                         + definitionCopy.getVersion());
-        }
-    }
-
-    /**
-     * Compares definitions by their serialized form. The attribute model has no value-based equals on its nested types.
-     */
-    private static boolean sameSerializedDefinition(Object stored, Object candidate) {
-        try {
-            return ATTRIBUTES_OBJECT_MAPPER
-                    .writeValueAsString(stored)
-                    .equals(ATTRIBUTES_OBJECT_MAPPER.writeValueAsString(candidate));
-        } catch (JsonProcessingException e) {
-            // If either side cannot be rendered, fall back to writing the definition — correctness over the
-            // optimization.
-            logger
-                    .debug("Metadata definition comparison failed to serialize; persisting the definition unconditionally",
-                            e);
-            return false;
         }
     }
 
@@ -1541,7 +1917,10 @@ public class AttributeEngine {
                     attribute.setContent(new ArrayList<>());
                     mapping.put(uuid, attribute);
                 }
-                attribute.getContent().add((BaseAttributeContentV3<?>) contentItem);
+                attribute
+                        .getContent()
+                        .add((BaseAttributeContentV3<?>) AttributeVersionHelper
+                                .toVersion(contentItem, 3, attribute.getContentType()));
             }
         }
 
@@ -1808,15 +2187,20 @@ public class AttributeEngine {
 
     private void writeObjectDataAttributesContent(ObjectAttributeContentInfo info,
             List<RequestAttribute> requestAttributes) throws ValidationException, AttributeException {
+        for (var write : inDefinitionOrder(contentWrites(info, requestAttributes))) {
+            createObjectAttributeContent(write.definition(), info, write.content());
+        }
+    }
+
+    private List<ContentWrite> contentWrites(ObjectAttributeContentInfo info,
+            List<RequestAttribute> requestAttributes) {
         List<ContentWrite> writes = new ArrayList<>();
         for (RequestAttribute requestAttribute : requestAttributes) {
             AttributeDefinition attributeDefinition = requireDataAttributeDefinition(info.connectorUuid(),
                     requestAttribute);
             writes.add(new ContentWrite(attributeDefinition, requestAttribute.getContent()));
         }
-        for (var write : inDefinitionOrder(writes)) {
-            createObjectAttributeContent(write.definition(), info, write.content());
-        }
+        return writes;
     }
 
     /**
@@ -1866,13 +2250,7 @@ public class AttributeEngine {
                         deleted, info.objectType().getLabel(), info.objectUuid(), info.objectVersion(),
                         info.operation(), info.purpose());
 
-        List<ContentWrite> writes = new ArrayList<>();
-        for (RequestAttribute requestAttribute : requestAttributes) {
-            AttributeDefinition attributeDefinition = requireDataAttributeDefinition(info.connectorUuid(),
-                    requestAttribute);
-            writes.add(new ContentWrite(attributeDefinition, requestAttribute.getContent()));
-        }
-        for (var write : inDefinitionOrder(writes)) {
+        for (var write : inDefinitionOrder(contentWrites(info, requestAttributes))) {
             createObjectAttributeContent(write.definition(), info, write.content());
         }
 
@@ -2649,16 +3027,18 @@ public class AttributeEngine {
             AttributeDefinition definition = definitionsMapping.get(attribute.getName());
             if (definition == null) {
                 errors
-                        .add(ValidationError
-                                .create("Content for custom attribute {} is provided but resource {} is not associated with it",
+                        .add(ValidationErrorWithProblemCause
+                                .naming(attribute.getName(),
+                                        "Content for custom attribute {} is provided but resource {} is not associated with it",
                                         attribute.getName(), resource.getLabel()));
                 continue;
             }
             if (!Boolean.TRUE.equals(definition.isEnabled())) {
                 errors
-                        .add(ValidationError
-                                .create("Content for custom attribute {} is provided but attribute is disabled",
-                                        attribute.getName(), resource.getLabel()));
+                        .add(ValidationErrorWithProblemCause
+                                .naming(attribute.getName(),
+                                        "Content for custom attribute {} is provided but attribute is disabled",
+                                        attribute.getName()));
             }
         }
 
@@ -2866,12 +3246,16 @@ public class AttributeEngine {
                         attributeDefinition.getName(), attributeDefinition.getType().getLabel(),
                         objectAttributeContentInfo);
 
-        validateAttributeContent(attributeDefinition, attributeContentItems);
+        List<AttributeContent> contentItems = attributeContentItems == null
+                ? null
+                : inDefinitionVersion(attributeDefinition, attributeContentItems);
+        validateAttributeContent(attributeDefinition, contentItems);
+        storeUnvalidatedObjectAttributeContent(attributeDefinition, objectAttributeContentInfo, contentItems);
+    }
 
-        // validateAttributeContent treats null and empty content equivalently for non-required
-        // attributes; mirror that contract here. Without this guard the iteration below NPEs on
-        // attributeContentItems.size() and surfaces as a 500 with framework-internal message,
-        // instead of a clean no-op for an optional attribute the connector left unset.
+    private void storeUnvalidatedObjectAttributeContent(AttributeDefinition attributeDefinition,
+            ObjectAttributeContentInfo objectAttributeContentInfo,
+            List<? extends AttributeContent> attributeContentItems) throws AttributeException {
         if (attributeContentItems == null || attributeContentItems.isEmpty()) {
             return;
         }
@@ -2960,7 +3344,7 @@ public class AttributeEngine {
         if (attributeContentItems == null || attributeDefinition.getProtectionLevel() == ProtectionLevel.ENCRYPTED) {
             return;
         }
-        attributeContentItems
+        inDefinitionVersion(attributeDefinition, List.copyOf(attributeContentItems))
                 .stream()
                 .sorted(Comparator.comparing(AttributeContentJson::canonical))
                 .forEach(content -> attributeContentItemWriter.insertIfAbsent(attributeDefinition.getUuid(), content));
@@ -3048,27 +3432,25 @@ public class AttributeEngine {
 
     public static String encryptAttributeContent(AttributeDefinition attributeDefinition,
             AttributeContent attributeContentItem) throws AttributeException {
-        String encryptedData;
-        if ((AttributeContentData.class.isAssignableFrom(attributeDefinition.getContentType().getContentDataClass()))) {
-            try {
-                encryptedData = SecretsUtil
-                        .encryptAndEncodeSecretString(
-                                ATTRIBUTES_OBJECT_MAPPER.writeValueAsString(attributeContentItem.getData()),
-                                SecretEncodingVersion.V1);
-            } catch (JsonProcessingException e) {
-                throw new AttributeException("Error encrypting attribute content data: " + e.getMessage(),
-                        Objects.toString(attributeDefinition.getUuid(), null), attributeDefinition.getName(),
-                        attributeDefinition.getType(),
-                        attributeDefinition.getConnectorUuid() == null
-                                ? null
-                                : attributeDefinition.getConnectorUuid().toString());
-            }
+        String plaintext = plaintextOf(attributeDefinition, attributeContentItem);
+        return SecretsUtil.encryptAndEncodeSecretString(plaintext, SecretEncodingVersion.V1);
+    }
 
-        } else {
-            encryptedData = SecretsUtil
-                    .encryptAndEncodeSecretString(attributeContentItem.getData().toString(), SecretEncodingVersion.V1);
+    private static String plaintextOf(AttributeDefinition attributeDefinition, AttributeContent attributeContentItem)
+            throws AttributeException {
+        if (!AttributeContentData.class.isAssignableFrom(attributeDefinition.getContentType().getContentDataClass())) {
+            return attributeContentItem.getData().toString();
         }
-        return encryptedData;
+        try {
+            return ATTRIBUTES_OBJECT_MAPPER.writeValueAsString(attributeContentItem.getData());
+        } catch (JsonProcessingException e) {
+            throw new AttributeException("Error encrypting attribute content data: " + e.getMessage(),
+                    Objects.toString(attributeDefinition.getUuid(), null), attributeDefinition.getName(),
+                    attributeDefinition.getType(),
+                    attributeDefinition.getConnectorUuid() == null
+                            ? null
+                            : attributeDefinition.getConnectorUuid().toString());
+        }
     }
 
     /**
@@ -3087,8 +3469,9 @@ public class AttributeEngine {
             }
             String expected = AttributeVersion.fromIntVersion(definition.getVersion()).getCode();
             errors
-                    .add(ValidationError
-                            .create("Attribute {} is defined in version {} and must be sent with \"version\": \"{}\"",
+                    .add(ValidationErrorWithProblemCause
+                            .naming(attribute.getName(),
+                                    "Attribute {} is defined in version {} and must be sent with \"version\": \"{}\"",
                                     attribute.getName(), expected, expected));
         }
         return errors;
@@ -3102,18 +3485,23 @@ public class AttributeEngine {
             if (definition == null) {
                 errors
                         .add(attribute.getUuid() == null
-                                ? ValidationError
-                                        .create("Attribute {} has no uuid and its name does not match any definition; "
-                                                + "provide the uuid of the attribute", attribute.getName())
-                                : ValidationError
-                                        .create("Content for attribute {} is provided but definition is not found",
+                                ? ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Attribute {} has no uuid and its name does not match any definition; "
+                                                        + "provide the uuid of the attribute",
+                                                attribute.getName())
+                                : ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Content for attribute {} is provided but definition is not found",
                                                 attribute.getName()));
                 continue;
             }
             try {
                 validateAttributeContent(definition, attribute.getContent());
             } catch (AttributeException e) {
-                errors.add(ValidationError.create(e.getMessage()));
+                errors
+                        .add(new ValidationErrorWithProblemCause(
+                                new ProblemCauseDto(attribute.getName(), e.getReason())));
             }
 
             definitionsMapping.remove(attribute.getName());
@@ -3123,8 +3511,8 @@ public class AttributeEngine {
         for (AttributeDefinition definition : definitionsMapping.values()) {
             if (Boolean.TRUE.equals(definition.isRequired())) {
                 errors
-                        .add(ValidationError
-                                .create("Content for required {} attribute {} is not provided.",
+                        .add(ValidationErrorWithProblemCause
+                                .naming(definition.getName(), "Content for required {} attribute {} is not provided.",
                                         definition.getType().getLabel(), definition.getName()));
             }
         }

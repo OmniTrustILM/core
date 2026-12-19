@@ -73,14 +73,14 @@ class SigningProfileMapperContentSigningTest {
         void mapsToAnEmptyAllowList_whenTheVersionStoresNull() {
             // given
             SigningProfileVersion version = aContentSigningVersion();
-            version.setAllowedRequestAttributes(null);
+            version.setAllowedSigningRequestAttributes(null);
 
             // when
             SigningProfileModel<ManagedContentSigningWorkflow, ?> model = SigningProfileMapper
                     .toManagedContentSigningModel(aHeader(), version, List.of(), List.of());
 
             // then
-            assertThat(model.workflow().allowedRequestAttributes()).isEmpty();
+            assertThat(model.workflow().allowedSigningRequestAttributes()).isEmpty();
         }
 
         @Test
@@ -88,14 +88,15 @@ class SigningProfileMapperContentSigningTest {
             // given
             var allowedNames = List.of("signature-context", "reason");
             SigningProfileVersion version = aContentSigningVersion();
-            version.setAllowedRequestAttributes(new ArrayList<>(allowedNames));
+            version.setAllowedSigningRequestAttributes(new ArrayList<>(allowedNames));
 
             // when
             SigningProfileModel<ManagedContentSigningWorkflow, ?> model = SigningProfileMapper
                     .toManagedContentSigningModel(aHeader(), version, List.of(), List.of());
 
             // then
-            assertThat(model.workflow().allowedRequestAttributes()).containsExactlyInAnyOrderElementsOf(allowedNames);
+            assertThat(model.workflow().allowedSigningRequestAttributes())
+                    .containsExactlyInAnyOrderElementsOf(allowedNames);
         }
     }
 
@@ -184,7 +185,7 @@ class SigningProfileMapperContentSigningTest {
             // given
             var allowedNames = List.of("signature-context", "reason");
             SigningProfileVersion version = aContentSigningVersion();
-            version.setAllowedRequestAttributes(new ArrayList<>(allowedNames));
+            version.setAllowedSigningRequestAttributes(new ArrayList<>(allowedNames));
 
             // when
             SigningProfileDto dto = SigningProfileMapper
@@ -192,7 +193,7 @@ class SigningProfileMapperContentSigningTest {
 
             // then
             ContentSigningWorkflowDto workflow = (ContentSigningWorkflowDto) dto.getWorkflow();
-            assertThat(workflow.getAllowedRequestAttributes()).containsExactlyElementsOf(allowedNames);
+            assertThat(workflow.getAllowedSigningRequestAttributes()).containsExactlyElementsOf(allowedNames);
         }
     }
 

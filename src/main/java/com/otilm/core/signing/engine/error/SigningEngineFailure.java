@@ -6,7 +6,10 @@ package com.otilm.core.signing.engine.error;
  */
 public enum SigningEngineFailure {
 
-    /** The caller supplied something the profile or the contract does not permit. */
+    /**
+     * The caller supplied something the profile or the contract does not permit, or asked for something the profile's
+     * current setup cannot do until an operator changes it.
+     */
     INVALID_INPUT,
 
     /** The caller's data is structurally wrong. */
@@ -33,5 +36,10 @@ public enum SigningEngineFailure {
     SIGNER_FAULT,
 
     /** A named step of a multi-step run failed. */
-    STEP_FAILED
+    STEP_FAILED;
+
+    /** Whether the caller can fix the failure, so its refusal answers with the causes. */
+    public boolean isCallerFault() {
+        return this == INVALID_INPUT || this == MALFORMED_INPUT;
+    }
 }

@@ -7,9 +7,11 @@ import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.aop.CertificateRepositoryCacheEvictionAspect;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.repository.custom.CustomCertificateRepository;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -38,6 +40,27 @@ import org.springframework.stereotype.Repository;
 public interface CertificateRepository extends CertificateBaseRepository<Certificate>, CustomCertificateRepository {
 
     List<String> FETCH_GROUPS_AND_OWNER = List.of("groups", "owner");
+
+    interface IssuanceRequest {
+        Certificate getCertificate();
+
+        CertificateRequestEntity getRequest();
+
+        UUID getRaProfileUuid();
+    }
+
+    /**
+     * Select the request and its profile directly. An enclosing enrolment can still have the certificate managed with
+     * the request of an earlier completion, even after its replacement committed.
+     */
+    @Query("""
+            SELECT c AS certificate, r AS request, c.raProfileUuid AS raProfileUuid
+              FROM Certificate c JOIN c.certificateRequestEntity r
+             WHERE c.uuid = :certificateUuid AND r.uuid = :requestUuid
+               AND c.archived = false AND c.certificateContentId IS NULL
+            """)
+    Optional<IssuanceRequest> findForRequestCompliance(@Param("certificateUuid") UUID certificateUuid,
+            @Param("requestUuid") UUID requestUuid);
 
     /**
      * The certificates with what a renewal information request needs; the refresh calls the connector outside any
@@ -126,6 +149,22 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                                        com.otilm.api.model.core.certificate.CertificateState.REJECTED))
             """)
     boolean existsUsingKeyThroughRequest(@Param("keyUuid") UUID keyUuid);
+
+    @Query("""
+            SELECT c.uuid AS uuid, c.keyUuid AS keyUuid
+              FROM Certificate c
+             WHERE c.uuid IN :uuids
+               AND c.keyUuid IS NOT NULL
+            """)
+    List<CertificateKeyLink> findKeyLinksByUuidIn(@Param("uuids") Collection<UUID> uuids);
+
+    /** A certificate and the key it certifies. */
+    interface CertificateKeyLink {
+
+        UUID getUuid();
+
+        UUID getKeyUuid();
+    }
 
     /** Whether the source has a successor that is still waiting to be issued. */
     @Query("""
@@ -334,11 +373,32 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     Optional<CertificateState> findStateByUuid(@Param("uuid") UUID uuid);
 
     /**
+     * Reads the certificate request a certificate row holds; empty when it holds none.
+     */
+    @Query("SELECT r FROM Certificate c JOIN c.certificateRequestEntity r WHERE c.uuid = :uuid")
+    Optional<CertificateRequestEntity> findCertificateRequestByCertificateUuid(@Param("uuid") UUID uuid);
+
+    /**
      * Reads the current {@code validationStatus} of a certificate row by UUID. A scalar projection, so it reads the
      * database even when the caller's persistence context already holds the certificate.
      */
     @Query("SELECT c.validationStatus FROM Certificate c WHERE c.uuid = :uuid")
     Optional<CertificateValidationStatus> findValidationStatusByUuid(@Param("uuid") UUID uuid);
+
+    /** Status and diagnostics from the same validation, independent of any already managed entity. */
+    record IssuedLeafValidation(CertificateValidationStatus status, String checks) {
+    }
+
+    @Query("""
+            SELECT new com.otilm.core.dao.repository.CertificateRepository$IssuedLeafValidation(
+                c.validationStatus, c.certificateValidationResult)
+            FROM X509CertificateEntity c
+            WHERE c.uuid = :uuid AND c.archived = false
+              AND c.state = com.otilm.api.model.core.certificate.CertificateState.ISSUED
+              AND c.subjectType = com.otilm.api.model.core.certificate.CertificateSubjectType.END_ENTITY
+              AND :now BETWEEN c.notBefore AND c.notAfter
+            """)
+    Optional<IssuedLeafValidation> findIssuedLeafValidation(@Param("uuid") UUID uuid, @Param("now") Date now);
 
     /**
      * Reads the base64 content of the certificate by UUID while its request has the given fingerprint, without loading
@@ -364,12 +424,20 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("SELECT c.raProfileUuid FROM Certificate c WHERE c.uuid = :uuid")
     Optional<UUID> findRaProfileUuidByUuid(@Param("uuid") UUID uuid);
 
+    /**
+     * Inconclusive revocation can mask an expiring validity period. PostgreSQL rejects escaped NULs in JSONB, so
+     * normalize them in the query alone, preserving the stored diagnostics.
+     */
     @Query("""
              SELECT c.uuid
                 FROM Certificate c
                 LEFT JOIN CertificateRelation cr
                     ON cr.id.predecessorCertificateUuid = c.uuid
-                WHERE c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).EXPIRING}
+                WHERE (c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).EXPIRING}
+                    OR (c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).FAILED}
+                        AND function('jsonb_extract_path_text',
+                            text_to_jsonb(replace(c.certificateValidationResult, '\\u0000', '\\uFFFD')),
+                            'certificate_validity', 'status') = 'expiring'))
                   AND c.archived = false
                   AND (
                       cr.id.predecessorCertificateUuid IS NULL
@@ -384,6 +452,11 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
             """)
     List<UUID> findExpiringCertificatesWithoutRenewal();
 
+    /**
+     * Not compliant certificates with a reminder due at {@code now} (the run timestamp) for at least one profile. The
+     * frequency counts from {@code event_created}, falling back to {@code last_sent_at}, and is inclusive because runs
+     * a period apart are exactly a period apart. The listener still checks each profile.
+     */
     @Query(value = """
             SELECT DISTINCT c.uuid
               FROM {h-schema}certificate c
@@ -397,7 +470,7 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                AND (c.validation_status IS NULL OR c.validation_status <> 'EXPIRED')
                AND (v.frequency IS NOT NULL OR v.repetitions IS NOT NULL)
                AND (v.repetitions IS NULL OR p.repetitions < v.repetitions)
-               AND (v.frequency IS NULL OR p.last_sent_at + v.frequency < :now)
+               AND (v.frequency IS NULL OR COALESCE(p.event_created, p.last_sent_at) + v.frequency <= :now)
                AND NOT EXISTS (
                      SELECT 1
                        FROM {h-schema}certificate_relation cr
@@ -619,4 +692,16 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     /** Whether key-generating locations renewed the certificate, or are renewing it. */
     @Query("SELECT COUNT(r) > 0 FROM CertificateRenewalLocation r WHERE r.certificateUuid = :certificateUuid")
     boolean hasLocationRenewals(@Param("certificateUuid") UUID certificateUuid);
+
+    /** Sets the issuer of a certificate of any type, for a type whose issuer is told by its reference alone. */
+    @Modifying
+    @Query("UPDATE #{#entityName} c SET c.issuerCertificateUuid = :issuerUuid, c.updated = CURRENT_TIMESTAMP "
+            + "WHERE c.uuid = :uuid")
+    void updateIssuerCertificate(@Param("uuid") UUID uuid, @Param("issuerUuid") UUID issuerUuid);
+
+    /** Sets the signature algorithm of a certificate of any type. */
+    @Modifying
+    @Query("UPDATE #{#entityName} c SET c.signatureAlgorithm = :signatureAlgorithm, c.updated = CURRENT_TIMESTAMP "
+            + "WHERE c.uuid = :uuid")
+    void updateSignatureAlgorithm(@Param("uuid") UUID uuid, @Param("signatureAlgorithm") String signatureAlgorithm);
 }

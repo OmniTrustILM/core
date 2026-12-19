@@ -32,6 +32,7 @@ public class TrustedCertificatesConfig {
     private static final String END_CERTIFICATE = "-----END CERTIFICATE-----";
 
     private TrustManager[] trustManagers;
+    private List<X509Certificate> trustedCertificates = List.of();
 
     @PostConstruct
     public void configureGlobalTrustStore() throws KeyStoreException, CertificateException, IOException,
@@ -46,7 +47,8 @@ public class TrustedCertificatesConfig {
 
         if (certString != null) {
             logger.info("Adding additional trusted certificates to cacerts");
-            List<X509Certificate> certificates = getTrustedCertificates(certString);
+            List<X509Certificate> certificates = parseTrustedCertificates(certString);
+            this.trustedCertificates = List.copyOf(certificates);
 
             int i = 0;
             for (X509Certificate certificate : certificates) {
@@ -96,14 +98,16 @@ public class TrustedCertificatesConfig {
         return keyStore;
     }
 
-    private List<X509Certificate> getTrustedCertificates(String trustedCerts) {
+    private List<X509Certificate> parseTrustedCertificates(String trustedCerts) {
         List<X509Certificate> certs = new ArrayList<>();
 
         if (!trustedCerts.contains(BEGIN_CERTIFICATE)) {
             return certs;
         }
 
+        int entry = 0;
         while (trustedCerts.contains(BEGIN_CERTIFICATE)) {
+            entry++;
             String rfcCert = trustedCerts
                     .substring(trustedCerts.indexOf(BEGIN_CERTIFICATE),
                             trustedCerts.indexOf(END_CERTIFICATE) + END_CERTIFICATE.length());
@@ -111,9 +115,12 @@ public class TrustedCertificatesConfig {
             try {
                 X509Certificate certificate = CertificateUtil.parseCertificate(rfcCert);
                 certs.add(certificate);
-            } catch (CertificateException e) {
-                logger.debug("Cannot parse trusted certificate: {}", rfcCert);
-                logger.warn("Cannot parse trusted certificate", e);
+            } catch (CertificateException | IllegalArgumentException e) {
+                // an entry that is not even Base64 is skipped like any other unreadable one, rather than stop startup;
+                // the parser keeps no cause, so a stack trace would only show where it gave up
+                logger
+                        .warn("Skipped trusted certificate {} of the deployment configuration, which cannot be parsed: {}",
+                                entry, e.getMessage());
             }
 
             trustedCerts = trustedCerts.substring(trustedCerts.indexOf(END_CERTIFICATE) + END_CERTIFICATE.length());
@@ -124,6 +131,15 @@ public class TrustedCertificatesConfig {
 
     public TrustManager[] getDefaultTrustManagers() {
         return this.trustManagers;
+    }
+
+    /**
+     * The certificates parsed from the deployment's trust bundle at startup, empty when none was provided.
+     *
+     * @return an unmodifiable list of the bundle's certificates
+     */
+    public List<X509Certificate> getTrustedCertificates() {
+        return trustedCertificates;
     }
 
 }

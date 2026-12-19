@@ -21,11 +21,13 @@ import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.PaginationResponseDto;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
+import com.otilm.api.model.connector.signatures.formatting.v2.declaration.SignatureFormattingDeclarationDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.connector.AuthType;
 import com.otilm.api.model.core.connector.ConnectorApiClientDtoV1;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.v2.ConnectInfo;
+import com.otilm.api.model.core.connector.v2.ConnectInfoV2;
 import com.otilm.api.model.core.connector.v2.ConnectorDetailDto;
 import com.otilm.api.model.core.connector.v2.ConnectorDto;
 import com.otilm.api.model.core.connector.v2.ConnectorRequestDto;
@@ -87,6 +89,7 @@ import com.otilm.core.service.v2.ConnectorExternalService;
 import com.otilm.core.service.v2.ConnectorInternalService;
 import com.otilm.core.service.writer.ConnectorWriter;
 import com.otilm.core.service.writer.DiscoveryWriter;
+import com.otilm.core.signing.contentsigning.declaration.SignatureLevelNames;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.RequestValidatorHelper;
@@ -467,7 +470,7 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
                             .findByUrlAndVersion(request.getUrl(), connectorAdapter.getVersion())
                             .map(Connector::getUuid));
             knownConnectorUuid.ifPresent(connectInfo::setConnectorUuid);
-            connectInfos.add(connectInfo);
+            connectInfos.add(withEveryLevelNamed(connectInfo));
         }
 
         if (connectInfos.isEmpty()) {
@@ -485,7 +488,8 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
     @ExternalAuthorization(resource = Resource.CONNECTOR, action = ResourceAction.CONNECT)
     @OutsideTransaction
     public ConnectInfo reconnect(SecuredUUID uuid) throws NotFoundException, ConnectorException {
-        return reconnect(loadCallTarget(uuid));
+        ConnectInfo reconnected = reconnect(loadCallTarget(uuid));
+        return withEveryLevelNamed(reconnected);
     }
 
     @Override
@@ -805,6 +809,16 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
         connectorAdapter.validateConnection(connectInfo);
         connectorWriter.applyReconnect(target.uuid(), target.route(), connectorAdapter, connectInfo);
         evictConnectorCache(target.uuid());
+        return connectInfo;
+    }
+
+    /** Names a declaration's levels on a copy for clients, so the stored declaration stays as the connector sent it. */
+    private static ConnectInfo withEveryLevelNamed(ConnectInfo connectInfo) {
+        if (connectInfo instanceof ConnectInfoV2 connectInfoV2
+                && connectInfoV2.getSignatureFormattingDeclaration() != null) {
+            SignatureFormattingDeclarationDto declared = connectInfoV2.getSignatureFormattingDeclaration();
+            connectInfoV2.setSignatureFormattingDeclaration(SignatureLevelNames.withEveryLevelNamed(declared));
+        }
         return connectInfo;
     }
 

@@ -63,7 +63,8 @@ class JmsWireGoldenITest extends BaseSpringBootTest {
     @Test
     void eventMessageIsWrittenAsOnThe35Line() throws Exception {
         EventMessage message = new EventMessage(ResourceEvent.CERTIFICATE_STATUS_CHANGED, Resource.CERTIFICATE, FIRST,
-                Map.of("at", OffsetDateTime.parse("2026-01-02T03:04:05Z")));
+                Map.of("at", OffsetDateTime.parse("2026-01-02T03:04:05Z")),
+                OffsetDateTime.parse("2026-01-02T03:04:05Z"));
         WireGolden.assertMatches("jms-event-message.json", written(message));
     }
 

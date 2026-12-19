@@ -5,6 +5,7 @@ import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.logging.LoggingHelper;
 import com.otilm.core.model.certificate.KeystoreSource;
 import com.otilm.core.security.authz.SecuredUUID;
@@ -23,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CertificateKeystoreSource {
 
     public static final String NOT_ISSUED = "Cannot download the certificate, certificate is not issued.";
+    public static final String NOT_X509 = "Only an X.509 certificate can be downloaded with its private key.";
     public static final String NO_PRIVATE_KEY = "Certificate %s has no private key in the platform.";
     public static final String KEY_MISMATCH = "The key of certificate %s does not hold its public key.";
 
@@ -48,6 +50,9 @@ public class CertificateKeystoreSource {
         Certificate certificate = certificateService.getCertificateEntity(uuid);
         if (certificate.getCertificateContent() == null) {
             throw new ValidationException(NOT_ISSUED);
+        }
+        if (X509CertificateEntity.fromOrNull(certificate) == null) {
+            throw new ValidationException(NOT_X509);
         }
         CertificateKeyPair pair = CertificateKeyPair
                 .of(certificate)

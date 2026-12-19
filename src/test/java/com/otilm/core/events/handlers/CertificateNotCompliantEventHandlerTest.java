@@ -10,6 +10,7 @@ import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.ComplianceInternalService;
 import com.otilm.core.service.writer.PendingNotificationWriter;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -89,7 +90,8 @@ class CertificateNotCompliantEventHandlerTest {
                                 .withUuid(certificateUuid)
                                 .withComplianceStatus(ComplianceStatus.NOK)
                                 .build()));
-        EventMessage reminder = CertificateNotCompliantEventHandler.constructReminderEventMessage(certificateUuid);
+        EventMessage reminder = CertificateNotCompliantEventHandler
+                .constructReminderEventMessage(certificateUuid, OffsetDateTime.now());
 
         // when
         handler.handleEvent(reminder);
@@ -111,7 +113,8 @@ class CertificateNotCompliantEventHandlerTest {
                                 .withUuid(certificateUuid)
                                 .withComplianceStatus(ComplianceStatus.OK)
                                 .build()));
-        EventMessage reminder = CertificateNotCompliantEventHandler.constructReminderEventMessage(certificateUuid);
+        EventMessage reminder = CertificateNotCompliantEventHandler
+                .constructReminderEventMessage(certificateUuid, OffsetDateTime.now());
 
         // when
         handler.handleEvent(reminder);
@@ -126,7 +129,7 @@ class CertificateNotCompliantEventHandlerTest {
         UUID missingCertificateUuid = UUID.randomUUID();
         when(certificateRepository.findByUuid(any(SecuredUUID.class))).thenReturn(Optional.empty());
         EventMessage reminder = CertificateNotCompliantEventHandler
-                .constructReminderEventMessage(missingCertificateUuid);
+                .constructReminderEventMessage(missingCertificateUuid, OffsetDateTime.now());
 
         // when
         handler.handleEvent(reminder);

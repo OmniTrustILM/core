@@ -1,9 +1,12 @@
 package com.otilm.core.dao.repository;
 
+import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -17,8 +20,27 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface X509CertificateRepository extends CertificateBaseRepository<X509CertificateEntity> {
 
+    /** Read mutable issuer attributes together, even if the request has already loaded the profile CA. */
+    record IssuerEligibility(UUID uuid, CertificateValidationStatus status, CertificateState state, Boolean trustedCa) {
+    }
+
+    @Query("""
+            SELECT new com.otilm.core.dao.repository.X509CertificateRepository$IssuerEligibility(
+                c.uuid, c.validationStatus, c.state, c.trustedCa)
+            FROM X509CertificateEntity c WHERE c.uuid IN :uuids
+            """)
+    List<IssuerEligibility> findIssuerEligibility(@Param("uuids") List<UUID> uuids);
+
     @EntityGraph(attributePaths = {"certificateContent"})
     List<X509CertificateEntity> findBySubjectDnNormalized(String subjectDnNormalized);
+
+    /**
+     * At most {@code limit} certificates with the subject and with content, the one valid the longest first; requests
+     * and registrations that share the subject are left out.
+     */
+    @EntityGraph(attributePaths = {"certificateContent"})
+    List<X509CertificateEntity> findBySubjectDnNormalizedAndCertificateContentIdIsNotNullOrderByNotAfterDescUuidAsc(
+            String subjectDnNormalized, Limit limit);
 
     Optional<X509CertificateEntity> findBySubjectDnNormalizedAndSerialNumber(String subjectDnNormalized,
             String serialNumber);
@@ -47,6 +69,14 @@ public interface X509CertificateRepository extends CertificateBaseRepository<X50
     @Modifying
     @Query("UPDATE X509CertificateEntity c SET c.altKeyUuid = ?1, c.hybridCertificate = true WHERE c.uuid IN ?2")
     void setAltKeyUuidAndHybridCertificate(UUID keyUuid, List<UUID> uuids);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE X509CertificateEntity c SET c.trustedCa = :trusted, c.updated = CURRENT_TIMESTAMP WHERE c.uuid = :uuid")
+    void updateTrustedCa(@Param("uuid") UUID uuid, @Param("trusted") boolean trusted);
+
+    /** The stored {@code trusted_ca} flag, read from the database rather than from a certificate already loaded. */
+    @Query("SELECT c.trustedCa FROM X509CertificateEntity c WHERE c.uuid = :uuid")
+    Boolean findTrustedCaByUuid(@Param("uuid") UUID uuid);
 
     @Modifying
     @Query(value = """

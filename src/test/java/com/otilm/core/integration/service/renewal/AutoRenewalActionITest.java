@@ -252,7 +252,7 @@ class AutoRenewalActionITest extends BaseSpringBootTest {
         TriggerHistory history = triggerService
                 .createTriggerHistory(association.getTriggerUuid(), association, certificate.getUuid(), null, null,
                         Resource.CERTIFICATE);
-        certificateTriggerEvaluator.performActions(association.getTrigger(), history, certificate, null);
+        certificateTriggerEvaluator.performActions(association.getTrigger(), history, certificate, null, null);
         return history;
     }
 

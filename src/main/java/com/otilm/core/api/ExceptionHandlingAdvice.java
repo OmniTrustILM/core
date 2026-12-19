@@ -27,8 +27,10 @@ import com.otilm.api.model.common.ErrorMessageDto;
 import com.otilm.api.model.core.acme.ProblemDocument;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.ReferenceAccessDeniedException;
+import com.otilm.core.certificate.type.CertificateTypesConnectorUnreachableException;
 import com.otilm.core.certificate.type.CertificateTypesUnavailableException;
 import com.otilm.core.dao.CryptoAssetConstraintTranslator;
+import com.otilm.core.exception.CertificateNotUploadedException;
 import com.otilm.core.exception.DanglingReferenceException;
 import com.otilm.core.exception.PreconditionFailedException;
 import com.otilm.core.exception.UnsupportedAuthorityVersionException;
@@ -37,6 +39,7 @@ import com.otilm.core.exception.UnsupportedDiscoveryVersionException;
 import com.otilm.core.logging.RedactedFailure;
 import com.otilm.core.security.authn.PlatformAuthenticationException;
 import com.otilm.core.security.exception.AuthenticationServiceException;
+import com.otilm.core.service.trust.PlatformTrustImportPendingException;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BeautificationUtil;
 import jakarta.validation.ConstraintViolationException;
@@ -49,6 +52,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -68,6 +72,9 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 public class ExceptionHandlingAdvice {
 
     private static final Logger LOG = LoggerFactory.getLogger(ExceptionHandlingAdvice.class);
+
+    static final String CONCURRENT_MODIFICATION_MESSAGE = "The object was changed by another request at the same time. "
+            + "Load it again and retry.";
 
     /**
      * Handler for {@link NotFoundException}.
@@ -136,6 +143,19 @@ public class ExceptionHandlingAdvice {
     public ErrorMessageDto handleAlreadyExistException(AlreadyExistException ex) {
         LOG.info("HTTP 409: {}", ex.getMessage());
         return ErrorMessageDto.getInstance(ex.getMessage());
+    }
+
+    /**
+     * Handler for {@link OptimisticLockingFailureException}: the object was changed by another request after this one
+     * read it, and this request's change was not saved.
+     *
+     * @return {@link ErrorMessageDto}
+     */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorMessageDto handleOptimisticLockingFailureException(OptimisticLockingFailureException ex) {
+        LOG.info("HTTP 409: concurrent modification: {}", ex.getMessage());
+        return ErrorMessageDto.getInstance(CONCURRENT_MODIFICATION_MESSAGE);
     }
 
     /**
@@ -340,6 +360,22 @@ public class ExceptionHandlingAdvice {
     @ResponseStatus(HttpStatus.BAD_GATEWAY)
     public ErrorMessageDto handleCertificateTypesUnavailableException(CertificateTypesUnavailableException ex) {
         LOG.info("HTTP 502: {}", ex.getMessage(), RedactedFailure.forLog(ex));
+        return ErrorMessageDto.getInstance(ex.getMessage());
+    }
+
+    @ExceptionHandler(CertificateTypesConnectorUnreachableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ErrorMessageDto handleCertificateTypesConnectorUnreachableException(
+            CertificateTypesConnectorUnreachableException ex) {
+        LOG.info("HTTP 503: {}", ex.getMessage(), RedactedFailure.forLog(ex));
+        return ErrorMessageDto.getInstance(ex.getMessage());
+    }
+
+    /** Handler for {@link PlatformTrustImportPendingException}: a fixed message, safe to return. */
+    @ExceptionHandler(PlatformTrustImportPendingException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ErrorMessageDto handlePlatformTrustImportPendingException(PlatformTrustImportPendingException ex) {
+        LOG.info("HTTP 503: {}", ex.getMessage());
         return ErrorMessageDto.getInstance(ex.getMessage());
     }
 
@@ -632,6 +668,14 @@ public class ExceptionHandlingAdvice {
 
         LOG.info("HTTP 400: {}", messageBuilder);
         return ErrorMessageDto.getInstance(messageBuilder.toString());
+    }
+
+    /** The upload event discarded the certificate or failed to store it; the event history says which. */
+    @ExceptionHandler(CertificateNotUploadedException.class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+    public List<String> handleCertificateNotUploadedException(CertificateNotUploadedException ex) {
+        LOG.info("HTTP 422: {}", ex.getMessage());
+        return List.of(ex.getMessage());
     }
 
     @ExceptionHandler(CertificateException.class)

@@ -24,6 +24,8 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 
@@ -379,5 +381,58 @@ class SearchHelperITest extends BaseSpringBootTest {
         for (FilterField field : nativeArrayFields) {
             assertThatCode(() -> SearchHelper.prepareSearch(field)).as("field %s", field).doesNotThrowAnyException();
         }
+    }
+
+    @Test
+    void offersAStoredValueFieldAsTextWithoutReadingItsValues_whenTheStoredValuesAreNotVisible() {
+        // given
+        Supplier<List<String>> failingRead = () -> {
+            throw new AssertionError("stored values were read although they may not be shown");
+        };
+
+        // when
+        SearchFieldDataDto prepared = SearchHelper
+                .prepareStoredValueSearch(FilterField.RA_PROFILE_NAME, false, failingRead);
+
+        // then
+        assertThat(prepared.getValue()).isNull();
+        assertThat(prepared.getType()).isEqualTo(FilterFieldType.STRING);
+        assertThat(prepared.isMultiValue()).isFalse();
+    }
+
+    @Test
+    void offersAStoredValueFieldOverAnIntegerColumnAsNumber_whenTheStoredValuesAreNotVisible() {
+        // given — key size is held in an integer column and its stored values are not visible to the caller
+
+        // when
+        SearchFieldDataDto prepared = SearchHelper
+                .prepareStoredValueSearch(FilterField.KEY_SIZE, false, () -> List.of(2048, 4096));
+
+        // then
+        assertThat(prepared.getValue()).isNull();
+        assertThat(prepared.getType()).isEqualTo(FilterFieldType.NUMBER);
+        assertThat(prepared.isMultiValue()).isFalse();
+    }
+
+    @Test
+    void offersTheStoredValuesOfAField_whenTheStoredValuesAreVisible() {
+        // given
+        List<String> storedRaProfileNames = List.of("first RA profile", "second RA profile");
+        AtomicInteger reads = new AtomicInteger();
+        Supplier<List<String>> countingRead = () -> {
+            reads.incrementAndGet();
+            return storedRaProfileNames;
+        };
+
+        // when
+        SearchFieldDataDto prepared = SearchHelper
+                .prepareStoredValueSearch(FilterField.RA_PROFILE_NAME, true, countingRead);
+
+        // then
+        assertThat(reads).hasValue(1);
+        assertThat(prepared.getType()).isEqualTo(FilterFieldType.LIST);
+        assertThat(prepared.getValue())
+                .asInstanceOf(InstanceOfAssertFactories.list(String.class))
+                .containsExactlyElementsOf(storedRaProfileNames);
     }
 }

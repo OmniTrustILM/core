@@ -38,9 +38,14 @@ public abstract class BaseConnectorMock {
     }
 
     protected static ConnectorInterfaceInfo interfaceInfo(ConnectorInterface code, List<FeatureFlag> features) {
+        return interfaceInfo(code, "v2", features);
+    }
+
+    protected static ConnectorInterfaceInfo interfaceInfo(ConnectorInterface code, String version,
+            List<FeatureFlag> features) {
         ConnectorInterfaceInfo info = new ConnectorInterfaceInfo();
         info.setCode(code);
-        info.setVersion("v2");
+        info.setVersion(version);
         info.setFeatures(features);
         return info;
     }

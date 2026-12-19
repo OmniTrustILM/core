@@ -102,7 +102,11 @@ public class ConnectorWriter {
         markConnectedIfOffline(connector);
     }
 
-    /** Marks a connector offline after a failed reconnect, unless its route changed during the call. */
+    /**
+     * Marks a connector offline after a failed reconnect, unless its route changed during the call. A connector that
+     * awaits approval keeps that status: a successful reconnect connects an offline connector, and only approval may
+     * connect this one.
+     */
     @Transactional
     public void markOffline(UUID connectorUuid, @Sensitive ConnectorRoute calledRoute) {
         Optional<Connector> locked = lockFresh(connectorUuid);
@@ -110,6 +114,9 @@ public class ConnectorWriter {
             return;
         }
         Connector connector = locked.get();
+        if (connector.getStatus() == ConnectorStatus.WAITING_FOR_APPROVAL) {
+            return;
+        }
         if (!isRoutedOver(connector, calledRoute)) {
             logger
                     .info("Connector {} changed its route during the failed reconnect; its status stays {}",

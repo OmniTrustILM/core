@@ -98,19 +98,32 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
             FROM {h-schema}crypto_asset a
             WHERE a.uuid IN (:uuids)
               AND NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_source s WHERE s.asset_uuid = a.uuid)
+              AND (:includeUnverified OR NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_revision_evidence e
+                      WHERE e.asset_uuid = a.uuid AND e.status = 'UNVERIFIED'))
             """, nativeQuery = true)
-    List<Object[]> findOrphanRows(@Param("uuids") Collection<UUID> uuids);
+    List<Object[]> findOrphanRows(@Param("uuids") Collection<UUID> uuids,
+            @Param("includeUnverified") boolean includeUnverified);
 
     /** One orphaned asset of a withdrawn batch, and whether an operator's merge decision points at it. */
     record OrphanRow(UUID uuid, boolean namedByAnAlias) {
     }
 
-    /** {@link #findOrphanRows}, mapped. Empty for an empty batch: {@code IN ()} is not valid SQL. */
     default List<OrphanRow> orphansAmong(Collection<UUID> uuids) {
+        return orphanRows(uuids, true);
+    }
+
+    default List<OrphanRow> orphansWithoutUnverifiedEvidenceAmong(Collection<UUID> uuids) {
+        return orphanRows(uuids, false);
+    }
+
+    private List<OrphanRow> orphanRows(Collection<UUID> uuids, boolean includeUnverified) {
         if (uuids.isEmpty()) {
             return List.of();
         }
-        return findOrphanRows(uuids).stream().map(row -> new OrphanRow((UUID) row[0], (Boolean) row[1])).toList();
+        return findOrphanRows(uuids, includeUnverified)
+                .stream()
+                .map(row -> new OrphanRow((UUID) row[0], (Boolean) row[1]))
+                .toList();
     }
 
     /**
@@ -303,8 +316,8 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
      * {@code input_revision} under the row lock, and a stamp records the revision it evaluated. A rule change re-offers
      * rows with a migration that advances it too. A counter rather than {@code i_upd}: a writer whose transaction began
      * before a sweep's and committed after it would stamp an {@code i_upd} earlier than the sweep's
-     * {@code pqc_evaluated_at}, and the row would never be offered again. A certificate or protocol is also stale once
-     * what its elected source references no longer holds the verdicts its own was decided from:
+     * {@code pqc_evaluated_at}, and the row would never be offered again. A certificate, key or protocol is also stale
+     * once what its elected source references no longer holds the verdicts its own was decided from:
      * {@code pqc_reference_basis} records them as read, and the arm rebuilds the same string from the rows as they
      * stand. A version rather than a time, for the same reason as the guard below -- a referrer and its target stamped
      * in one transaction share one {@code CURRENT_TIMESTAMP}, and one stamped from a read that preceded the target's
@@ -333,7 +346,7 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
                    xmin::text::bigint AS row_version
             FROM {h-schema}crypto_asset
             WHERE (pqc_evaluated_revision IS DISTINCT FROM input_revision
-                    OR (crypto_asset.asset_type IN ('CERTIFICATE', 'PROTOCOL')
+                    OR (crypto_asset.asset_type IN ('CERTIFICATE', 'PROTOCOL', 'RELATED_CRYPTO_MATERIAL')
                     AND crypto_asset.pqc_reference_basis IS DISTINCT FROM (
                         SELECT string_agg(COALESCE(CAST(r.target_asset_uuid AS TEXT), '') || ':'
                                 || COALESCE(t.pqc_verdict, '') || ':' || COALESCE(t.pqc_rule_id, '') || ':'
@@ -442,7 +455,7 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
                 i_upd = CURRENT_TIMESTAMP
             WHERE uuid = :uuid
               AND (pqc_evaluated_revision IS DISTINCT FROM input_revision
-                    OR (crypto_asset.asset_type IN ('CERTIFICATE', 'PROTOCOL')
+                    OR (crypto_asset.asset_type IN ('CERTIFICATE', 'PROTOCOL', 'RELATED_CRYPTO_MATERIAL')
                     AND crypto_asset.pqc_reference_basis IS DISTINCT FROM (
                         SELECT string_agg(COALESCE(CAST(r.target_asset_uuid AS TEXT), '') || ':'
                                 || COALESCE(t.pqc_verdict, '') || ':' || COALESCE(t.pqc_rule_id, '') || ':'
@@ -483,6 +496,8 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
               AND NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_source s WHERE s.asset_uuid = a.uuid)
               AND NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_alias al
                               WHERE al.canonical_key = a.identity_key)
+              AND NOT EXISTS (SELECT 1 FROM {h-schema}crypto_asset_revision_evidence e
+                              WHERE e.asset_uuid = a.uuid AND e.status = 'UNVERIFIED')
             """, nativeQuery = true)
     int deleteAsset(@Param("uuid") UUID uuid);
 

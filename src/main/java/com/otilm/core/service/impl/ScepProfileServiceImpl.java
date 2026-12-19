@@ -25,6 +25,7 @@ import com.otilm.api.model.core.scheduler.PaginationRequestDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
@@ -64,6 +65,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
     private static final Logger logger = LoggerFactory.getLogger(ScepProfileServiceImpl.class);
     private final ScepProfileRepository scepProfileRepository;
     private RaProfileInternalService raProfileService;
+    private AuthorityCertificateTypes authorityCertificateTypes;
     private ExtendedAttributeService extendedAttributeService;
     private CertificateInternalService certificateService;
     private AttributeEngine attributeEngine;
@@ -167,7 +169,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
         RaProfile raProfile = null;
         attributeEngine.validateCustomAttributesContent(Resource.SCEP_PROFILE, request.getCustomAttributes());
         if (request.getRaProfileUuid() != null && !request.getRaProfileUuid().isEmpty()) {
-            raProfile = getRaProfile(request.getRaProfileUuid());
+            raProfile = getX509RaProfile(request.getRaProfileUuid());
 
             extendedAttributeService
                     .mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
@@ -251,7 +253,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
 
         RaProfile raProfile = null;
         if (request.getRaProfileUuid() != null) {
-            raProfile = getRaProfile(request.getRaProfileUuid());
+            raProfile = getX509RaProfile(request.getRaProfileUuid());
             extendedAttributeService
                     .mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         }
@@ -534,7 +536,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
     @ExternalAuthorization(resource = Resource.SCEP_PROFILE, action = ResourceAction.UPDATE)
     public void updateRaProfile(SecuredUUID uuid, String raProfileUuid) throws NotFoundException {
         ScepProfile scepProfile = getScepProfileEntity(uuid);
-        scepProfile.setRaProfile(getRaProfile(raProfileUuid));
+        scepProfile.setRaProfile(getX509RaProfile(raProfileUuid));
         scepProfileRepository.save(scepProfile);
     }
 
@@ -600,8 +602,10 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
         return certificateService.listScepCaCertificates(SecurityFilter.create(), intuneEnabled);
     }
 
-    private RaProfile getRaProfile(String uuid) throws NotFoundException {
-        return raProfileService.getRaProfileEntity(SecuredUUID.fromString(uuid));
+    private RaProfile getX509RaProfile(String uuid) throws NotFoundException {
+        RaProfile raProfile = raProfileService.getRaProfileEntity(SecuredUUID.fromString(uuid));
+        authorityCertificateTypes.requireX509ForProtocol(raProfile);
+        return raProfile;
     }
 
     private ScepProfile getScepProfileEntity(SecuredUUID uuid) throws NotFoundException {
@@ -637,5 +641,10 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
             commentService.removeObjectComments(Resource.SCEP_PROFILE, scepProfile.getUuid());
             scepProfileRepository.delete(scepProfile);
         }
+    }
+
+    @Autowired
+    public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
+        this.authorityCertificateTypes = authorityCertificateTypes;
     }
 }

@@ -96,7 +96,8 @@ public class SecretSeeder {
         }
     }
 
-    private VaultProfile seedVaultProfile(String name) {
+    /** Seeds an enabled vault profile on a vault instance of its own, which is named {@code vault-<name>}. */
+    public VaultProfile seedVaultProfile(String name) {
         VaultInstance vaultInstance = new VaultInstance();
         vaultInstance.setName("vault-" + name);
         vaultInstanceRepository.save(vaultInstance);

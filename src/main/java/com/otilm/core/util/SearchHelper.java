@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -73,7 +74,11 @@ public class SearchHelper {
                         FilterField.SCEP_PROFILE, FilterField.CMP_PROFILE, FilterField.EST_PROFILE,
                         FilterField.ACME_ACCOUNT, FilterField.SUCCEEDING_CERTIFICATES,
                         FilterField.PRECEDING_CERTIFICATES, FilterField.RENEWAL_WINDOW_END,
-                        FilterField.RENEWAL_WINDOW_SOURCE,
+                        FilterField.RENEWAL_WINDOW_SOURCE, FilterField.HOLDER_REFERENCE,
+                        FilterField.AUTHORITY_REFERENCE, FilterField.CVC_ROLE, FilterField.CVC_TERMINAL_TYPE,
+                        FilterField.CVC_ACCESS_RIGHT,
+                        // CertificateDto carries no trust purposes.
+                        FilterField.TRUSTED_FOR,
 
                         // Connectors. The v2 ConnectorDto the listing returns carries no authentication type; only
                         // the v1 detail DTO does.
@@ -99,7 +104,9 @@ public class SearchHelper {
                         FilterField.CBOM_ASSET_CURVE, FilterField.CBOM_ASSET_MODE, FilterField.CBOM_ASSET_PADDING,
                         FilterField.CBOM_ASSET_VARIANT, FilterField.CBOM_ASSET_RULESET_VERSION,
                         FilterField.CBOM_ASSET_OID_REFUTED, FilterField.CBOM_ASSET_SOURCE_CBOM,
-                        FilterField.CBOM_ASSET_FREE_TEXT);
+                        FilterField.CBOM_ASSET_FREE_TEXT, FilterField.CBOM_ASSET_APPLICATION,
+                        FilterField.CBOM_ASSET_PRODUCER_HOST, FilterField.CBOM_ASSET_SERVICE,
+                        FilterField.CBOM_ASSET_PORT);
 
         private FilterFieldSets() {
         }
@@ -160,12 +167,44 @@ public class SearchHelper {
     }
 
     /**
+     * A field whose value list is read from stored data across all objects, such as the signature algorithms of every
+     * certificate. When the caller may not see all of that data, the list is neither read nor returned and the field is
+     * offered as text, or as a number when its column holds one, so its values can still be typed in under the same
+     * conditions.
+     */
+    public static SearchFieldDataDto prepareStoredValueSearch(final FilterField filterField,
+            final boolean storedValuesVisible, final Supplier<? extends List<?>> storedValues) {
+        if (storedValuesVisible) {
+            return prepareSearch(filterField, storedValues.get());
+        }
+        return prepareTextSearch(filterField);
+    }
+
+    /**
+     * A list field offered as free text, or as a number over an integer column, for a caller who may not see its
+     * values.
+     */
+    public static SearchFieldDataDto prepareTextSearch(final FilterField filterField) {
+        SearchFieldDataDto fieldDataDto = prepareSearch(filterField);
+        fieldDataDto
+                .setType(filterField.getEnumClass() == null && FilterPredicatesBuilder.hasIntegralAttribute(filterField)
+                        ? FilterFieldType.NUMBER
+                        : FilterFieldType.STRING);
+        fieldDataDto.setMultiValue(false);
+        fieldDataDto.setValue(null);
+        return fieldDataDto;
+    }
+
+    /**
      * The conditions a property field accepts, which is what the listing endpoint advertises for it. Callers that only
      * need the operator set - validating a stored filter, for one - can ask for it without assembling the field's
      * available values.
      */
     public static List<FilterConditionOperator> availableConditions(final FilterField filterField) {
-        if (filterField == FilterField.CBOM_HAS_CONTRIBUTED_ASSETS) {
+        if (filterField.isObservationSearch()) {
+            return List.of(FilterConditionOperator.EQUALS);
+        }
+        if (filterField == FilterField.CBOM_HAS_CONTRIBUTED_ASSETS || filterField == FilterField.CVC_ACCESS_RIGHT) {
             return List.of(FilterConditionOperator.EQUALS, FilterConditionOperator.NOT_EQUALS);
         }
         // A FREE_TEXT field has no single attribute by design (it spans several columns), so the
