@@ -51,9 +51,9 @@ public interface AcmeAccountRepository extends SecurityFilterRepository<AcmeAcco
     int incrementFailedOrdersBy(@Param("uuid") UUID uuid, @Param("count") int count, @Param("now") OffsetDateTime now);
 
     /**
-     * Moves the default accounts of an ACME Profile to its new RA Profile. Write the profile row first, as the
-     * automatic flush does with a pending change: its row lock is what makes an account being inserted meanwhile either
-     * wait and take the new RA Profile, or commit before this statement and be moved by it.
+     * Moves the default accounts of an ACME Profile to its new RA Profile. Lock the profile row first, as
+     * {@code AcmeProfileRepository.findAndLockByUuid} does: its row lock is what makes an account being inserted
+     * meanwhile either wait and take the new RA Profile, or commit before this statement and be moved by it.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE AcmeAccount a SET a.raProfileUuid = :newRaProfileUuid WHERE a.acmeProfileUuid = :acmeProfileUuid AND a.isDefaultRaProfile = true")
