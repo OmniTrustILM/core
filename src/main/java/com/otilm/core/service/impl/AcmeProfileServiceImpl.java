@@ -252,9 +252,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
             extendedAttributeService
                     .mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
         }
-        Optional<List<UUID>> eabSecretUuids = Optional
-                .ofNullable(request.getEabSecretUuids())
-                .map(this::resolveEabSecrets);
+        Optional<List<UUID>> eabSecretUuids = resolveRequestedEabSecrets(request.getEabSecretUuids());
         SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
 
         acmeProfile = lockedAsItStands(acmeProfile).orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
@@ -378,6 +376,14 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
      * Every UUID must also name a secret that exists, so a profile cannot advertise externalAccountRequired against a
      * key the platform could never read. Duplicates are folded away; order is not meaningful.
      */
+    /** The secrets an edit names, or empty when the edit leaves the profile's secrets as they are. */
+    private Optional<List<UUID>> resolveRequestedEabSecrets(List<UUID> requested) {
+        if (requested == null) {
+            return Optional.empty();
+        }
+        return Optional.of(resolveEabSecrets(requested));
+    }
+
     private List<UUID> resolveEabSecrets(List<UUID> requested) {
         if (requested == null || requested.isEmpty()) {
             return new ArrayList<>();
@@ -747,7 +753,10 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                                             .map(RaProfile::getName)
                                             .collect(Collectors.joining(",")))));
         } else {
-            lockedAsItStands(acmeProfile).ifPresent(this::deleteWithItsContent);
+            Optional<AcmeProfile> locked = lockedAsItStands(acmeProfile);
+            if (locked.isPresent()) {
+                deleteWithItsContent(locked.get());
+            }
         }
     }
 
