@@ -144,6 +144,22 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
                 .isZero();
     }
 
+    @Test
+    void treatsTheProfileAsDeleted_whenItIsDeletedWhileTheDeleteWaitsForItsLock() throws Exception {
+        // given
+        Runnable deleteTheProfileRow = () -> jdbcTemplate
+                .update("DELETE FROM acme_profile WHERE uuid = ?", acmeProfile.getUuid());
+
+        // when
+        Future<?> deleted = lockContention.runBlockedBy(deleteTheProfileRow, asAdministrator(this::deleteTheProfile));
+
+        // then
+        deleted.get(30, TimeUnit.SECONDS);
+        assertThat(jdbcTemplate
+                .queryForObject("SELECT count(*) FROM acme_profile WHERE uuid = ?", Long.class, acmeProfile.getUuid()))
+                .isZero();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private RaProfile saveRaProfile(String name) {
