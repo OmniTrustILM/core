@@ -160,6 +160,17 @@ public class AcmeChallengeWriter {
     }
 
     /**
+     * Marks the account's orders that expired before they were finalized invalid, taking their locks in the order
+     * {@link #deactivateOrder} callers walk them in. The account is not written here; the caller counts the result.
+     *
+     * @return the number of orders marked invalid
+     */
+    @Transactional
+    public int invalidateExpiredOrders(UUID accountUuid) {
+        return acmeOrderRepository.invalidateExpiredOrders(accountUuid);
+    }
+
+    /**
      * Brings the order's status in line with the certificate requested for it and counts the transition against its
      * account. Both happen under the order lock, so two requests polling the same order record one transition between
      * them rather than each counting the one it observed.
