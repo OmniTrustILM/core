@@ -608,7 +608,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         // Counted in the database: a write of the entity here would make every listing a write that conflicts with
         // an administrator's change of the account.
-        int invalidatedOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
+        int invalidatedOrders = acmeChallengeWriter.invalidateExpiredOrders(acmeAccount.getUuid());
         acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), invalidatedOrders);
 
         logger.debug("Request to list Orders for the Account with ID: {}", accountId);
@@ -1260,12 +1260,13 @@ public class AcmeServiceImpl implements AcmeExternalService {
     private void deactivateOrders(AcmeAccount acmeAccount) {
         int closed = 0;
         // The orders are taken in a fixed order. Each lock is held until this request commits, so two
-        // deactivations of one account walking them in different orders would each hold the order the other
-        // waits for.
+        // deactivations of one account, or a deactivation and the expiry of its orders, walking them in different
+        // orders would each hold the order the other waits for. The canonical text of a UUID sorts as PostgreSQL
+        // sorts the uuid type, which the expiry locks in; UUID.compareTo compares signed halves and does not.
         List<AcmeOrder> orders = acmeAccount
                 .getOrders()
                 .stream()
-                .sorted(Comparator.comparing(AcmeOrder::getUuid))
+                .sorted(Comparator.comparing(order -> order.getUuid().toString()))
                 .toList();
         for (AcmeOrder order : orders) {
             if (acmeChallengeWriter.deactivateOrder(order.getUuid())) {

@@ -13,7 +13,6 @@ import com.otilm.api.model.core.scheduler.PaginationRequestDto;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeAccount_;
 import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
-import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
@@ -27,7 +26,6 @@ import com.otilm.core.service.writer.AcmeChallengeWriter;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
-import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,7 +42,6 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     private static final Logger logger = LoggerFactory.getLogger(AcmeAccountServiceImpl.class);
 
     private AcmeAccountRepository acmeAccountRepository;
-    private AcmeOrderRepository acmeOrderRepository;
     private AuthorizationEnforcer authorizationEnforcer;
     private AcmeChallengeWriter acmeChallengeWriter;
 
@@ -64,11 +61,6 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     @Autowired
     public void setAcmeChallengeWriter(AcmeChallengeWriter acmeChallengeWriter) {
         this.acmeChallengeWriter = acmeChallengeWriter;
-    }
-
-    @Autowired
-    public void setAcmeOrderRepository(AcmeOrderRepository acmeOrderRepository) {
-        this.acmeOrderRepository = acmeOrderRepository;
     }
 
     @Override
@@ -176,7 +168,7 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
 
         // Counted in the database, so that viewing the account does not write it and conflict with a concurrent
         // change; the refresh brings the new count into the copy read above.
-        int invalidatedExpiredOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
+        int invalidatedExpiredOrders = acmeChallengeWriter.invalidateExpiredOrders(acmeAccount.getUuid());
         if (invalidatedExpiredOrders > 0) {
             acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), invalidatedExpiredOrders);
             entityManager.refresh(acmeAccount);

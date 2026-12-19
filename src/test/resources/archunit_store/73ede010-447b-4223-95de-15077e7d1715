@@ -4,10 +4,8 @@ com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeConten
 com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.removeConnectorByConnectorUuid() from outside ..service.writer..
 com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeDefinitionRepository.removeConnectorByTypeAndConnectorUuid() from outside ..service.writer..
 com.otilm.core.events.handlers.CertificateUploadedEventHandler calls @Modifying TriggerHistoryRepository.updateObjectUuidAndObjectResource() from outside ..service.writer..
-com.otilm.core.service.acme.impl.AcmeServiceImpl calls @Modifying AcmeOrderRepository.invalidateExpiredOrders() from outside ..service.writer..
 com.otilm.core.service.handler.CertificateHandler calls @Modifying X509CertificateRepository.setAltKeyUuidAndHybridCertificate() from outside ..service.writer..
 com.otilm.core.service.handler.CertificateHandler calls @Modifying CertificateRepository.setKeyUuid() from outside ..service.writer..
-com.otilm.core.service.impl.AcmeAccountServiceImpl calls @Modifying AcmeOrderRepository.invalidateExpiredOrders() from outside ..service.writer..
 com.otilm.core.service.impl.AcmeProfileServiceImpl calls @Modifying AcmeAccountRepository.updateRaProfileForDefaultAccounts() from outside ..service.writer..
 com.otilm.core.service.impl.AcmeProfileServiceImpl calls @Modifying AcmeAccountRepository.updateRaProfileForDefaultAccounts() from outside ..service.writer..
 com.otilm.core.service.impl.ActionServiceImpl calls @Modifying ExecutionItemRepository.deleteByExecution() from outside ..service.writer..
