@@ -13,7 +13,6 @@ import com.otilm.api.model.core.scheduler.PaginationRequestDto;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeAccount_;
 import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
-import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
@@ -43,7 +42,6 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     private static final Logger logger = LoggerFactory.getLogger(AcmeAccountServiceImpl.class);
 
     private AcmeAccountRepository acmeAccountRepository;
-    private AcmeOrderRepository acmeOrderRepository;
     private AuthorizationEnforcer authorizationEnforcer;
     private AcmeChallengeWriter acmeChallengeWriter;
 
@@ -63,11 +61,6 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     @Autowired
     public void setAcmeChallengeWriter(AcmeChallengeWriter acmeChallengeWriter) {
         this.acmeChallengeWriter = acmeChallengeWriter;
-    }
-
-    @Autowired
-    public void setAcmeOrderRepository(AcmeOrderRepository acmeOrderRepository) {
-        this.acmeOrderRepository = acmeOrderRepository;
     }
 
     @Override
