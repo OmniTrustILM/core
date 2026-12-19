@@ -1092,8 +1092,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         if (!isRaProfileBased && acmeProfile.getRaProfile() == null) {
             logger.error("RA Profile is not associated for the ACME Profile: {}", acmeProfile);
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
-                    "RA Profile is not associated for the selected ACME profile");
+            throw noRaProfileOfTheAcmeProfile();
         }
         if (oldAccount == null) {
             if (accountRequest.isOnlyReturnExisting()) {
@@ -1144,6 +1143,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
                     .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                             "The ACME Profile no longer exists"));
             requireBindingStillAccepted(locked, eabSecretUuid);
+            bindToTheRaProfileAsItStands(account, locked);
             acmeAccountRepository.save(account);
             transactionManager.commit(transaction);
         } catch (RuntimeException | AcmeProblemDocumentException e) {
@@ -1173,6 +1173,40 @@ public class AcmeServiceImpl implements AcmeExternalService {
     private static int orderValidity(AcmeProfile profile) {
         Integer validity = profile.getValidity();
         return validity == null ? AcmeConstants.DEFAULT_ORDER_VALIDITY : validity;
+    }
+
+    /**
+     * A default account takes the RA profile the locked row names: an administrator who switched it meanwhile has
+     * already moved the stored default accounts, and this one would otherwise keep the RA profile read before. An
+     * account of an RA profile URL keeps that RA profile only while it still belongs to this ACME profile, as every
+     * later request through that URL requires.
+     */
+    private void bindToTheRaProfileAsItStands(AcmeAccount account, AcmeProfile locked)
+            throws AcmeProblemDocumentException {
+        if (account.isDefaultRaProfile()) {
+            if (locked.getRaProfile() == null) {
+                logger
+                        .info("ACME profile '{}': RA Profile removed while the account was being created",
+                                locked.getName());
+                throw noRaProfileOfTheAcmeProfile();
+            }
+            account.setRaProfile(locked.getRaProfile());
+        } else if (!raProfileRepository.existsByUuidAndAcmeProfileUuid(account.getRaProfileUuid(), locked.getUuid())) {
+            logger
+                    .info("ACME profile '{}': RA Profile left the ACME profile while the account was being created",
+                            locked.getName());
+            throw acmeProfileNotAssociatedWithTheRaProfile();
+        }
+    }
+
+    private static AcmeProblemDocumentException noRaProfileOfTheAcmeProfile() {
+        return new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                "RA Profile is not associated for the selected ACME profile");
+    }
+
+    private static AcmeProblemDocumentException acmeProfileNotAssociatedWithTheRaProfile() {
+        return new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                "ACME Profile is not associated with the RA Profile");
     }
 
     /** The profile as the locked row has it, not as it was when the binding was verified. */
@@ -1857,8 +1891,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
                 .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                         "Given RA Profile in the request URL is not found"));
         if (raProfile.getAcmeProfile() == null) {
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
-                    "ACME Profile is not associated with the RA Profile");
+            throw acmeProfileNotAssociatedWithTheRaProfile();
         }
         if (!raProfile.getEnabled()) {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
