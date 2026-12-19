@@ -299,20 +299,34 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void changesTheContactAndNewOrderSettings_whenTheEditGivesThem() throws Exception {
+    void requiresContact_whenTheEditAsksForIt() throws Exception {
         // given
         AcmeProfileRequestDto create = new AcmeProfileRequestDto();
-        create.setName("contactAndNewOrdersChanged");
+        create.setName("contactRequired");
         AcmeProfileDto created = acmeProfileService.createAcmeProfile(create);
         AcmeProfileEditRequestDto edit = new AcmeProfileEditRequestDto();
         edit.setRequireContact(true);
-        edit.setTermsOfServiceChangeDisable(true);
 
         // when
         AcmeProfileDto edited = acmeProfileService.editAcmeProfile(SecuredUUID.fromString(created.getUuid()), edit);
 
         // then
         assertThat(edited.getRequireContact()).isTrue();
+    }
+
+    @Test
+    void disablesNewOrdersOnTermsChange_whenTheEditAsksForIt() throws Exception {
+        // given
+        AcmeProfileRequestDto create = new AcmeProfileRequestDto();
+        create.setName("newOrdersDisabledOnTermsChange");
+        AcmeProfileDto created = acmeProfileService.createAcmeProfile(create);
+        AcmeProfileEditRequestDto edit = new AcmeProfileEditRequestDto();
+        edit.setTermsOfServiceChangeDisable(true);
+
+        // when
+        AcmeProfileDto edited = acmeProfileService.editAcmeProfile(SecuredUUID.fromString(created.getUuid()), edit);
+
+        // then
         assertThat(edited.getTermsOfServiceChangeDisable()).isTrue();
     }
 

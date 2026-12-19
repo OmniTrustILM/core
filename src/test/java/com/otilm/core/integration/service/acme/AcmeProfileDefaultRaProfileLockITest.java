@@ -33,6 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.concurrent.DelegatingSecurityContextRunnable;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -80,7 +81,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
     @Test
     void leavesTheProfileAndItsDefaultAccountsOnOneRaProfile_whenAnUnchangedSaveRacesASwitch() throws Exception {
         // given
-        acmeAccountRepository.save(defaultAccountOf(defaultRaProfile));
+        acmeAccountRepository.save(createDefaultAccount(defaultRaProfile));
         UUID switchedToRaProfileUuid = saveRaProfile("switchedToRaProfile").getUuid();
         Runnable switchDefaultRaProfile = () -> {
             jdbcTemplate
@@ -97,7 +98,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
 
         // then
         saved.get(30, TimeUnit.SECONDS);
-        assertThat(storedDefaultAccountRaProfileUuid()).isEqualTo(storedProfileRaProfileUuid());
+        assertThat(readStoredDefaultAccountRaProfileUuid()).isEqualTo(readStoredProfileRaProfileUuid());
     }
 
     @Test
@@ -106,7 +107,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
         attachAuthorityToTheDefaultRaProfile();
         Runnable createDefaultAccountUnderProfileLock = () -> {
             acmeProfileRepository.findAndLockByUuid(acmeProfile.getUuid());
-            acmeAccountRepository.saveAndFlush(defaultAccountOf(defaultRaProfile));
+            acmeAccountRepository.saveAndFlush(createDefaultAccount(defaultRaProfile));
         };
 
         // when
@@ -120,7 +121,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
                 .rootCause()
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Cannot remove the RA Profile");
-        assertThat(storedProfileRaProfileUuid()).isEqualTo(defaultRaProfile.getUuid());
+        assertThat(readStoredProfileRaProfileUuid()).isEqualTo(defaultRaProfile.getUuid());
     }
 
     @Test
@@ -154,8 +155,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
 
     /** The edit clears the data attributes the profile kept for the connector of the RA profile it removes. */
     private void attachAuthorityToTheDefaultRaProfile() {
-        Connector connector = new Connector();
-        connector.setVersion(ConnectorVersion.V1);
+        Connector connector = aConnector().withGeneratedUuid().withVersion(ConnectorVersion.V1).build();
         connectorRepository.save(connector);
         AuthorityInstanceReference authority = new AuthorityInstanceReference();
         authority.setConnectorUuid(connector.getUuid());
@@ -164,7 +164,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
         raProfileRepository.save(defaultRaProfile);
     }
 
-    private AcmeAccount defaultAccountOf(RaProfile raProfile) {
+    private AcmeAccount createDefaultAccount(RaProfile raProfile) {
         AcmeAccount account = new AcmeAccount();
         account.setAccountId("defaultAccount");
         account.setStatus(AccountStatus.VALID);
@@ -210,13 +210,13 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
         return comment;
     }
 
-    private UUID storedProfileRaProfileUuid() {
+    private UUID readStoredProfileRaProfileUuid() {
         return jdbcTemplate
                 .queryForObject("SELECT ra_profile_uuid FROM acme_profile WHERE uuid = ?", UUID.class,
                         acmeProfile.getUuid());
     }
 
-    private UUID storedDefaultAccountRaProfileUuid() {
+    private UUID readStoredDefaultAccountRaProfileUuid() {
         return jdbcTemplate
                 .queryForObject("SELECT ra_profile_uuid FROM acme_account WHERE acme_profile_uuid = ?", UUID.class,
                         acmeProfile.getUuid());
