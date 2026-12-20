@@ -95,6 +95,8 @@ import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.ValidatorUtil;
 import com.otilm.core.util.X509ObjectToString;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.X509Certificate;
@@ -117,6 +119,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import static com.otilm.core.cbom.ingest.CbomAssetIngestService.DATABASE_UUID_ORDER;
+
 @Service(Resource.Codes.RA_PROFILE)
 @Transactional
 public class RaProfileServiceImpl implements RaProfileExternalService, RaProfileInternalService {
@@ -126,6 +130,9 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     private static final ObjectMapper ATTRIBUTE_SERIALIZER = ObjectMapperFactory.attributeContent();
 
     private static final String AUTHORITY_REF_PROPERTY = "authorityInstanceReferenceUuid";
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     private RaProfileRepository raProfileRepository;
     private AuthorityInstanceReferenceRepository authorityInstanceReferenceRepository;
@@ -470,7 +477,16 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.DELETE)
     public void bulkDeleteRaProfile(List<SecuredUUID> uuids) {
         // UUID order, as the compliance profile associate takes them, so their per-object locks cannot deadlock
-        List<SecuredUUID> orderedUuids = uuids.stream().sorted(Comparator.comparing(SecuredUUID::getValue)).toList();
+        // PostgreSQL's order, as the profile locks below and the compliance profile associate's per-object locks take
+        List<SecuredUUID> orderedUuids = uuids
+                .stream()
+                .sorted(Comparator.comparing(SecuredUUID::getValue, DATABASE_UUID_ORDER))
+                .toList();
+        // The profiles defaulting to a target, locked in UUID order before the first target is deleted: the per-item
+        // delete clears them only at its own item, so without this the bulk reaches a profile after deleting earlier
+        // rows — while the bulk delete of ACME profiles locks its profiles before the RA profile rows it clears, and
+        // the two deadlocks.
+        acmeProfileRepository.findWithLockByRaProfileUuidIn(orderedUuids.stream().map(SecuredUUID::getValue).toList());
         for (SecuredUUID uuid : orderedUuids) {
             try {
                 deleteRaProfile(uuid);
@@ -568,6 +584,8 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
+        acmeProfile = lockedAcmeProfile(acmeProfile)
+                .orElseThrow(() -> new NotFoundException(AcmeProfile.class, acmeProfileUuid));
         requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
@@ -1206,6 +1224,13 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                 .orElseThrow(() -> new NotFoundException(RaProfile.class, uuid));
         requireNotEstDefault(raProfile);
         List<AcmeProfile> acmeProfiles = acmeProfileRepository.findByRaProfile(raProfile);
+        // The defaults are locked first, in PostgreSQL's uuid order: the clear below flushes in the order the list
+        // was read, while the bulk delete of ACME profiles locks profiles in the order of their uuid column.
+        acmeProfiles
+                .stream()
+                .map(AcmeProfile::getUuid)
+                .sorted(DATABASE_UUID_ORDER)
+                .forEach(acmeProfileRepository::findAndLockByUuid);
         for (AcmeProfile acmeProfile : acmeProfiles) {
             acmeProfile.setRaProfile(null);
             acmeProfile.setRaProfileUuid(null);
@@ -1337,6 +1362,19 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     private void requireSameAttributesUnderLock(RaProfile raProfile, UUID connectorUuid, String checkedAttributes) {
         raProfileRepository.findWithLockByUuid(raProfile.getUuid());
         requireSameAttributes(raProfile, connectorUuid, checkedAttributes);
+    }
+
+    /**
+     * The ACME profile re-read under its row lock, taken before the RA profile row is locked: the bulk delete of ACME
+     * profiles locks its targets before the RA profile rows it clears from them, so an activation that pointed at the
+     * RA profile first would hold that row while waiting for the delete behind it — the pair deadlocks. The copy read
+     * before is detached first: a locked read would otherwise hand back that same instance as it was then. Empty when
+     * the profile was deleted meanwhile.
+     */
+    private Optional<AcmeProfile> lockedAcmeProfile(AcmeProfile acmeProfile) {
+        UUID acmeProfileUuid = acmeProfile.getUuid();
+        entityManager.detach(acmeProfile);
+        return acmeProfileRepository.findAndLockByUuid(acmeProfileUuid);
     }
 
     private void requireSameAttributes(RaProfile raProfile, UUID connectorUuid, String checkedAttributes) {

@@ -32,6 +32,7 @@ import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.entity.acme.AcmeProfile_;
 import com.otilm.core.dao.repository.AcmeProfileRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
+import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.SecretRepository;
 import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
 import com.otilm.core.model.auth.ResourceAction;
@@ -53,6 +54,7 @@ import com.otilm.core.util.ValidatorUtil;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -65,6 +67,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.otilm.core.cbom.ingest.CbomAssetIngestService.DATABASE_UUID_ORDER;
+
 @Service(Resource.Codes.ACME_PROFILE)
 @Transactional
 public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeProfileInternalService {
@@ -75,6 +79,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     private EntityManager entityManager;
     private AcmeAccountRepository acmeAccountRepository;
     private RaProfileInternalService raProfileService;
+    private RaProfileRepository raProfileRepository;
     private AuthorityCertificateTypes authorityCertificateTypes;
     private ExtendedAttributeService extendedAttributeService;
     private AttributeEngine attributeEngine;
@@ -123,6 +128,11 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @Autowired
     public void setRaProfileService(RaProfileInternalService raProfileRepository) {
         this.raProfileService = raProfileRepository;
+    }
+
+    @Autowired
+    public void setRaProfileRepository(RaProfileRepository raProfileRepository) {
+        this.raProfileRepository = raProfileRepository;
     }
 
     @Autowired
@@ -599,6 +609,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.ENABLE)
     public void bulkEnableAcmeProfile(List<SecuredUUID> uuids) {
+        lockAllTargets(uuids);
         for (SecuredUUID uuid : uuids) {
             try {
                 AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
@@ -616,6 +627,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.ENABLE)
     public void bulkDisableAcmeProfile(List<SecuredUUID> uuids) {
+        lockAllTargets(uuids);
         for (SecuredUUID uuid : uuids) {
             try {
                 AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
@@ -634,6 +646,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.DELETE)
     public List<BulkActionMessageDto> bulkDeleteAcmeProfile(List<SecuredUUID> uuids) {
         List<BulkActionMessageDto> messages = new ArrayList<>();
+        lockAllTargets(uuids);
         for (SecuredUUID uuid : uuids) {
             AcmeProfile acmeProfile = null;
             try {
@@ -665,6 +678,11 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.DELETE)
     public List<BulkActionMessageDto> bulkForceRemoveACMEProfiles(List<SecuredUUID> uuids) {
         List<BulkActionMessageDto> messages = new ArrayList<>();
+        lockAllTargets(uuids);
+        // The RA profiles that point at a target, locked in UUID order before any of them is cleared: the loop below
+        // would reach them in its own order, through the update order of the flush, while the bulk delete of RA
+        // profiles deletes these rows in the database's UUID order.
+        raProfileRepository.findWithLockByAcmeProfileUuidIn(uuids.stream().map(SecuredUUID::getValue).toList());
         for (SecuredUUID uuid : uuids) {
             AcmeProfile acmeProfile = null;
             try {
@@ -690,6 +708,22 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
             }
         }
         return messages;
+    }
+
+    /**
+     * Row-lock every profile the bulk call changes, in UUID order, before any of them is changed. The loop flushes a
+     * change to one profile while it reads the next, so without this the loop takes the profile row locks in the
+     * request's order: two bulk calls with overlapping targets would then lock in opposite orders and PostgreSQL would
+     * abort one of them, and a delete would hold a profile lock behind the RA profile rows it clears next — while an
+     * activation that points at one of those rows waits for that same profile. One fixed order removes both cycles. A
+     * target already deleted locks nothing here; the loop reports it per item as before.
+     */
+    private void lockAllTargets(List<SecuredUUID> uuids) {
+        // PostgreSQL's order, as a query that locks several profiles at once orders by its uuid column
+        uuids
+                .stream()
+                .sorted(Comparator.comparing(SecuredUUID::getValue, DATABASE_UUID_ORDER))
+                .forEach(uuid -> acmeProfileRepository.findAndLockByUuid(uuid.getValue()));
     }
 
     @Override

@@ -68,6 +68,7 @@ com/otilm/core/integration/service/VaultInstanceServiceITest.java
 com/otilm/core/integration/service/acme/AcmeNewAccountRaProfileITest.java
 com/otilm/core/integration/service/acme/AcmeOrderLockOrderITest.java
 com/otilm/core/integration/service/acme/AcmeProfileDefaultRaProfileLockITest.java
+com/otilm/core/integration/service/acme/AcmeProfileDeleteActivationLockITest.java
 com/otilm/core/integration/service/cmp/message/handler/CertConfirmMessageHandlerITest.java
 com/otilm/core/integration/service/cmp/message/handler/CmpRegistrationEnrolmentITest.java
 com/otilm/core/integration/service/cmp/message/handler/CrmfIrCrRequestAttributeValidationITest.java

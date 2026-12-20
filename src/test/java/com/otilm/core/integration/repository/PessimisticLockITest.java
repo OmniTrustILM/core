@@ -3,7 +3,9 @@ package com.otilm.core.integration.repository;
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.entity.est.EstProfile;
+import com.otilm.core.dao.repository.AcmeProfileRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.CvcCertificateRepository;
@@ -49,7 +51,8 @@ public class PessimisticLockITest extends BaseSpringBootTest {
                     "X509CertificateRepository#findAndLockWithAssociationsByUuid",
                     "CvcCertificateRepository#findAndLockWithAssociationsByUuid",
                     "CryptographicKeyRepository#findForUpdateByUuid", "RaProfileRepository#findWithLockByUuid",
-                    "RaProfileRepository#findWithLockByEstProfileUuid");
+                    "RaProfileRepository#findWithLockByEstProfileUuid",
+                    "RaProfileRepository#findWithLockByAcmeProfileUuidIn");
 
     /** PostgreSQL's SQLSTATE for a NOWAIT lock request on a row another transaction holds. */
     private static final String LOCK_NOT_AVAILABLE = "55P03";
@@ -77,6 +80,9 @@ public class PessimisticLockITest extends BaseSpringBootTest {
 
     @Autowired
     private EstProfileRepository estProfileRepository;
+
+    @Autowired
+    private AcmeProfileRepository acmeProfileRepository;
 
     @Autowired
     private PlatformTransactionManager transactionManager;
@@ -164,6 +170,25 @@ public class PessimisticLockITest extends BaseSpringBootTest {
         // when
         Runnable findRaProfilesWithLock = () -> assertThat(
                 raProfileRepository.findWithLockByEstProfileUuid(estProfileUuid)).hasSize(1);
+
+        // then
+        assertRowLockedWhile("ra_profile", activatedRaProfileUuid, findRaProfilesWithLock);
+    }
+
+    @Test
+    void locksRaProfileRows_whenTheyAreFoundByAcmeProfile() {
+        // given
+        AcmeProfile acmeProfile = new AcmeProfile();
+        acmeProfile.setName("pessimistic-lock-acme-profile");
+        acmeProfile.setEnabled(true);
+        UUID acmeProfileUuid = acmeProfileRepository.save(acmeProfile).getUuid();
+        RaProfile activatedRaProfile = new RaProfile();
+        activatedRaProfile.setAcmeProfile(acmeProfile);
+        UUID activatedRaProfileUuid = raProfileRepository.save(activatedRaProfile).getUuid();
+
+        // when
+        Runnable findRaProfilesWithLock = () -> assertThat(
+                raProfileRepository.findWithLockByAcmeProfileUuidIn(List.of(acmeProfileUuid))).hasSize(1);
 
         // then
         assertRowLockedWhile("ra_profile", activatedRaProfileUuid, findRaProfilesWithLock);

@@ -38,4 +38,13 @@ public interface AcmeProfileRepository extends SecurityFilterRepository<AcmeProf
     @Query(value = "SELECT p.* FROM {h-schema}acme_profile p WHERE :secretUuid = ANY(p.eab_secret_uuids)",
             nativeQuery = true)
     List<AcmeProfile> findByEabSecretUuid(@Param("secretUuid") UUID secretUuid);
+
+    /**
+     * The profiles that have one of the given RA Profiles as their default, each under a row lock taken in UUID order,
+     * for a delete of those RA Profiles: it clears these profiles before deleting the rows, and the bulk delete of ACME
+     * profiles locks its profiles before the RA profile rows, so both must take the two kinds in the same order.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM AcmeProfile p WHERE p.raProfileUuid IN :raProfileUuids ORDER BY p.uuid")
+    List<AcmeProfile> findWithLockByRaProfileUuidIn(@Param("raProfileUuids") List<UUID> raProfileUuids);
 }

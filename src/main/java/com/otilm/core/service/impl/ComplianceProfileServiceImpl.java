@@ -59,6 +59,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.otilm.core.cbom.ingest.CbomAssetIngestService.DATABASE_UUID_ORDER;
+
 @Service("complianceProfileServiceV1")
 @Transactional
 public class ComplianceProfileServiceImpl
@@ -542,7 +544,12 @@ public class ComplianceProfileServiceImpl
     @Transactional(rollbackFor = Exception.class)
     public void associateProfile(SecuredUUID uuid, RaProfileAssociationRequestDto raProfiles)
             throws NotFoundException, AlreadyExistException {
-        List<UUID> raProfileUuids = raProfiles.getRaProfileUuids().stream().map(UUID::fromString).sorted().toList();
+        List<UUID> raProfileUuids = raProfiles
+                .getRaProfileUuids()
+                .stream()
+                .map(UUID::fromString)
+                .sorted(DATABASE_UUID_ORDER)
+                .toList();
         for (UUID raProfileUuid : raProfileUuids) {
             complianceProfileServiceV2.associateComplianceProfile(uuid, Resource.RA_PROFILE, raProfileUuid);
         }

@@ -71,6 +71,15 @@ public interface RaProfileRepository extends SecurityFilterRepository<RaProfile,
 
     List<RaProfile> findAllByAcmeProfileUuid(UUID acmeProfileUuid);
 
+    /**
+     * The RA Profiles that use one of the given ACME Profiles, each under a row lock taken in UUID order, for a bulk
+     * delete of those ACME Profiles: it clears these rows, and the bulk delete of RA Profiles deletes them in this
+     * order too, so the two cannot lock the rows in opposite orders.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM RaProfile p WHERE p.acmeProfileUuid IN :acmeProfileUuids ORDER BY p.uuid")
+    List<RaProfile> findWithLockByAcmeProfileUuidIn(@Param("acmeProfileUuids") List<UUID> acmeProfileUuids);
+
     List<RaProfile> findAllByScepProfileUuid(UUID scepProfileUuid);
 
     List<RaProfile> findAllByCmpProfileUuid(UUID cmpProfileUuid);
