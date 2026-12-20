@@ -55,7 +55,9 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -646,12 +648,31 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.DELETE)
     public List<BulkActionMessageDto> bulkDeleteAcmeProfile(List<SecuredUUID> uuids) {
         List<BulkActionMessageDto> messages = new ArrayList<>();
-        lockAllTargets(uuids);
+        // The dependent-profile lists are resolved before any lock is taken: the list is a remotely authorized RA
+        // profile read, and the locks below must not be held across remote authorization calls.
+        Map<UUID, SecuredList<RaProfile>> dependenciesByTarget = new LinkedHashMap<>();
         for (SecuredUUID uuid : uuids) {
             AcmeProfile acmeProfile = null;
             try {
                 acmeProfile = getAcmeProfileEntity(uuid);
-                deleteAcmeProfile(acmeProfile);
+                dependenciesByTarget.put(uuid.getValue(), associatedRaProfiles(acmeProfile));
+            } catch (Exception e) {
+                logger.error(e.getMessage());
+                messages
+                        .add(BulkActionMessageDto
+                                .failure(uuid.toString(), acmeProfile != null ? acmeProfile.getName() : "", e,
+                                        "Delete failed"));
+            }
+        }
+        lockAllTargets(uuids);
+        for (SecuredUUID uuid : uuids) {
+            if (!dependenciesByTarget.containsKey(uuid.getValue())) {
+                continue; // reported above
+            }
+            AcmeProfile acmeProfile = null;
+            try {
+                acmeProfile = getAcmeProfileEntity(uuid);
+                deleteAcmeProfile(acmeProfile, dependenciesByTarget.get(uuid.getValue()));
             } catch (Exception e) {
                 logger.error(e.getMessage());
                 messages
@@ -678,27 +699,55 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.DELETE)
     public List<BulkActionMessageDto> bulkForceRemoveACMEProfiles(List<SecuredUUID> uuids) {
         List<BulkActionMessageDto> messages = new ArrayList<>();
+        // The associations are resolved and the clear authorized before any lock is taken: the list is a remotely
+        // authorized RA profile read and the clear a remotely authorized update, so the locks below must not be held
+        // across either of those calls.
+        Map<UUID, List<SecuredUUID>> associationsByTarget = new LinkedHashMap<>();
+        for (SecuredUUID uuid : uuids) {
+            AcmeProfile acmeProfile = null;
+            try {
+                acmeProfile = getAcmeProfileEntity(uuid);
+                List<SecuredUUID> associated = associatedRaProfiles(acmeProfile)
+                        .getAll()
+                        .stream()
+                        .map(UniquelyIdentifiedAndAudited::getSecuredUuid)
+                        .collect(Collectors.toList());
+                if (!associated.isEmpty()) {
+                    authorizationEnforcer.enforce(Resource.RA_PROFILE, ResourceAction.UPDATE, associated);
+                }
+                associationsByTarget.put(uuid.getValue(), associated);
+            } catch (Exception e) {
+                logger.warn(e.getMessage());
+                messages
+                        .add(BulkActionMessageDto
+                                .failure(uuid.toString(), acmeProfile != null ? acmeProfile.getName() : "", e,
+                                        "Delete failed"));
+            }
+        }
         lockAllTargets(uuids);
         // The RA profiles that point at a target, locked in UUID order before any of them is cleared: the loop below
         // would reach them in its own order, through the update order of the flush, while the bulk delete of RA
         // profiles deletes these rows in the database's UUID order.
         raProfileRepository.findWithLockByAcmeProfileUuidIn(uuids.stream().map(SecuredUUID::getValue).toList());
         for (SecuredUUID uuid : uuids) {
+            if (!associationsByTarget.containsKey(uuid.getValue())) {
+                continue; // reported above
+            }
             AcmeProfile acmeProfile = null;
             try {
                 acmeProfile = getAcmeProfileEntity(uuid);
-                SecuredList<RaProfile> raProfiles = raProfileService
-                        .listRaProfilesAssociatedWithAcmeProfile(acmeProfile.getUuid().toString(),
-                                SecurityFilter.create());
-                // acme profile only from allowed ones, but that would make the forbidden ra profiles point to
-                // nonexistent acme profile.
-                raProfileService
-                        .bulkRemoveAssociatedAcmeProfile(raProfiles
-                                .getAll()
+                // The clear and the dependency check are local work: the rows are locked above, and the update was
+                // authorized before the locks were taken.
+                List<RaProfile> associatedRows = raProfileRepository
+                        .findAllByUuidIn(associationsByTarget
+                                .get(uuid.getValue())
                                 .stream()
-                                .map(UniquelyIdentifiedAndAudited::getSecuredUuid)
+                                .map(SecuredUUID::getValue)
                                 .collect(Collectors.toList()));
-                deleteAcmeProfile(acmeProfile);
+                associatedRows.forEach(raProfile -> raProfile.setAcmeProfile(null));
+                raProfileRepository.saveAll(associatedRows);
+                requireNoDependentRaProfiles(raProfileRepository.findAllByAcmeProfileUuid(uuid.getValue()));
+                deleteUnderItsLock(acmeProfile);
             } catch (Exception e) {
                 logger.warn(e.getMessage());
                 messages
@@ -775,22 +824,35 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     }
 
     private void deleteAcmeProfile(AcmeProfile acmeProfile) {
-        SecuredList<RaProfile> raProfiles = raProfileService
+        deleteAcmeProfile(acmeProfile, associatedRaProfiles(acmeProfile));
+    }
+
+    private void deleteAcmeProfile(AcmeProfile acmeProfile, SecuredList<RaProfile> associatedRaProfiles) {
+        requireNoDependentRaProfiles(associatedRaProfiles.getAll());
+        deleteUnderItsLock(acmeProfile);
+    }
+
+    private SecuredList<RaProfile> associatedRaProfiles(AcmeProfile acmeProfile) {
+        return raProfileService
                 .listRaProfilesAssociatedWithAcmeProfile(acmeProfile.getUuid().toString(), SecurityFilter.create());
-        if (!raProfiles.isEmpty()) {
+    }
+
+    private void requireNoDependentRaProfiles(List<RaProfile> dependentRaProfiles) {
+        if (!dependentRaProfiles.isEmpty()) {
             throw new ValidationException(ValidationError
                     .create(String
-                            .format("Dependent RA Profiles (%d): %s", raProfiles.size(),
-                                    raProfiles
-                                            .getAllowed()
+                            .format("Dependent RA Profiles (%d): %s", dependentRaProfiles.size(),
+                                    dependentRaProfiles
                                             .stream()
                                             .map(RaProfile::getName)
                                             .collect(Collectors.joining(",")))));
-        } else {
-            Optional<AcmeProfile> locked = lockedAsItStands(acmeProfile);
-            if (locked.isPresent()) {
-                deleteWithItsContent(locked.get());
-            }
+        }
+    }
+
+    private void deleteUnderItsLock(AcmeProfile acmeProfile) {
+        Optional<AcmeProfile> locked = lockedAsItStands(acmeProfile);
+        if (locked.isPresent()) {
+            deleteWithItsContent(locked.get());
         }
     }
 

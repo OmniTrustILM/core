@@ -33,6 +33,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -166,6 +167,8 @@ class AcmeProfileDeleteActivationLockITest extends BaseSpringBootTest {
 
     @Test
     void waitsForTheAcmeProfileBeforeLockingTheRaProfileRow_whenTheActivationRacesAProfileLock() throws Exception {
+        // given — the authority's RA profile is not activated for any profile yet, and the profile the activation
+        // names exists
         // when — the activation waits for the held profile, and while it waits the RA profile row is locked without
         // waiting: it holds no RA profile row, because it locks the ACME profile before locking that row
         Future<RaProfileAcmeDetailResponseDto> activation = lockContention
@@ -188,13 +191,18 @@ class AcmeProfileDeleteActivationLockITest extends BaseSpringBootTest {
             responseGate.awaitHeld();
 
             // when — the bulk force delete removes the profile the activation named, and its connector keeps answering
-            List<BulkActionMessageDto> messages = acmeProfileService
-                    .bulkForceRemoveACMEProfiles(List.of(activated.getSecuredUuid(), deletedLast.getSecuredUuid()));
-            releaseConnector.countDown();
+            List<BulkActionMessageDto> messages;
+            try {
+                messages = acmeProfileService
+                        .bulkForceRemoveACMEProfiles(List.of(activated.getSecuredUuid(), deletedLast.getSecuredUuid()));
+            } finally {
+                releaseConnector.countDown();
+            }
+            ThrowingCallable awaitActivation = () -> activation.get(30, TimeUnit.SECONDS);
 
             // then — the delete was never blocked, and the activation fails cleanly when it learns its profile is gone
             assertThat(messages).isEmpty();
-            assertThatThrownBy(() -> activation.get(30, TimeUnit.SECONDS))
+            assertThatThrownBy(awaitActivation)
                     .isInstanceOf(ExecutionException.class)
                     .rootCause()
                     .isInstanceOf(NotFoundException.class);
