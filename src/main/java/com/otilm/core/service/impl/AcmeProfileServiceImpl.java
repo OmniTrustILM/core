@@ -54,6 +54,7 @@ import com.otilm.core.util.ValidatorUtil;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -672,7 +673,12 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
             AcmeProfile acmeProfile = null;
             try {
                 acmeProfile = getAcmeProfileEntity(uuid);
-                deleteAcmeProfile(acmeProfile, dependenciesByTarget.get(uuid.getValue()));
+                // The dependencies are re-queried under the locks: an association committed while this batch
+                // authorized an earlier target must refuse the item, not fail the delete on the foreign key.
+                List<RaProfile> currentDependents = raProfileRepository.findAllByAcmeProfileUuid(uuid.getValue());
+                requireNoDependentRaProfiles(currentDependents,
+                        dependenciesByTarget.get(uuid.getValue()).getAll().stream().map(RaProfile::getUuid).toList());
+                deleteUnderItsLock(acmeProfile);
             } catch (Exception e) {
                 logger.error(e.getMessage());
                 messages
@@ -736,17 +742,26 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
             AcmeProfile acmeProfile = null;
             try {
                 acmeProfile = getAcmeProfileEntity(uuid);
-                // The clear and the dependency check are local work: the rows are locked above, and the update was
-                // authorized before the locks were taken.
+                // The clear is local work on the rows the database predicate names now, intersected with the
+                // profiles authorized in preflight: a profile that moved to another target meanwhile keeps its new
+                // activation and stays unlocked here, and one that arrived after preflight is refused below instead
+                // of cleared or locked out of order.
+                Set<UUID> preauthorized = associationsByTarget
+                        .get(uuid.getValue())
+                        .stream()
+                        .map(SecuredUUID::getValue)
+                        .collect(Collectors.toSet());
+                List<RaProfile> currentDependents = raProfileRepository.findAllByAcmeProfileUuid(uuid.getValue());
                 List<RaProfile> associatedRows = raProfileRepository
-                        .findAllByUuidIn(associationsByTarget
-                                .get(uuid.getValue())
+                        .findAllByUuidIn(currentDependents
                                 .stream()
-                                .map(SecuredUUID::getValue)
+                                .map(RaProfile::getUuid)
+                                .filter(preauthorized::contains)
                                 .collect(Collectors.toList()));
                 associatedRows.forEach(raProfile -> raProfile.setAcmeProfile(null));
                 raProfileRepository.saveAll(associatedRows);
-                requireNoDependentRaProfiles(raProfileRepository.findAllByAcmeProfileUuid(uuid.getValue()));
+                requireNoDependentRaProfiles(raProfileRepository.findAllByAcmeProfileUuid(uuid.getValue()),
+                        preauthorized);
                 deleteUnderItsLock(acmeProfile);
             } catch (Exception e) {
                 logger.warn(e.getMessage());
@@ -828,7 +843,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     }
 
     private void deleteAcmeProfile(AcmeProfile acmeProfile, SecuredList<RaProfile> associatedRaProfiles) {
-        requireNoDependentRaProfiles(associatedRaProfiles.getAll());
+        requireNoDependentRaProfiles(associatedRaProfiles.getAll(),
+                associatedRaProfiles.getAll().stream().map(RaProfile::getUuid).toList());
         deleteUnderItsLock(acmeProfile);
     }
 
@@ -837,15 +853,17 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                 .listRaProfilesAssociatedWithAcmeProfile(acmeProfile.getUuid().toString(), SecurityFilter.create());
     }
 
-    private void requireNoDependentRaProfiles(List<RaProfile> dependentRaProfiles) {
-        if (!dependentRaProfiles.isEmpty()) {
+    private void requireNoDependentRaProfiles(List<RaProfile> allDependents, Collection<UUID> authorizedUuids) {
+        if (!allDependents.isEmpty()) {
+            // The count covers every dependent; the names only those the caller's listing scope authorizes, so a
+            // caller that may delete the profile but may not list some dependent learns neither its name.
+            String names = allDependents
+                    .stream()
+                    .filter(dependent -> authorizedUuids.contains(dependent.getUuid()))
+                    .map(RaProfile::getName)
+                    .collect(Collectors.joining(","));
             throw new ValidationException(ValidationError
-                    .create(String
-                            .format("Dependent RA Profiles (%d): %s", dependentRaProfiles.size(),
-                                    dependentRaProfiles
-                                            .stream()
-                                            .map(RaProfile::getName)
-                                            .collect(Collectors.joining(",")))));
+                    .create(String.format("Dependent RA Profiles (%d): %s", allDependents.size(), names)));
         }
     }
 

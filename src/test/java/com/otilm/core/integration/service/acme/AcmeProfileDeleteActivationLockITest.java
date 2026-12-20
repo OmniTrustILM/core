@@ -169,6 +169,7 @@ class AcmeProfileDeleteActivationLockITest extends BaseSpringBootTest {
     void waitsForTheAcmeProfileBeforeLockingTheRaProfileRow_whenTheActivationRacesAProfileLock() throws Exception {
         // given — the authority's RA profile is not activated for any profile yet, and the profile the activation
         // names exists
+
         // when — the activation waits for the held profile, and while it waits the RA profile row is locked without
         // waiting: it holds no RA profile row, because it locks the ACME profile before locking that row
         Future<RaProfileAcmeDetailResponseDto> activation = lockContention
