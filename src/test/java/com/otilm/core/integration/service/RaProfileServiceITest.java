@@ -90,6 +90,7 @@ import com.otilm.core.util.builders.ComplianceProfileFixtures;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -97,6 +98,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,9 +112,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.concurrent.DelegatingSecurityContextCallable;
 import org.springframework.security.concurrent.DelegatingSecurityContextExecutorService;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 class RaProfileServiceITest extends ApprovalProfileData {
@@ -875,6 +880,39 @@ class RaProfileServiceITest extends ApprovalProfileData {
                                 .getContent()).getFirst().getData());
     }
 
+    @Test
+    void refusesToActivateAcme_whenAForceDeleteRemovesTheAcmeProfileWhileTheActivationWaits() {
+        // given
+        stubAcmeActivationAttributes();
+        AcmeProfile deletedAcmeProfile = acmeProfileRepository.save(new AcmeProfile());
+        Runnable deleteTheAcmeProfile = () -> jdbcTemplate
+                .update("DELETE FROM acme_profile WHERE uuid = ?", deletedAcmeProfile.getUuid());
+        Runnable clearTheRaProfileAfterwards = () -> jdbcTemplate
+                .update("UPDATE ra_profile SET acme_profile_uuid = NULL WHERE uuid = ?", raProfile.getUuid());
+        ActivateAcmeForRaProfileRequestDto request = new ActivateAcmeForRaProfileRequestDto();
+        request.setIssueCertificateAttributes(List.of());
+        request.setRevokeCertificateAttributes(List.of());
+
+        // when
+        Future<RaProfileAcmeDetailResponseDto> activation = lockContention
+                .callBlockedBy(deleteTheAcmeProfile,
+                        propagateCurrentRequest(() -> raProfileService
+                                .activateAcmeForRaProfile(authorityInstanceReference.getSecuredParentUuid(),
+                                        raProfile.getSecuredUuid(), deletedAcmeProfile.getSecuredUuid(), request)),
+                        clearTheRaProfileAfterwards);
+        ThrowingCallable awaitActivation = () -> activation.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThatThrownBy(awaitActivation)
+                .isInstanceOf(ExecutionException.class)
+                .rootCause()
+                .isInstanceOf(NotFoundException.class);
+        assertThat(jdbcTemplate
+                .queryForObject("SELECT acme_profile_uuid FROM ra_profile WHERE uuid = ?", UUID.class,
+                        raProfile.getUuid()))
+                .isNull();
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("authorityScopedCalls")
     void testAuthorityScopedCall_refusesAnRaProfileUnderAnotherAuthority(String endpoint, AuthorityScopedCall call) {
@@ -1113,6 +1151,34 @@ class RaProfileServiceITest extends ApprovalProfileData {
         authority.setAuthorityInstanceUuid(authorityInstanceUuid);
         authority.setConnector(connector);
         return authorityInstanceReferenceRepository.save(authority);
+    }
+
+    private void stubAcmeActivationAttributes() {
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock
+                                .urlPathMatching(
+                                        "/v2/authorityProvider/authorities/[^/]+/certificates/(issue|revoke)/attributes/validate"))
+                        .willReturn(WireMock.okJson("true")));
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock
+                                .urlPathMatching(
+                                        "/v2/authorityProvider/authorities/[^/]+/certificates/(issue|revoke)/attributes"))
+                        .willReturn(WireMock.okJson("[]")));
+    }
+
+    /** As the caller, with the request the response links are built from. */
+    private static <T> Callable<T> propagateCurrentRequest(Callable<T> call) {
+        RequestAttributes request = RequestContextHolder.currentRequestAttributes();
+        return DelegatingSecurityContextCallable.create(() -> {
+            RequestContextHolder.setRequestAttributes(request);
+            try {
+                return call.call();
+            } finally {
+                RequestContextHolder.resetRequestAttributes();
+            }
+        }, SecurityContextHolder.getContext());
     }
 
     private RaProfile reloadedRaProfile() {
