@@ -95,7 +95,7 @@
 - | TspProfileBasicCredentialServiceImpl.deleteSecretsForProfile(UUID) | checks [SecretExternalService.checkOwnedSecretDeletion secrets:delete, SecretExternalService.deleteOwnedSecret secrets:delete] | reads [Resource.TSP_PROFILE_BASIC_CREDENTIAL]
 - | TspProfileServiceImpl.deleteInOwnTransaction(TspProfile) | checks [SigningProfileInternalService.listSigningProfilesAssociatedWithTsp tspProfiles:detail under signingProfiles:list] | reads [Resource.TSP_PROFILE]
 - | UpdateIntuneRevocationRequestsTask.performJob(ScheduledJobInfo, Object) | checks [ClientOperationInternalService.revokeCertificate raProfiles:detail under authorities:detail] | reads []
-- | UserManagementServiceImpl.updateUserInternal(String, UpdateUserRequestDto, String, String) | checks [CertificateInternalService.evaluatePermissionChain certificates:update, CertificateInternalService.getCertificateEntity certificates:detail, GroupExternalService.getGroup groups:detail] | reads [Resource.CERTIFICATE]
+- | UserManagementServiceImpl.updateUserInternal(UserDetailDto, UpdateUserRequestDto) | checks [CertificateInternalService.evaluatePermissionChain certificates:update, CertificateInternalService.getCertificateEntity certificates:detail] | reads [Resource.CERTIFICATE]
 acmeAccounts:detail under acmeProfiles:detail | AcmeAccountServiceImpl.getAcmeAccount(SecuredParentUUID, SecuredUUID) | checks [] | reads []
 acmeAccounts:detail | AcmeAccountServiceImpl.getResourceObjectExternal(SecuredUUID) | checks [enforcer.enforce] | reads [Resource.ACME_PROFILE, ResourceAction.DETAIL]
 acmeAccounts:enable under acmeProfiles:detail | AcmeAccountServiceImpl.disableAccount(SecuredParentUUID, SecuredUUID) | checks [] | reads []
