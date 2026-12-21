@@ -167,7 +167,9 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         CertificateResponseDto result = page(1, aPropertyFilter(FilterField.GROUP_NAME, condition, value));
 
         // then
-        assertThat(result.getCertificates()).extracting(CertificateDto::getCommonName).containsExactly("ungrouped");
+        assertThat(result.getCertificates())
+                .extracting(CertificateDto::getCommonName)
+                .containsExactly(ungrouped.getCommonName());
     }
 
     @Test
