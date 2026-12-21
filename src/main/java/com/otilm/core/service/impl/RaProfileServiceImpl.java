@@ -517,6 +517,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.UPDATE)
     public void checkUpdatePermissions(List<SecuredUUID> uuids) {
+        // The authorization annotation is the whole check; there is nothing to do once it passes.
     }
 
     @Override
@@ -555,7 +556,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate ACME protocol for RA profile without associated authority and its connector"));
         }
-        AcmeProfile acmeProfile = acmeProfileRepository
+        acmeProfileRepository
                 .findByUuid(acmeProfileUuid)
                 .orElseThrow(() -> new NotFoundException(AcmeProfile.class, acmeProfileUuid));
         UUID connectorUuid = raProfile.getAuthorityInstanceReference().getConnectorUuid();
@@ -564,7 +565,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
-        acmeProfile = lockAcmeProfileBeforeTheRaProfile(acmeProfileUuid);
+        AcmeProfile acmeProfile = lockAcmeProfileBeforeTheRaProfile(acmeProfileUuid);
         requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
