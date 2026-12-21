@@ -2,9 +2,10 @@ package com.otilm.core.logging;
 
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.instrumentation.spring.autoconfigure.OpenTelemetryAutoConfiguration;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -12,15 +13,19 @@ class OpenTelemetryStartupTest {
 
     @Test
     void startsSdk_whenDeclarativeConfigurationIsEnabled() {
-        // given
-        var runner = new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(OpenTelemetryAutoConfiguration.class))
-                .withPropertyValues("otel.file_format=1.2", "otel.disabled=false");
+        try (var context = new AnnotationConfigApplicationContext()) {
+            // given
+            var declarativeConfig = TestPropertyValues
+                    .of("otel.file_format=1.2", "otel.disabled=false", "otel.sdk.disabled=true");
+            declarativeConfig.applyTo(context);
+            context.register(OpenTelemetryAutoConfiguration.class);
 
-        // when
-        runner.run(context -> {
+            // when
+            context.refresh();
+            OpenTelemetry telemetry = context.getBean(OpenTelemetry.class);
+
             // then
-            assertThat(context).hasNotFailed().hasSingleBean(OpenTelemetry.class);
-        });
+            assertThat(telemetry).isInstanceOf(OpenTelemetrySdk.class);
+        }
     }
 }
