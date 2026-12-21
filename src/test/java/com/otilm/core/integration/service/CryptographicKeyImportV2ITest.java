@@ -18,7 +18,6 @@ import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
-import com.otilm.api.model.common.attribute.common.properties.DataAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
@@ -129,6 +128,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.concurrent.DelegatingSecurityContextCallable;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1615,20 +1616,13 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
     }
 
     private DataAttributeV3 storeKeyLabel(UUID keyUuid, String value) throws Exception {
-        DataAttributeV3 keyLabel = new DataAttributeV3();
-        keyLabel.setUuid(UUID.randomUUID().toString());
-        keyLabel.setName("keyLabel");
-        keyLabel.setType(AttributeType.DATA);
-        keyLabel.setContentType(AttributeContentType.STRING);
-        DataAttributeProperties properties = new DataAttributeProperties();
-        properties.setLabel("Key label");
-        keyLabel.setProperties(properties);
+        DataAttributeV3 keyLabel = aDataAttribute().withName("keyLabel").withLabel("Key label").build();
         attributeEngine.updateDataAttributeDefinitions(token.getConnectorUuid(), null, List.of(keyLabel));
-        RequestAttributeV3 content = new RequestAttributeV3();
-        content.setUuid(UUID.fromString(keyLabel.getUuid()));
-        content.setName(keyLabel.getName());
-        content.setContentType(AttributeContentType.STRING);
-        content.setContent(List.of(new StringAttributeContentV3(value)));
+        RequestAttribute content = aDataAttributeValue()
+                .withUuid(keyLabel.getUuid())
+                .withName(keyLabel.getName())
+                .withStringContent(value)
+                .build();
         attributeEngine
                 .updateObjectDataAttributesContent(ObjectAttributeContentInfo
                         .builder(Resource.CRYPTOGRAPHIC_KEY, keyUuid)

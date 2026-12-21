@@ -6,11 +6,12 @@ import com.otilm.api.model.common.attribute.common.properties.DataAttributePrope
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import java.util.UUID;
 
-/** Builds valid v3 data-attribute definitions for integration tests. */
+/** Builds valid v3 data-attribute definitions for integration tests, labelled with their name unless a label is set. */
 public final class DataAttributeV3Builder {
 
     private UUID uuid = UUID.randomUUID();
     private String name = "test-token-attribute";
+    private String label;
     private AttributeContentType contentType = AttributeContentType.STRING;
 
     public static DataAttributeV3Builder aDataAttribute() {
@@ -27,6 +28,11 @@ public final class DataAttributeV3Builder {
         return this;
     }
 
+    public DataAttributeV3Builder withLabel(String label) {
+        this.label = label;
+        return this;
+    }
+
     public DataAttributeV3Builder withContentType(AttributeContentType contentType) {
         this.contentType = contentType;
         return this;
@@ -39,7 +45,7 @@ public final class DataAttributeV3Builder {
         attribute.setType(AttributeType.DATA);
         attribute.setContentType(contentType);
         DataAttributeProperties properties = new DataAttributeProperties();
-        properties.setLabel(name);
+        properties.setLabel(label != null ? label : name);
         attribute.setProperties(properties);
         return attribute;
     }
