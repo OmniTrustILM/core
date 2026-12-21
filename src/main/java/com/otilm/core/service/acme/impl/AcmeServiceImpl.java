@@ -85,6 +85,7 @@ import com.otilm.core.service.acme.eab.AcmeEabVerifier;
 import com.otilm.core.service.acme.identifier.AcmeCsrIdentifiers;
 import com.otilm.core.service.acme.identifier.AcmeIdentifierPolicy;
 import com.otilm.core.service.acme.message.AcmeJwsRequest;
+import com.otilm.core.service.protocol.ProtocolRaProfileAttributes;
 import com.otilm.core.service.v2.ClientOperationInternalService;
 import com.otilm.core.service.writer.AcmeChallengeWriter;
 import com.otilm.core.service.writer.AcmeNonceWriter;
@@ -1578,7 +1579,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
     }
 
     private List<RequestAttribute> getClientOperationAttributes(boolean isRevoke, AcmeAccount acmeAccount,
-            boolean isRaProfileBased) {
+            boolean isRaProfileBased) throws AcmeProblemDocumentException {
         if (acmeAccount == null) {
             return List.of();
         }
@@ -1592,34 +1593,24 @@ public class AcmeServiceImpl implements AcmeExternalService {
             }
             return AttributeDefinitionUtils
                     .getClientAttributes(AttributeDefinitionUtils.deserialize(attributes, DataAttributeV2.class));
-        } else {
-            if (isRevoke) {
-                return attributeEngine
-                        .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
-                                .builder(com.otilm.api.model.core.auth.Resource.ACME_PROFILE,
-                                        acmeAccount.getAcmeProfile().getUuid())
-                                .connector(acmeAccount
-                                        .getAcmeProfile()
-                                        .getRaProfile()
-                                        .getAuthorityInstanceReference()
-                                        .getConnectorUuid())
-                                .operation(AttributeOperation.CERTIFICATE_REVOKE)
-                                .build());
-            } else {
-                return attributeEngine
-                        .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
-                                .builder(com.otilm.api.model.core.auth.Resource.ACME_PROFILE,
-                                        acmeAccount.getAcmeProfile().getUuid())
-                                .connector(acmeAccount
-                                        .getAcmeProfile()
-                                        .getRaProfile()
-                                        .getAuthorityInstanceReference()
-                                        .getConnectorUuid())
-                                .operation(AttributeOperation.CERTIFICATE_ISSUE)
-                                .build());
-            }
         }
-
+        UUID connectorUuid = ProtocolRaProfileAttributes.connectorUuid(acmeAccount.getAcmeProfile().getRaProfile());
+        if (connectorUuid == null) {
+            if (isRevoke) {
+                // The overrides are optional, and the certificate is revoked through its own RA Profile.
+                return List.of();
+            }
+            throw new AcmeProblemDocumentException(HttpStatus.INTERNAL_SERVER_ERROR, Problem.SERVER_INTERNAL,
+                    "RA Profile of the ACME Profile does not have an authority with a connector");
+        }
+        return attributeEngine
+                .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(com.otilm.api.model.core.auth.Resource.ACME_PROFILE,
+                                acmeAccount.getAcmeProfile().getUuid())
+                        .connector(connectorUuid)
+                        .operation(
+                                isRevoke ? AttributeOperation.CERTIFICATE_REVOKE : AttributeOperation.CERTIFICATE_ISSUE)
+                        .build());
     }
 
     /**

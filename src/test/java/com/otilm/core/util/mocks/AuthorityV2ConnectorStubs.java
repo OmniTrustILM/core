@@ -3,9 +3,12 @@ package com.otilm.core.util.mocks;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.otilm.api.model.common.attribute.common.BaseAttribute;
+import com.otilm.core.util.AttributeDefinitionUtils;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
+import java.util.List;
 
 /**
  * The answers of a v2 authority provider connector that issues and renews at once. They are stubbed on a WireMock
@@ -20,6 +23,8 @@ public final class AuthorityV2ConnectorStubs {
 
     /** The path that a renewal or a rekey is sent to, for a test that counts them. */
     public static final String RENEW_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/renew";
+
+    private static final String REVOKE_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/revoke";
 
     private final WireMockServer server;
 
@@ -112,6 +117,36 @@ public final class AuthorityV2ConnectorStubs {
                 .stubFor(WireMock
                         .post(WireMock.urlPathMatching(ISSUE_PATH + "/attributes/validate"))
                         .willReturn(WireMock.jsonResponse("{\"message\": \"the authority is unavailable\"}", 500)));
+        return this;
+    }
+
+    /**
+     * Answers what {@code ExtendedAttributeServiceImpl.mergeAndValidateIssueAttributes} asks the authority when a
+     * protocol profile is saved with a default RA Profile: the authority accepts the issue attributes of the request
+     * and defines the given ones.
+     */
+    public AuthorityV2ConnectorStubs stubIssueAttributes(BaseAttribute... definitions) {
+        return stubAttributes(ISSUE_PATH, definitions);
+    }
+
+    /**
+     * Answers what {@code ExtendedAttributeServiceImpl.mergeAndValidateRevokeAttributes} asks the authority when a
+     * protocol profile is saved with a default RA Profile: the authority accepts the revoke attributes of the request
+     * and defines the given ones.
+     */
+    public AuthorityV2ConnectorStubs stubRevokeAttributes(BaseAttribute... definitions) {
+        return stubAttributes(REVOKE_PATH, definitions);
+    }
+
+    private AuthorityV2ConnectorStubs stubAttributes(String operationPath, BaseAttribute... definitions) {
+        server
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching(operationPath + "/attributes/validate"))
+                        .willReturn(WireMock.okJson("true")));
+        server
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching(operationPath + "/attributes"))
+                        .willReturn(WireMock.okJson(AttributeDefinitionUtils.serialize(List.of(definitions)))));
         return this;
     }
 

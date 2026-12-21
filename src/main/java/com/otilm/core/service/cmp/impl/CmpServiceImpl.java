@@ -46,6 +46,7 @@ import com.otilm.core.service.cmp.message.validator.impl.HeaderValidator;
 import com.otilm.core.service.cmp.message.validator.impl.ProtectionValidator;
 import com.otilm.core.service.cmp.registration.CmpRegistrationResolver;
 import com.otilm.core.service.cmp.registration.CmpTransactionNotBoundException;
+import com.otilm.core.service.protocol.ProtocolRaProfileAttributes;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.CertificateEligibilityUtil;
 import com.otilm.core.util.CertificateUtil;
@@ -53,6 +54,7 @@ import java.io.IOException;
 import java.security.cert.CertificateException;
 import java.util.Base64;
 import java.util.List;
+import java.util.UUID;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.cmp.PKIBody;
 import org.bouncycastle.asn1.cmp.PKIFailureInfo;
@@ -477,19 +479,21 @@ public class CmpServiceImpl implements CmpExternalService {
                     .putLogResourceInfo(Resource.CMP_PROFILE, true, cmpProfile.getUuid().toString(),
                             cmpProfile.getName());
             raProfile = cmpProfile.getRaProfile();
-            if (raProfile == null) {
+            UUID connectorUuid = ProtocolRaProfileAttributes.connectorUuid(raProfile);
+            if (connectorUuid == null) {
+                // No RA Profile, or one without a connector: the profile validation reports either.
                 return;
             }
             issueAttributes = attributeEngine
                     .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
                             .builder(Resource.CMP_PROFILE, cmpProfile.getUuid())
-                            .connector(cmpProfile.getRaProfile().getAuthorityInstanceReference().getConnectorUuid())
+                            .connector(connectorUuid)
                             .operation(AttributeOperation.CERTIFICATE_ISSUE)
                             .build());
             revokeAttributes = attributeEngine
                     .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
                             .builder(Resource.CMP_PROFILE, cmpProfile.getUuid())
-                            .connector(cmpProfile.getRaProfile().getAuthorityInstanceReference().getConnectorUuid())
+                            .connector(connectorUuid)
                             .operation(AttributeOperation.CERTIFICATE_REVOKE)
                             .build());
         }
@@ -608,6 +612,10 @@ public class CmpServiceImpl implements CmpExternalService {
         if (raProfileBased && raProfile.getCmpProfile() == null) {
             throw new CmpConfigurationException(PKIFailureInfo.systemFailure,
                     "PN=" + incomingProfileName + " | RA Profile does not contain associated CMP Profile");
+        }
+        if (!raProfileBased && ProtocolRaProfileAttributes.connectorUuid(raProfile) == null) {
+            throw new CmpConfigurationException(PKIFailureInfo.systemFailure,
+                    "PN=" + incomingProfileName + " | RA Profile does not have an authority with a connector");
         }
     }
 }
