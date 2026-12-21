@@ -2,10 +2,12 @@ package com.otilm.core.util;
 
 import com.github.tomakehurst.wiremock.extension.Parameters;
 import com.github.tomakehurst.wiremock.extension.ServeEventListener;
+import com.github.tomakehurst.wiremock.http.Request;
 import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -16,7 +18,7 @@ public final class WireMockResponseGate implements ServeEventListener {
 
     private static final String ANY_PATH = ".*";
 
-    private volatile Pattern heldPath;
+    private volatile Predicate<Request> heldRequests;
     private volatile CountDownLatch release;
     private volatile boolean timedOut;
     private final Semaphore held = new Semaphore(0);
@@ -27,7 +29,13 @@ public final class WireMockResponseGate implements ServeEventListener {
 
     /** Holds only the answers to requests whose URL path matches, so the operation's earlier connector calls pass. */
     public CountDownLatch hold(String urlPathPattern) {
-        heldPath = Pattern.compile(urlPathPattern);
+        Pattern heldPath = Pattern.compile(urlPathPattern);
+        return hold(request -> heldPath.matcher(request.getUrl().split("\\?")[0]).matches());
+    }
+
+    /** Holds only the answers to the requests the predicate picks, so concurrent calls to the same path pass. */
+    public CountDownLatch hold(Predicate<Request> requests) {
+        heldRequests = requests;
         timedOut = false;
         held.drainPermits();
         release = new CountDownLatch(1);
@@ -49,7 +57,7 @@ public final class WireMockResponseGate implements ServeEventListener {
     @Override
     public void beforeResponseSent(ServeEvent serveEvent, Parameters parameters) {
         CountDownLatch gate = release;
-        if (gate == null || !heldPath.matcher(serveEvent.getRequest().getUrl().split("\\?")[0]).matches()) {
+        if (gate == null || !heldRequests.test(serveEvent.getRequest())) {
             return;
         }
         held.release();

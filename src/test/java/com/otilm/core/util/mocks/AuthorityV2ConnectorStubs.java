@@ -5,6 +5,7 @@ import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.matching.StringValuePattern;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
@@ -159,11 +160,17 @@ public final class AuthorityV2ConnectorStubs {
      * certificates, given as Base64 DER, when its RA Profile attributes select the CA.
      */
     public AuthorityV2ConnectorStubs stubCaChain(String caAttributeName, String selectedCa, String... certificateData) {
+        return stubCaChain(caAttributeName, selectedCa, CertificateType.X509, certificateData);
+    }
+
+    /** Answers like {@link #stubCaChain(String, String, String...)} with certificates of the given type. */
+    public AuthorityV2ConnectorStubs stubCaChain(String caAttributeName, String selectedCa, CertificateType type,
+            String... certificateData) {
         server
                 .stubFor(WireMock
                         .post(WireMock.urlPathMatching(CA_CERTIFICATES_PATH))
                         .withRequestBody(selectingCa(caAttributeName, selectedCa))
-                        .willReturn(caChain(certificateData)));
+                        .willReturn(caChain(type, certificateData)));
         return this;
     }
 
@@ -176,10 +183,15 @@ public final class AuthorityV2ConnectorStubs {
 
     /** Answers a CA chain request with the certificates, given as Base64 DER, for a v3 stub as well. */
     public static ResponseDefinitionBuilder caChain(String... certificateData) {
+        return caChain(CertificateType.X509, certificateData);
+    }
+
+    private static ResponseDefinitionBuilder caChain(CertificateType type, String... certificateData) {
         String certificates = Stream
                 .of(certificateData)
-                .map("""
-                        {"certificateData": "%s", "meta": [], "certificateType": "X.509"}"""::formatted)
+                .map(data -> """
+                        {"certificateData": "%s", "meta": [], "certificateType": "%s"}"""
+                        .formatted(data, type.getCode()))
                 .collect(Collectors.joining(", "));
         return WireMock.okJson("{\"certificates\": [%s]}".formatted(certificates));
     }

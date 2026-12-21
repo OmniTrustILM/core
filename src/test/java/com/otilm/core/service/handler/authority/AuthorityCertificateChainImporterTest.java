@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.repository.RaProfileRepository;
@@ -42,6 +43,8 @@ class AuthorityCertificateChainImporterTest {
     private CertificateInternalService certificateService;
     @Mock
     private RaProfileWriter raProfileWriter;
+    @Mock
+    private CertificateTypeHandlerRegistry typeHandlers;
 
     @InjectMocks
     private AuthorityCertificateChainImporter importer;

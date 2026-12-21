@@ -4,9 +4,11 @@ import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.repository.RaProfileRepository;
@@ -17,6 +19,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,15 +42,18 @@ public class AuthorityCertificateChainImporter {
     private final AttributeEngine attributeEngine;
     private final CertificateInternalService certificateService;
     private final RaProfileWriter raProfileWriter;
+    private final CertificateTypeHandlerRegistry typeHandlers;
 
     public AuthorityCertificateChainImporter(RaProfileRepository raProfileRepository,
             AuthorityProviderAdapterFactory adapterFactory, AttributeEngine attributeEngine,
-            @Lazy CertificateInternalService certificateService, RaProfileWriter raProfileWriter) {
+            @Lazy CertificateInternalService certificateService, RaProfileWriter raProfileWriter,
+            CertificateTypeHandlerRegistry typeHandlers) {
         this.raProfileRepository = raProfileRepository;
         this.adapterFactory = adapterFactory;
         this.attributeEngine = attributeEngine;
         this.certificateService = certificateService;
         this.raProfileWriter = raProfileWriter;
+        this.typeHandlers = typeHandlers;
     }
 
     /**
@@ -90,12 +96,12 @@ public class AuthorityCertificateChainImporter {
     /**
      * Stores the leading X.509 certificates of the chain, which the authority lists issuer first.
      *
-     * @return the UUID of the issuing certificate; null for an empty chain
+     * @return the UUID of the issuing certificate; null for an empty chain or an issuer of another type
      * @throws CertificateException when the issuing certificate is unreadable, so the link stays as it is
      */
     private UUID storeInInventory(List<AdapterOperationResult> chain, RaProfile raProfile)
             throws CertificateException, NoSuchAlgorithmException, NotFoundException {
-        if (chain.isEmpty()) {
+        if (chain.isEmpty() || isReadableIssuerOfAnotherType(chain.get(0))) {
             return null;
         }
         UUID issuingCertificateUuid = store(read(chain.get(0)));
@@ -112,6 +118,20 @@ public class AuthorityCertificateChainImporter {
             store(certificate);
         }
         return issuingCertificateUuid;
+    }
+
+    /** An issuer that its own type reads, such as a CVC, has no X.509 certificate for the RA Profile to link. */
+    private boolean isReadableIssuerOfAnotherType(AdapterOperationResult issuer) {
+        CertificateType type = issuer.certificateType();
+        if (type == null || type == CertificateType.X509 || issuer.certificateData() == null) {
+            return false;
+        }
+        try {
+            byte[] content = Base64.getDecoder().decode(issuer.certificateData());
+            return typeHandlers.find(type.getCode()).flatMap(handler -> handler.parseCertificate(content)).isPresent();
+        } catch (IllegalArgumentException malformedBase64) {
+            return false;
+        }
     }
 
     private UUID store(X509Certificate certificate)
