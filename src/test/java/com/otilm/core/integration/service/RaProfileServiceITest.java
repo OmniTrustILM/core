@@ -885,14 +885,42 @@ class RaProfileServiceITest extends ApprovalProfileData {
         // given
         var x509Ca = "ManagementCA";
         var cvcCa = "CVCA";
+        X509Certificate x509CaCertificate = rootCa(x509Ca).certificate();
         String cvcaCertificate = Base64.getEncoder().encodeToString(CvcFixtures.read("cvca.cvc-der"));
         AuthorityV2ConnectorStubs
                 .on(mockServer)
                 .stubRaProfileAttributes(CA_ATTRIBUTE_DEFINITION)
-                .stubCaChain(CA_ATTRIBUTE_NAME, x509Ca, encode(rootCa(x509Ca).certificate()))
+                .stubCaChain(CA_ATTRIBUTE_NAME, x509Ca, encode(x509CaCertificate))
                 .stubCaChain(CA_ATTRIBUTE_NAME, cvcCa, CertificateType.CVC, cvcaCertificate);
         SecuredParentUUID authorityUuid = authorityInstanceReference.getSecuredParentUuid();
         raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), buildCaEditRequest(x509Ca));
+        assertLinkedTo(raProfile.getUuid(), x509CaCertificate);
+
+        // when
+        raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), buildCaEditRequest(cvcCa));
+
+        // then
+        assertThat(reloadedRaProfile().getAuthorityCertificateUuid()).isNull();
+    }
+
+    @Test
+    void clearsTheLink_whenTheIssuingCvcIsLineWrapped() throws Exception {
+        // given
+        var x509Ca = "ManagementCA";
+        var cvcCa = "CVCA";
+        X509Certificate x509CaCertificate = rootCa(x509Ca).certificate();
+        String lineWrappedCvcaInJson = Base64
+                .getMimeEncoder()
+                .encodeToString(CvcFixtures.read("cvca.cvc-der"))
+                .replace("\r\n", "\\r\\n");
+        AuthorityV2ConnectorStubs
+                .on(mockServer)
+                .stubRaProfileAttributes(CA_ATTRIBUTE_DEFINITION)
+                .stubCaChain(CA_ATTRIBUTE_NAME, x509Ca, encode(x509CaCertificate))
+                .stubCaChain(CA_ATTRIBUTE_NAME, cvcCa, CertificateType.CVC, lineWrappedCvcaInJson);
+        SecuredParentUUID authorityUuid = authorityInstanceReference.getSecuredParentUuid();
+        raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), buildCaEditRequest(x509Ca));
+        assertLinkedTo(raProfile.getUuid(), x509CaCertificate);
 
         // when
         raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), buildCaEditRequest(cvcCa));
@@ -954,6 +982,9 @@ class RaProfileServiceITest extends ApprovalProfileData {
         }
 
         // then
+        assertThat(responseGate.timedOut())
+                .as("the overtaken answer stays held until the later edit finishes")
+                .isFalse();
         assertLinkedTo(raProfile.getUuid(), laterCaCertificate);
     }
 

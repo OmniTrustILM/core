@@ -39,9 +39,8 @@ public class RaProfileWriter {
     }
 
     /**
-     * Links the RA Profile to the issuing certificate of a CA chain fetched from the given authority with the given
-     * data attributes, or clears the link when that chain was empty. A move or an edit since the fetch imports its own
-     * chain, and the link is left to that import.
+     * Links the RA Profile to the certificate, or clears the link for null, unless the RA Profile changed since its CA
+     * chain was fetched.
      */
     @Transactional
     public void linkAuthorityCertificate(ObjectAttributeContentInfo raProfileAttributes, UUID fetchedFromAuthorityUuid,

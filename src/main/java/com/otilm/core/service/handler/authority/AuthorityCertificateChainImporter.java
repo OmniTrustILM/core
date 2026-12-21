@@ -19,7 +19,6 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
-import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -127,9 +126,9 @@ public class AuthorityCertificateChainImporter {
             return false;
         }
         try {
-            byte[] content = Base64.getDecoder().decode(issuer.certificateData());
+            byte[] content = CertificateUtil.decodeCertificateContent(issuer.certificateData());
             return typeHandlers.find(type.getCode()).flatMap(handler -> handler.parseCertificate(content)).isPresent();
-        } catch (IllegalArgumentException malformedBase64) {
+        } catch (IllegalArgumentException malformedContent) {
             return false;
         }
     }
