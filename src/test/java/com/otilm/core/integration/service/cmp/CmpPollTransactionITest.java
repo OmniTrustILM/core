@@ -314,6 +314,23 @@ class CmpPollTransactionITest extends BaseSpringBootTest {
     }
 
     @Test
+    void answersWithARejection_whenTheDefaultRaProfileHasNoAuthority() throws Exception {
+        // given
+        raProfile.setAuthorityInstanceReference(null);
+        raProfileRepository.saveAndFlush(raProfile);
+
+        // when
+        PKIMessage response = post(irMessage());
+
+        // then
+        PKIStatusInfo status = singleCertResponse(response).getStatus();
+        assertThat(status.getStatus().intValue()).isEqualTo(PKIStatus.REJECTION);
+        assertThat(status.getFailInfo().intValue()).isEqualTo(PKIFailureInfo.systemFailure);
+        assertThat(status.getStatusString().getStringAtUTF8(0).getString())
+                .contains("RA Profile does not have an authority with a connector");
+    }
+
+    @Test
     void answersWithARejection_whenIssuanceFailsWhilePolling() throws Exception {
         // given
         completeQueuedActionsWith(certificateUuid -> moveTo(certificateUuid, CertificateState.FAILED));
