@@ -1561,6 +1561,7 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
         assertThatThrownBy(destroy).isInstanceOf(ValidationException.class);
         List<UUID> itemUuids = List.of(privateKeyItem.getUuid(), publicKeyItem.getUuid());
         assertThat(cryptographicKeyItemRepository.findAllById(itemUuids))
+                .hasSize(2)
                 .extracting(CryptographicKeyItem::getState, CryptographicKeyItem::isEnabled)
                 .containsOnly(tuple(KeyState.DEACTIVATED, false));
     }
