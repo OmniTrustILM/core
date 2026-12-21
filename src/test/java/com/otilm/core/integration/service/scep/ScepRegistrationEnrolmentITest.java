@@ -2,6 +2,7 @@ package com.otilm.core.integration.service.scep;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.otilm.api.exception.ScepException;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyFormat;
@@ -59,6 +60,7 @@ import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.mockbeans.ProducerMocks;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -79,6 +81,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.Cipher;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.asn1.ASN1String;
@@ -111,6 +114,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -149,6 +153,8 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
     private ScepExternalService scepService;
     @Autowired
     private ScepProfileRepository scepProfileRepository;
+    @Autowired
+    private EstRouteSeeder estRouteSeeder;
     @Autowired
     private RaProfileRepository raProfileRepository;
     @Autowired
@@ -679,6 +685,23 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
         // for non-RSA client keys.
         assertEquals(String.valueOf(FailInfo.BAD_ALG.getValue()), attribute(response, ScepConstants.id_failInfo),
                 "an authenticated renewal must get past the registration gate to the envelope preflight");
+    }
+
+    @Test
+    void refusesWithBadRequest_whenTheDefaultRaProfileHasNoAuthority() {
+        // given
+        ScepProfile profileOnLostAuthority = storeAnotherProfile("profileOnLostAuthority");
+        profileOnLostAuthority.setRaProfile(estRouteSeeder.seedRaProfileWithoutAuthority("raProfileWithoutAuthority"));
+        scepProfileRepository.save(profileOnLostAuthority);
+
+        // when
+        ThrowingCallable getCaCert = () -> scepService
+                .handleGet(profileOnLostAuthority.getName(), ScepServiceImpl.SCEP_OPERATION_GET_CA_CERT, null);
+
+        // then
+        assertThatThrownBy(getCaCert)
+                .isInstanceOf(ScepException.class)
+                .hasMessageContaining("RA Profile does not have an authority with a connector");
     }
 
     @Test

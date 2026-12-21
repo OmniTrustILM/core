@@ -48,6 +48,7 @@ com/otilm/core/integration/search/AttributeFilterAuthorizationITest.java
 com/otilm/core/integration/search/CertificateCvcFilterITest.java
 com/otilm/core/integration/search/CertificateListingSortITest.java
 com/otilm/core/integration/search/CertificateValidationCheckFilterITest.java
+com/otilm/core/integration/search/CollectionFilterPagingITest.java
 com/otilm/core/integration/search/ColumnCatalogueFlagsITest.java
 com/otilm/core/integration/search/CryptoAssetSearchITest.java
 com/otilm/core/integration/search/DiscoverySearchITest.java

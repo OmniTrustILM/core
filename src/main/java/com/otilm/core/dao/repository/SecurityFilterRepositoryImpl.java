@@ -33,7 +33,6 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.FetchParent;
 import jakarta.persistence.criteria.From;
-import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Path;
@@ -213,9 +212,8 @@ public class SecurityFilterRepositoryImpl<T, ID> extends SimpleJpaRepository<T, 
      * selects no key and, on its own, needs no grouping: it is an ordinary uuid query with one more join.
      *
      * <p>
-     * An access rule or a filter can still join rows of its own - the groups a restricted user reaches objects through,
-     * a filtered collection - and those repeat a root once per matching row. While the query carries such a join it
-     * groups by the uuid and its key, which folds the repeats back into one row per root before the window is cut.
+     * A caller-supplied predicate can join rows of its own. Grouping by the uuid and its key folds any repeats back
+     * into one row per root before the window is cut.
      */
     private List<UUID> findUuidsOrderedByKeyTable(final SecurityFilter filter,
             final TriFunction<Root<T>, CriteriaBuilder, CriteriaQuery<?>, Predicate> additionalWhereClause,
@@ -683,14 +681,10 @@ public class SecurityFilterRepositoryImpl<T, ID> extends SimpleJpaRepository<T, 
             if (filter.getResourceFilter().getResource().hasOwner()) {
                 try {
                     NameAndUuidDto userInformation = AuthHelper.getUserIdentification();
-                    String ownerAttributePath = root.getJavaType().equals(CryptographicKeyItem.class)
-                            ? "%s.owner".formatted(CryptographicKeyItem_.key.getName())
-                            : "owner";
-                    Join fromOwner = FilterPredicatesBuilder.prepareJoin(root, ownerAttributePath);
                     objectAccessPredicates
-                            .add(cb
-                                    .equal(FilterPredicatesBuilder.prepareExpression(fromOwner, "ownerUsername"),
-                                            userInformation.getName()));
+                            .add(FilterPredicatesBuilder
+                                    .hasOwner(cb, query, root, filter.getResourceFilter().getResource(),
+                                            name -> cb.equal(name, userInformation.getName())));
                 } catch (ValidationException e) {
                     // cannot apply filter predicate for anonymous user but anonymous user should not have access here
                     // anyway and anyway will be filtered out by SecurityFilter with no permissions
