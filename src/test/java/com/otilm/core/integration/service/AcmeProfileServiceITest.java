@@ -50,6 +50,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.AuditorAware;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,6 +85,10 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
     ConnectorRepository connectorRepository;
     @Autowired
     private AcmeAccountRepository acmeAccountRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private AuditorAware<String> auditorAware;
 
     private AcmeProfile acmeProfile;
     private RequestAttributeV3 domainAttrRequestAttribute;
@@ -707,6 +713,28 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
                         () -> acmeProfileService.getAcmeProfile(acmeProfile2.getSecuredUuid()));
         RaProfile updatedRaProfile = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
         Assertions.assertNull(updatedRaProfile.getAcmeProfile());
+    }
+
+    @Test
+    void recordsTheCallerAsAuthor_whenForceDeleteDeactivatesAcmeOnAnRaProfile() {
+        // given
+        RaProfile raProfile = new RaProfile();
+        raProfile.setName("lastEditedByAnother");
+        raProfile.setAcmeProfile(acmeProfile);
+        raProfileRepository.save(raProfile);
+        jdbcTemplate
+                .update("UPDATE ra_profile SET i_author = 'anotherAdministrator' WHERE uuid = ?", raProfile.getUuid());
+        String caller = auditorAware.getCurrentAuditor().orElseThrow();
+
+        // when
+        List<BulkActionMessageDto> failures = acmeProfileService
+                .bulkForceRemoveACMEProfiles(List.of(acmeProfile.getSecuredUuid()));
+
+        // then
+        assertThat(failures).isEmpty();
+        assertThat(jdbcTemplate
+                .queryForObject("SELECT i_author FROM ra_profile WHERE uuid = ?", String.class, raProfile.getUuid()))
+                .isEqualTo(caller);
     }
 
     @Test

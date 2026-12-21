@@ -16,7 +16,13 @@ public interface RaProfileInternalService extends ResourceExtensionService {
 
     RaProfile getRaProfileEntity(SecuredUUID uuid) throws NotFoundException;
 
-    void bulkRemoveAssociatedAcmeProfile(List<SecuredUUID> uuids);
+    /**
+     * Authorizes an update of the RA Profiles, for a caller that writes them later under row locks it must not hold
+     * while authorization is decided.
+     *
+     * @param uuids UUIDs of the RA Profiles
+     */
+    void checkUpdatePermissions(List<SecuredUUID> uuids);
 
     void bulkRemoveAssociatedScepProfile(List<SecuredUUID> uuids);
 
