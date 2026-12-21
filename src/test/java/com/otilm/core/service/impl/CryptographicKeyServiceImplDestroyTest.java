@@ -13,7 +13,6 @@ import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.TokenInstanceReference;
-import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.model.auth.ResourceAction;
@@ -67,7 +66,6 @@ class CryptographicKeyServiceImplDestroyTest {
     private final CryptographicKeyEventHistoryService history = mock(CryptographicKeyEventHistoryService.class);
     private final CacheEvictor cache = mock(CacheEvictor.class);
     private final AuthorizationEnforcer authorization = mock(AuthorizationEnforcer.class);
-    private final CertificateRepository certificates = mock(CertificateRepository.class);
     private final CryptographicKeyServiceImpl service = new CryptographicKeyServiceImpl();
     private final CryptographicKey firstParent = key("first-parent");
     private final CryptographicKey secondParent = key("second-parent");
@@ -85,7 +83,6 @@ class CryptographicKeyServiceImplDestroyTest {
         service.setCacheEvictor(cache);
         service.setKeyOperationCache(mock(KeyOperationCache.class));
         service.setAuthorizationEnforcer(authorization);
-        service.setCertificateRepository(certificates);
         loadParents();
     }
 
@@ -295,7 +292,7 @@ class CryptographicKeyServiceImplDestroyTest {
         // given
         firstItem.setState(KeyState.ACTIVE);
         loadParents();
-        when(certificates.existsUsingKey(any())).thenReturn(false);
+        when(writer.deactivateUnusedKey(any(), any())).thenReturn(true);
 
         // when
         Executable destroy = () -> destroy(operation);
@@ -303,7 +300,7 @@ class CryptographicKeyServiceImplDestroyTest {
         // then
         assertThrows(ValidationException.class, destroy);
         verify(writer, never()).finalizeKeyItemDestruction(any(), eq(firstItem.getUuid()));
-        verifyNoInteractions(certificates);
+        verify(writer, never()).deactivateUnusedKey(any(), any());
     }
 
     @Test
@@ -311,7 +308,7 @@ class CryptographicKeyServiceImplDestroyTest {
         // given
         firstItem.setState(KeyState.ACTIVE);
         loadParents();
-        when(certificates.existsUsingKey(firstParent.getUuid())).thenReturn(false);
+        when(writer.deactivateUnusedKey(eq(firstParent.getUuid()), any())).thenReturn(true);
 
         // when
         service.destroyUnusedKey(firstParent.getUuid());
@@ -323,25 +320,25 @@ class CryptographicKeyServiceImplDestroyTest {
     }
 
     @Test
-    void keepsTheActiveItem_whenACertificateUsesTheKey() throws Exception {
+    void destroysNoItem_whenACertificateUsesTheKey() throws Exception {
         // given
         firstItem.setState(KeyState.ACTIVE);
         loadParents();
-        when(certificates.existsUsingKey(firstParent.getUuid())).thenReturn(true);
+        when(writer.deactivateUnusedKey(eq(firstParent.getUuid()), any())).thenReturn(false);
 
         // when
         ThrowingCallable destroy = () -> service.destroyUnusedKey(firstParent.getUuid());
 
         // then
         assertThatThrownBy(destroy).isInstanceOf(ValidationException.class);
-        verify(writer, never()).finalizeKeyItemDestruction(any(), eq(firstItem.getUuid()));
-        verify(writer).finalizeKeyItemDestruction(any(), eq(siblingItem.getUuid()));
+        verify(writer, never()).finalizeKeyItemDestruction(any(), any());
+        verify(adapter, never()).destroyKeyItem(any(), any());
     }
 
     @Test
     void checksNoPermission_whenDestroyingAnUnusedKey() throws Exception {
         // given
-        when(certificates.existsUsingKey(any())).thenReturn(false);
+        when(writer.deactivateUnusedKey(any(), any())).thenReturn(true);
 
         // when
         service.destroyUnusedKey(firstParent.getUuid());

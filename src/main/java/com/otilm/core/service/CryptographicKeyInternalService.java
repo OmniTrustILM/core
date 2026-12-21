@@ -54,11 +54,22 @@ public interface CryptographicKeyInternalService extends ResourceExtensionServic
 
     /**
      * Destroys the key that the caller created for its own use, items in any usable state, the active ones as well,
-     * unless a certificate uses the key. No permission is checked: the caller owns the key.
+     * unless a certificate uses the key. The key's items are deactivated first, so no new certificate request can use
+     * the key while it is destroyed. No permission is checked: the caller owns the key.
      *
-     * @throws ValidationException when a key item cannot be destroyed, as when a certificate uses the key
+     * @throws ValidationException when a certificate uses the key, which is then left as it is, or a key item cannot be
+     * destroyed
      */
     void destroyUnusedKey(UUID keyUuid) throws ConnectorException, NotFoundException;
+
+    /**
+     * Holds the key against {@link #destroyUnusedKey} until the caller's transaction ends. Call it in the transaction
+     * that links the key to a new certificate request, before the request is stored.
+     *
+     * @throws ValidationException when an item of the key is deactivated or destroyed
+     * @throws org.springframework.transaction.IllegalTransactionStateException when called outside a transaction
+     */
+    void lockKeyForCertificateRequest(UUID keyUuid);
 
     /**
      * Upload public key of existing certificate

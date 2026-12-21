@@ -199,6 +199,7 @@ import java.security.InvalidKeyException;
 import java.security.KeyPair;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
+import java.security.PublicKey;
 import java.security.SignatureException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
@@ -228,6 +229,7 @@ import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
 import org.bouncycastle.operator.OperatorCreationException;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.AfterEach;
@@ -3735,6 +3737,80 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .from(certificateRepository.findByUuid(linked.getUuid()).orElseThrow());
             assertThat(stored.getAltKeyUuid()).isEqualTo(key.getUuid());
             assertThat(stored.getKeyUuid()).isNull();
+        }
+
+        @Test
+        void storesTheRequest_whenItNamesADisabledKey() throws Exception {
+            // given
+            CryptographicKey disabledKey = seedKeyWithAPrivateKey(KeyState.ACTIVE, null);
+
+            // when
+            CertificateDetail submitted = submitRequestNaming(disabledKey.getUuid(), null);
+
+            // then
+            assertThat(
+                    certificateRepository.findByUuid(UUID.fromString(submitted.getUuid())).orElseThrow().getKeyUuid())
+                    .isEqualTo(disabledKey.getUuid());
+        }
+
+        @Test
+        void refusesTheRequest_whenItNamesADeactivatedKey() {
+            // given
+            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, null);
+
+            // when
+            ThrowingCallable submit = () -> submitRequestNaming(deactivatedKey.getUuid(), null);
+
+            // then
+            assertThatThrownBy(submit).isInstanceOf(ValidationException.class);
+            assertThat(certificateRepository.existsUsingKey(deactivatedKey.getUuid())).isFalse();
+        }
+
+        @Test
+        void refusesTheRequest_whenItNamesADeactivatedAlternativeKey() {
+            // given
+            CryptographicKey deactivatedAltKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, null);
+
+            // when
+            ThrowingCallable submit = () -> submitRequestNaming(null, deactivatedAltKey.getUuid());
+
+            // then
+            assertThatThrownBy(submit).isInstanceOf(ValidationException.class);
+            assertThat(certificateRepository.existsUsingKey(deactivatedAltKey.getUuid())).isFalse();
+        }
+
+        @Test
+        void refusesTheRequest_whenItsPublicKeyMatchesADeactivatedKey() throws Exception {
+            // given
+            String requestKeyFingerprint = publicKeyFingerprintOf(SAMPLE_PKCS10);
+            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, requestKeyFingerprint);
+
+            // when
+            ThrowingCallable submit = () -> submitRequestNaming(null, null);
+
+            // then
+            assertThatThrownBy(submit).isInstanceOf(ValidationException.class);
+            assertThat(certificateRepository.existsUsingKey(deactivatedKey.getUuid())).isFalse();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private CryptographicKey seedKeyWithAPrivateKey(KeyState state, String fingerprint) {
+            CryptographicKeyItem privateKey = aKeyItem().withType(KeyType.PRIVATE_KEY).withState(state).build();
+            privateKey.setFingerprint(fingerprint);
+            return seedKey(aCryptographicKey().build(), privateKey);
+        }
+
+        private CertificateDetail submitRequestNaming(UUID keyUuid, UUID altKeyUuid) throws Exception {
+            return certificateService
+                    .submitCertificateRequest(SAMPLE_PKCS10, CertificateRequestFormat.PKCS10, List.of(), List.of(),
+                            List.of(), List.of(), keyUuid, altKeyUuid, raProfile.getUuid(), null, null, null);
+        }
+
+        private static String publicKeyFingerprintOf(String pkcs10) throws Exception {
+            PublicKey publicKey = new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(pkcs10)).getPublicKey();
+            String encodedPublicKey = Base64.getEncoder().encodeToString(publicKey.getEncoded());
+            return CertificateUtil.getThumbprint(encodedPublicKey.getBytes(StandardCharsets.UTF_8));
         }
     }
 

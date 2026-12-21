@@ -1930,6 +1930,7 @@ public class CertificateServiceImpl
         // public keys, whatever keys the completion names beside it.
         UUID altKeyUuid = null;
         if (signedWithNamedKeys) {
+            lockNamedKeys(issueRequest.getKeyUuid(), issueRequest.getAltKeyUuid());
             certificateRequestEntity.setKeyUuid(issueRequest.getKeyUuid());
             altKeyUuid = issueRequest.getAltKeyUuid();
             storeSignatureAttributes(certificateRequestEntity.getUuid(), issueRequest);
@@ -2820,6 +2821,7 @@ public class CertificateServiceImpl
                         .purpose(AttributeContentPurpose.CERTIFICATE_REQUEST_ALT_KEY)
                         .build(), altSignatureAttributes);
 
+        lockNamedKeys(keyUuid, altKeyUuid);
         if (keyUuid != null) {
             certificateRequestEntity.setKeyUuid(keyUuid);
         } else {
@@ -2947,6 +2949,16 @@ public class CertificateServiceImpl
         }
     }
 
+    /** Holds the keys a request names against the destruction of an unused key until the request is stored. */
+    private void lockNamedKeys(UUID keyUuid, UUID altKeyUuid) {
+        if (keyUuid != null) {
+            cryptographicKeyService.lockKeyForCertificateRequest(keyUuid);
+        }
+        if (altKeyUuid != null) {
+            cryptographicKeyService.lockKeyForCertificateRequest(altKeyUuid);
+        }
+    }
+
     // only an X.509 request has an alternative key
     private void setCertificateRequestAltKey(UUID altKeyUuid, CertificateRequestEntity certificateRequestEntity,
             PublicKey altPublicKey) throws NoSuchAlgorithmException {
@@ -2982,6 +2994,7 @@ public class CertificateServiceImpl
                                             certificateRequest.getFingerprint()),
                             csrPublicKey, KeySizeUtil.getKeyLength(csrPublicKey), fingerprint);
         }
+        cryptographicKeyService.lockKeyForCertificateRequest(keyUuid);
         certificateRequest.setKeyUuid(keyUuid);
         return keyUuid;
     }
@@ -3002,6 +3015,7 @@ public class CertificateServiceImpl
                                             certificateRequest.getFingerprint()),
                             csrPublicKey, KeySizeUtil.getKeyLength(csrPublicKey), fingerprint);
         }
+        cryptographicKeyService.lockKeyForCertificateRequest(altKeyUuid);
         certificateRequest.setAltKeyUuid(altKeyUuid);
         certificateRequest
                 .setAltPublicKeyAlgorithm(
