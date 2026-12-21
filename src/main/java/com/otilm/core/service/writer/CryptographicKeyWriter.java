@@ -806,6 +806,57 @@ public class CryptographicKeyWriter {
     }
 
     /**
+     * Deactivates the key's items when no certificate uses the key, deciding under the key's row lock. A certificate
+     * request that uses the key holds that lock in share mode until it commits (see
+     * {@link #lockKeyForCertificateRequest}), so the check waits for it and sees its certificate, and a request that
+     * comes later finds the key deactivated. A deactivated item is never made active again.
+     *
+     * @param keyUuid UUID of the key
+     * @param keyItemUuids UUIDs of the key's items
+     * @return {@code true} if no certificate uses the key and its items are now deactivated; {@code false} if a
+     * certificate uses it, in which case nothing changed
+     * @throws NotFoundException if the key does not exist
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deactivateUnusedKey(UUID keyUuid, Collection<UUID> keyItemUuids) throws NotFoundException {
+        cryptographicKeyRepository
+                .findForUpdateByUuid(keyUuid)
+                .orElseThrow(() -> new NotFoundException(CryptographicKey.class, keyUuid));
+        if (certificateRepository.existsUsingKey(keyUuid)) {
+            return false;
+        }
+        for (UUID keyItemUuid : keyItemUuids) {
+            if (cryptographicKeyItemRepository.deactivateIfUsable(keyItemUuid) > 0) {
+                keyEventHistoryService
+                        .addEventHistory(KeyEvent.DISABLE, KeyEventStatus.SUCCESS,
+                                "Key deactivated to be destroyed: no certificate uses it.", null, keyItemUuid);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Holds the key in share mode until the caller's transaction ends, so that {@link #deactivateUnusedKey} waits for
+     * the certificate request the caller stores in it. Call it in the transaction that links the key to that request. A
+     * key that does not exist is left to the caller. It is reached only through
+     * {@code CryptographicKeyInternalService.lockKeyForCertificateRequest}, which refuses to run outside a transaction.
+     *
+     * @param keyUuid UUID of the key the request uses
+     * @throws ValidationException if an item of the key is deactivated or destroyed
+     */
+    @Transactional
+    public void lockKeyForCertificateRequest(UUID keyUuid) {
+        if (cryptographicKeyRepository.findForShareByUuid(keyUuid).isEmpty()) {
+            return;
+        }
+        if (cryptographicKeyItemRepository.existsDeactivatedOrDestroyedItemOfKey(keyUuid)) {
+            throw new ValidationException(ValidationError
+                    .create("Key %s cannot be used for a new certificate request: it is deactivated or destroyed."
+                            .formatted(keyUuid)));
+        }
+    }
+
+    /**
      * Withdraws the export permission from a key item and records the change in its history.
      *
      * @param keyItemUuid UUID of the key item

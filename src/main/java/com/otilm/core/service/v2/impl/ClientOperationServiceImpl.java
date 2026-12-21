@@ -114,6 +114,7 @@ import com.otilm.core.model.request.CertificateRequestKeys;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
@@ -650,6 +651,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (raProfile != null) {
             extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueAttributes());
         }
+        // Loaded before the transaction: the filter may ask the policy service, which must not be awaited while the
+        // request holds its key lock.
+        SecurityResourceFilter customAttributesFilter = createCustomAttributes
+                ? attributeEngine.loadCustomAttributesSecurityResourceFilter()
+                : null;
 
         TransactionStatus status = transactionManager.getTransaction(new DefaultTransactionDefinition());
         CertificateDetail certificate;
@@ -664,7 +670,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                 certificate
                         .setCustomAttributes(attributeEngine
                                 .updateObjectCustomAttributesContent(Resource.CERTIFICATE,
-                                        UUID.fromString(certificate.getUuid()), request.getCustomAttributes()));
+                                        UUID.fromString(certificate.getUuid()), request.getCustomAttributes(),
+                                        customAttributesFilter));
             }
             if (inheritsSourceAttribution && protocolInfo == null) {
                 inheritProtocolAssociation(request.getSourceCertificateUuid(), UUID.fromString(certificate.getUuid()));

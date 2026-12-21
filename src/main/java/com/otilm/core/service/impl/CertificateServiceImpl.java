@@ -1941,6 +1941,7 @@ public class CertificateServiceImpl
         // CSR-attach path; the request entity is managed here, so its alt-key fields flush at commit.
         setCertificateRequestAltKey(altKeyUuid, certificateRequestEntity,
                 handler.alternativePublicKey(request).orElse(null));
+        lockRequestKeys(certificateRequestEntity);
         certificateRepository.save(certificate);
         // The issue attributes commit with the request they were sent for; replacing them drops those of a completion
         // whose approval was refused.
@@ -2848,6 +2849,7 @@ public class CertificateServiceImpl
         boolean tookOverPredecessorAttributes = isEmpty(csrAttributes) && isEmpty(signatureAttributes)
                 && isEmpty(altSignatureAttributes)
                 && takeOverReplayedRequestAttributes(predecessorCertificateUuid, certificateRequestEntity);
+        lockRequestKeys(certificateRequestEntity);
 
         CertificateDetail dto = certificate.mapToDto();
         typeHandlerRegistry.declareSupportedOperations(dto);
@@ -2944,6 +2946,21 @@ public class CertificateServiceImpl
                                 certificateAssociation.getCustomAttributes());
             }
             certificateRepository.save(certificate);
+        }
+    }
+
+    /**
+     * Holds the keys the request is linked to against the destruction of an unused key until the request is stored.
+     * Called after every permission check of the request, so the locks are not held while one waits for a remote policy
+     * decision.
+     */
+    private void lockRequestKeys(CertificateRequestEntity certificateRequestEntity) {
+        if (certificateRequestEntity.getKeyUuid() != null) {
+            cryptographicKeyService.lockKeyForCertificateRequest(certificateRequestEntity.getKeyUuid());
+        }
+        X509CertificateRequestEntity x509Request = X509CertificateRequestEntity.fromOrNull(certificateRequestEntity);
+        if (x509Request != null && x509Request.getAltKeyUuid() != null) {
+            cryptographicKeyService.lockKeyForCertificateRequest(x509Request.getAltKeyUuid());
         }
     }
 
