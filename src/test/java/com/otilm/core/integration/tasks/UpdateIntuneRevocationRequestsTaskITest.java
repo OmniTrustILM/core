@@ -355,6 +355,27 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     @Test
+    void logsTheCertificateItConcerns_whenThePlatformRefusesTheRevocation() throws Exception {
+        // given — the refusal's own text is redacted, as a connector's 422 has the same type
+        failRevocationsWith(new ValidationException("Cannot revoke certificate in state Pending revoke"));
+
+        // when
+        List<String> logged;
+        try (SecretLeakProbe probe = SecretLeakProbe.capture();
+                MockedConstruction<IntuneRevocationClient> ignored = mockIntuneRequestingRevocationOfTheCertificate()) {
+            performJobAsTheSchedulerRunsIt();
+            logged = probe.logged();
+        }
+
+        // then
+        assertThat(logged)
+                .anyMatch(line -> line.contains("Failed to revoke certificate for Intune request")
+                        && line.contains("certificate=" + certificate.getUuid())
+                        && line.contains("state=" + certificate.getState())
+                        && line.contains("raProfile=" + certificate.getRaProfileUuid()));
+    }
+
+    @Test
     void reportsARetryableFailureToIntune_whenTheRevocationRaisesNotFound() throws Exception {
         // given — the certificate is in the inventory; something the revocation needs is not
         failRevocationsWith(new NotFoundException("Legacy authority connector not found"));

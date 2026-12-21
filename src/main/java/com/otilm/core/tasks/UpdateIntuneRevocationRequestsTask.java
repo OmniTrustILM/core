@@ -179,6 +179,7 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
         List<CARevocationResult> revocationResults = new ArrayList<>();
 
         for (CARevocationRequest revocationRequest : revocationRequests) {
+            RevocationTarget target = null;
             try {
                 String issuerName = X500Name
                         .getInstance(new PlatformX500NameStyle(true),
@@ -197,7 +198,7 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                                     "Certificate not found in inventory"));
                     continue;
                 }
-                RevocationTarget target = found.get();
+                target = found.get();
                 // TODO: Improve handling of certificate status and revocation reason
                 // there may be different certificate status we need to handle
                 // when the certificate is already revoked, we just need to send the message to Intune
@@ -251,8 +252,8 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
             } catch (Exception e) {
                 logger
                         .warn(MarkerFactory.getMarker("scheduleInfo"),
-                                "Failed to revoke certificate for Intune request: issuerDN={}, serialNumber={}",
-                                revocationRequest.issuerName, revocationRequest.serialNumber,
+                                "Failed to revoke certificate for Intune request: issuerDN={}, serialNumber={}, {}",
+                                revocationRequest.issuerName, revocationRequest.serialNumber, describeForLog(target),
                                 RedactedFailure.forLog(e));
                 revocationResults
                         .add(new CARevocationResult(revocationRequest.requestContext, false,
@@ -263,11 +264,20 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
         return revocationResults;
     }
 
+    /** What the platform knows of the certificate a failed request concerns; none of it comes from a connector. */
+    private static String describeForLog(RevocationTarget target) {
+        return target == null
+                ? "certificate not read"
+                : "certificate=%s, state=%s, raProfile=%s"
+                        .formatted(target.uuid(), target.state(), target.raProfileUuid());
+    }
+
     /**
      * Intune is an outside party, so it gets fixed text only. A connector's words may name hosts, URLs or the secrets
      * the call carried, and a connector's 422 arrives as the same {@code ValidationException} the platform refuses
-     * with, so no exception's own text is safe to forward. The log keeps the failure, through {@link RedactedFailure}
-     * when a connector wrote part of it.
+     * with, so no exception's own text is safe to forward. The log keeps the failure with the certificate, its state
+     * and its RA profile, but through {@link RedactedFailure}, without its text, whenever a connector may have written
+     * part of it, which includes every {@code ValidationException}.
      */
     private static String messageForIntune(Exception failure) {
         return failure instanceof ConnectorException

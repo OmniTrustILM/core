@@ -3514,11 +3514,12 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         request.setAttributes(List.of());
 
         // when
-        revokeWhileAConcurrentActionIsAcceptedFirst(request);
+        revokeWhileAConcurrentActionIsAcceptedFirst(request, false);
 
         // then
         Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
         assertThat(stored.getState()).isEqualTo(CertificateState.PENDING_REVOKE);
+        assertThat(stored.getPendingRevokeDestroyKey()).isFalse();
         assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(stored))
                 .noneMatch(entry -> entry.getStatus() == CertificateEventStatus.FAILED);
     }
@@ -3538,12 +3539,30 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         destroyingTheKey.setDestroyKey(true);
 
         // when
-        revokeWhileAConcurrentActionIsAcceptedFirst(destroyingTheKey);
+        revokeWhileAConcurrentActionIsAcceptedFirst(destroyingTheKey, false);
 
         // then
         Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
         assertThat(stored.getPendingRevokeDestroyKey()).isTrue();
         verifyNoInteractions(destroying);
+    }
+
+    @Test
+    void keepsTheConcurrentRequestToDestroyTheKey_whenTheAuthorityAcceptsAsynchronouslyAfterAConcurrentAcceptance()
+            throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(202));
+        ClientCertificateRevocationDto keepingTheKey = new ClientCertificateRevocationDto();
+        keepingTheKey.setAttributes(List.of());
+        keepingTheKey.setDestroyKey(false);
+        var concurrentActionDestroysTheKey = true;
+
+        // when
+        revokeWhileAConcurrentActionIsAcceptedFirst(keepingTheKey, concurrentActionDestroysTheKey);
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(stored.getPendingRevokeDestroyKey()).isEqualTo(concurrentActionDestroysTheKey);
     }
 
     @Test
@@ -8385,12 +8404,13 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
     /**
      * Runs one revoke action and, while the authority's answer is held back, leaves the certificate awaiting revocation
-     * as a concurrent action whose authority answered 202 first would, without asking to destroy the key.
+     * as a concurrent action whose authority answered 202 first would.
      */
-    private void revokeWhileAConcurrentActionIsAcceptedFirst(ClientCertificateRevocationDto request) throws Exception {
+    private void revokeWhileAConcurrentActionIsAcceptedFirst(ClientCertificateRevocationDto request,
+            boolean concurrentActionDestroysTheKey) throws Exception {
         revokeWhileAConcurrentActionFinishesFirst(request, acceptedConcurrently -> {
             acceptedConcurrently.setState(CertificateState.PENDING_REVOKE);
-            acceptedConcurrently.setPendingRevokeDestroyKey(false);
+            acceptedConcurrently.setPendingRevokeDestroyKey(concurrentActionDestroysTheKey);
         });
     }
 

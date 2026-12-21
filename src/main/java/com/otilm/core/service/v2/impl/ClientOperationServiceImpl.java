@@ -208,10 +208,11 @@ import static com.otilm.core.certificate.request.NonCompliantCertificateRequestE
 
 @Service("clientOperationServiceImplV2")
 // Roll back on any exception, checked included, so a failure inside one of these transactions commits no partial state.
-// Entry points that call an authority or queue an action override this with a NOT_SUPPORTED boundary, plain or through
-// @OutsideTransaction, and manage their persistence transactions internally: what they commit before a failure stays
-// committed. submitCertificateRequest uses SUPPORTS: the REST submit runs without an ambient transaction, as those
-// entry points do, while a caller that brings one (SCEP manual approval) keeps the submission inside it.
+// Entry points that queue an action, and the revoke attribute endpoints, override this with a NOT_SUPPORTED boundary,
+// plain or through @OutsideTransaction, and manage their persistence transactions internally: what they commit before
+// a failure stays committed. submitCertificateRequest uses SUPPORTS: the REST submit runs without an ambient
+// transaction, as those entry points do, while a caller that brings one (SCEP manual approval) keeps the submission
+// inside it.
 @Transactional(rollbackFor = Exception.class)
 public class ClientOperationServiceImpl implements ClientOperationExternalService, ClientOperationInternalService {
     private static final String RA_PROFILE_UUID = "raProfileUuid";
@@ -3717,7 +3718,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         Boolean applied = new TransactionTemplate(transactionManager).execute(status -> {
             Optional<Certificate> locked = certificateRepository.findAndLockWithAssociationsByUuid(certificateUuid);
             // Rarely, the certificate is deleted while the authority answers: an accepted revocation is then
-            // only logged below, and the requester is not told that Core could not record it.
+            // only logged below and the requester is not told that Core could not record it, though the callers
+            // still destroy the key it asked to destroy, as nothing would complete the revocation later.
             if (locked.isEmpty() || locked.get().getState() == CertificateState.REVOKED) {
                 logger
                         .info("Certificate {} was revoked or removed by a concurrent action while the authority answered; leaving it as it is",
