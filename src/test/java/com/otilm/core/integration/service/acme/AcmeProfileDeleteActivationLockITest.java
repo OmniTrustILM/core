@@ -318,7 +318,9 @@ class AcmeProfileDeleteActivationLockITest extends BaseSpringBootTest {
         List<BulkActionMessageDto> messages = deleted.get(30, TimeUnit.SECONDS);
         assertThat(messages).hasSize(1);
         assertThat(messages.getFirst().getUuid()).isEqualTo(RACE_TARGET_FIRST.toString());
-        assertThat(messages.getFirst().getMessage()).isNotNull();
+        // The refusal names the dependency rule and the count of dependents, but not the late profile's name: the
+        // caller never authorized it in preflight, and the message must not leak what the listing scope forbids.
+        assertThat(messages.getFirst().getMessage()).contains("Dependent RA Profiles (1)");
         assertThat(readStoredRaProfileAcmeUuid(RACE_LATE_RA)).isEqualTo(RACE_TARGET_FIRST);
         assertThat(readStoredRaProfileAcmeUuid(RACE_ASSOCIATED_RA)).isNull();
         assertThat(countStoredProfiles(RACE_TARGET_FIRST)).isOne();
