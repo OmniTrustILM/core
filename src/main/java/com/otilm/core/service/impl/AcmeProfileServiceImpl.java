@@ -67,6 +67,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.AuditorAware;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -83,6 +84,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     private RaProfileInternalService raProfileService;
     private RaProfileRepository raProfileRepository;
     private RaProfileWriter raProfileWriter;
+    private AuditorAware<String> auditorAware;
     private AuthorityCertificateTypes authorityCertificateTypes;
     private ExtendedAttributeService extendedAttributeService;
     private AttributeEngine attributeEngine;
@@ -136,6 +138,11 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @Autowired
     public void setRaProfileWriter(RaProfileWriter raProfileWriter) {
         this.raProfileWriter = raProfileWriter;
+    }
+
+    @Autowired
+    public void setAuditorAware(AuditorAware<String> auditorAware) {
+        this.auditorAware = auditorAware;
     }
 
     @Autowired
@@ -832,7 +839,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         if (!authorizedRaProfileUuids.containsAll(raProfileUuids)) {
             throw new ValidationException(ValidationError.create(ASSOCIATED_WHILE_DELETING));
         }
-        raProfileWriter.removeAcmeProfile(locked.getUuid());
+        raProfileWriter.removeAcmeProfile(locked.getUuid(), auditorAware.getCurrentAuditor().orElse(null));
     }
 
     private BulkActionMessageDto deleteFailure(String uuid, AcmeProfile acmeProfile, Exception e) {
