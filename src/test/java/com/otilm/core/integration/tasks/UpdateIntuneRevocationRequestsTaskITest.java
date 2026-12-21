@@ -1,5 +1,6 @@
 package com.otilm.core.integration.tasks;
 
+import com.fasterxml.jackson.core.JsonParseException;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.otilm.api.exception.ConnectorClientException;
@@ -41,12 +42,16 @@ import jakarta.persistence.EntityManagerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.hibernate.engine.spi.SessionImplementor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,6 +67,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -75,6 +81,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
+
+    private static final String SECRET_THE_AUTHORITY_ECHOED = "password=ra-profile-secret";
 
     private static final String ISSUER_DN = "CN=Intune Test CA,O=Test";
     private static final String SERIAL_NUMBER = "1a2b3c";
@@ -278,12 +286,13 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
         });
     }
 
-    @Test
-    void logsTheFailureWithoutTheAuthoritysText_whenTheAuthorityFails() throws Exception {
+    @ParameterizedTest
+    @MethodSource("failuresEchoingTheAuthoritysSecret")
+    void logsTheFailureWithoutTheAuthoritysText_whenTheAuthorityFails(Exception failureEchoingTheSecret)
+            throws Exception {
         // given
-        var secretTheAuthorityEchoed = "password=ra-profile-secret";
-        failRevocationsWith(
-                new ConnectorClientException("Refused: " + secretTheAuthorityEchoed, HttpStatus.INTERNAL_SERVER_ERROR));
+        var secretTheAuthorityEchoed = SECRET_THE_AUTHORITY_ECHOED;
+        failRevocationsWith(failureEchoingTheSecret);
 
         // when
         List<String> logged;
@@ -414,6 +423,16 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Stream<Arguments> failuresEchoingTheAuthoritysSecret() {
+        var refusal = new ConnectorClientException("Refused: " + SECRET_THE_AUTHORITY_ECHOED,
+                HttpStatus.INTERNAL_SERVER_ERROR);
+        var unparsableAnswer = new IllegalStateException(
+                new JsonParseException(null, "Unexpected token in: " + SECRET_THE_AUTHORITY_ECHOED));
+        return Stream
+                .of(Arguments.of(named("the authority's refusal", refusal)),
+                        Arguments.of(named("an answer Jackson could not parse, wrapped", unparsableAnswer)));
+    }
 
     /** Runs the job as {@code SchedulerListener} does: in a scope that holds an EntityManager but no transaction. */
     private ScheduledTaskResult performJobAsTheSchedulerRunsIt() {
