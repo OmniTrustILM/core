@@ -894,9 +894,20 @@ public class AcmeServiceImpl implements AcmeExternalService {
                 .body(byteArrayResource);
     }
 
+    /**
+     * Revokes the certificate with no transaction around the request.
+     *
+     * <p>
+     * <b>Transactions:</b> the class declares none. The revocation contacts the authority outside any transaction, so
+     * one held here would only be suspended, keeping the request's connection idle in transaction for all of it while
+     * the revocation works on a second connection.
+     *
+     * <p>
+     * <b>EntityManager:</b> not {@code NOT_SUPPORTED} either. The associations of the certificate and its account are
+     * read lazily after they load, so they need the EntityManager of the request.
+     */
     @Override
     @ProtocolEndpoint
-    @Transactional
     public ResponseEntity<?> revokeCertificate(String acmeProfileName, String requestJson, URI requestUri,
             boolean isRaProfileBased) throws AcmeProblemDocumentException, ConnectorException, CertificateException {
         if (requestJson.isEmpty()) {
@@ -984,13 +995,23 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         revokeRequest.setReason(reason);
         revokeRequest.setAttributes(getClientOperationAttributes(true, acmeAccount, isRaProfileBased));
-        requireRevocable(cert);
+        requireTypeSupportsRevocation(cert);
 
+        // a query, not the RA profile association: a lazy load here would keep the request's connection through the
+        // revocation, which takes connections of its own
+        UUID raProfileUuid = cert.getRaProfileUuid();
+        if (raProfileUuid == null) {
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                    "Certificate has no RA profile to revoke it through");
+        }
+        UUID authorityUuid = raProfileRepository
+                .findAuthorityInstanceReferenceUuidByUuid(raProfileUuid)
+                .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                        "The RA profile of the certificate has no authority to revoke it through"));
         try {
             clientOperationService
-                    .revokeCertificate(
-                            SecuredParentUUID.fromUUID(cert.getRaProfile().getAuthorityInstanceReferenceUuid()),
-                            cert.getRaProfile().getSecuredUuid(), cert.getUuid().toString(), revokeRequest);
+                    .revokeCertificate(SecuredParentUUID.fromUUID(authorityUuid), SecuredUUID.fromUUID(raProfileUuid),
+                            cert.getUuid().toString(), revokeRequest);
             return ResponseEntity
                     .ok()
                     .header(AcmeConstants.NONCE_HEADER_NAME, generateNonce())
@@ -2040,8 +2061,8 @@ public class AcmeServiceImpl implements AcmeExternalService {
                         "Requested challenge is not found"));
     }
 
-    // checked here and not left to the revocation itself, whose refusal would roll back the answer to the client
-    private void requireRevocable(Certificate certificate) throws AcmeProblemDocumentException {
+    // checked here and not left to the revocation itself, so the client is answered with an ACME malformed problem
+    private void requireTypeSupportsRevocation(Certificate certificate) throws AcmeProblemDocumentException {
         try {
             typeHandlerRegistry.requireSupport(certificate, CertificateOperation.REVOKE);
         } catch (UnsupportedCertificateTypeException e) {
