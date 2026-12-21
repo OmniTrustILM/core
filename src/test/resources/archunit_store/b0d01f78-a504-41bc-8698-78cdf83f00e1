@@ -7,6 +7,7 @@ Class <com.otilm.core.integration.service.SigningProfileServiceImplITest$DeleteT
 Class <com.otilm.core.integration.service.SigningProfileServiceImplITest$FindAllNamesTests> has name matching '.*Tests?' in (SigningProfileServiceImplITest.java:0)
 Class <com.otilm.core.integration.service.SigningProfileServiceImplITest$GetTests> has name matching '.*Tests?' in (SigningProfileServiceImplITest.java:0)
 Class <com.otilm.core.integration.service.SigningProfileServiceImplITest$ListSignatureAttributesTests> has name matching '.*Tests?' in (SigningProfileServiceImplITest.java:0)
+Class <com.otilm.core.integration.service.SigningProfileServiceImplITest$ListSigningCertificatesTests> has name matching '.*Tests?' in (SigningProfileServiceImplITest.java:0)
 Class <com.otilm.core.integration.service.SigningProfileServiceImplITest$ListTests> has name matching '.*Tests?' in (SigningProfileServiceImplITest.java:0)
 Class <com.otilm.core.integration.service.SigningProfileServiceImplITest$NameUniqueness$ManagedContentSigningModel> is nested in another @Nested class in (SigningProfileServiceImplITest.java:0)
 Class <com.otilm.core.integration.service.SigningProfileServiceImplITest$NameUniqueness$ManagedTimestampingModel> is nested in another @Nested class in (SigningProfileServiceImplITest.java:0)

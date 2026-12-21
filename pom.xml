@@ -19,6 +19,7 @@
              when a PR body carries a Depends-On or Interfaces-Version marker. -->
         <interfaces.version>2.21.0-SNAPSHOT</interfaces.version>
         <archunit.version>1.5.1</archunit.version>
+        <javaparser.version>3.28.2</javaparser.version>
         <log-schema.version>1.2</log-schema.version>
         <hsqldb.version>2.7.3</hsqldb.version>
         <nimbus-jose-jwt.version>10.10</nimbus-jose-jwt.version>
@@ -322,6 +323,12 @@
             <groupId>com.tngtech.archunit</groupId>
             <artifactId>archunit-junit5</artifactId>
             <version>${archunit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.github.javaparser</groupId>
+            <artifactId>javaparser-core</artifactId>
+            <version>${javaparser.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

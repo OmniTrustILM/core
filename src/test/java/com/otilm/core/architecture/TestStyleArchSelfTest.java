@@ -6,6 +6,7 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.lang.ArchRule;
 import java.io.IOException;
 import java.util.List;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
 import org.junit.Assert;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.RepeatedTest;
@@ -25,12 +27,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Evaluates each unfrozen {@link TestStyleArchTest} rule against a planted departure it must report and the nearest
  * compliant neighbour it must pass. Planted test methods are abstract, so no test runner executes them.
  */
 class TestStyleArchSelfTest {
+
+    private static final String PLANTED = "Planted departure that TestStyleArchSelfTest evaluates";
 
     // ── AssertionLibraries ───────────────────────────────────────────────────
 
@@ -352,6 +358,150 @@ class TestStyleArchSelfTest {
         }
     }
 
+    // ── GivenWhenThenBlocks ──────────────────────────────────────────────────
+
+    @Nested
+    class GivenWhenThenBlocks {
+
+        @ParameterizedTest
+        @ValueSource(
+                classes = {PlantedUnlabelledTest.class, PlantedMisorderedBlocks.class, PlantedCombinedWhenThen.class})
+        void reportsTheTest_whenItsBlocksAreMissingOrOutOfOrder(Class<?> departure) {
+            // given
+            JavaClasses planted = importPlanted(departure);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.testMethodsHaveGivenWhenThenBlocks(), planted);
+
+            // then
+            assertThat(violations).singleElement().asString().contains("<" + departure.getName() + ".addsNumbers()>");
+        }
+
+        @Test
+        void passes_whenEachTestLabelsItsBlocks() {
+            // given
+            JavaClasses planted = importPlanted(PlantedLabelledTests.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.testMethodsHaveGivenWhenThenBlocks(), planted);
+
+            // then
+            assertThat(violations).isEmpty();
+        }
+    }
+
+    // ── ExceptionCalls ───────────────────────────────────────────────────────
+
+    @Nested
+    class ExceptionCalls {
+
+        @ParameterizedTest
+        @ValueSource(classes = {
+                PlantedInlineThrownBy.class,
+                PlantedInlineIsThrownBy.class,
+                PlantedMethodReferenceThrownBy.class})
+        void reportsTheTest_whenItAssertsOnACallWrittenInline(Class<?> departure) {
+            // given
+            JavaClasses planted = importPlanted(departure);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.exceptionTestsBindTheCallToAThrowingCallable(),
+                    planted);
+
+            // then
+            assertThat(violations)
+                    .singleElement()
+                    .asString()
+                    .contains("<" + departure.getName() + ".rejectsTheCall()>");
+        }
+
+        @Test
+        void passes_whenTheCallIsBoundToAThrowingCallable() {
+            // given
+            JavaClasses planted = importPlanted(PlantedBoundCallable.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.exceptionTestsBindTheCallToAThrowingCallable(),
+                    planted);
+
+            // then
+            assertThat(violations).isEmpty();
+        }
+    }
+
+    // ── HelperPlacement ──────────────────────────────────────────────────────
+
+    @Nested
+    class HelperPlacement {
+
+        @ParameterizedTest
+        @ValueSource(classes = {PlantedHelperAboveTests.class, PlantedSharedHelperAboveGroups.class})
+        void reportsTheHelper_whenItSitsAboveATestOrGroup(Class<?> departure) {
+            // given
+            JavaClasses planted = importPlanted(departure);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.helpersSitBelowTheTestsAndGroups(), planted);
+
+            // then
+            assertThat(violations).singleElement().asString().contains("<" + departure.getName() + ".doubled(int)>");
+        }
+
+        @Test
+        void passes_whenHelpersFollowTheTestsAndGroups() {
+            // given
+            JavaClasses planted = importPlanted(PlantedSeparatedGroups.class, PlantedSeparatedGroups.Doubling.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.helpersSitBelowTheTestsAndGroups(), planted);
+
+            // then
+            assertThat(violations).isEmpty();
+        }
+    }
+
+    // ── SeparatorLines ───────────────────────────────────────────────────────
+
+    @Nested
+    class SeparatorLines {
+
+        @Test
+        void reportsTheGroup_whenNoSeparatorLineNamesIt() {
+            // given
+            JavaClasses planted = importPlanted(PlantedUnseparatedGroup.class, PlantedUnseparatedGroup.Doubling.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.separatorLinesOpenGroupsAndHelpers(), planted);
+
+            // then
+            assertThat(violations).singleElement().asString().contains("PlantedUnseparatedGroup$Doubling>");
+        }
+
+        @Test
+        void reportsTheFirstHelper_whenNoSeparatorLineOpensTheHelpers() {
+            // given
+            JavaClasses planted = importPlanted(PlantedUnseparatedHelpers.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.separatorLinesOpenGroupsAndHelpers(), planted);
+
+            // then
+            assertThat(violations).singleElement().asString().contains("PlantedUnseparatedHelpers.doubled(int)>");
+        }
+
+        @Test
+        void passes_whenSeparatorLinesOpenTheGroupsAndHelpers() {
+            // given
+            JavaClasses planted = importPlanted(PlantedSeparatedGroups.class, PlantedSeparatedGroups.Doubling.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.separatorLinesOpenGroupsAndHelpers(), planted);
+
+            // then
+            assertThat(violations).isEmpty();
+        }
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static JavaClasses importPlanted(Class<?>... planted) {
@@ -506,6 +656,209 @@ class TestStyleArchSelfTest {
     public static final class PlantedFixtures {
 
         private PlantedFixtures() {
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedUnlabelledTest {
+
+        @Test
+        void addsNumbers() {
+            int sum = 1 + 1;
+            assertThat(sum).isEqualTo(2);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedMisorderedBlocks {
+
+        @Test
+        void addsNumbers() {
+            // when
+            int sum = 1 + 1;
+
+            // given
+            int expected = 2;
+
+            // then
+            assertThat(sum).isEqualTo(expected);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedCombinedWhenThen {
+
+        @Test
+        void addsNumbers() {
+            // given
+            int augend = 1;
+
+            // when / then
+            assertThat(augend + 1).isEqualTo(2);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedLabelledTests {
+
+        @Test
+        void addsNumbers() {
+            // given
+            int augend = 1;
+
+            // when
+            int sum = augend + 1;
+
+            // then
+            assertThat(sum).isEqualTo(2);
+        }
+
+        @Test
+        void subtractsNumbers() {
+            // given: a minuend larger than the subtrahend
+            int minuend = 3;
+
+            // when
+            int difference = minuend - 1;
+
+            // then
+            assertThat(difference).isEqualTo(2);
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {1, 2})
+        void keepsTheValue_whenAddingZero(int value) {
+            // given — the parameter alone
+
+            // when
+            int sum = value + 0;
+
+            // then
+            assertThat(sum).isEqualTo(value);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedInlineThrownBy {
+
+        @Test
+        void rejectsTheCall() {
+            assertThatThrownBy(() -> Math.floorDiv(1, 0)).isInstanceOf(ArithmeticException.class);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedInlineIsThrownBy {
+
+        @Test
+        void rejectsTheCall() {
+            assertThatExceptionOfType(ArithmeticException.class).isThrownBy(() -> Math.floorDiv(1, 0));
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedMethodReferenceThrownBy {
+
+        @Test
+        void rejectsTheCall() {
+            assertThatThrownBy(Thread::dumpStack).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedBoundCallable {
+
+        @Test
+        void rejectsTheCall() {
+            // given
+            int zero = 0;
+
+            // when
+            ThrowingCallable divideByZero = () -> Math.floorDiv(1, zero);
+
+            // then
+            assertThatThrownBy(divideByZero).isInstanceOf(ArithmeticException.class);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedHelperAboveTests {
+
+        private static int doubled(int value) {
+            return value * 2;
+        }
+
+        @Test
+        void doublesTheValue() {
+            assertThat(doubled(2)).isEqualTo(4);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedSharedHelperAboveGroups {
+
+        private static int doubled(int value) {
+            return value * 2;
+        }
+
+        @Nested
+        class Doubling {
+
+            @Test
+            void doublesTheValue() {
+                assertThat(doubled(2)).isEqualTo(4);
+            }
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedUnseparatedGroup {
+
+        @Nested
+        class Doubling {
+
+            @Test
+            void doublesTheValue() {
+                assertThat(2 * 2).isEqualTo(4);
+            }
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedUnseparatedHelpers {
+
+        @Test
+        void doublesTheValue() {
+            assertThat(doubled(2)).isEqualTo(4);
+        }
+
+        private static int doubled(int value) {
+            return value * 2;
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedSeparatedGroups {
+
+        @BeforeEach
+        void arrangeNothing() {
+        }
+
+        // ── Doubling ─────────────────────────────────────────────────────────
+
+        @Nested
+        class Doubling {
+
+            @Test
+            void doublesTheValue() {
+                assertThat(doubled(2)).isEqualTo(4);
+            }
+        }
+
+        // ── Helpers ──────────────────────────────────────────────────────────
+
+        private static int doubled(int value) {
+            return value * 2;
         }
     }
 }
