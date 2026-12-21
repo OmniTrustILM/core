@@ -34,9 +34,11 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEqualsFilter;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyFilter;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -310,6 +312,79 @@ class NativeArrayFilterSearchITest extends BaseSpringBootTest {
             saveConnector(NAME_NO_FLAG, new ArrayList<>());
         }
 
+        @ParameterizedTest
+        @CsvSource({
+                "EQUALS,timestamping,true",
+                "EQUALS,timestamping,false",
+                "CONTAINS,timestamping,false",
+                "NOT_EMPTY,,false"})
+        void matchesOnlyTheRequestedInterface_whenFilteringByFeature(FilterConditionOperator condition, String value,
+                boolean featureFirst) {
+            // given
+            String matchingConnector = "timestamp-provider";
+            var workflow = List.of(FeatureFlag.TIMESTAMPING);
+            addFormattingInterface(saveConnector(matchingConnector, List.of()), workflow);
+            addFormattingInterface(saveConnector("feature-elsewhere", workflow), List.of());
+            saveConnector("no-formatting-interface", workflow);
+            var feature = aPropertyFilter(FilterField.CONNECTOR_FEATURES, condition, value);
+            var formatting = aPropertyEqualsFilter(FilterField.CONNECTOR_INTERFACE,
+                    ConnectorInterface.SIGNATURE_FORMATTING.getCode());
+            var request = new SearchRequestDto();
+            request.setFilters(featureFirst ? List.of(feature, formatting) : List.of(formatting, feature));
+
+            // when
+            PaginationResponseDto<ConnectorDto> result = connectorService
+                    .listConnectors(SecurityFilter.create(), request);
+
+            // then
+            assertThat(result.getItems()).extracting(ConnectorDto::getName).containsExactly(matchingConnector);
+            assertThat(result.getTotalItems()).isOne();
+        }
+
+        @ParameterizedTest
+        @CsvSource({"NOT_EQUALS,timestamping", "NOT_CONTAINS,timestamping", "EMPTY,"})
+        void excludesTheWholeConnector_whenAnotherInterfaceHasTheExcludedFeature(FilterConditionOperator condition,
+                String value) {
+            // given
+            String withoutFeatures = "no-features";
+            addFormattingInterface(saveConnector(withoutFeatures, List.of()), List.of());
+            addFormattingInterface(saveConnector("feature-elsewhere", List.of(FeatureFlag.TIMESTAMPING)), List.of());
+            var request = new SearchRequestDto();
+            request
+                    .setFilters(List
+                            .of(aPropertyEqualsFilter(FilterField.CONNECTOR_INTERFACE,
+                                    ConnectorInterface.SIGNATURE_FORMATTING.getCode()),
+                                    aPropertyFilter(FilterField.CONNECTOR_FEATURES, condition, value)));
+
+            // when
+            PaginationResponseDto<ConnectorDto> result = connectorService
+                    .listConnectors(SecurityFilter.create(), request);
+
+            // then
+            assertThat(result.getItems()).extracting(ConnectorDto::getName).containsExactly(withoutFeatures);
+        }
+
+        @Test
+        void matchesFeaturesAcrossInterfaces_whenNoInterfaceIsRequested() {
+            // given
+            String matchingConnector = "split-features";
+            var firstFeature = FeatureFlag.STATELESS;
+            var secondFeature = FeatureFlag.TIMESTAMPING;
+            addFormattingInterface(saveConnector(matchingConnector, List.of(firstFeature)), List.of(secondFeature));
+            var request = new SearchRequestDto();
+            request
+                    .setFilters(List
+                            .of(aPropertyEqualsFilter(FilterField.CONNECTOR_FEATURES, firstFeature.getCode()),
+                                    aPropertyEqualsFilter(FilterField.CONNECTOR_FEATURES, secondFeature.getCode())));
+
+            // when
+            PaginationResponseDto<ConnectorDto> result = connectorService
+                    .listConnectors(SecurityFilter.create(), request);
+
+            // then
+            assertThat(result.getItems()).extracting(ConnectorDto::getName).containsExactly(matchingConnector);
+        }
+
         @Test
         void excludesConnectorFromEmpty_whenAnotherInterfaceHasFeatures() {
             // given
@@ -489,7 +564,7 @@ class NativeArrayFilterSearchITest extends BaseSpringBootTest {
             return response.getItems().stream().map(ConnectorDto::getName).collect(Collectors.toSet());
         }
 
-        private void saveConnector(String name, List<FeatureFlag> features) {
+        private Connector saveConnector(String name, List<FeatureFlag> features) {
             Connector connector = new Connector();
             connector.setName(name);
             connector.setUrl("http://localhost:0/" + name);
@@ -504,6 +579,16 @@ class NativeArrayFilterSearchITest extends BaseSpringBootTest {
             iface.setVersion("v2");
             iface.setFeatures(features);
             connectorInterfaceRepository.save(iface);
+            return connector;
+        }
+
+        private void addFormattingInterface(Connector connector, List<FeatureFlag> features) {
+            var formatting = new ConnectorInterfaceEntity();
+            formatting.setConnectorUuid(connector.getUuid());
+            formatting.setInterfaceCode(ConnectorInterface.SIGNATURE_FORMATTING);
+            formatting.setVersion("v1");
+            formatting.setFeatures(features);
+            connectorInterfaceRepository.save(formatting);
         }
     }
 }

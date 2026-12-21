@@ -116,10 +116,11 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         assign(both, a, Resource.CERTIFICATE);
         assign(both, b, Resource.CERTIFICATE);
         assign(persistCertificate("only-a"), a, Resource.CERTIFICATE);
+        assign(persistCertificate("only-b"), b, Resource.CERTIFICATE);
 
         // when
-        CertificateResponseDto result = page(1, aPropertyEqualsFilter(FilterField.GROUP_NAME, "A"),
-                aPropertyEqualsFilter(FilterField.GROUP_NAME, "B"));
+        CertificateResponseDto result = page(1, aPropertyEqualsFilter(FilterField.GROUP_NAME, a.getName()),
+                aPropertyEqualsFilter(FilterField.GROUP_NAME, b.getName()));
 
         // then
         assertThat(result.getCertificates())
@@ -224,9 +225,10 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         Certificate second = persistCertificate(conflictingOwners);
         var smallerAssociation = new UUID(0, 1);
         var largerAssociation = new UUID(0, 2);
-        var expectedOwnerUuid = new UUID(0, 20);
-        own(second, Resource.CERTIFICATE, largerAssociation, "other", new UUID(0, 10));
-        own(second, Resource.CERTIFICATE, smallerAssociation, matchingOwner, expectedOwnerUuid);
+        String displayedOwner = "other";
+        var displayedOwnerUuid = new UUID(0, 20);
+        own(second, Resource.CERTIFICATE, largerAssociation, matchingOwner, new UUID(0, 10));
+        own(second, Resource.CERTIFICATE, smallerAssociation, displayedOwner, displayedOwnerUuid);
         persistCertificate("unowned");
         if (restricted) {
             restrictObjectAccess(Resource.CERTIFICATE, ResourceAction.LIST, List.of());
@@ -244,8 +246,10 @@ class CollectionFilterPagingITest extends BaseSpringBootTest {
         assertThat(result.getCertificates())
                 .extracting(CertificateDto::getCommonName)
                 .containsExactly(duplicateMatch, conflictingOwners);
-        assertThat(result.getCertificates()).extracting(CertificateDto::getOwner).containsOnly(matchingOwner);
-        assertThat(result.getCertificates().getLast().getOwnerUuid()).isEqualTo(expectedOwnerUuid.toString());
+        assertThat(result.getCertificates())
+                .extracting(CertificateDto::getOwner)
+                .containsExactly(matchingOwner, displayedOwner);
+        assertThat(result.getCertificates().getLast().getOwnerUuid()).isEqualTo(displayedOwnerUuid.toString());
     }
 
     @Test

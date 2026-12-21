@@ -11,7 +11,6 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.cryptography.key.KeyItemDto;
-import com.otilm.api.model.core.cryptography.key.KeyItemListDto;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.SortDirection;
 import com.otilm.core.dao.entity.CertificateContent;
@@ -191,8 +190,8 @@ class KeyListingSortITest extends BaseSpringBootTest {
         // given
         String sharedGroup = "B";
         var matchingGroups = List.of("A", sharedGroup);
-        String inBothGroups = "alpha";
-        String inSharedGroup = "bravo";
+        String inBothGroups = "bravo";
+        String inSharedGroup = "charlie";
         for (String name : matchingGroups) {
             var group = new Group();
             group.setName(name);
@@ -209,12 +208,14 @@ class KeyListingSortITest extends BaseSpringBootTest {
         request.setSort(sortByName(SortDirection.ASC));
 
         // when
-        List<KeyItemListDto> items = cryptographicKeyService
-                .listCryptographicKeys(SecurityFilter.create(), request)
-                .getCryptographicKeys();
+        CryptographicKeyResponseDto result = cryptographicKeyService
+                .listCryptographicKeys(SecurityFilter.create(), request);
 
         // then
-        assertThat(items).extracting(KeyItemDto::getName).containsExactly(inBothGroups, inSharedGroup);
+        assertThat(result.getTotalItems()).isEqualTo(2L);
+        assertThat(result.getCryptographicKeys())
+                .extracting(KeyItemDto::getName)
+                .containsExactly(inBothGroups, inSharedGroup);
     }
 
     @Test
