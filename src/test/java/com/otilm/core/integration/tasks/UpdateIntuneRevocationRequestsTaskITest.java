@@ -35,6 +35,7 @@ import com.otilm.core.util.AuthServiceWireMockStubs;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.PlatformX500NameStyle;
+import com.otilm.core.util.SecretLeakProbe;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.ArrayList;
@@ -275,6 +276,26 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
                     .isEqualTo("The authority could not revoke the certificate")
                     .doesNotContain(connectorDetail);
         });
+    }
+
+    @Test
+    void logsTheFailureWithoutTheAuthoritysText_whenTheAuthorityFails() throws Exception {
+        // given
+        var secretTheAuthorityEchoed = "password=ra-profile-secret";
+        failRevocationsWith(
+                new ConnectorClientException("Refused: " + secretTheAuthorityEchoed, HttpStatus.INTERNAL_SERVER_ERROR));
+
+        // when
+        List<String> logged;
+        try (SecretLeakProbe probe = SecretLeakProbe.capture();
+                MockedConstruction<IntuneRevocationClient> ignored = mockIntuneRequestingRevocationOfTheCertificate()) {
+            performJobAsTheSchedulerRunsIt();
+            logged = probe.logged();
+        }
+
+        // then
+        assertThat(logged).anyMatch(line -> line.contains("Failed to revoke certificate for Intune request"));
+        SecretLeakProbe.assertNoneReveals(logged, secretTheAuthorityEchoed);
     }
 
     @Test

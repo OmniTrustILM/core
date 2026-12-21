@@ -173,6 +173,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -3796,18 +3797,37 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * revocation is confirmed by the operator. The connector's {@code 202 Accepted} response carries no body for revoke
      * (per the v2 contract); the platform tracks the operation by transactionId / certificate identity.
      *
-     * @return whether the certificate moved to {@code PENDING_REVOKE}; false when the answer was dropped
+     * <p>
+     * A concurrent action whose authority also answered 202 may have moved the certificate to {@code PENDING_REVOKE}
+     * first. The revocation is then already awaited, so this answer only adds its request to destroy the key, which the
+     * completion carries out.
+     *
+     * @return whether the certificate is awaiting the revocation; false when the answer was dropped
      */
     private boolean transitionToPendingRevoke(Certificate certificate, ClientCertificateRevocationDto request) {
-        boolean transitioned = applyUnlessRevoked(certificate.getUuid(), locked -> {
+        AtomicBoolean alreadyPending = new AtomicBoolean();
+        boolean pending = applyUnlessRevoked(certificate.getUuid(), locked -> {
+            if (locked.getState() == CertificateState.PENDING_REVOKE) {
+                alreadyPending.set(true);
+                if (request.isDestroyKey()) {
+                    locked.setPendingRevokeDestroyKey(true);
+                }
+                return;
+            }
             locked.setPendingRevokeDestroyKey(request.isDestroyKey());
             pendingRevokeWriter.save(locked.getUuid(), request.getAttributes());
             stateMachine
                     .transition(locked, CertificateState.PENDING_REVOKE, CertificateEvent.REVOKE,
                             "Revocation accepted; awaiting asynchronous completion.");
         });
-        if (!transitioned) {
+        if (!pending) {
             return false;
+        }
+        if (alreadyPending.get()) {
+            logger
+                    .info("Certificate {} was already awaiting revocation by a concurrent action when the authority accepted this one",
+                            certificate.getUuid());
+            return true;
         }
 
         scheduleStatusPoll(certificate, CertificateOperation.REVOKE);

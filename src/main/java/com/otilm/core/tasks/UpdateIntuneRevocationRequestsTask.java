@@ -18,6 +18,7 @@ import com.otilm.core.intune.carequest.CARevocationRequest;
 import com.otilm.core.intune.carequest.CARevocationResult;
 import com.otilm.core.intune.scepvalidation.IntuneConfigProperties;
 import com.otilm.core.intune.scepvalidation.IntuneRevocationClient;
+import com.otilm.core.logging.RedactedFailure;
 import com.otilm.core.model.ScheduledTaskResult;
 import com.otilm.core.oid.OidHandler;
 import com.otilm.core.security.authz.SecuredParentUUID;
@@ -251,7 +252,8 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                 logger
                         .warn(MarkerFactory.getMarker("scheduleInfo"),
                                 "Failed to revoke certificate for Intune request: issuerDN={}, serialNumber={}",
-                                revocationRequest.issuerName, revocationRequest.serialNumber, e);
+                                revocationRequest.issuerName, revocationRequest.serialNumber,
+                                RedactedFailure.forLog(e));
                 revocationResults
                         .add(new CARevocationResult(revocationRequest.requestContext, false,
                                 CARequestErrorCodes.RetryableServiceException, messageForIntune(e)));
@@ -264,7 +266,8 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
     /**
      * Intune is an outside party, so it gets fixed text only. A connector's words may name hosts, URLs or the secrets
      * the call carried, and a connector's 422 arrives as the same {@code ValidationException} the platform refuses
-     * with, so no exception's own text is safe to forward; the log keeps it.
+     * with, so no exception's own text is safe to forward. The log keeps the failure, through {@link RedactedFailure}
+     * when a connector wrote part of it.
      */
     private static String messageForIntune(Exception failure) {
         return failure instanceof ConnectorException
