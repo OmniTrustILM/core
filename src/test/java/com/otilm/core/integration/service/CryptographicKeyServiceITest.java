@@ -172,6 +172,7 @@ import static com.otilm.core.util.builders.KeyPairRequestDtoBuilder.aKeyPairRequ
 import static com.otilm.core.util.builders.ProviderKeyItemBuilder.aProviderKeyItem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.argThat;
@@ -1439,15 +1440,23 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
             cryptographicKeyInternalService.destroyUnusedKey(key.getUuid());
             return null;
         });
-        gate.awaitHeld();
+        try {
+            gate.awaitHeld();
 
-        // when
-        ThrowingCallable request = () -> new TransactionTemplate(transactionManager)
-                .executeWithoutResult(status -> linkTheKeyToANewCertificate());
+            // when
+            ThrowingCallable request = () -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> {
+                        jdbcTemplate.execute("SET LOCAL lock_timeout = '1s'");
+                        linkTheKeyToANewCertificate();
+                    });
 
-        // then
-        assertThatThrownBy(request).isInstanceOf(ValidationException.class);
-        release.countDown();
+            // then
+            assertThatThrownBy(request)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("deactivated or destroyed");
+        } finally {
+            release.countDown();
+        }
         destroy.get(10, TimeUnit.SECONDS);
         assertThat(certificateRepository.existsUsingKey(key.getUuid())).isFalse();
         assertThat(cryptographicKeyItemRepository.findByUuid(privateKeyItem.getUuid()).orElseThrow().getState())
@@ -1550,10 +1559,10 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(destroy).isInstanceOf(ValidationException.class);
-        assertThat(cryptographicKeyItemRepository.findByUuid(privateKeyItem.getUuid()).orElseThrow().getState())
-                .isEqualTo(KeyState.DEACTIVATED);
-        assertThat(cryptographicKeyItemRepository.findByUuid(publicKeyItem.getUuid()).orElseThrow().getState())
-                .isEqualTo(KeyState.DEACTIVATED);
+        List<UUID> itemUuids = List.of(privateKeyItem.getUuid(), publicKeyItem.getUuid());
+        assertThat(cryptographicKeyItemRepository.findAllById(itemUuids))
+                .extracting(CryptographicKeyItem::getState, CryptographicKeyItem::isEnabled)
+                .containsOnly(tuple(KeyState.DEACTIVATED, false));
     }
 
     @Test

@@ -135,11 +135,12 @@ public interface CryptographicKeyItemRepository extends ComplianceSubjectReposit
             """)
     boolean existsDeactivatedOrDestroyedItemOfKey(@Param("keyUuid") UUID keyUuid);
 
-    /** Deactivates a pre-active or active key item; returns the number of items changed. */
+    /** Deactivates and disables a pre-active or active key item; returns the number of items changed. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
             UPDATE CryptographicKeyItem item
             SET item.state = com.otilm.api.model.core.cryptography.key.KeyState.DEACTIVATED,
+                item.enabled = false,
                 item.updatedAt = CURRENT_TIMESTAMP
             WHERE item.uuid = :uuid
               AND item.state IN (com.otilm.api.model.core.cryptography.key.KeyState.PRE_ACTIVE,
