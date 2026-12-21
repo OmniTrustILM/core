@@ -22,11 +22,12 @@
         <javaparser.version>3.28.2</javaparser.version>
         <log-schema.version>1.2</log-schema.version>
         <hsqldb.version>2.7.3</hsqldb.version>
-        <nimbus-jose-jwt.version>10.10</nimbus-jose-jwt.version>
-        <mockwebserver.version>5.5.0</mockwebserver.version>
+        <nimbus-jose-jwt.version>10.11.1</nimbus-jose-jwt.version>
+        <mockwebserver.version>5.5.1</mockwebserver.version>
+        <opentelemetry-api.version>1.69.1</opentelemetry-api.version>
         <commons-beanutils.version>1.11.0</commons-beanutils.version>
         <testcontainers.version>1.21.4</testcontainers.version>
-        <git-commit-id-maven.version>9.2.0</git-commit-id-maven.version>
+        <git-commit-id-maven.version>10.1.1</git-commit-id-maven.version>
         <java.version>21</java.version>
 
         <sonar.host.url>https://sonarcloud.io</sonar.host.url>
@@ -39,6 +40,18 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- Starter 2.34.0's declarative configuration extension requires SDK 1.68.0.
+                 Keep the baggage fix in API and context until the starter supports the newer SDK. -->
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-api</artifactId>
+                <version>${opentelemetry-api.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-context</artifactId>
+                <version>${opentelemetry-api.version}</version>
+            </dependency>
             <dependency>
                 <groupId>io.opentelemetry</groupId>
                 <artifactId>opentelemetry-bom</artifactId>
@@ -163,7 +176,7 @@
         <dependency>
             <groupId>org.messaginghub</groupId>
             <artifactId>pooled-jms</artifactId>
-            <version>3.2.5</version>
+            <version>3.2.6</version>
         </dependency>
 
         <dependency>
@@ -213,11 +226,6 @@
         <dependency>
             <groupId>com.fasterxml.jackson.datatype</groupId>
             <artifactId>jackson-datatype-jsr310</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.github.victools</groupId>
-            <artifactId>jsonschema-generator</artifactId>
-            <version>4.38.0</version>
         </dependency>
 
         <dependency>
@@ -352,20 +360,19 @@
         <dependency>
             <groupId>org.apache.httpcomponents.client5</groupId>
             <artifactId>httpclient5</artifactId>
-            <version>5.6.4</version>
+            <version>5.7</version>
         </dependency>
-        <!-- Explicit httpcore5 pins: CVE-2026-54399 is fixed in core5 5.4.3. httpclient5 5.6.2+ declares that
-             version, but the parent's Spring Boot manages httpcore5 at 5.3.6, and a managed version wins over a
-             transitive one. Drop both once the parent manages httpcore5 >= 5.4.3. -->
+        <!-- HttpClient 5.7 requires HttpCore 5.5.1. Spring Boot 4.1.1 manages both modules at 5.4.3.
+             Keep these pins together until the parent manages a compatible version. -->
         <dependency>
             <groupId>org.apache.httpcomponents.core5</groupId>
             <artifactId>httpcore5</artifactId>
-            <version>5.4.4</version>
+            <version>5.5.1</version>
         </dependency>
         <dependency>
             <groupId>org.apache.httpcomponents.core5</groupId>
             <artifactId>httpcore5-h2</artifactId>
-            <version>5.4.4</version>
+            <version>5.5.1</version>
         </dependency>
 
         <!-- this dependency is included to avoid warning -->
@@ -428,7 +435,7 @@
             <plugin>
                 <groupId>com.github.victools</groupId>
                 <artifactId>jsonschema-maven-plugin</artifactId>
-                <version>4.38.0</version>
+                <version>5.0.0</version>
                 <executions>
                     <execution>
                         <goals>

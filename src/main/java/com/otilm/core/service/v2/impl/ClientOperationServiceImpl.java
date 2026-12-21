@@ -114,6 +114,7 @@ import com.otilm.core.model.request.CertificateRequestKeys;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
@@ -173,6 +174,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -206,12 +208,15 @@ import static com.otilm.api.model.core.certificate.CertificateOperation.REVOKE;
 import static com.otilm.core.certificate.request.NonCompliantCertificateRequestException.REQUEST_NOT_COMPLIANT;
 
 @Service("clientOperationServiceImplV2")
-// Roll back on any exception, checked included, so a connector or attribute failure never commits partial state.
-// The issue/renew/rekey entry points override this with their own NOT_SUPPORTED boundary and manage the persistence
-// transaction internally. submitCertificateRequest uses SUPPORTS: the REST submit runs without an ambient transaction,
-// as they do, while a caller that brings one (SCEP manual approval) keeps the submission inside it.
+// Roll back on any exception, checked included, so a failure inside one of these transactions commits no partial state.
+// Entry points that queue an action, and the revoke attribute endpoints, override this with a NOT_SUPPORTED boundary,
+// plain or through @OutsideTransaction, and manage their persistence transactions internally: what they commit before
+// a failure stays committed. submitCertificateRequest uses SUPPORTS: the REST submit runs without an ambient
+// transaction, as those entry points do, while a caller that brings one (SCEP manual approval) keeps the submission
+// inside it.
 @Transactional(rollbackFor = Exception.class)
 public class ClientOperationServiceImpl implements ClientOperationExternalService, ClientOperationInternalService {
+    private static final String RA_PROFILE_UUID = "raProfileUuid";
     private static final Logger logger = LoggerFactory.getLogger(ClientOperationServiceImpl.class);
 
     /**
@@ -646,6 +651,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (raProfile != null) {
             extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueAttributes());
         }
+        // Loaded before the transaction: the filter may ask the policy service, which must not be awaited while the
+        // request holds its key lock.
+        SecurityResourceFilter customAttributesFilter = createCustomAttributes
+                ? attributeEngine.loadCustomAttributesSecurityResourceFilter()
+                : null;
 
         TransactionStatus status = transactionManager.getTransaction(new DefaultTransactionDefinition());
         CertificateDetail certificate;
@@ -660,7 +670,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                 certificate
                         .setCustomAttributes(attributeEngine
                                 .updateObjectCustomAttributesContent(Resource.CERTIFICATE,
-                                        UUID.fromString(certificate.getUuid()), request.getCustomAttributes()));
+                                        UUID.fromString(certificate.getUuid()), request.getCustomAttributes(),
+                                        customAttributesFilter));
             }
             if (inheritsSourceAttribution && protocolInfo == null) {
                 inheritProtocolAssociation(request.getSourceCertificateUuid(), UUID.fromString(certificate.getUuid()));
@@ -3543,13 +3554,23 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         logger.debug("Certificate rekeyed: {}", certificate);
     }
 
+    /**
+     * Validates the revocation and queues its action. Runs outside any transaction, as the other operations that queue
+     * an action do: the listener reads on another thread as soon as the action is queued, so the revoke attribute
+     * definitions written here commit before it. A caller's transaction is suspended, so a refused revocation does not
+     * mark it rollback-only.
+     */
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.DETAIL,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    @OutsideTransaction
     public void revokeCertificate(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid, String certificateUuid,
             ClientCertificateRevocationDto request) throws ConnectorException, AttributeException, NotFoundException {
-        Certificate certificate = validateOldCertificateForOperation(certificateUuid, raProfileUuid.toString(),
-                ResourceAction.REVOKE, authorityUuid);
+        Objects.requireNonNull(raProfileUuid, RA_PROFILE_UUID);
+        Certificate certificate = certificateRepository
+                .findWithAuthorityAssociationsByUuid(UUID.fromString(certificateUuid))
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+        validateOldCertificateForOperation(certificate, raProfileUuid.toString(), ResourceAction.REVOKE, authorityUuid);
         typeHandlerRegistry.requireSupport(certificate, REVOKE);
 
         // validate revoke attributes
@@ -3604,7 +3625,9 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             connectorAccepted = true;
 
             if (revokeResult.isAsync()) {
-                transitionToPendingRevoke(certificate, request);
+                if (!transitionToPendingRevoke(certificate, request)) {
+                    destroyKeyIfRequested(certificate, request);
+                }
                 return;
             }
 
@@ -3614,7 +3637,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             // transition but writes no audit here; the REVOKE/SUCCESS history is recorded only after
             // the attribute write succeeds, so an attribute failure surfaces as the single
             // connector-accepted-but-local-failure entry below, not a misleading SUCCESS+FAILED pair.
-            stateMachine.transitionAuditedExternally(certificate, CertificateState.REVOKED);
+            if (!applyUnlessRevoked(certificate.getUuid(),
+                    locked -> stateMachine.transitionAuditedExternally(locked, CertificateState.REVOKED))) {
+                destroyKeyIfRequested(certificate, request);
+                return;
+            }
 
             attributeEngine
                     .updateObjectDataAttributesContent(ObjectAttributeContentInfo
@@ -3677,14 +3704,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             throw new CertificateOperationException(msg);
         }
 
-        if (certificate.getKey() != null && request.isDestroyKey()) {
-            try {
-                logger.debug("Certificate revoked. Proceeding to check and destroy key");
-                keyService.destroyKey(List.of(certificate.getKeyUuid().toString()));
-            } catch (Exception e) {
-                logger.warn("Failed to destroy certificate key: {}", e.getMessage());
-            }
-        }
+        destroyKeyIfRequested(certificate, request);
 
         // raise event
         eventProducer
@@ -3692,6 +3712,31 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                         .constructEventMessage(certificate.getUuid(), ResourceAction.REVOKE));
 
         logger.debug("Certificate revoked: {}", certificate);
+    }
+
+    /**
+     * Applies the authority's answer to the certificate re-read under a row lock. A concurrent action may have revoked
+     * it while this one waited on the authority; the copy read before the call does not know, and applying the answer
+     * to it would move a revoked certificate back or record its revocation twice, so the answer is dropped then.
+     *
+     * @return whether the answer was applied
+     */
+    private boolean applyUnlessRevoked(UUID certificateUuid, Consumer<Certificate> applyAnswer) {
+        Boolean applied = new TransactionTemplate(transactionManager).execute(status -> {
+            Optional<Certificate> locked = certificateRepository.findAndLockWithAssociationsByUuid(certificateUuid);
+            // Rarely, the certificate is deleted while the authority answers: an accepted revocation is then
+            // only logged below and the requester is not told that Core could not record it, though the callers
+            // still destroy the key it asked to destroy, as nothing would complete the revocation later.
+            if (locked.isEmpty() || locked.get().getState() == CertificateState.REVOKED) {
+                logger
+                        .info("Certificate {} was revoked or removed by a concurrent action while the authority answered; leaving it as it is",
+                                certificateUuid);
+                return false;
+            }
+            applyAnswer.accept(locked.get());
+            return true;
+        });
+        return Boolean.TRUE.equals(applied);
     }
 
     /**
@@ -3741,19 +3786,58 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     }
 
     /**
+     * Destroys the certificate's key when the revocation asked for it. An action whose answer was dropped because a
+     * concurrent action revoked the certificate first still honours it: the authority accepted this request too.
+     */
+    private void destroyKeyIfRequested(Certificate certificate, ClientCertificateRevocationDto request) {
+        if (certificate.getKey() != null && request.isDestroyKey()) {
+            try {
+                logger.debug("Certificate revoked. Proceeding to check and destroy key");
+                keyService.destroyKey(List.of(certificate.getKeyUuid().toString()));
+            } catch (Exception e) {
+                logger.warn("Failed to destroy certificate key: {}", e.getMessage());
+            }
+        }
+    }
+
+    /**
      * Transitions the certificate to {@code PENDING_REVOKE} and preserves the parameters needed to finalize the
      * revocation later (destroy-key flag, revoke attributes). Key destruction is deliberately deferred until the
      * revocation is confirmed by the operator. The connector's {@code 202 Accepted} response carries no body for revoke
      * (per the v2 contract); the platform tracks the operation by transactionId / certificate identity.
+     *
+     * <p>
+     * A concurrent action whose authority also answered 202 may have moved the certificate to {@code PENDING_REVOKE}
+     * first. The revocation is then already awaited, so this answer only adds its request to destroy the key, which the
+     * completion carries out.
+     *
+     * @return whether the certificate is awaiting the revocation; false when the answer was dropped
      */
-    private void transitionToPendingRevoke(Certificate certificate, ClientCertificateRevocationDto request) {
-        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            certificate.setPendingRevokeDestroyKey(request.isDestroyKey());
-            pendingRevokeWriter.save(certificate.getUuid(), request.getAttributes());
+    private boolean transitionToPendingRevoke(Certificate certificate, ClientCertificateRevocationDto request) {
+        AtomicBoolean alreadyPending = new AtomicBoolean();
+        boolean pending = applyUnlessRevoked(certificate.getUuid(), locked -> {
+            if (locked.getState() == CertificateState.PENDING_REVOKE) {
+                alreadyPending.set(true);
+                if (request.isDestroyKey()) {
+                    locked.setPendingRevokeDestroyKey(true);
+                }
+                return;
+            }
+            locked.setPendingRevokeDestroyKey(request.isDestroyKey());
+            pendingRevokeWriter.save(locked.getUuid(), request.getAttributes());
             stateMachine
-                    .transition(certificate, CertificateState.PENDING_REVOKE, CertificateEvent.REVOKE,
+                    .transition(locked, CertificateState.PENDING_REVOKE, CertificateEvent.REVOKE,
                             "Revocation accepted; awaiting asynchronous completion.");
         });
+        if (!pending) {
+            return false;
+        }
+        if (alreadyPending.get()) {
+            logger
+                    .info("Certificate {} was already awaiting revocation by a concurrent action when the authority accepted this one",
+                            certificate.getUuid());
+            return true;
+        }
 
         scheduleStatusPoll(certificate, CertificateOperation.REVOKE);
 
@@ -3767,6 +3851,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                         "Connector accepted asynchronously (HTTP 202); certificate transitioned to PENDING_REVOKE");
 
         logger.info("Certificate {} transitioned to PENDING_REVOKE", certificate.getUuid());
+        return true;
     }
 
     /**
@@ -3891,11 +3976,17 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         Certificate oldCertificate = certificateRepository
                 .findByUuid(UUID.fromString(certificateUuid))
                 .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+        validateOldCertificateForOperation(oldCertificate, raProfileUuid, action, authorityUuid);
+        return oldCertificate;
+    }
+
+    private void validateOldCertificateForOperation(Certificate oldCertificate, String raProfileUuid,
+            ResourceAction action, SecuredParentUUID authorityUuid) throws NotFoundException {
         if (oldCertificate.getRaProfileUuid() == null
                 || !oldCertificate.getRaProfileUuid().toString().equals(raProfileUuid)) {
             throw new ValidationException(String
                     .format("Cannot perform operation %s on certificate. Existing Certificate RA profile is different than RA profile of request. Certificate: %s",
-                            action.getCode(), certificateUuid));
+                            action.getCode(), oldCertificate.getUuid()));
         }
         assertRaProfileUnderAuthority(oldCertificate.getRaProfile(), authorityUuid);
         if (oldCertificate.isArchived()) {
@@ -3914,17 +4005,15 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!oldCertificate.getState().equals(CertificateState.ISSUED)) {
             throw new ValidationException(String
                     .format("Cannot perform operation %s on certificate in state %s. Certificate: %s", action.getCode(),
-                            oldCertificate.getState().getLabel(), oldCertificate));
+                            oldCertificate.getState().getLabel(), oldCertificate.toStringShort()));
         }
         if (Boolean.FALSE.equals(oldCertificate.getRaProfile().getEnabled())) {
             throw new ValidationException(String
                     .format("Cannot perform operation %s on certificate with disabled RA profile. Certificate: %s",
-                            action.getCode(), oldCertificate));
+                            action.getCode(), oldCertificate.toStringShort()));
         }
         extendedAttributeService
                 .validateLegacyConnector(oldCertificate.getRaProfile().getAuthorityInstanceReference().getConnector());
-
-        return oldCertificate;
     }
 
     /**
@@ -4039,11 +4128,11 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.ANY,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    @OutsideTransaction
     public List<BaseAttribute> listRevokeCertificateAttributes(SecuredParentUUID authorityUuid,
             SecuredUUID raProfileUuid) throws ConnectorException, NotFoundException {
-        RaProfile raProfile = raProfileRepository
-                .findByUuidAndEnabledIsTrue(raProfileUuid.getValue())
-                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+        Objects.requireNonNull(raProfileUuid, RA_PROFILE_UUID);
+        RaProfile raProfile = findEnabledRaProfileWithAuthority(raProfileUuid);
         assertRaProfileUnderAuthority(raProfile, authorityUuid);
         return extendedAttributeService.listRevokeCertificateAttributes(raProfile);
     }
@@ -4051,14 +4140,24 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.ANY,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    @OutsideTransaction
     public void validateRevokeCertificateAttributes(SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid,
             List<RequestAttribute> attributes) throws ConnectorException, ValidationException, NotFoundException {
-        Objects.requireNonNull(raProfileUuid, "raProfileUuid");
-        RaProfile raProfile = raProfileRepository
-                .findByUuidAndEnabledIsTrue(raProfileUuid.getValue())
-                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+        Objects.requireNonNull(raProfileUuid, RA_PROFILE_UUID);
+        RaProfile raProfile = findEnabledRaProfileWithAuthority(raProfileUuid);
         assertRaProfileUnderAuthority(raProfile, authorityUuid);
         extendedAttributeService.validateRevokeCertificateAttributes(raProfile, attributes);
+    }
+
+    /**
+     * Reads the RA profile with its authority and connector in one query, so no lazy load keeps a connection through
+     * the authority call that follows outside a transaction.
+     */
+    private RaProfile findEnabledRaProfileWithAuthority(SecuredUUID raProfileUuid) throws NotFoundException {
+        return raProfileRepository
+                .findWithAuthorityByUuid(raProfileUuid.getValue())
+                .filter(raProfile -> Boolean.TRUE.equals(raProfile.getEnabled()))
+                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
     }
 
     /**

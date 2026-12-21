@@ -116,3 +116,4 @@ com/otilm/core/integration/service/writer/registration/CertificateRegistrationWr
 com/otilm/core/integration/tasks/CbomSyncTaskITest.java
 com/otilm/core/integration/tasks/SessionExpirationPublisherITest.java
 com/otilm/core/integration/tasks/UpdateCertificateStatusTaskITest.java
+com/otilm/core/integration/tasks/UpdateIntuneRevocationRequestsTaskITest.java
