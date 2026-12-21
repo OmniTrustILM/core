@@ -72,6 +72,7 @@
 - | PollFeature.pollCertificate(ASN1OctetString, String, String, CertificateState) | checks [CertificateInternalService.getCertificateEntity certificates:detail] | reads []
 - | ProtocolRaProfileAttributes.checkDefaultRaProfile(String, List) | checks [RaProfileInternalService.getRaProfileEntity raProfiles:detail] | reads []
 - | ProtocolRaProfileAttributes.checkDefaultRaProfile(String, List, List) | checks [RaProfileInternalService.getRaProfileEntity raProfiles:detail] | reads []
+- | RaProfileServiceImpl.editInOwnTransaction(SecuredParentUUID, SecuredUUID, EditRaProfileRequestDto) | checks [enforcer.enforce] | reads [Resource.AUTHORITY, Resource.RA_PROFILE, ResourceAction.DETAIL]
 - | ResourceServiceImpl.getResourceObjectsInternal(Resource, List, PaginationRequestDto) | checks [ResourceExtensionService.listResourceObjects acmeProfiles:list] | reads []
 - | ResourceServiceImpl.listResourceRuleFilterFields(Resource, boolean) | checks [ResourceExtensionService.listResourceObjects acmeProfiles:list, enforcer.isAuthorized] | reads [ResourceAction.LIST]
 - | ResourceServiceImpl.loadReferencedObjectContent(AttributeResource, UUID) | checks [AttributeResourceService.getResourceObjectContent secrets:getSecretContent, ResourceExtensionService.getResourceObjectExternal acmeAccounts:detail] | reads []
