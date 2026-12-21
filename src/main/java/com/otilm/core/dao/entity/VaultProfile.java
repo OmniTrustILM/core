@@ -10,6 +10,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.util.List;
 import java.util.UUID;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -56,6 +57,7 @@ public class VaultProfile extends UniquelyIdentifiedAndAudited {
         detailDto.setDescription(description);
         detailDto.setVaultInstance(new NameAndUuidDto(vaultInstanceUuid, vaultInstance.getName()));
         detailDto.setEnabled(enabled);
+        detailDto.setAttributes(List.of());
         return detailDto;
     }
 
