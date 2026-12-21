@@ -5,6 +5,7 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.lang.ArchRule;
 import java.io.IOException;
+import java.util.Date;
 import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hamcrest.MatcherAssert;
@@ -25,10 +26,12 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.web.servlet.ResultMatcher;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 /**
  * Evaluates each unfrozen {@link TestStyleArchTest} rule against a planted departure it must report and the nearest
@@ -111,6 +114,18 @@ class TestStyleArchSelfTest {
                     .singleElement()
                     .asString()
                     .contains("PlantedJunitAssertionByMethodReference.checksEach()>");
+        }
+
+        @Test
+        void passes_whenAMockMvcExpectationUsesAHamcrestMatcher() {
+            // given
+            JavaClasses planted = importPlanted(PlantedMockMvcMatcher.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.noJunitOrHamcrestAssertions(), planted);
+
+            // then
+            assertThat(violations).isEmpty();
         }
 
         @Test
@@ -378,6 +393,30 @@ class TestStyleArchSelfTest {
         }
 
         @Test
+        void reportsTheUnlabelledOverload_whenOverloadsShareASimpleParameterTypeName() {
+            // given
+            JavaClasses planted = importPlanted(PlantedOverloadsSharingASimpleName.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.testMethodsHaveGivenWhenThenBlocks(), planted);
+
+            // then
+            assertThat(violations).singleElement().asString().contains(".checksTheDate(java.util.Date)>");
+        }
+
+        @Test
+        void reportsTheUnlabelledOverload_whenAGenericOverloadErasesToObject() {
+            // given
+            JavaClasses planted = importPlanted(PlantedGenericOverload.class);
+
+            // when
+            List<String> violations = violationsOf(TestStyleArchTest.testMethodsHaveGivenWhenThenBlocks(), planted);
+
+            // then
+            assertThat(violations).singleElement().asString().contains(".checksTheValue(java.lang.Object)>");
+        }
+
+        @Test
         void passes_whenEachTestLabelsItsBlocks() {
             // given
             JavaClasses planted = importPlanted(PlantedLabelledTests.class);
@@ -566,6 +605,13 @@ class TestStyleArchSelfTest {
 
         void checksEach() {
             List.of(1, 2).forEach(Assertions::assertNotNull);
+        }
+    }
+
+    static class PlantedMockMvcMatcher {
+
+        ResultMatcher expectsTheRefusal() {
+            return jsonPath("$.message").value(Matchers.containsString("refused"));
         }
     }
 
@@ -859,6 +905,48 @@ class TestStyleArchSelfTest {
 
         private static int doubled(int value) {
             return value * 2;
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedOverloadsSharingASimpleName {
+
+        @Test
+        void checksTheDate(java.sql.Date date) {
+            // given
+            long epoch = 0;
+
+            // when
+            long time = date.getTime() - epoch;
+
+            // then
+            assertThat(time).isNotNegative();
+        }
+
+        @Test
+        void checksTheDate(Date date) {
+            assertThat(date).isNotNull();
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedGenericOverload {
+
+        @Test
+        void checksTheValue(String value) {
+            // given
+            String expected = "2";
+
+            // when
+            boolean same = expected.equals(value);
+
+            // then
+            assertThat(same).isTrue();
+        }
+
+        @Test
+        <T> void checksTheValue(T value) {
+            assertThat(value).isNotNull();
         }
     }
 }

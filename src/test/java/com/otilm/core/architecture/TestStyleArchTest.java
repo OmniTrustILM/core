@@ -57,7 +57,7 @@ public class TestStyleArchTest {
     private static final String HELPERS_SEPARATOR = "Helpers";
     private static final String GENERIC_LIFECYCLE_NAME = "setUp|setup|init|tearDown|teardown";
     private static final List<String> ASSERTION_LIBRARY_PREFIXES = List
-            .of("org.junit.jupiter.api.Assertions", "org.junit.Assert", "org.hamcrest.");
+            .of("org.junit.jupiter.api.Assertions", "org.junit.Assert", "org.hamcrest.MatcherAssert");
 
     private static final DescribedPredicate<JavaMethod> TEST_METHODS = annotatedWithAnyOf("are JUnit test methods",
             List.of(Test.class, ParameterizedTest.class, RepeatedTest.class, TestFactory.class, TestTemplate.class));

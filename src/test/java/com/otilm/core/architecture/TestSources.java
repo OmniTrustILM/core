@@ -73,7 +73,11 @@ final class TestSources {
      * the previous member and this one, or empty.
      */
     record Member(Kind kind, String name, List<String> parameterTypes, boolean labelsItsBlocks,
-            boolean assertsOnAnInlineCall, String separatorAbove) {
+            boolean assertsOnAnInlineCall, String separatorAbove, int beginLine, int endLine) {
+
+        boolean spans(int line) {
+            return beginLine <= line && line <= endLine;
+        }
 
         boolean isMethod() {
             return kind == Kind.TEST || kind == Kind.LIFECYCLE || kind == Kind.HELPER;
@@ -86,8 +90,12 @@ final class TestSources {
                 .map(membersByClass -> membersByClass.get(javaClass.getName()));
     }
 
+    /**
+     * Finds the declaration of {@code method}: the one of its name whose lines hold its first line of code, which tells
+     * overloads apart. A method without code is matched by its parameter types' simple names, then by their count.
+     */
     static Optional<Member> memberOf(JavaMethod method) {
-        List<String> parameterTypes = method.getRawParameterTypes().stream().map(JavaClass::getSimpleName).toList();
+        int firstCodeLine = method.getSourceCodeLocation().getLineNumber();
         return membersOf(method.getOwner()).flatMap(members -> {
             List<Member> sameName = members
                     .stream()
@@ -95,13 +103,22 @@ final class TestSources {
                     .toList();
             return sameName
                     .stream()
-                    .filter(member -> member.parameterTypes().equals(parameterTypes))
+                    .filter(member -> member.spans(firstCodeLine))
                     .findFirst()
-                    .or(() -> sameName
-                            .stream()
-                            .filter(member -> member.parameterTypes().size() == parameterTypes.size())
-                            .findFirst());
+                    .or(() -> memberWithParametersOf(method, sameName));
         });
+    }
+
+    private static Optional<Member> memberWithParametersOf(JavaMethod method, List<Member> sameName) {
+        List<String> parameterTypes = method.getRawParameterTypes().stream().map(JavaClass::getSimpleName).toList();
+        return sameName
+                .stream()
+                .filter(member -> member.parameterTypes().equals(parameterTypes))
+                .findFirst()
+                .or(() -> sameName
+                        .stream()
+                        .filter(member -> member.parameterTypes().size() == parameterTypes.size())
+                        .findFirst());
     }
 
     private static Optional<Path> sourceFileOf(JavaClass javaClass) {
@@ -177,6 +194,8 @@ final class TestSources {
     }
 
     private static Member memberOf(BodyDeclaration<?> declaration, String separatorAbove) {
+        int beginLine = lineOf(declaration, false);
+        int endLine = lineOf(declaration, true);
         if (declaration instanceof MethodDeclaration method) {
             Set<String> annotations = annotationNamesOf(method);
             Kind kind = annotations.stream().anyMatch(TEST_ANNOTATIONS::contains)
@@ -186,12 +205,13 @@ final class TestSources {
             Optional<BlockStmt> body = method.getBody();
             return new Member(kind, method.getNameAsString(), parameterTypes,
                     body.map(TestSources::labelsItsBlocks).orElse(true),
-                    body.map(TestSources::assertsOnAnInlineCall).orElse(false), separatorAbove);
+                    body.map(TestSources::assertsOnAnInlineCall).orElse(false), separatorAbove, beginLine, endLine);
         }
         if (declaration instanceof TypeDeclaration<?> type && annotationNamesOf(type).contains("Nested")) {
-            return new Member(Kind.GROUP, type.getNameAsString(), List.of(), true, false, separatorAbove);
+            return new Member(Kind.GROUP, type.getNameAsString(), List.of(), true, false, separatorAbove, beginLine,
+                    endLine);
         }
-        return new Member(Kind.OTHER, "", List.of(), true, false, separatorAbove);
+        return new Member(Kind.OTHER, "", List.of(), true, false, separatorAbove, beginLine, endLine);
     }
 
     private static boolean labelsItsBlocks(BlockStmt body) {
