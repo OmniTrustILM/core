@@ -374,8 +374,8 @@ public class CertificateDiscoveredEventHandler extends EventHandler<Certificate>
             Iterator<GroupImportResult> results = groups
                     .stream()
                     .collect(ParallelCollectors
-                            .parallelToStream(group -> importGroupSafely(runContext, group), executor,
-                                    MAXIMUM_PARALLELISM))
+                            .parallelToStream(group -> importGroupSafely(runContext, group),
+                                    config -> config.executor(executor).parallelism(MAXIMUM_PARALLELISM)))
                     .iterator();
             while (true) {
                 Optional<GroupImportResult> next = nextResult(results);
