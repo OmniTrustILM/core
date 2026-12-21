@@ -909,15 +909,12 @@ class RaProfileServiceITest extends ApprovalProfileData {
         var x509Ca = "ManagementCA";
         var cvcCa = "CVCA";
         X509Certificate x509CaCertificate = rootCa(x509Ca).certificate();
-        String lineWrappedCvcaInJson = Base64
-                .getMimeEncoder()
-                .encodeToString(CvcFixtures.read("cvca.cvc-der"))
-                .replace("\r\n", "\\r\\n");
+        String lineWrappedCvca = Base64.getMimeEncoder().encodeToString(CvcFixtures.read("cvca.cvc-der"));
         AuthorityV2ConnectorStubs
                 .on(mockServer)
                 .stubRaProfileAttributes(CA_ATTRIBUTE_DEFINITION)
                 .stubCaChain(CA_ATTRIBUTE_NAME, x509Ca, encode(x509CaCertificate))
-                .stubCaChain(CA_ATTRIBUTE_NAME, cvcCa, CertificateType.CVC, lineWrappedCvcaInJson);
+                .stubCaChain(CA_ATTRIBUTE_NAME, cvcCa, CertificateType.CVC, lineWrappedCvca);
         SecuredParentUUID authorityUuid = authorityInstanceReference.getSecuredParentUuid();
         raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), buildCaEditRequest(x509Ca));
         assertLinkedTo(raProfile.getUuid(), x509CaCertificate);

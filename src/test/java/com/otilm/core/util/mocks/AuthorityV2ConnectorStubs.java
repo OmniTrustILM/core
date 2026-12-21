@@ -1,5 +1,8 @@
 package com.otilm.core.util.mocks;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -11,8 +14,6 @@ import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.List;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * The answers of a v2 authority provider connector that issues and renews at once. They are stubbed on a WireMock
@@ -187,13 +188,16 @@ public final class AuthorityV2ConnectorStubs {
     }
 
     private static ResponseDefinitionBuilder caChain(CertificateType type, String... certificateData) {
-        String certificates = Stream
-                .of(certificateData)
-                .map(data -> """
-                        {"certificateData": "%s", "meta": [], "certificateType": "%s"}"""
-                        .formatted(data, type.getCode()))
-                .collect(Collectors.joining(", "));
-        return WireMock.okJson("{\"certificates\": [%s]}".formatted(certificates));
+        ObjectNode response = JsonNodeFactory.instance.objectNode();
+        ArrayNode certificates = response.putArray("certificates");
+        for (String data : certificateData) {
+            certificates
+                    .addObject()
+                    .put("certificateData", data)
+                    .put("certificateType", type.getCode())
+                    .putArray("meta");
+        }
+        return WireMock.okJson(response.toString());
     }
 
     private AuthorityV2ConnectorStubs stubAttributes(String operationPath, BaseAttribute... definitions) {

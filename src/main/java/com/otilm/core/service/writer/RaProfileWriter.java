@@ -47,9 +47,8 @@ public class RaProfileWriter {
             List<RequestAttribute> fetchedWith, UUID authorityCertificateUuid) {
         raProfileRepository.findWithLockByUuid(raProfileAttributes.objectUuid()).ifPresent(raProfile -> {
             boolean sameAuthority = fetchedFromAuthorityUuid.equals(raProfile.getAuthorityInstanceReferenceUuid());
-            List<RequestAttribute> storedNow = attributeEngine
-                    .getRequestObjectDataAttributesContent(raProfileAttributes);
-            if (sameAuthority && sameContent(storedNow, fetchedWith)) {
+            if (sameAuthority && sameContent(attributeEngine.getRequestObjectDataAttributesContent(raProfileAttributes),
+                    fetchedWith)) {
                 raProfile.setAuthorityCertificateUuid(authorityCertificateUuid);
             }
         });
