@@ -400,7 +400,7 @@ keys:enable | CryptographicKeyServiceImpl.enableKey(UUID, List) | checks [enforc
 keys:encrypt under tokens:detail | CryptographicOperationServiceImpl.encryptData(SecuredParentUUID, SecuredUUID, UUID, UUID, CipherDataRequestDto) | checks [enforcer.enforce] | reads [Resource.TOKEN_PROFILE, ResourceAction.DETAIL]
 keys:exportKey | CryptographicKeyExportServiceImpl.exportKey(UUID, UUID, KeyExportRequestDto) | checks [enforcer.enforce] | reads [Resource.CRYPTOGRAPHIC_KEY, Resource.TOKEN, Resource.TOKEN_PROFILE, ResourceAction.DETAIL, ResourceAction.MEMBERS]
 keys:exportKey | CryptographicKeyExportServiceImpl.listExportKeyAttributes(UUID, UUID) | checks [enforcer.enforce] | reads [Resource.CRYPTOGRAPHIC_KEY, Resource.TOKEN, Resource.TOKEN_PROFILE, ResourceAction.DETAIL, ResourceAction.MEMBERS]
-keys:importKey | CryptographicKeyImportServiceImpl.importKey(UUID, UUID, KeyRequestType, KeyImportRequestDto) | checks [enforcer.enforce] | reads [Resource.CRYPTOGRAPHIC_KEY, ResourceAction.DETAIL]
+keys:importKey | CryptographicKeyImportServiceImpl.importKey(UUID, UUID, KeyRequestType, KeyImportRequestDto) | checks [] | reads [Resource.CRYPTOGRAPHIC_KEY]
 keys:importKey | CryptographicKeyImportServiceImpl.importKeyWithOutcome(UUID, UUID, KeyRequestType, KeyImportRequestDto) | checks [] | reads [Resource.CRYPTOGRAPHIC_KEY]
 keys:importKey | CryptographicKeyImportServiceImpl.listImportKeyAttributes(UUID, UUID, KeyRequestType) | checks [] | reads []
 keys:list under tokens:members | CryptographicKeyServiceImpl.listCryptographicKeys(SecurityFilter, SearchRequestDto) | checks [] | reads [Resource.CRYPTOGRAPHIC_KEY]
