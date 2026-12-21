@@ -5987,7 +5987,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
         @ParameterizedTest
         @MethodSource("connectorsOfAnAuthorityWithAConnectorInterface")
-        void holdsNoConnection_whenAnAuthorityWithAConnectorInterfaceListsTheRevokeAttributes(
+        void holdsNoConnection_whenAnAuthorityWithAConnectorInterfaceValidatesTheRevokeAttributes(
                 boolean connectorHasFunctionGroups) throws Exception {
             // given
             WireMockServer authorityWithInterface = new WireMockServer(
