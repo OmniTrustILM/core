@@ -48,8 +48,8 @@ public class PessimisticLockITest extends BaseSpringBootTest {
                     "CertificateBaseRepository#findAndLockWithAssociationsByUuid",
                     "X509CertificateRepository#findAndLockWithAssociationsByUuid",
                     "CvcCertificateRepository#findAndLockWithAssociationsByUuid",
-                    "CryptographicKeyRepository#findForUpdateByUuid", "RaProfileRepository#findWithLockByUuid",
-                    "RaProfileRepository#findWithLockByEstProfileUuid");
+                    "CryptographicKeyRepository#findForUpdateByUuid", "CryptographicKeyRepository#findForShareByUuid",
+                    "RaProfileRepository#findWithLockByUuid", "RaProfileRepository#findWithLockByEstProfileUuid");
 
     /** PostgreSQL's SQLSTATE for a NOWAIT lock request on a row another transaction holds. */
     private static final String LOCK_NOT_AVAILABLE = "55P03";
@@ -144,6 +144,18 @@ public class PessimisticLockITest extends BaseSpringBootTest {
         UUID uuid = cryptographicKeyRepository.save(new CryptographicKey()).getUuid();
         assertRowLockedWhile("cryptographic_key", uuid,
                 () -> cryptographicKeyRepository.findForUpdateByUuid(uuid).orElseThrow());
+    }
+
+    @Test
+    void locksTheCryptographicKeyRow_whenFindingItForShare() {
+        // given
+        UUID uuid = cryptographicKeyRepository.save(new CryptographicKey()).getUuid();
+
+        // when
+        Runnable findForShare = () -> cryptographicKeyRepository.findForShareByUuid(uuid).orElseThrow();
+
+        // then
+        assertRowLockedWhile("cryptographic_key", uuid, findForShare);
     }
 
     @Test

@@ -71,7 +71,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import static java.util.function.Predicate.not;
@@ -853,7 +852,7 @@ public class CryptographicKeyWriter {
      * @param keyUuid UUID of the key the request uses
      * @throws ValidationException if an item of the key is deactivated or destroyed
      */
-    @Transactional(propagation = Propagation.MANDATORY)
+    @Transactional
     public void lockKeyForCertificateRequest(UUID keyUuid) {
         if (cryptographicKeyRepository.findForShareByUuid(keyUuid).isEmpty()) {
             return;

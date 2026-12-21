@@ -198,7 +198,6 @@ import java.security.GeneralSecurityException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
@@ -3871,7 +3870,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
         /** A request for an EC key and, as its alternative public key, the given ML-DSA key, signed with both. */
         private static String hybridRequestWithAlternativeKey(KeyPair alternativeKeyPair) throws Exception {
-            KeyPair keyPair = KeyPairGenerator.getInstance("EC").generateKeyPair();
+            KeyPair keyPair = PkiFixtures.keyPair();
             SubjectPublicKeyInfo alternativeKey = SubjectPublicKeyInfo
                     .getInstance(alternativeKeyPair.getPublic().getEncoded());
             ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate());
