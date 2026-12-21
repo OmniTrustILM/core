@@ -24,6 +24,7 @@ import com.otilm.core.util.LockContention;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -56,10 +57,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * delete forces its targets off the RA profiles that point at them and then deletes them, and the activation points its
  * RA profile at an ACME profile, which the foreign key checks against the profile row. Taking the two kinds in opposite
  * orders deadlocks the two calls, so every one of them takes the ACME profile row before the RA profile row, and every
- * bulk call locks all its targets in UUID order before changing any of them. Five of the tests hold the row one of them
- * must lock first and, while it waits there, lock a row it must not have reached yet without waiting: that fails when
- * the raced call locked out of order. The remaining test races the delete and the activation themselves and expects the
- * one that loses the profile to fail cleanly.
+ * bulk call locks all its targets in UUID order before changing any of them. Six of the tests hold a row the raced call
+ * must reach while it waits there: five probe without waiting that the call has not reached it yet, which fails when
+ * the raced call locked out of order, and one commits a new association the delete must keep and refuse its item for.
+ * The remaining test races the delete and the activation themselves and expects the one that loses the profile to fail
+ * cleanly.
  */
 class AcmeProfileDeleteActivationLockITest extends BaseSpringBootTest {
 
@@ -77,6 +79,12 @@ class AcmeProfileDeleteActivationLockITest extends BaseSpringBootTest {
     // ASSOCIATED_LATER first — and Hibernate orders its update batch the Java way.
     private static final UUID RA_ASSOCIATED_EARLIER = UUID.fromString("70000000-0000-0000-0000-000000000008");
     private static final UUID RA_ASSOCIATED_LATER = UUID.fromString("F0000000-0000-0000-0000-000000000009");
+    // A race pair: the delete waits for RACE_TARGET_FIRST while the lock holder commits an association to it, which
+    // the delete's preflight never authorized. RACE_TARGET_FIRST sorts before RACE_TARGET_LAST in both orders.
+    private static final UUID RACE_TARGET_FIRST = UUID.fromString("20000000-0000-0000-0000-00000000000a");
+    private static final UUID RACE_TARGET_LAST = UUID.fromString("30000000-0000-0000-0000-00000000000b");
+    private static final UUID RACE_ASSOCIATED_RA = UUID.fromString("40000000-0000-0000-0000-00000000000c");
+    private static final UUID RACE_LATE_RA = UUID.fromString("50000000-0000-0000-0000-00000000000d");
     private static final String CERTIFICATE_TYPES_PATH = "/v3/authorityProvider/authorities/certificateTypes";
     private static final String LOCK_PROFILE_ROW = "SELECT uuid FROM acme_profile WHERE uuid = ? FOR UPDATE";
     private static final String LOCK_RA_PROFILE_ROW = "SELECT uuid FROM ra_profile WHERE uuid = ? FOR UPDATE";
@@ -286,6 +294,37 @@ class AcmeProfileDeleteActivationLockITest extends BaseSpringBootTest {
         assertThat(readStoredRaProfileAcmeUuid(RA_ASSOCIATED_LATER)).isNull();
     }
 
+    @Test
+    void refusesTheItemAndKeepsTheLateAssociation_whenAnAssociationCommitsWhileTheDeleteWaitsForItsFirstLock()
+            throws Exception {
+        // given — one target has a profile associated with it before the delete starts, and a second RA profile is
+        // free to be associated while the delete waits for the held target
+        AcmeProfile raceTargetFirst = saveAcmeProfile("raceTargetFirst", RACE_TARGET_FIRST);
+        AcmeProfile raceTargetLast = saveAcmeProfile("raceTargetLast", RACE_TARGET_LAST);
+        associateTheRaProfileWith(saveRaProfile("raceAssociatedRa", RACE_ASSOCIATED_RA), raceTargetFirst);
+        saveRaProfile("raceLateRa", RACE_LATE_RA);
+
+        // when — the delete waits for the target that sorts first, and while it waits the lock holder commits an
+        // association to it: the late association was never authorized in preflight, so the delete keeps it and
+        // refuses the item instead of clearing it or following it into a foreign key failure
+        Future<List<BulkActionMessageDto>> deleted = lockContention
+                .callBlockedBy(() -> lockProfileRow(RACE_TARGET_FIRST), forceDelete(raceTargetFirst, raceTargetLast),
+                        () -> jdbcTemplate
+                                .update("UPDATE ra_profile SET acme_profile_uuid = ? WHERE uuid = ?", RACE_TARGET_FIRST,
+                                        RACE_LATE_RA));
+
+        // then — the item is refused for its late dependent, the late association is unchanged, the one preflight
+        // authorized is cleared, and the second target is deleted
+        List<BulkActionMessageDto> messages = deleted.get(30, TimeUnit.SECONDS);
+        assertThat(messages).hasSize(1);
+        assertThat(messages.getFirst().getUuid()).isEqualTo(RACE_TARGET_FIRST.toString());
+        assertThat(messages.getFirst().getMessage()).isNotNull();
+        assertThat(readStoredRaProfileAcmeUuid(RACE_LATE_RA)).isEqualTo(RACE_TARGET_FIRST);
+        assertThat(readStoredRaProfileAcmeUuid(RACE_ASSOCIATED_RA)).isNull();
+        assertThat(countStoredProfiles(RACE_TARGET_FIRST)).isOne();
+        assertThat(countStoredProfiles(RACE_TARGET_LAST)).isZero();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private AcmeProfile saveAcmeProfile(String name, UUID uuid) {
@@ -357,8 +396,10 @@ class AcmeProfileDeleteActivationLockITest extends BaseSpringBootTest {
     }
 
     private int countStoredProfiles(UUID... uuids) {
+        String placeholders = String.join(", ", Collections.nCopies(uuids.length, "?"));
         Integer count = jdbcTemplate
-                .queryForObject("SELECT count(*) FROM acme_profile WHERE uuid IN (?, ?)", Integer.class, uuids);
+                .queryForObject("SELECT count(*) FROM acme_profile WHERE uuid IN (" + placeholders + ")", Integer.class,
+                        uuids);
         return count == null ? 0 : count;
     }
 

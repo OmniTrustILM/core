@@ -77,6 +77,7 @@ import static com.otilm.core.cbom.ingest.CbomAssetIngestService.DATABASE_UUID_OR
 public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeProfileInternalService {
 
     private static final Logger logger = LoggerFactory.getLogger(AcmeProfileServiceImpl.class);
+    private static final String DELETE_FAILED = "Delete failed";
     private final AcmeProfileRepository acmeProfileRepository;
     @PersistenceContext
     private EntityManager entityManager;
@@ -662,7 +663,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                 messages
                         .add(BulkActionMessageDto
                                 .failure(uuid.toString(), acmeProfile != null ? acmeProfile.getName() : "", e,
-                                        "Delete failed"));
+                                        DELETE_FAILED));
             }
         }
         lockAllTargets(uuids);
@@ -684,7 +685,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                 messages
                         .add(BulkActionMessageDto
                                 .failure(uuid.toString(), acmeProfile != null ? acmeProfile.getName() : "", e,
-                                        "Delete failed"));
+                                        DELETE_FAILED));
             }
         }
         return messages;
@@ -717,7 +718,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                         .getAll()
                         .stream()
                         .map(UniquelyIdentifiedAndAudited::getSecuredUuid)
-                        .collect(Collectors.toList());
+                        .toList();
                 if (!associated.isEmpty()) {
                     authorizationEnforcer.enforce(Resource.RA_PROFILE, ResourceAction.UPDATE, associated);
                 }
@@ -727,7 +728,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                 messages
                         .add(BulkActionMessageDto
                                 .failure(uuid.toString(), acmeProfile != null ? acmeProfile.getName() : "", e,
-                                        "Delete failed"));
+                                        DELETE_FAILED));
             }
         }
         lockAllTargets(uuids);
@@ -757,7 +758,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                                 .stream()
                                 .map(RaProfile::getUuid)
                                 .filter(preauthorized::contains)
-                                .collect(Collectors.toList()));
+                                .toList());
                 associatedRows.forEach(raProfile -> raProfile.setAcmeProfile(null));
                 raProfileRepository.saveAll(associatedRows);
                 requireNoDependentRaProfiles(raProfileRepository.findAllByAcmeProfileUuid(uuid.getValue()),
@@ -768,7 +769,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                 messages
                         .add(BulkActionMessageDto
                                 .failure(uuid.toString(), acmeProfile != null ? acmeProfile.getName() : "", e,
-                                        "Delete failed"));
+                                        DELETE_FAILED));
             }
         }
         return messages;
