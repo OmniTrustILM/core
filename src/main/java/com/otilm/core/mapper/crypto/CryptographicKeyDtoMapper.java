@@ -145,6 +145,7 @@ public final class CryptographicKeyDtoMapper {
         dto.setDescription(key.description());
         dto.setCreationTime(key.created());
         dto.setComplianceStatus(getComplianceStatus(key.items()));
+        dto.setAttributes(List.of());
         if (key.tokenProfile() != null) {
             dto.setTokenProfileName(key.tokenProfile().name());
             dto.setTokenProfileUuid(key.tokenProfile().uuid().toString());
