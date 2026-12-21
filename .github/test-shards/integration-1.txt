@@ -6,6 +6,7 @@ com/otilm/core/integration/api/web/CommentSortDirectionBindingITest.java
 com/otilm/core/integration/api/web/CryptographicAssetAuthorizationHttpITest.java
 com/otilm/core/integration/api/web/CryptographicAssetControllerITest.java
 com/otilm/core/integration/api/web/CryptographicAssetObservationSearchHttpITest.java
+com/otilm/core/integration/api/web/CryptographicKeyDetailHttpITest.java
 com/otilm/core/integration/api/web/CustomOidEntrySystemControllerITest.java
 com/otilm/core/integration/api/web/ExternalAuthorizationHttpITest.java
 com/otilm/core/integration/api/web/ListViewControllerAuditITest.java
@@ -19,6 +20,7 @@ com/otilm/core/integration/api/web/SettingControllerSigningITest.java
 com/otilm/core/integration/api/web/SigningProfileFormattingDiscoveryITest.java
 com/otilm/core/integration/api/web/SigningRecordStatisticsControllerITest.java
 com/otilm/core/integration/api/web/TokenKeyListingPageHttpITest.java
+com/otilm/core/integration/api/web/VaultProfileDetailHttpITest.java
 com/otilm/core/integration/client/ConnectorApiFactoryProxyRoutingITest.java
 com/otilm/core/integration/cluster/ClusterOperationSynchronizerITest.java
 com/otilm/core/integration/config/ErrorDispatchStatusITest.java

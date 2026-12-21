@@ -15,6 +15,7 @@ import com.otilm.api.model.common.enums.cryptography.KeyFormat;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.cryptography.key.KeyDetailDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.Group;
 import com.otilm.core.dao.repository.GroupRepository;
 import com.otilm.core.key.normalization.DerivationBudget;
@@ -31,9 +32,7 @@ import com.otilm.core.model.crypto.KeyImportTerms;
 import com.otilm.core.model.crypto.KeyMaterial;
 import com.otilm.core.model.crypto.KeyRemovalCandidate;
 import com.otilm.core.model.crypto.TokenProfileFullModel;
-import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.ExternalAuthorization;
-import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CryptographicKeyImportExternalService;
 import com.otilm.core.service.handler.KeyImportGates;
 import com.otilm.core.service.handler.KeyImportSaga;
@@ -50,7 +49,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -77,7 +75,6 @@ public class CryptographicKeyImportServiceImpl implements CryptographicKeyImport
     private static final String NOT_EXPORTED = "Token profile %s does not export the %s algorithm for a %s, so the key cannot be imported as exportable.";
     private static final String NOT_A_GROUP = "Group UUID %s is not valid.";
 
-    private final AuthorizationEnforcer authorizationEnforcer;
     private final KeyImportGates keyImportGates;
     private final KeyTransferCapabilityService keyTransferCapabilityService;
     private final KeyProviderAdapterFactory keyProviderAdapterFactory;
@@ -87,12 +84,11 @@ public class CryptographicKeyImportServiceImpl implements CryptographicKeyImport
     private final GroupRepository groupRepository;
     private final KeyRemovalGates keyRemovalGates;
 
-    public CryptographicKeyImportServiceImpl(AuthorizationEnforcer authorizationEnforcer, KeyImportGates keyImportGates,
+    public CryptographicKeyImportServiceImpl(KeyImportGates keyImportGates,
             KeyTransferCapabilityService keyTransferCapabilityService,
             KeyProviderAdapterFactory keyProviderAdapterFactory, AttributeEngine attributeEngine,
             KeyNormalizer keyNormalizer, KeyImportSaga keyImportSaga, GroupRepository groupRepository,
             KeyRemovalGates keyRemovalGates) {
-        this.authorizationEnforcer = authorizationEnforcer;
         this.keyImportGates = keyImportGates;
         this.keyTransferCapabilityService = keyTransferCapabilityService;
         this.keyProviderAdapterFactory = keyProviderAdapterFactory;
@@ -235,6 +231,14 @@ public class CryptographicKeyImportServiceImpl implements CryptographicKeyImport
         }
         KeyDetailDto detail = CryptographicKeyDtoMapper.mapToDetailDto(key);
         detail.setRemovableFromInventory(keyRemovalGates.isRemovable(KeyRemovalCandidate.from(key)));
+        if (key.tokenInstance() != null) {
+            detail
+                    .setAttributes(attributeEngine
+                            .getObjectDataAttributesContent(ObjectAttributeContentInfo
+                                    .builder(Resource.CRYPTOGRAPHIC_KEY, key.uuid())
+                                    .connector(key.tokenInstance().connectorUuid())
+                                    .build()));
+        }
         detail
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, key.uuid()));
@@ -243,10 +247,7 @@ public class CryptographicKeyImportServiceImpl implements CryptographicKeyImport
     }
 
     private void requireVisible(CryptographicKeyFullModel key) {
-        try {
-            authorizationEnforcer
-                    .enforce(Resource.CRYPTOGRAPHIC_KEY, ResourceAction.DETAIL, SecuredUUID.fromUUID(key.uuid()));
-        } catch (AccessDeniedException hidden) {
+        if (!keyImportGates.maySeeInDetail(key.uuid(), key.tokenInstanceReferenceUuid())) {
             throw new ValidationException(ValidationError.create(KEY_EXISTS));
         }
     }
