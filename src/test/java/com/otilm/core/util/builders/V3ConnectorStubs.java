@@ -3,12 +3,17 @@ package com.otilm.core.util.builders;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
+import com.otilm.api.model.common.attribute.common.BaseAttribute;
+import com.otilm.core.util.AttributeDefinitionUtils;
+import com.otilm.core.util.mocks.AuthorityV2ConnectorStubs;
+import java.util.List;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 
 /**
  * WireMock stub helpers for the v3 authority provider wire contract. Each static method registers stubs for a specific
@@ -234,5 +239,30 @@ public final class V3ConnectorStubs {
         wm
                 .stubFor(post(urlMatching("/v3/authorityProvider/raProfile/attributes/validate"))
                         .willReturn(WireMock.okJson("true")));
+    }
+
+    // ---- RA Profile attributes and CA chain ----
+
+    /**
+     * Answers the RA Profile attribute list that {@code RaProfileServiceImpl.mergeAndValidateAttributes} asks for when
+     * an RA Profile is created or edited: the authority defines the given attributes.
+     */
+    public static void stubRaProfileAttributes(WireMockServer wm, BaseAttribute... definitions) {
+        wm
+                .stubFor(WireMock
+                        .any(urlPathMatching("/v3/authorityProvider(/authorities)?/raProfile/attributes"))
+                        .willReturn(WireMock.okJson(AttributeDefinitionUtils.serialize(List.of(definitions)))));
+    }
+
+    /**
+     * Answers the CA chain request that {@code AuthorityProviderV3Adapter.getCaCertificates} sends with the given
+     * certificates, given as Base64 DER, when its RA Profile attributes select the CA.
+     */
+    public static void stubCaChain(WireMockServer wm, String caAttributeName, String selectedCa,
+            String... certificateData) {
+        wm
+                .stubFor(post(urlPathMatching("/v3/authorityProvider/authorities/caCertificates"))
+                        .withRequestBody(AuthorityV2ConnectorStubs.selectingCa(caAttributeName, selectedCa))
+                        .willReturn(AuthorityV2ConnectorStubs.caChain(certificateData)));
     }
 }
