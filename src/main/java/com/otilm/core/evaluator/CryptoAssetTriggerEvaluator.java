@@ -69,7 +69,9 @@ public class CryptoAssetTriggerEvaluator extends TriggerEvaluator<CryptoAsset> {
             };
         }
         if (FilterField.CBOM_ASSET_OID_REFUTED.name().equals(fieldIdentifier)) {
-            return evaluateOidRefuted(asset, operator, conditionValue);
+            boolean refuted = asset.getIdentityGuard() == CryptoAssetIdentityGuard.REFUTED_OID;
+            return evaluateBooleanField(FilterField.CBOM_ASSET_OID_REFUTED.getLabel(), refuted, operator,
+                    conditionValue);
         }
         // The column is never null: an asset without a CycloneDX type is stored on the unroutable tier, which the
         // inventory serves and filters as an absent type.
@@ -79,21 +81,5 @@ public class CryptoAssetTriggerEvaluator extends TriggerEvaluator<CryptoAsset> {
             return operator == FilterConditionOperator.EMPTY ? untyped : !untyped;
         }
         return super.evaluatePropertyConditionItem(asset, resource, fieldIdentifier, operator, conditionValue);
-    }
-
-    /** Answers the same EQUALS and NOT_EQUALS on a single boolean that the inventory filter accepts for this field. */
-    private static boolean evaluateOidRefuted(CryptoAsset asset, FilterConditionOperator operator,
-            Object conditionValue) throws RuleException {
-        if (operator != FilterConditionOperator.EQUALS && operator != FilterConditionOperator.NOT_EQUALS) {
-            throw new RuleException("OID Refuted supports only the EQUALS and NOT_EQUALS operators.");
-        }
-        String text = conditionValue == null ? null : conditionValue.toString();
-        if (conditionValue instanceof Collection<?>
-                || !("true".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text))) {
-            throw new RuleException("OID Refuted accepts a single boolean value, true or false.");
-        }
-        boolean refuted = asset.getIdentityGuard() == CryptoAssetIdentityGuard.REFUTED_OID;
-        boolean matches = refuted == Boolean.parseBoolean(text);
-        return operator == FilterConditionOperator.EQUALS ? matches : !matches;
     }
 }

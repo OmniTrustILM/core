@@ -1055,10 +1055,11 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         X509Certificate cert = createSelfSignedCertificateWithCrl(issuerKeyPair, "testCrlRefreshForged-" + stamp,
                 List.of(LoopbackWireMock.url(mockServer) + urlPath), null, BigInteger.ONE);
         createTrustedCertEntity(cert);
+        BigInteger otherRevokedSerial = BigInteger.TEN;
         stubCrlPoint(urlPath,
                 anX509Crl(cert.getSubjectX500Principal(), issuerKeyPair.getPrivate())
                         .withCrlNumber(BigInteger.TWO)
-                        .withRevocation(cert.getSerialNumber(), CRLReason.keyCompromise)
+                        .withRevocation(otherRevokedSerial, CRLReason.keyCompromise)
                         .build()
                         .getEncoded());
         UUID crlUuid = crlService.getCurrentCrl(cert, cert);
@@ -1074,7 +1075,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(refreshCrl).isInstanceOf(IOException.class);
-        assertThat(crlEntryRepository.findById(new CrlEntryId(crlUuid, cert.getSerialNumber().toString(16))))
+        assertThat(crlEntryRepository.findById(new CrlEntryId(crlUuid, otherRevokedSerial.toString(16))))
                 .as("revocation listed by the stored CRL")
                 .isPresent();
     }
@@ -1297,10 +1298,11 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         X509Certificate cert = createSelfSignedCertificateWithCrl(issuerKeyPair, "testCrlRefreshStale-" + stamp,
                 List.of(LoopbackWireMock.url(mockServer) + urlPath), null, BigInteger.ONE);
         createTrustedCertEntity(cert);
+        BigInteger otherRevokedSerial = BigInteger.TEN;
         stubCrlPoint(urlPath,
                 anX509Crl(cert.getSubjectX500Principal(), issuerKeyPair.getPrivate())
                         .withCrlNumber(BigInteger.TWO)
-                        .withRevocation(cert.getSerialNumber(), CRLReason.keyCompromise)
+                        .withRevocation(otherRevokedSerial, CRLReason.keyCompromise)
                         .build()
                         .getEncoded());
         UUID crlUuid = crlService.getCurrentCrl(cert, cert);
@@ -1318,7 +1320,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(refreshCrl).isInstanceOf(IOException.class).hasMessageContaining("it is not current");
-        assertThat(crlEntryRepository.findById(new CrlEntryId(crlUuid, cert.getSerialNumber().toString(16))))
+        assertThat(crlEntryRepository.findById(new CrlEntryId(crlUuid, otherRevokedSerial.toString(16))))
                 .as("revocation listed by the stored CRL")
                 .isPresent();
     }
@@ -1334,10 +1336,11 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         X509Certificate cert = createSelfSignedCertificateWithCrl(issuerKeyPair, "testCrlRollback-" + stamp,
                 List.of(crlUrl), null, BigInteger.ONE);
         createTrustedCertEntity(cert);
+        BigInteger otherRevokedSerial = BigInteger.TEN;
         stubCrlPoint(urlPath,
                 anX509Crl(cert.getSubjectX500Principal(), issuerKeyPair.getPrivate())
                         .withCrlNumber(BigInteger.valueOf(3))
-                        .withRevocation(cert.getSerialNumber(), CRLReason.keyCompromise)
+                        .withRevocation(otherRevokedSerial, CRLReason.keyCompromise)
                         .build()
                         .getEncoded());
         UUID crlUuid = crlService.getCurrentCrl(cert, cert);
@@ -1356,7 +1359,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         assertThatThrownBy(refreshCrl)
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("is lower than the stored CRL number");
-        assertThat(crlEntryRepository.findById(new CrlEntryId(crlUuid, cert.getSerialNumber().toString(16))))
+        assertThat(crlEntryRepository.findById(new CrlEntryId(crlUuid, otherRevokedSerial.toString(16))))
                 .as("revocation listed by the stored CRL")
                 .isPresent();
         assertCrlIgnoredWithWarning(output, crlUrl);
@@ -1429,7 +1432,6 @@ public class CertificateValidationITest extends BaseSpringBootTest {
                         .build()
                         .getEncoded());
         crlService.getCurrentCrl(sameIssuerWithoutDeltaCrl, cert);
-        markStoredCrlDue(cert);
         stubCrlPoint(deltaPath,
                 anX509Crl(cert.getSubjectX500Principal(), issuerKeyPair.getPrivate())
                         .withCrlNumber(BigInteger.valueOf(4))
@@ -1445,6 +1447,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         ThrowingCallable applyDeltaThenRefreshInOneRequest = () -> runInOneRequest(() -> {
             crlService.getCurrentCrl(cert, cert);
             replaceStub(basePath, predatesDeltaCrl.getEncoded());
+            markStoredCrlDue(cert);
             crlService.getCurrentCrl(sameIssuerWithoutDeltaCrl, cert);
         });
 
@@ -1514,10 +1517,11 @@ public class CertificateValidationITest extends BaseSpringBootTest {
         X509Certificate cert = createSelfSignedCertificateWithCrl(issuerKeyPair, "testCrlRefreshDelta-" + stamp,
                 List.of(LoopbackWireMock.url(mockServer) + urlPath), null, BigInteger.ONE);
         createTrustedCertEntity(cert);
+        BigInteger otherRevokedSerial = BigInteger.TEN;
         stubCrlPoint(urlPath,
                 anX509Crl(cert.getSubjectX500Principal(), issuerKeyPair.getPrivate())
                         .withCrlNumber(BigInteger.TWO)
-                        .withRevocation(cert.getSerialNumber(), CRLReason.keyCompromise)
+                        .withRevocation(otherRevokedSerial, CRLReason.keyCompromise)
                         .build()
                         .getEncoded());
         UUID crlUuid = crlService.getCurrentCrl(cert, cert);
@@ -1533,7 +1537,7 @@ public class CertificateValidationITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(refreshCrl).isInstanceOf(IOException.class).hasMessageContaining("it is a delta CRL");
-        assertThat(crlEntryRepository.findById(new CrlEntryId(crlUuid, cert.getSerialNumber().toString(16))))
+        assertThat(crlEntryRepository.findById(new CrlEntryId(crlUuid, otherRevokedSerial.toString(16))))
                 .as("revocation listed by the stored CRL")
                 .isPresent();
     }

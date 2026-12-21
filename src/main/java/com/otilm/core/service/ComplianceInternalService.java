@@ -61,6 +61,12 @@ public interface ComplianceInternalService {
     void checkResourceObjectComplianceAsSystem(Resource resource, UUID objectUuid);
 
     /**
+     * Checks the request about to be issued under the certificate's RA profile. The certificate must still be active
+     * and hold this request when compliance selects its subjects. For internal issuance only.
+     */
+    void checkCertificateRequestComplianceAsSystem(UUID certificateUuid, UUID requestUuid);
+
+    /**
      * Validate that the specified resource objects exist and support compliance checking, for internal/system use
      * without authorization. Warning: This method should be used only when running compliance validation as part of
      * system operations (e.g. ACME/SCEP/CMP/EST protocol flows) since it bypasses the

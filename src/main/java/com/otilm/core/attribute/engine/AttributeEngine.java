@@ -1970,20 +1970,35 @@ public class AttributeEngine {
      * under the ATTRIBUTE/MEMBERS permission that decides an object's own custom attributes.
      */
     public List<ResponseAttribute> loadReadableCustomAttributes(List<RequestAttribute> storedAttributes) {
-        return loadResponseAttributes(AttributeType.CUSTOM, null, partitionByReadability(storedAttributes).get(true));
+        return loadReadableCustomAttributes(storedAttributes, filterForStoredAttributes(storedAttributes));
+    }
+
+    public List<ResponseAttribute> loadReadableCustomAttributes(List<RequestAttribute> storedAttributes,
+            SecurityResourceFilter securityResourceFilter) {
+        List<RequestAttribute> readable = partitionByReadability(storedAttributes, securityResourceFilter).get(true);
+        return loadResponseAttributes(AttributeType.CUSTOM, null, readable);
     }
 
     /** The stored values the caller may not read, which an edit by that caller has to leave in place. */
     public List<RequestAttribute> unreadableCustomAttributes(List<RequestAttribute> storedAttributes) {
-        return partitionByReadability(storedAttributes).get(false);
+        return unreadableCustomAttributes(storedAttributes, filterForStoredAttributes(storedAttributes));
     }
 
-    private Map<Boolean, List<RequestAttribute>> partitionByReadability(List<RequestAttribute> storedAttributes) {
-        List<RequestAttribute> attributes = storedAttributes == null ? List.of() : storedAttributes;
-        SecurityResourceFilter securityResourceFilter = attributes.isEmpty()
+    public List<RequestAttribute> unreadableCustomAttributes(List<RequestAttribute> storedAttributes,
+            SecurityResourceFilter securityResourceFilter) {
+        return partitionByReadability(storedAttributes, securityResourceFilter).get(false);
+    }
+
+    private SecurityResourceFilter filterForStoredAttributes(List<RequestAttribute> storedAttributes) {
+        return storedAttributes == null || storedAttributes.isEmpty()
                 ? null
                 : loadCustomAttributesSecurityResourceFilter();
-        if (securityResourceFilter == null) {
+    }
+
+    private Map<Boolean, List<RequestAttribute>> partitionByReadability(List<RequestAttribute> storedAttributes,
+            SecurityResourceFilter securityResourceFilter) {
+        List<RequestAttribute> attributes = storedAttributes == null ? List.of() : storedAttributes;
+        if (attributes.isEmpty() || securityResourceFilter == null) {
             return Map.of(true, attributes, false, List.of());
         }
         // The two IN lists match independently, so a definition is told apart by both its UUID and its name.

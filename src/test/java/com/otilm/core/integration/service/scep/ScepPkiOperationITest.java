@@ -36,6 +36,7 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
+import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.scep.ScepExternalService;
 import com.otilm.core.service.scep.ScepMessageTestData;
 import com.otilm.core.service.scep.impl.ScepServiceImpl;
@@ -44,6 +45,9 @@ import com.otilm.core.service.v2.impl.ClientOperationServiceImpl;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.PkiFixtures;
+import com.otilm.core.util.PkiFixtures.Ca;
+import com.otilm.core.util.PkiFixtures.RevocationSources;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
 import java.math.BigInteger;
@@ -74,6 +78,7 @@ import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 
@@ -118,6 +123,8 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     private RaProfileRepository raProfileRepository;
     @Autowired
     private CertificateRepository certificateRepository;
+    @Autowired
+    private CertificateInternalService certificateService;
     @Autowired
     private CertificateContentRepository certificateContentRepository;
     @Autowired
@@ -392,6 +399,162 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         // then
         assertScepFormatted(answered.result());
         assertThat(answered.statements()).noneMatch(sql -> sql.startsWith("update core.cryptographic_key_item"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void deliversIssuedLeaf_whenOnlyItsOcspResponderIsUnavailable(boolean includeCa) throws Exception {
+        // given
+        scepProfile.setIncludeCaCertificate(includeCa);
+        scepProfileRepository.save(scepProfile);
+        Ca issuer = PkiFixtures.rootCa("SCEP issuer");
+        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(issuer);
+        certificateService.validate(leaf);
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.SUCCESS.getValue()));
+        Certificate stored = certificateRepository.findByUuid(leaf.getUuid()).orElseThrow();
+        assertThat(stored.getState()).isEqualTo(CertificateState.ISSUED);
+        assertThat(stored.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsDelivery_whenIncludedIssuerBecomesIneligibleAfterLeafValidation(boolean revoked) throws Exception {
+        // given
+        scepProfile.setIncludeCaCertificate(true);
+        scepProfile.setIncludeCaCertificateChain(false);
+        scepProfileRepository.save(scepProfile);
+        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(PkiFixtures.rootCa("SCEP issuer"));
+        certificateService.validate(leaf);
+        X509CertificateEntity issuer = X509CertificateEntity
+                .from(certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow());
+        if (revoked) {
+            issuer.setState(CertificateState.REVOKED);
+        } else {
+            issuer.setTrustedCa(false);
+        }
+        certificateRepository.save(issuer);
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
+        assertThat(certificateRepository.findValidationStatusByUuid(leaf.getUuid()))
+                .contains(CertificateValidationStatus.FAILED);
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+    }
+
+    @Test
+    void rejectsDelivery_whenOmittedIssuerFailedAfterLeafValidation() throws Exception {
+        // given
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfile.setIncludeCaCertificateChain(false);
+        scepProfileRepository.save(scepProfile);
+        Ca issuer = PkiFixtures.rootCa("SCEP issuer");
+        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(issuer);
+        certificateService.validate(leaf);
+        Certificate failedIssuer = certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow();
+        failedIssuer.setValidationStatus(CertificateValidationStatus.FAILED);
+        certificateRepository.save(failedIssuer);
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
+        assertThat(certificateRepository.findValidationStatusByUuid(leaf.getUuid()))
+                .contains(CertificateValidationStatus.FAILED);
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+    }
+
+    @Test
+    void deliversLeafOnly_whenTheIntermediateReachesItsTrustedRoot() throws Exception {
+        // given
+        LeafUnderIntermediate stored = storeLeafOnlyDeliveryUnderAnIntermediate("SCEP root");
+        certificateService.validate(stored.leaf());
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
+        assertThat(certificateRepository.findValidationStatusByUuid(stored.leaf().getUuid()))
+                .contains(CertificateValidationStatus.FAILED);
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.SUCCESS.getValue()));
+    }
+
+    @Test
+    void rejectsLeafOnlyDelivery_whenTheIntermediateHasLostItsRoot() throws Exception {
+        // given
+        LeafUnderIntermediate stored = storeLeafOnlyDeliveryUnderAnIntermediate("SCEP missing root");
+        Certificate leaf = stored.leaf();
+        certificateService.validate(leaf);
+        Certificate issuer = certificateRepository.findByUuid(leaf.getIssuerCertificateUuid()).orElseThrow();
+        issuer.setIssuerCertificateUuid(null);
+        certificateRepository.saveAndFlush(issuer);
+        certificateRepository.deleteById(stored.rootUuid());
+
+        // when
+        ResponseEntity<Object> response = scepService
+                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION,
+                        ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD));
+
+        // then
+        assertThat(certificateRepository.findValidationStatusByUuid(issuer.getUuid()))
+                .contains(CertificateValidationStatus.VALID);
+        assertThat(certificateRepository.findValidationStatusByUuid(leaf.getUuid()))
+                .contains(CertificateValidationStatus.FAILED);
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private LeafUnderIntermediate storeLeafOnlyDeliveryUnderAnIntermediate(String rootName) throws Exception {
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfile.setIncludeCaCertificateChain(false);
+        scepProfileRepository.save(scepProfile);
+        Ca root = PkiFixtures.rootCa(rootName);
+        var anchor = X509CertificateEntity.from(certificateService.createCertificateEntity(root.certificate()));
+        anchor.setTrustedCa(true);
+        certificateRepository.save(anchor);
+        Ca intermediate = PkiFixtures.intermediateCa(root, "SCEP intermediate");
+        Certificate leaf = storeIssuedLeafWithUnavailableOcsp(intermediate);
+        return new LeafUnderIntermediate(leaf, anchor.getUuid());
+    }
+
+    private record LeafUnderIntermediate(Certificate leaf, UUID rootUuid) {
+    }
+
+    private Certificate storeIssuedLeafWithUnavailableOcsp(Ca issuer) throws Exception {
+        X509CertificateEntity storedIssuer = X509CertificateEntity
+                .from(certificateService.createCertificateEntity(issuer.certificate()));
+        storedIssuer.setTrustedCa(true);
+        certificateRepository.save(storedIssuer);
+        String unavailableOcsp = LoopbackWireMock.url(mockServer) + "/unavailable-ocsp";
+        X509Certificate certificate = PkiFixtures.clientCertificate(issuer, RevocationSources.ocsp(unavailableOcsp));
+        Certificate leaf = certificateRepository.save(certificateService.createCertificateEntity(certificate));
+        storeTransaction(leaf.getUuid());
+        return leaf;
     }
 
     private void storeTransaction(UUID certificateUuid) {

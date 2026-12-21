@@ -96,8 +96,7 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
                                     actionMessage.getResourceUuid(),
                                     NotificationRecipient.buildUserNotificationRecipient(actionMessage.getUserUuid()),
                                     errorMessage, e.getMessage());
-                    throw new MessageHandlingException(messagingProperties.routingKey().actions(), actionMessage,
-                            "Handling of action approval creation failed: " + e.getMessage());
+                    throw actionFailure(FailedStep.REQUESTING_APPROVAL, actionMessage, e.getMessage());
                 }
                 return;
             }
@@ -115,8 +114,8 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
                     .produceInternalNotificationMessage(actionMessage.getResource(), actionMessage.getResourceUuid(),
                             NotificationRecipient.buildUserNotificationRecipient(actionMessage.getUserUuid()),
                             errorMessage, e.getMessage());
-            throw new MessageHandlingException(messagingProperties.routingKey().actions(), actionMessage,
-                    "Unable to process action: " + e.getMessage());
+            FailedStep failedStep = !hasApproval || isApproved ? FailedStep.PROCESSING : FailedStep.REJECTING;
+            throw actionFailure(failedStep, actionMessage, e.getMessage());
         }
     }
 
@@ -154,6 +153,14 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
      */
     private static UUID queuedRequestOf(final ActionMessage actionMessage) {
         return IssueActionData.certificateRequestUuidOf(actionMessage.getData());
+    }
+
+    private MessageHandlingException actionFailure(final FailedStep failedStep, final ActionMessage actionMessage,
+            final String causeMessage) {
+        String failure = "%s the %s %s action on %s failed: %s"
+                .formatted(failedStep.phrase, actionMessage.getResource().getLabel(),
+                        actionMessage.getResourceAction().getCode(), actionMessage.getResourceUuid(), causeMessage);
+        return new MessageHandlingException(messagingProperties.routingKey().actions(), actionMessage, failure);
     }
 
     private void processApprovalCreated(final ActionMessage actionMessage) throws NotFoundException {
@@ -269,5 +276,17 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
     @Autowired
     public void setSecretService(SecretInternalService secretService) {
         this.secretService = secretService;
+    }
+
+    private enum FailedStep {
+        REQUESTING_APPROVAL("Requesting approval for"),
+        PROCESSING("Processing"),
+        REJECTING("Rejecting");
+
+        private final String phrase;
+
+        FailedStep(final String phrase) {
+            this.phrase = phrase;
+        }
     }
 }

@@ -63,6 +63,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.AuditorAware;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
@@ -103,6 +105,10 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
     ConnectorRepository connectorRepository;
     @Autowired
     private AcmeAccountRepository acmeAccountRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private AuditorAware<String> auditorAware;
 
     private AcmeProfile acmeProfile;
     private RequestAttributeV3 domainAttrRequestAttribute;
@@ -316,6 +322,38 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
         // then
         assertThat(edited.getRenewalInfoEnabled()).isTrue();
         assertThat(edited.getRenewalInfoRetryAfter()).isEqualTo(retryAfter);
+    }
+
+    @Test
+    void requiresContact_whenTheEditAsksForIt() throws Exception {
+        // given
+        AcmeProfileRequestDto create = new AcmeProfileRequestDto();
+        create.setName("contactRequired");
+        AcmeProfileDto created = acmeProfileService.createAcmeProfile(create);
+        AcmeProfileEditRequestDto edit = new AcmeProfileEditRequestDto();
+        edit.setRequireContact(true);
+
+        // when
+        AcmeProfileDto edited = acmeProfileService.editAcmeProfile(SecuredUUID.fromString(created.getUuid()), edit);
+
+        // then
+        assertThat(edited.getRequireContact()).isTrue();
+    }
+
+    @Test
+    void disablesNewOrdersOnTermsChange_whenTheEditAsksForIt() throws Exception {
+        // given
+        AcmeProfileRequestDto create = new AcmeProfileRequestDto();
+        create.setName("newOrdersDisabledOnTermsChange");
+        AcmeProfileDto created = acmeProfileService.createAcmeProfile(create);
+        AcmeProfileEditRequestDto edit = new AcmeProfileEditRequestDto();
+        edit.setTermsOfServiceChangeDisable(true);
+
+        // when
+        AcmeProfileDto edited = acmeProfileService.editAcmeProfile(SecuredUUID.fromString(created.getUuid()), edit);
+
+        // then
+        assertThat(edited.getTermsOfServiceChangeDisable()).isTrue();
     }
 
     @Test
@@ -695,6 +733,28 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
                         () -> acmeProfileService.getAcmeProfile(acmeProfile2.getSecuredUuid()));
         RaProfile updatedRaProfile = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
         Assertions.assertNull(updatedRaProfile.getAcmeProfile());
+    }
+
+    @Test
+    void recordsTheCallerAsAuthor_whenForceDeleteDeactivatesAcmeOnAnRaProfile() {
+        // given
+        RaProfile raProfile = new RaProfile();
+        raProfile.setName("lastEditedByAnother");
+        raProfile.setAcmeProfile(acmeProfile);
+        raProfileRepository.save(raProfile);
+        jdbcTemplate
+                .update("UPDATE ra_profile SET i_author = 'anotherAdministrator' WHERE uuid = ?", raProfile.getUuid());
+        String caller = auditorAware.getCurrentAuditor().orElseThrow();
+
+        // when
+        List<BulkActionMessageDto> failures = acmeProfileService
+                .bulkForceRemoveACMEProfiles(List.of(acmeProfile.getSecuredUuid()));
+
+        // then
+        assertThat(failures).isEmpty();
+        assertThat(jdbcTemplate
+                .queryForObject("SELECT i_author FROM ra_profile WHERE uuid = ?", String.class, raProfile.getUuid()))
+                .isEqualTo(caller);
     }
 
     @Test
@@ -1096,9 +1156,10 @@ class AcmeProfileServiceITest extends BaseSpringBootTest {
             AcmeProfileEditRequestDto request = createEditRequest();
 
             // when
-            acmeProfileService.editAcmeProfile(acmeProfile.getSecuredUuid(), request);
+            AcmeProfileDto dto = acmeProfileService.editAcmeProfile(acmeProfile.getSecuredUuid(), request);
 
             // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes()).isEmpty();
             assertThat(protocolCertificateAssociationsRepository
                     .findById(associationUuid)
                     .orElseThrow()

@@ -8,10 +8,12 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.common.enums.BitMaskEnum;
 import com.otilm.api.model.connector.v3.certificate.X509RequestContent;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
+import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateRequestDetail;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
@@ -21,8 +23,10 @@ import com.otilm.api.model.core.certificate.X509CertificateRequestDetail;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.oid.OidCategory;
 import com.otilm.core.attribute.CertificateRequestAttributeProjector;
+import com.otilm.core.certificate.request.ParsedRequestContent;
 import com.otilm.core.certificate.request.ProtocolRequestAttributeValidator;
 import com.otilm.core.certificate.request.RenewContentSeeder;
+import com.otilm.core.certificate.request.X509RequestContentParser;
 import com.otilm.core.container.KeystoreDetection;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
@@ -40,6 +44,7 @@ import com.otilm.core.util.CertificateRequestUtils;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.CryptographyUtil;
 import com.otilm.core.util.PlatformX500NameStyle;
+import com.otilm.core.util.StructuredExtensionCodec;
 import com.otilm.core.util.X509RequestContentRenderer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -408,8 +413,28 @@ public class X509CertificateTypeHandler implements CertificateTypeHandler {
         X509CertificateRequestEntity entity = new X509CertificateRequestEntity();
         CertificateUtil.prepareCertificateRequestEntityFromCsr(entity, certificateRequest);
         entity.setCertificateRequestFormat(request.format());
+        entity.setKeyUsage(readKeyUsageBitMask(certificateRequest));
         setSignatureAlgorithms(entity, certificateRequest);
         return entity;
+    }
+
+    private static int readKeyUsageBitMask(CertificateRequest certificateRequest) throws CertificateRequestException {
+        ParsedRequestContent parsed = X509RequestContentParser.parse(certificateRequest);
+        String keyUsageName = StructuredExtensionCodec.structuredTargetName(StructuredExtensionCodec.KEY_USAGE_OID);
+        // A key usage that cannot be read would be stored as none and satisfy a condition on an empty key usage.
+        Optional<String> unreadable = parsed
+                .unrepresentableExtensionValues()
+                .stream()
+                .filter(value -> value.startsWith(keyUsageName + " "))
+                .findFirst();
+        if (unreadable.isPresent()) {
+            throw new CertificateRequestException(
+                    "The certificate request asks for a key usage that cannot be read: " + unreadable.get());
+        }
+        List<CertificateKeyUsage> requested = parsed.content().getKeyUsage();
+        return requested == null || requested.isEmpty()
+                ? 0
+                : BitMaskEnum.convertSetToBitMask(EnumSet.copyOf(requested));
     }
 
     @Override

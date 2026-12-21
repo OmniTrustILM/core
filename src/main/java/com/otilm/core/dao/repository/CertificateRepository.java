@@ -11,6 +11,7 @@ import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.repository.custom.CustomCertificateRepository;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -39,6 +40,27 @@ import org.springframework.stereotype.Repository;
 public interface CertificateRepository extends CertificateBaseRepository<Certificate>, CustomCertificateRepository {
 
     List<String> FETCH_GROUPS_AND_OWNER = List.of("groups", "owner");
+
+    interface IssuanceRequest {
+        Certificate getCertificate();
+
+        CertificateRequestEntity getRequest();
+
+        UUID getRaProfileUuid();
+    }
+
+    /**
+     * Select the request and its profile directly. An enclosing enrolment can still have the certificate managed with
+     * the request of an earlier completion, even after its replacement committed.
+     */
+    @Query("""
+            SELECT c AS certificate, r AS request, c.raProfileUuid AS raProfileUuid
+              FROM Certificate c JOIN c.certificateRequestEntity r
+             WHERE c.uuid = :certificateUuid AND r.uuid = :requestUuid
+               AND c.archived = false AND c.certificateContentId IS NULL
+            """)
+    Optional<IssuanceRequest> findForRequestCompliance(@Param("certificateUuid") UUID certificateUuid,
+            @Param("requestUuid") UUID requestUuid);
 
     /**
      * The certificates with what a renewal information request needs; the refresh calls the connector outside any
@@ -363,6 +385,21 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("SELECT c.validationStatus FROM Certificate c WHERE c.uuid = :uuid")
     Optional<CertificateValidationStatus> findValidationStatusByUuid(@Param("uuid") UUID uuid);
 
+    /** Status and diagnostics from the same validation, independent of any already managed entity. */
+    record IssuedLeafValidation(CertificateValidationStatus status, String checks) {
+    }
+
+    @Query("""
+            SELECT new com.otilm.core.dao.repository.CertificateRepository$IssuedLeafValidation(
+                c.validationStatus, c.certificateValidationResult)
+            FROM X509CertificateEntity c
+            WHERE c.uuid = :uuid AND c.archived = false
+              AND c.state = com.otilm.api.model.core.certificate.CertificateState.ISSUED
+              AND c.subjectType = com.otilm.api.model.core.certificate.CertificateSubjectType.END_ENTITY
+              AND :now BETWEEN c.notBefore AND c.notAfter
+            """)
+    Optional<IssuedLeafValidation> findIssuedLeafValidation(@Param("uuid") UUID uuid, @Param("now") Date now);
+
     /**
      * Reads the base64 content of the certificate by UUID while its request has the given fingerprint, without loading
      * the entity; empty while the certificate has no content or carries another request.
@@ -387,12 +424,20 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("SELECT c.raProfileUuid FROM Certificate c WHERE c.uuid = :uuid")
     Optional<UUID> findRaProfileUuidByUuid(@Param("uuid") UUID uuid);
 
+    /**
+     * Inconclusive revocation can mask an expiring validity period. PostgreSQL rejects escaped NULs in JSONB, so
+     * normalize them in the query alone, preserving the stored diagnostics.
+     */
     @Query("""
              SELECT c.uuid
                 FROM Certificate c
                 LEFT JOIN CertificateRelation cr
                     ON cr.id.predecessorCertificateUuid = c.uuid
-                WHERE c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).EXPIRING}
+                WHERE (c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).EXPIRING}
+                    OR (c.validationStatus = ?#{T(com.otilm.api.model.core.certificate.CertificateValidationStatus).FAILED}
+                        AND function('jsonb_extract_path_text',
+                            text_to_jsonb(replace(c.certificateValidationResult, '\\u0000', '\\uFFFD')),
+                            'certificate_validity', 'status') = 'expiring'))
                   AND c.archived = false
                   AND (
                       cr.id.predecessorCertificateUuid IS NULL

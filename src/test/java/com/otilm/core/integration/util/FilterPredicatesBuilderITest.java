@@ -22,6 +22,7 @@ import com.otilm.api.model.common.attribute.v3.content.IntegerAttributeContentV3
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.common.attribute.v3.content.TimeAttributeContentV3;
 import com.otilm.api.model.common.enums.BitMaskEnum;
+import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.audit.AuditLogDto;
 import com.otilm.api.model.core.audit.AuditLogResponseDto;
@@ -83,6 +84,8 @@ import com.otilm.core.service.v2.ConnectorExternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.WireMockPorts;
+import com.otilm.core.util.seeders.CryptographicKeySeeder;
+import com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -99,6 +102,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
@@ -107,6 +111,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hibernate.query.sqm.ComparisonOperator;
 import org.hibernate.query.sqm.function.SelfRenderingSqmFunction;
@@ -122,8 +127,10 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
@@ -138,6 +145,8 @@ import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aProper
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aSearchFilter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 /**
  * Tests for class {@link FilterPredicatesBuilder}
@@ -186,6 +195,8 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
 
     @Autowired
     private CryptographicKeyItemRepository cryptographicKeyItemRepository;
+    @Autowired
+    private CryptographicKeySeeder cryptographicKeySeeder;
     @Autowired
     private CryptographicKeyExternalService cryptographicKeyService;
 
@@ -1575,30 +1586,65 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
         return java.util.Date.from(dateToConvert.atZone(ZoneId.systemDefault()).toInstant());
     }
 
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"EQUALS, true, true", "NOT_EQUALS, false, true", "EQUALS, false, false", "NOT_EQUALS, true, false"})
+    void listsCertificates_whenFilteredOnHasPrivateKey(FilterConditionOperator operator, boolean value,
+            boolean listsTheKeyHolders) {
+        // given — certificate1 holds a private key, certificate2 only a public one and certificate3 no key; a destroyed
+        // private key still counts, as the rule evaluation counts it
+        linkKeyWithItems(certificate1, KeyType.PRIVATE_KEY, KeyType.PUBLIC_KEY);
+        linkKeyWithItems(certificate2, KeyType.PUBLIC_KEY);
+        Certificate destroyedKeyHolder = certificateRepository.save(aCertificate().build());
+        destroyPrivateKeyOf(linkKeyWithItems(destroyedKeyHolder, KeyType.PRIVATE_KEY, KeyType.PUBLIC_KEY));
+        var searchRequest = new CertificateSearchRequestDto();
+        searchRequest.setFilters(List.of(aPropertyFilter(FilterField.PRIVATE_KEY, operator, value)));
+
+        // when
+        CertificateResponseDto listed = certificateService.listCertificates(new SecurityFilter(), searchRequest);
+
+        // then
+        Set<UUID> expected = listsTheKeyHolders
+                ? Set.of(certificate1.getUuid(), destroyedKeyHolder.getUuid())
+                : Set.of(certificate2.getUuid(), certificate3.getUuid());
+        assertThat(getUuidsFromListCertificatesResponse(listed)).isEqualTo(expected);
+        assertThat(listed.getTotalItems()).isEqualTo(expected.size());
+    }
+
     @Test
-    void testHasPrivateKey() {
-        CryptographicKey cryptographicKey = new CryptographicKey();
-        cryptographicKey = cryptographicKeyRepository.save(cryptographicKey);
-        CryptographicKeyItem cryptographicKeyItem = new CryptographicKeyItem();
-        cryptographicKeyItem.setType(KeyType.PRIVATE_KEY);
-        cryptographicKeyItem.setKey(cryptographicKey);
-        cryptographicKeyItem.setState(KeyState.ACTIVE);
-        cryptographicKeyItemRepository.save(cryptographicKeyItem);
+    void listsCertificatesMatchingBothFilters_whenHasPrivateKeyIsCombinedWithAnother() {
+        // given — two root CAs, of which only certificate2 has no private key
+        linkKeyWithItems(certificate1, KeyType.PRIVATE_KEY, KeyType.PUBLIC_KEY);
+        linkKeyWithItems(certificate2, KeyType.PUBLIC_KEY);
+        certificate2.setSubjectType(CertificateSubjectType.ROOT_CA);
+        certificateRepository.save(certificate2);
+        var searchRequest = new CertificateSearchRequestDto();
+        searchRequest
+                .setFilters(List
+                        .of(aPropertyEqualsFilter(FilterField.PRIVATE_KEY, false), aPropertyEqualsFilter(
+                                FilterField.SUBJECT_TYPE, CertificateSubjectType.ROOT_CA.getCode())));
 
-        cryptographicKey.getItems().add(cryptographicKeyItem);
-        cryptographicKey = cryptographicKeyRepository.save(cryptographicKey);
-        certificate1.setKey(cryptographicKey);
-        certificateRepository.save(certificate1);
+        // when
+        CertificateResponseDto listed = certificateService.listCertificates(new SecurityFilter(), searchRequest);
 
-        System.out.println("Key UUID: " + cryptographicKey.getUuid());
-        System.out.println("Certificate Key UUID: " + certificate1.getKey().getUuid());
+        // then
+        assertThat(getUuidsFromListCertificatesResponse(listed)).containsExactly(certificate2.getUuid());
+    }
 
-        CertificateSearchRequestDto searchRequestDto = new CertificateSearchRequestDto();
-        searchRequestDto.setFilters(List.of(aPropertyEqualsFilter(FilterField.PRIVATE_KEY, true)));
-        Assertions
-                .assertEquals(Set.of(certificate1.getUuid()), getUuidsFromListCertificatesResponse(
-                        certificateService.listCertificates(new SecurityFilter(), searchRequestDto)));
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("hasPrivateKeyValuesThatAreNotOneBoolean")
+    void refusesTheHasPrivateKeyFilter_whenTheValueIsNotASingleBoolean(Serializable value) {
+        // given
+        var searchRequest = new CertificateSearchRequestDto();
+        searchRequest.setFilters(List.of(aPropertyEqualsFilter(FilterField.PRIVATE_KEY, value)));
+        var securityFilter = new SecurityFilter();
 
+        // when
+        ThrowingCallable listing = () -> certificateService.listCertificates(securityFilter, searchRequest);
+
+        // then
+        assertThatThrownBy(listing)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("single boolean value");
     }
 
     @Test
@@ -2564,6 +2610,37 @@ class FilterPredicatesBuilderITest extends BaseSpringBootTest {
                         .build());
         auditLogRepository.save(entity);
         return entity;
+    }
+
+    private static Stream<Arguments> hasPrivateKeyValuesThatAreNotOneBoolean() {
+        return Stream
+                .of(arguments(named("a list holding true", (Serializable) List.of("true"))),
+                        arguments(named("no value", null)), arguments(named("text that is not a boolean", "yes")),
+                        arguments(named("a number", 1)));
+    }
+
+    private CryptographicKey linkKeyWithItems(Certificate certificate, KeyType... itemTypes) {
+        KeyItemSpec[] items = Arrays
+                .stream(itemTypes)
+                .map(type -> type == KeyType.PRIVATE_KEY
+                        ? KeyItemSpec.signingPrivateKey(KeyAlgorithm.RSA)
+                        : KeyItemSpec.verifyingPublicKey(KeyAlgorithm.RSA))
+                .toArray(KeyItemSpec[]::new);
+        CryptographicKey key = cryptographicKeySeeder.seedKey("certificate-key", null, null, items);
+        certificate.setKeyUuid(key.getUuid());
+        certificateRepository.save(certificate);
+        return key;
+    }
+
+    private void destroyPrivateKeyOf(CryptographicKey key) {
+        CryptographicKeyItem privateKey = key
+                .getItems()
+                .stream()
+                .filter(item -> item.getType() == KeyType.PRIVATE_KEY)
+                .findFirst()
+                .orElseThrow();
+        privateKey.setState(KeyState.DESTROYED);
+        cryptographicKeyItemRepository.save(privateKey);
     }
 
     private Set<UUID> getUuidsFromListCertificatesResponse(CertificateResponseDto certificateResponseDto) {
