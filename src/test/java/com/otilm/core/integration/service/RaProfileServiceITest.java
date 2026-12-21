@@ -1510,9 +1510,9 @@ class RaProfileServiceITest extends ApprovalProfileData {
         try (ExecutorService caller = new DelegatingSecurityContextExecutorService(
                 Executors.newSingleThreadExecutor())) {
             Future<RaProfileDto> result = caller.submit(call);
-            responseGate.awaitHeld();
             SeenFromAnotherConnection seen;
             try {
+                responseGate.awaitHeld();
                 seen = readFromAnotherConnection(raProfileName);
             } finally {
                 release.countDown();
