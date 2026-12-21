@@ -36,6 +36,7 @@ import com.otilm.core.security.authn.client.UserManagementApiClient;
 import com.otilm.core.service.AttributeExternalService;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.UserManagementExternalService;
+import com.otilm.core.service.UserManagementInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.CertificateException;
@@ -47,6 +48,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
@@ -55,6 +58,7 @@ import org.springframework.session.Session;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -81,6 +85,9 @@ class UserManagementServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private UserManagementExternalService userManagementService;
+
+    @Autowired
+    private UserManagementInternalService userManagementInternalService;
 
     @Autowired
     private AttributeEngine attributeEngine;
@@ -507,6 +514,46 @@ class UserManagementServiceITest extends BaseSpringBootTest {
                                 .of(new NameAndUuidDto(firstGroup.getUuid(), firstGroup.getName()),
                                         new NameAndUuidDto(secondGroup.getUuid(), secondGroup.getName())),
                         requestCaptor.getValue().getGroups());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void keepsCurrentGroups_whenProfileUpdateOmitsOrSendsGroupUuids(boolean sendsGroupUuids) throws Exception {
+        // given
+        Group requestedGroup = saveGroup("requested-group");
+        List<NameAndUuidDto> currentGroups = List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "current"));
+        UserDetailDto user = userDetailDto();
+        user.setGroups(currentGroups);
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        if (sendsGroupUuids) {
+            request.setGroupUuids(List.of(requestedGroup.getUuid().toString()));
+        }
+
+        // when
+        userManagementInternalService.updateUserInternal(user, request);
+
+        // then
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(user.getUuid()), requestCaptor.capture());
+        assertThat(requestCaptor.getValue().getGroups()).isEqualTo(currentGroups);
+    }
+
+    @Test
+    void sendsNonNullGroups_whenAdministrativeUpdateOmitsGroupUuids() throws Exception {
+        // given
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setCustomAttributes(List.of());
+        String userUuid = UUID.randomUUID().toString();
+
+        // when
+        userManagementService.updateUser(userUuid, request);
+
+        // then
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
+        assertThat(requestCaptor.getValue().getGroups()).isNotNull();
     }
 
     private Group saveGroup(String name) {

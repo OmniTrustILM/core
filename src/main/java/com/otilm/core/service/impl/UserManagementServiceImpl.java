@@ -65,6 +65,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -237,7 +238,10 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
             throws NotFoundException, CertificateException, AttributeException {
         attributeEngine.validateCustomAttributesContent(Resource.USER, request.getCustomAttributes());
         try {
-            UserDetailDto dto = getUserUpdateRequestPayload(userUuid, request, "", "");
+            List<NameAndUuidDto> groups = request.getGroupUuids() != null
+                    ? resolveGroups(request.getGroupUuids())
+                    : null;
+            UserDetailDto dto = getUserUpdateRequestPayload(userUuid, request, groups, "", "");
             dto
                     .setCustomAttributes(attributeEngine
                             .updateObjectCustomAttributesContent(Resource.USER, UUID.fromString(userUuid),
@@ -253,12 +257,19 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     // Internal Use Only -- For Auth Profile Update API
-    public UserDetailDto updateUserInternal(String userUuid, UpdateUserRequestDto request, String certificateUuid,
-            String certificateFingerprint) throws NotFoundException, CertificateException {
+    public UserDetailDto updateUserInternal(UserDetailDto user, UpdateUserRequestDto request)
+            throws NotFoundException, CertificateException {
+        String certificateUuid = "";
+        String certificateFingerprint = "";
+        if (user.getCertificate() != null) {
+            certificateUuid = Objects.requireNonNullElse(user.getCertificate().getUuid(), "");
+            certificateFingerprint = Objects.requireNonNullElse(user.getCertificate().getFingerprint(), "");
+        }
         try {
-            return getUserUpdateRequestPayload(userUuid, request, certificateUuid, certificateFingerprint);
+            return getUserUpdateRequestPayload(user.getUuid(), request, user.getGroups(), certificateUuid,
+                    certificateFingerprint);
         } finally {
-            authenticationCache.evictByUserUuid(UUID.fromString(userUuid));
+            authenticationCache.evictByUserUuid(UUID.fromString(user.getUuid()));
         }
     }
 
@@ -592,11 +603,12 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     }
 
     private UserDetailDto getUserUpdateRequestPayload(String userUuid, UpdateUserRequestDto request,
-            String certificateUuid, String certificateFingerPrint) throws NotFoundException, CertificateException {
+            List<NameAndUuidDto> groups, String certificateUuid, String certificateFingerPrint)
+            throws NotFoundException, CertificateException {
         ResolvedCertificate resolved = null;
         UserUpdateRequestDto requestDto = new UserUpdateRequestDto();
-        if (request.getGroupUuids() != null) {
-            requestDto.setGroups(resolveGroups(request.getGroupUuids()));
+        if (groups != null) {
+            requestDto.setGroups(groups);
         }
 
         if (StringUtils.isNotBlank(request.getCertificateUuid())
