@@ -6,6 +6,7 @@ import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Holds the connector's answer until the test releases it, so a competing write provably commits while the operation
@@ -13,10 +14,19 @@ import java.util.concurrent.TimeUnit;
  */
 public final class WireMockResponseGate implements ServeEventListener {
 
+    private static final String ANY_PATH = ".*";
+
+    private volatile Pattern heldPath;
     private volatile CountDownLatch release;
     private final Semaphore held = new Semaphore(0);
 
     public CountDownLatch hold() {
+        return hold(ANY_PATH);
+    }
+
+    /** Holds only the answers to requests whose URL path matches, so the operation's earlier connector calls pass. */
+    public CountDownLatch hold(String urlPathPattern) {
+        heldPath = Pattern.compile(urlPathPattern);
         held.drainPermits();
         release = new CountDownLatch(1);
         return release;
@@ -32,7 +42,7 @@ public final class WireMockResponseGate implements ServeEventListener {
     @Override
     public void beforeResponseSent(ServeEvent serveEvent, Parameters parameters) {
         CountDownLatch gate = release;
-        if (gate == null) {
+        if (gate == null || !heldPath.matcher(serveEvent.getRequest().getUrl().split("\\?")[0]).matches()) {
             return;
         }
         held.release();

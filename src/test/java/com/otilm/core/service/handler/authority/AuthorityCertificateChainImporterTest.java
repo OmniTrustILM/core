@@ -1,25 +1,36 @@
 package com.otilm.core.service.handler.authority;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.dao.entity.AuthorityInstanceReference;
+import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.RaProfileWriter;
+import java.util.Optional;
 import java.util.UUID;
-import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.QueryTimeoutException;
 
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class AuthorityCertificateChainImporterTest {
+
+    private final Logger importerLogger = (Logger) LoggerFactory.getLogger(AuthorityCertificateChainImporter.class);
+    private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
 
     @Mock
     private RaProfileRepository raProfileRepository;
@@ -32,24 +43,63 @@ class AuthorityCertificateChainImporterTest {
     @Mock
     private RaProfileWriter raProfileWriter;
 
+    @InjectMocks
     private AuthorityCertificateChainImporter importer;
 
     @BeforeEach
-    void createImporter() {
-        importer = new AuthorityCertificateChainImporter(raProfileRepository, adapterFactory, attributeEngine,
-                certificateService, raProfileWriter);
+    void captureLogs() {
+        logged.start();
+        importerLogger.addAppender(logged);
+    }
+
+    @AfterEach
+    void releaseLogs() {
+        importerLogger.detachAppender(logged);
+        logged.stop();
     }
 
     @Test
-    void logsTheFailure_whenTheRaProfileCannotBeRead() {
+    void logsTheExceptionClassWithoutItsMessage_whenTheRaProfileCannotBeRead() {
         // given
-        when(raProfileRepository.findWithAuthorityByUuid(any())).thenThrow(new QueryTimeoutException("timeout"));
+        var raProfileUuid = UUID.randomUUID();
+        var failure = new QueryTimeoutException("canceling statement on ra_profile");
+        when(raProfileRepository.findWithAuthorityByUuid(raProfileUuid)).thenThrow(failure);
 
         // when
-        ThrowingCallable importChain = () -> importer.importChain(UUID.randomUUID());
+        importer.importChain(raProfileUuid, UUID.randomUUID());
 
         // then
-        assertThatCode(importChain).doesNotThrowAnyException();
+        assertThat(logged.list).singleElement().satisfies(warning -> {
+            assertThat(warning.getLevel()).isEqualTo(Level.WARN);
+            assertThat(warning.getFormattedMessage())
+                    .contains(raProfileUuid.toString(), QueryTimeoutException.class.getName())
+                    .doesNotContain(failure.getMessage());
+        });
         verifyNoInteractions(adapterFactory, certificateService, raProfileWriter);
+    }
+
+    @Test
+    void callsNoAuthority_whenTheRaProfileMovedToAnotherAuthority() {
+        // given
+        var raProfile = raProfileUnder(UUID.randomUUID());
+        var authorityTheRequestWasAuthorizedFor = UUID.randomUUID();
+        when(raProfileRepository.findWithAuthorityByUuid(raProfile.getUuid())).thenReturn(Optional.of(raProfile));
+
+        // when
+        importer.importChain(raProfile.getUuid(), authorityTheRequestWasAuthorizedFor);
+
+        // then
+        verifyNoInteractions(adapterFactory, attributeEngine, certificateService, raProfileWriter);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static RaProfile raProfileUnder(UUID authorityUuid) {
+        var authority = new AuthorityInstanceReference();
+        authority.setUuid(authorityUuid);
+        var raProfile = new RaProfile();
+        raProfile.setUuid(UUID.randomUUID());
+        raProfile.setAuthorityInstanceReference(authority);
+        return raProfile;
     }
 }

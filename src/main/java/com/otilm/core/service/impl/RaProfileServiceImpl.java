@@ -186,7 +186,8 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throws AlreadyExistException, ValidationException, ConnectorException, AttributeException,
             NotFoundException {
         RaProfileDto created = self.addInOwnTransaction(authorityInstanceUuid, request);
-        authorityCertificateChainImporter.importChain(UUID.fromString(created.getUuid()));
+        authorityCertificateChainImporter
+                .importChain(UUID.fromString(created.getUuid()), authorityInstanceUuid.getValue());
         return created;
     }
 
@@ -285,7 +286,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     public RaProfileDto editRaProfile(SecuredParentUUID authorityInstanceUuid, SecuredUUID uuid,
             EditRaProfileRequestDto request) throws ConnectorException, AttributeException, NotFoundException {
         RaProfileDto edited = self.editInOwnTransaction(authorityInstanceUuid, uuid, request);
-        authorityCertificateChainImporter.importChain(uuid.getValue());
+        authorityCertificateChainImporter.importChain(uuid.getValue(), authorityInstanceUuid.getValue());
         return edited;
     }
 

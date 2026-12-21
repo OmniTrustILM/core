@@ -52,12 +52,14 @@ public class AuthorityCertificateChainImporter {
 
     /**
      * Runs once the RA Profile's data attributes are committed, because both authority adapters build the CA chain
-     * request from them.
+     * request from them. An RA Profile moved off the given authority since then is left to the import of that move.
      */
     @OutsideTransaction
-    public void importChain(UUID raProfileUuid) {
+    public void importChain(UUID raProfileUuid, UUID authorityUuid) {
         try {
-            Optional<RaProfile> raProfile = raProfileRepository.findWithAuthorityByUuid(raProfileUuid);
+            Optional<RaProfile> raProfile = raProfileRepository
+                    .findWithAuthorityByUuid(raProfileUuid)
+                    .filter(found -> authorityUuid.equals(found.getAuthorityInstanceReferenceUuid()));
             if (raProfile.isPresent()) {
                 fetchAndLinkChain(raProfile.get());
             }
