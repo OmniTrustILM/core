@@ -2103,10 +2103,10 @@ class AcmeServiceITest extends BaseSpringBootTest {
         ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
-        assertThatThrownBy(revoke).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
-            assertThat(refused.getHttpStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value());
-            assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.MALFORMED.getType());
-        }).hasMessageContaining("no RA profile");
+        assertThatThrownBy(revoke)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.MALFORMED))
+                .hasMessageContaining("no RA profile");
         verifyNoInteractions(revoking);
     }
 
@@ -2127,10 +2127,10 @@ class AcmeServiceITest extends BaseSpringBootTest {
         ThrowingCallable revoke = () -> revokeInRequest(ACME_PROFILE_NAME, requestJson, requestUri, false);
 
         // then
-        assertThatThrownBy(revoke).isInstanceOfSatisfying(AcmeProblemDocumentException.class, refused -> {
-            assertThat(refused.getHttpStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value());
-            assertThat(refused.getProblemDocument().getType()).isEqualTo(Problem.MALFORMED.getType());
-        }).hasMessageContaining("no authority");
+        assertThatThrownBy(revoke)
+                .isInstanceOfSatisfying(AcmeProblemDocumentException.class,
+                        refused -> assertRefusedWith(refused, HttpStatus.BAD_REQUEST, Problem.MALFORMED))
+                .hasMessageContaining("no authority");
         verifyNoInteractions(revoking);
     }
 

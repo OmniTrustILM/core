@@ -5956,29 +5956,14 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         void holdsNoConnection_whenTheAuthorityValidatesTheRevokeAttributes() throws Exception {
             // given
             AtomicReference<SessionImplementor> revokingSession = new AtomicReference<>();
-            doAnswer(invocation -> {
-                var scopeEntityManager = (EntityManagerHolder) TransactionSynchronizationManager
-                        .getResource(entityManagerFactory);
-                revokingSession.set(scopeEntityManager.getEntityManager().unwrap(SessionImplementor.class));
-                return invocation.callRealMethod();
-            }).when(extendedAttributeService).mergeAndValidateRevokeAttributes(any(), any());
-            CountDownLatch release = responseGate.hold();
+            doAnswer(recordingTheBoundSessionIn(revokingSession))
+                    .when(extendedAttributeService)
+                    .mergeAndValidateRevokeAttributes(any(), any());
+            List<Exception> refusals = new ArrayList<>();
 
             // when
-            boolean connectedWhileTheAuthorityAnswers;
-            List<Exception> refusals;
-            try (ExecutorService revoker = new DelegatingSecurityContextExecutorService(
-                    Executors.newSingleThreadExecutor())) {
-                Future<List<Exception>> revoke = revoker.submit(this::revokeIgnoringRefusal);
-                responseGate.awaitHeld();
-                connectedWhileTheAuthorityAnswers = revokingSession
-                        .get()
-                        .getJdbcCoordinator()
-                        .getLogicalConnection()
-                        .isPhysicallyConnected();
-                release.countDown();
-                refusals = revoke.get(10, TimeUnit.SECONDS);
-            }
+            boolean connectedWhileTheAuthorityAnswers = isSessionConnectedWhileTheAuthorityAnswers(revokingSession,
+                    () -> refusals.addAll(revokeIgnoringRefusal()));
 
             // then
             assertThat(refusals).isEmpty();
@@ -6011,34 +5996,19 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                                 .withRaProfile(v3.raProfile())
                                 .build());
                 AtomicReference<SessionImplementor> revokingSession = new AtomicReference<>();
-                doAnswer(invocation -> {
-                    var scopeEntityManager = (EntityManagerHolder) TransactionSynchronizationManager
-                            .getResource(entityManagerFactory);
-                    revokingSession.set(scopeEntityManager.getEntityManager().unwrap(SessionImplementor.class));
-                    return invocation.callRealMethod();
-                }).when(extendedAttributeService).mergeAndValidateRevokeAttributes(any(), any());
-                CountDownLatch release = responseGate.hold();
+                doAnswer(recordingTheBoundSessionIn(revokingSession))
+                        .when(extendedAttributeService)
+                        .mergeAndValidateRevokeAttributes(any(), any());
 
                 // when
-                boolean connectedWhileTheAuthorityAnswers;
-                try (ExecutorService revoker = new DelegatingSecurityContextExecutorService(
-                        Executors.newSingleThreadExecutor())) {
-                    Future<?> revoke = revoker.submit(() -> {
-                        clientOperationService
-                                .revokeCertificate(v3.authority().getSecuredParentUuid(),
-                                        v3.raProfile().getSecuredUuid(), revoked.getUuid().toString(),
-                                        createRevocationRequest());
-                        return null;
-                    });
-                    responseGate.awaitHeld();
-                    connectedWhileTheAuthorityAnswers = revokingSession
-                            .get()
-                            .getJdbcCoordinator()
-                            .getLogicalConnection()
-                            .isPhysicallyConnected();
-                    release.countDown();
-                    revoke.get(10, TimeUnit.SECONDS);
-                }
+                boolean connectedWhileTheAuthorityAnswers = isSessionConnectedWhileTheAuthorityAnswers(revokingSession,
+                        () -> {
+                            clientOperationService
+                                    .revokeCertificate(v3.authority().getSecuredParentUuid(),
+                                            v3.raProfile().getSecuredUuid(), revoked.getUuid().toString(),
+                                            createRevocationRequest());
+                            return null;
+                        });
 
                 // then
                 assertThat(connectedWhileTheAuthorityAnswers).isFalse();
@@ -6260,32 +6230,6 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
             // then
             assertThat(connectedWhileTheAuthorityAnswers).isFalse();
-        }
-
-        // ── Helpers ───────────────────────────────────────────────────────────
-
-        /** Records the session of the EntityManager bound when the call starts, then lets the real method run. */
-        private Answer<Object> recordingTheBoundSessionIn(AtomicReference<SessionImplementor> session) {
-            return invocation -> {
-                var bound = (EntityManagerHolder) TransactionSynchronizationManager.getResource(entityManagerFactory);
-                session.set(bound.getEntityManager().unwrap(SessionImplementor.class));
-                return invocation.callRealMethod();
-            };
-        }
-
-        /** Whether the captured session holds a pooled connection while the authority's answer is held back. */
-        private boolean isSessionConnectedWhileTheAuthorityAnswers(AtomicReference<SessionImplementor> session,
-                Callable<?> call) throws Exception {
-            CountDownLatch release = responseGate.hold();
-            try (ExecutorService caller = new DelegatingSecurityContextExecutorService(
-                    Executors.newSingleThreadExecutor())) {
-                Future<?> answered = caller.submit(call);
-                responseGate.awaitHeld();
-                boolean connected = session.get().getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected();
-                release.countDown();
-                answered.get(10, TimeUnit.SECONDS);
-                return connected;
-            }
         }
     }
 
@@ -8355,6 +8299,30 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** Records the session of the EntityManager bound when the call starts, then lets the real method run. */
+    private Answer<Object> recordingTheBoundSessionIn(AtomicReference<SessionImplementor> session) {
+        return invocation -> {
+            var bound = (EntityManagerHolder) TransactionSynchronizationManager.getResource(entityManagerFactory);
+            session.set(bound.getEntityManager().unwrap(SessionImplementor.class));
+            return invocation.callRealMethod();
+        };
+    }
+
+    /** Whether the captured session holds a pooled connection while the authority's answer is held back. */
+    private boolean isSessionConnectedWhileTheAuthorityAnswers(AtomicReference<SessionImplementor> session,
+            Callable<?> call) throws Exception {
+        CountDownLatch release = responseGate.hold();
+        try (ExecutorService caller = new DelegatingSecurityContextExecutorService(
+                Executors.newSingleThreadExecutor())) {
+            Future<?> answered = caller.submit(call);
+            responseGate.awaitHeld();
+            boolean connected = session.get().getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected();
+            release.countDown();
+            answered.get(10, TimeUnit.SECONDS);
+            return connected;
+        }
+    }
 
     /**
      * Runs one revoke action and, while the authority's answer is held back, revokes the certificate as a concurrent

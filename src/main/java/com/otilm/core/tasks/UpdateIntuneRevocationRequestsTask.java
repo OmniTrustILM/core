@@ -249,7 +249,7 @@ public class UpdateIntuneRevocationRequestsTask implements ScheduledJobTask {
                                 target.uuid(), target.serialNumber(), target.fingerprint());
             } catch (Exception e) {
                 logger
-                        .debug(MarkerFactory.getMarker("scheduleInfo"),
+                        .warn(MarkerFactory.getMarker("scheduleInfo"),
                                 "Failed to revoke certificate for Intune request: issuerDN={}, serialNumber={}",
                                 revocationRequest.issuerName, revocationRequest.serialNumber, e);
                 revocationResults

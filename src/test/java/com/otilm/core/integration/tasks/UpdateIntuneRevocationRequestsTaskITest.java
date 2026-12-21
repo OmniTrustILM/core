@@ -368,7 +368,7 @@ class UpdateIntuneRevocationRequestsTaskITest extends BaseSpringBootTest {
     }
 
     @Test
-    void holdsNoConnectionOfTheRun_whenItUploadsTheResults() throws Exception {
+    void holdsNoConnectionOfTheRun_whenItUploadsTheResults() {
         // given
         var revokedBeforeTheRequest = CertificateState.REVOKED;
         certificate.setState(revokedBeforeTheRequest);

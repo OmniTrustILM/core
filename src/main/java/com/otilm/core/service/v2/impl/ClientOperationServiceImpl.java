@@ -206,10 +206,11 @@ import static com.otilm.api.model.core.certificate.CertificateOperation.REVOKE;
 import static com.otilm.core.certificate.request.NonCompliantCertificateRequestException.REQUEST_NOT_COMPLIANT;
 
 @Service("clientOperationServiceImplV2")
-// Roll back on any exception, checked included, so a connector or attribute failure never commits partial state.
-// The issue/renew/rekey entry points override this with their own NOT_SUPPORTED boundary and manage the persistence
-// transaction internally. submitCertificateRequest uses SUPPORTS: the REST submit runs without an ambient transaction,
-// as they do, while a caller that brings one (SCEP manual approval) keeps the submission inside it.
+// Roll back on any exception, checked included, so a failure inside one of these transactions commits no partial state.
+// Entry points that call an authority or queue an action override this with a NOT_SUPPORTED boundary, plain or through
+// @OutsideTransaction, and manage their persistence transactions internally: what they commit before a failure stays
+// committed. submitCertificateRequest uses SUPPORTS: the REST submit runs without an ambient transaction, as those
+// entry points do, while a caller that brings one (SCEP manual approval) keeps the submission inside it.
 @Transactional(rollbackFor = Exception.class)
 public class ClientOperationServiceImpl implements ClientOperationExternalService, ClientOperationInternalService {
     private static final String RA_PROFILE_UUID = "raProfileUuid";
