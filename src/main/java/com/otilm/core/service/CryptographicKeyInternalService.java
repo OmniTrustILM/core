@@ -64,7 +64,7 @@ public interface CryptographicKeyInternalService extends ResourceExtensionServic
 
     /**
      * Holds the key against {@link #destroyUnusedKey} until the caller's transaction ends. Call it in the transaction
-     * that links the key to a new certificate request, before the request is stored.
+     * that links the key to a new certificate request, before that transaction commits.
      *
      * @throws ValidationException when an item of the key is deactivated or destroyed
      * @throws org.springframework.transaction.IllegalTransactionStateException when called outside a transaction

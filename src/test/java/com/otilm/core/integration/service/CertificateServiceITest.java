@@ -182,6 +182,7 @@ import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
 import com.otilm.core.util.PkiFixtures;
+import com.otilm.core.util.PqcKeyFixtures;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.WireMockPorts;
 import com.otilm.core.util.X509ObjectToString;
@@ -197,6 +198,7 @@ import java.security.GeneralSecurityException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
@@ -225,11 +227,17 @@ import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.OperatorCreationException;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.AfterEach;
@@ -3793,6 +3801,49 @@ class CertificateServiceITest extends BaseSpringBootTest {
             assertThat(certificateRepository.existsUsingKey(deactivatedKey.getUuid())).isFalse();
         }
 
+        @Test
+        void refusesTheRequest_whenItsAlternativePublicKeyMatchesADeactivatedKey() throws Exception {
+            // given
+            KeyPair alternativeKeyPair = PqcKeyFixtures.keyPair();
+            String hybridRequest = hybridRequestWithAlternativeKey(alternativeKeyPair);
+            CryptographicKey deactivatedAltKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true,
+                    publicKeyFingerprintOf(alternativeKeyPair.getPublic()));
+
+            // when
+            ThrowingCallable submit = () -> certificateService
+                    .submitCertificateRequest(hybridRequest, CertificateRequestFormat.PKCS10, List.of(), List.of(),
+                            List.of(), List.of(), null, null, raProfile.getUuid(), null, null, null);
+
+            // then
+            assertThatThrownBy(submit)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("deactivated or destroyed");
+            assertThat(certificateRepository.existsUsingKey(deactivatedAltKey.getUuid())).isFalse();
+        }
+
+        @Test
+        void refusesTheSignedCompletion_whenItNamesADeactivatedKey() {
+            // given
+            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true, null);
+            Certificate registered = certificateRepository
+                    .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
+            ClientCertificateIssueRequestDto completion = new ClientCertificateIssueRequestDto();
+            completion.setFormat(CertificateRequestFormat.PKCS10);
+            completion.setKeyUuid(deactivatedKey.getUuid());
+
+            // when
+            ThrowingCallable complete = () -> certificateService
+                    .addSignedCertificateRequestToExisting(registered.getUuid(), SAMPLE_PKCS10, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("deactivated or destroyed");
+            assertThat(certificateRepository.existsUsingKey(deactivatedKey.getUuid())).isFalse();
+            assertThat(certificateRepository.findByUuid(registered.getUuid()).orElseThrow().getCertificateRequestUuid())
+                    .isNull();
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────
 
         private CryptographicKey seedKeyWithAPrivateKey(KeyState state, boolean enabled, String fingerprint) {
@@ -3809,9 +3860,27 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         private static String publicKeyFingerprintOf(String pkcs10) throws Exception {
-            PublicKey publicKey = new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(pkcs10)).getPublicKey();
+            return publicKeyFingerprintOf(
+                    new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(pkcs10)).getPublicKey());
+        }
+
+        private static String publicKeyFingerprintOf(PublicKey publicKey) throws NoSuchAlgorithmException {
             String encodedPublicKey = Base64.getEncoder().encodeToString(publicKey.getEncoded());
             return CertificateUtil.getThumbprint(encodedPublicKey.getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** A request for an EC key and, as its alternative public key, the given ML-DSA key, signed with both. */
+        private static String hybridRequestWithAlternativeKey(KeyPair alternativeKeyPair) throws Exception {
+            KeyPair keyPair = KeyPairGenerator.getInstance("EC").generateKeyPair();
+            SubjectPublicKeyInfo alternativeKey = SubjectPublicKeyInfo
+                    .getInstance(alternativeKeyPair.getPublic().getEncoded());
+            ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate());
+            ContentSigner alternativeSigner = new JcaContentSignerBuilder("ML-DSA")
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .build(alternativeKeyPair.getPrivate());
+            byte[] request = new JcaPKCS10CertificationRequestBuilder(new X500Name("CN=hybrid-request"),
+                    keyPair.getPublic()).build(signer, alternativeKey, alternativeSigner).getEncoded();
+            return Base64.getEncoder().encodeToString(request);
         }
     }
 

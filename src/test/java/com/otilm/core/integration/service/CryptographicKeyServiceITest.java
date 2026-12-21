@@ -1392,7 +1392,7 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void waitsForARequestThatNamedTheKeyFirst_thenRefusesToDestroyIt() throws Exception {
+    void refusesToDestroyTheUnusedKey_whenARequestNamedItFirst() throws Exception {
         // given
         stubV1KeyItemDeletion();
         CountDownLatch linked = new CountDownLatch(1);
@@ -1413,16 +1413,19 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
             return null;
         });
 
+        ThrowingCallable destroyWhileTheRequestIsOpen = () -> destroy.get(1, TimeUnit.SECONDS);
+        ThrowingCallable destroyAfterTheRequestCommitted = () -> destroy.get(10, TimeUnit.SECONDS);
+
         // then
-        assertThatThrownBy(() -> destroy.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+        assertThatThrownBy(destroyWhileTheRequestIsOpen).isInstanceOf(TimeoutException.class);
         commit.countDown();
         request.get(10, TimeUnit.SECONDS);
-        assertThatThrownBy(() -> destroy.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(ValidationException.class);
+        assertThatThrownBy(destroyAfterTheRequestCommitted).hasCauseInstanceOf(ValidationException.class);
         assertTheKeyIsKept();
     }
 
     @Test
-    void refusesARequestThatNamesTheKey_whileTheUnusedKeyIsBeingDestroyed() throws Exception {
+    void refusesARequestThatNamesTheKey_whenTheUnusedKeyIsBeingDestroyed() throws Exception {
         // given
         WireMockResponseGate gate = new WireMockResponseGate();
         mockServer.stop();
@@ -1554,7 +1557,7 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void refusesToLockTheKeyForARequest_outsideATransaction() {
+    void refusesToLockTheKeyForARequest_whenNoTransactionIsOpen() {
         // given — no transaction is open
 
         // when
@@ -1562,37 +1565,6 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(lock).isInstanceOf(IllegalTransactionStateException.class);
-    }
-
-    /** Names the key in a new certificate request, as issuance does, within the caller's transaction. */
-    private void linkTheKeyToANewCertificate() {
-        cryptographicKeyInternalService.lockKeyForCertificateRequest(key.getUuid());
-        certificateRepository.saveAndFlush(aCertificate().withKey(key).withState(CertificateState.REQUESTED).build());
-    }
-
-    private void assertTheKeyIsKept() {
-        CryptographicKeyItem privateItem = cryptographicKeyItemRepository
-                .findByUuid(privateKeyItem.getUuid())
-                .orElseThrow();
-        CryptographicKeyItem publicItem = cryptographicKeyItemRepository
-                .findByUuid(publicKeyItem.getUuid())
-                .orElseThrow();
-        assertThat(privateItem.getState()).isEqualTo(KeyState.ACTIVE);
-        assertThat(privateItem.isEnabled()).isTrue();
-        assertThat(publicItem.getState()).isEqualTo(KeyState.ACTIVE);
-        assertThat(publicItem.isEnabled()).isTrue();
-        mockServer.verify(0, WireMock.deleteRequestedFor(WireMock.anyUrl()));
-    }
-
-    private static void awaitQuietly(CountDownLatch latch) {
-        try {
-            if (!latch.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("The test did not release the request");
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
     }
 
     /** The ways besides its own key that a certificate that may still be issued uses a key. */
@@ -3468,5 +3440,38 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
     private void assertNoKeyWasCreated(String keyName) {
         assertThat(cryptographicKeyRepository.existsByName(keyName)).isFalse();
         mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
+    }
+
+    // ── Helpers of the unused-key destruction tests ───────────────────────────
+
+    /** Names the key in a new certificate request, as issuance does, within the caller's transaction. */
+    private void linkTheKeyToANewCertificate() {
+        cryptographicKeyInternalService.lockKeyForCertificateRequest(key.getUuid());
+        certificateRepository.saveAndFlush(aCertificate().withKey(key).withState(CertificateState.REQUESTED).build());
+    }
+
+    private void assertTheKeyIsKept() {
+        CryptographicKeyItem privateItem = cryptographicKeyItemRepository
+                .findByUuid(privateKeyItem.getUuid())
+                .orElseThrow();
+        CryptographicKeyItem publicItem = cryptographicKeyItemRepository
+                .findByUuid(publicKeyItem.getUuid())
+                .orElseThrow();
+        assertThat(privateItem.getState()).isEqualTo(KeyState.ACTIVE);
+        assertThat(privateItem.isEnabled()).isTrue();
+        assertThat(publicItem.getState()).isEqualTo(KeyState.ACTIVE);
+        assertThat(publicItem.isEnabled()).isTrue();
+        mockServer.verify(0, WireMock.deleteRequestedFor(WireMock.anyUrl()));
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("The test did not release the request");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 }

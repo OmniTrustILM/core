@@ -1930,7 +1930,6 @@ public class CertificateServiceImpl
         // public keys, whatever keys the completion names beside it.
         UUID altKeyUuid = null;
         if (signedWithNamedKeys) {
-            lockNamedKeys(issueRequest.getKeyUuid(), issueRequest.getAltKeyUuid());
             certificateRequestEntity.setKeyUuid(issueRequest.getKeyUuid());
             altKeyUuid = issueRequest.getAltKeyUuid();
             storeSignatureAttributes(certificateRequestEntity.getUuid(), issueRequest);
@@ -1942,6 +1941,7 @@ public class CertificateServiceImpl
         // CSR-attach path; the request entity is managed here, so its alt-key fields flush at commit.
         setCertificateRequestAltKey(altKeyUuid, certificateRequestEntity,
                 handler.alternativePublicKey(request).orElse(null));
+        lockRequestKeys(certificateRequestEntity);
         certificateRepository.save(certificate);
         // The issue attributes commit with the request they were sent for; replacing them drops those of a completion
         // whose approval was refused.
@@ -2821,7 +2821,6 @@ public class CertificateServiceImpl
                         .purpose(AttributeContentPurpose.CERTIFICATE_REQUEST_ALT_KEY)
                         .build(), altSignatureAttributes);
 
-        lockNamedKeys(keyUuid, altKeyUuid);
         if (keyUuid != null) {
             certificateRequestEntity.setKeyUuid(keyUuid);
         } else {
@@ -2850,6 +2849,7 @@ public class CertificateServiceImpl
         boolean tookOverPredecessorAttributes = isEmpty(csrAttributes) && isEmpty(signatureAttributes)
                 && isEmpty(altSignatureAttributes)
                 && takeOverReplayedRequestAttributes(predecessorCertificateUuid, certificateRequestEntity);
+        lockRequestKeys(certificateRequestEntity);
 
         CertificateDetail dto = certificate.mapToDto();
         typeHandlerRegistry.declareSupportedOperations(dto);
@@ -2949,13 +2949,18 @@ public class CertificateServiceImpl
         }
     }
 
-    /** Holds the keys a request names against the destruction of an unused key until the request is stored. */
-    private void lockNamedKeys(UUID keyUuid, UUID altKeyUuid) {
-        if (keyUuid != null) {
-            cryptographicKeyService.lockKeyForCertificateRequest(keyUuid);
+    /**
+     * Holds the keys the request is linked to against the destruction of an unused key until the request is stored.
+     * Called after every permission check of the request, so the locks are not held while one waits for a remote policy
+     * decision.
+     */
+    private void lockRequestKeys(CertificateRequestEntity certificateRequestEntity) {
+        if (certificateRequestEntity.getKeyUuid() != null) {
+            cryptographicKeyService.lockKeyForCertificateRequest(certificateRequestEntity.getKeyUuid());
         }
-        if (altKeyUuid != null) {
-            cryptographicKeyService.lockKeyForCertificateRequest(altKeyUuid);
+        X509CertificateRequestEntity x509Request = X509CertificateRequestEntity.fromOrNull(certificateRequestEntity);
+        if (x509Request != null && x509Request.getAltKeyUuid() != null) {
+            cryptographicKeyService.lockKeyForCertificateRequest(x509Request.getAltKeyUuid());
         }
     }
 
@@ -2994,7 +2999,6 @@ public class CertificateServiceImpl
                                             certificateRequest.getFingerprint()),
                             csrPublicKey, KeySizeUtil.getKeyLength(csrPublicKey), fingerprint);
         }
-        cryptographicKeyService.lockKeyForCertificateRequest(keyUuid);
         certificateRequest.setKeyUuid(keyUuid);
         return keyUuid;
     }
@@ -3015,7 +3019,6 @@ public class CertificateServiceImpl
                                             certificateRequest.getFingerprint()),
                             csrPublicKey, KeySizeUtil.getKeyLength(csrPublicKey), fingerprint);
         }
-        cryptographicKeyService.lockKeyForCertificateRequest(altKeyUuid);
         certificateRequest.setAltKeyUuid(altKeyUuid);
         certificateRequest
                 .setAltPublicKeyAlgorithm(

@@ -294,10 +294,10 @@ class CryptographicKeyServiceImplDestroyTest {
         loadParents();
 
         // when
-        Executable destroy = () -> destroy(operation);
+        ThrowingCallable destroy = () -> destroy(operation);
 
         // then
-        assertThrows(ValidationException.class, destroy);
+        assertThatThrownBy(destroy).isInstanceOf(ValidationException.class);
         verify(writer, never()).finalizeKeyItemDestruction(any(), eq(firstItem.getUuid()));
         verify(writer, never()).deactivateUnusedKey(any(), any());
     }
