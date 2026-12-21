@@ -3742,7 +3742,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         @Test
         void storesTheRequest_whenItNamesADisabledKey() throws Exception {
             // given
-            CryptographicKey disabledKey = seedKeyWithAPrivateKey(KeyState.ACTIVE, null);
+            CryptographicKey disabledKey = seedKeyWithAPrivateKey(KeyState.ACTIVE, false, null);
 
             // when
             CertificateDetail submitted = submitRequestNaming(disabledKey.getUuid(), null);
@@ -3756,7 +3756,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         @Test
         void refusesTheRequest_whenItNamesADeactivatedKey() {
             // given
-            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, null);
+            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true, null);
 
             // when
             ThrowingCallable submit = () -> submitRequestNaming(deactivatedKey.getUuid(), null);
@@ -3769,7 +3769,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         @Test
         void refusesTheRequest_whenItNamesADeactivatedAlternativeKey() {
             // given
-            CryptographicKey deactivatedAltKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, null);
+            CryptographicKey deactivatedAltKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true, null);
 
             // when
             ThrowingCallable submit = () -> submitRequestNaming(null, deactivatedAltKey.getUuid());
@@ -3783,7 +3783,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         void refusesTheRequest_whenItsPublicKeyMatchesADeactivatedKey() throws Exception {
             // given
             String requestKeyFingerprint = publicKeyFingerprintOf(SAMPLE_PKCS10);
-            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, requestKeyFingerprint);
+            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true, requestKeyFingerprint);
 
             // when
             ThrowingCallable submit = () -> submitRequestNaming(null, null);
@@ -3795,8 +3795,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        private CryptographicKey seedKeyWithAPrivateKey(KeyState state, String fingerprint) {
+        private CryptographicKey seedKeyWithAPrivateKey(KeyState state, boolean enabled, String fingerprint) {
             CryptographicKeyItem privateKey = aKeyItem().withType(KeyType.PRIVATE_KEY).withState(state).build();
+            privateKey.setEnabled(enabled);
             privateKey.setFingerprint(fingerprint);
             return seedKey(aCryptographicKey().build(), privateKey);
         }

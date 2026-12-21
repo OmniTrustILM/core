@@ -292,7 +292,6 @@ class CryptographicKeyServiceImplDestroyTest {
         // given
         firstItem.setState(KeyState.ACTIVE);
         loadParents();
-        when(writer.deactivateUnusedKey(any(), any())).thenReturn(true);
 
         // when
         Executable destroy = () -> destroy(operation);
