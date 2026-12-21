@@ -9,7 +9,9 @@ import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.approvalprofile.ApprovalProfileDto;
 import com.otilm.api.model.client.approvalprofile.ApprovalProfileRelationDto;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV2;
+import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.raprofile.ActivateAcmeForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateCmpForRaProfileRequestDto;
@@ -43,6 +45,7 @@ import com.otilm.api.model.core.raprofile.RaProfileCertificateRequestAttributesU
 import com.otilm.api.model.core.raprofile.RaProfileCertificateValidationSettingsUpdateDto;
 import com.otilm.api.model.core.raprofile.RaProfileDto;
 import com.otilm.api.model.core.raprofile.ValueSourceBindingDto;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.ApprovalProfile;
 import com.otilm.core.dao.entity.ApprovalProfileRelation;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
@@ -80,13 +83,19 @@ import com.otilm.core.service.ApprovalProfileData;
 import com.otilm.core.service.ApprovalProfileExternalService;
 import com.otilm.core.service.RaProfileExternalService;
 import com.otilm.core.service.RaProfileInternalService;
+import com.otilm.core.service.writer.RaProfileWriter;
 import com.otilm.core.util.AttributeDefinitionUtils;
+import com.otilm.core.util.CertificateTestUtil;
+import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LockContention;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
+import java.security.cert.CertificateEncodingException;
+import java.security.cert.X509Certificate;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -97,6 +106,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
@@ -116,6 +126,7 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
@@ -123,6 +134,22 @@ import static org.awaitility.Awaitility.await;
 class RaProfileServiceITest extends ApprovalProfileData {
 
     private static final String RA_PROFILE_NAME = "testRaProfile1";
+
+    private static final UUID CA_ATTRIBUTE_UUID = UUID.fromString("3a5b1f0e-7c2d-4e8a-9b6f-1d2c3e4f5a60");
+    private static final String CA_ATTRIBUTE_NAME = "certificationAuthority";
+    private static final String V2_CA_CERTIFICATES_PATH = "/v1/authorityProvider/authorities/[^/]+/caCertificates";
+    private static final String CA_ATTRIBUTE_DEFINITION = """
+            [ {
+              "uuid": "%s",
+              "name": "%s",
+              "type": "data",
+              "version": 3,
+              "contentType": "string",
+              "properties": { "label": "Certification Authority", "visible": true,
+                              "required": true, "readOnly": false,
+                              "list": false, "multiSelect": false }
+            } ]
+            """.formatted(CA_ATTRIBUTE_UUID, CA_ATTRIBUTE_NAME);
 
     @Autowired
     private RaProfileExternalService raProfileService;
@@ -135,6 +162,8 @@ class RaProfileServiceITest extends ApprovalProfileData {
 
     @Autowired
     private RaProfileRepository raProfileRepository;
+    @Autowired
+    private RaProfileWriter raProfileWriter;
     @Autowired
     private CertificateRepository certificateRepository;
     @Autowired
@@ -731,6 +760,174 @@ class RaProfileServiceITest extends ApprovalProfileData {
     }
 
     @Test
+    void importsTheSelectedCaChain_whenCreatingAnRaProfile() throws Exception {
+        // given
+        var selectedCa = "ManagementCA";
+        X509Certificate selectedCaCertificate = CertificateTestUtil.createCACertificate();
+        stubV2RaProfileAttributes();
+        stubCaChain(V2_CA_CERTIFICATES_PATH, selectedCa, encoded(selectedCaCertificate));
+        AddRaProfileRequestDto request = new AddRaProfileRequestDto();
+        request.setName("raProfileWithSelectedCa");
+        request.setAttributes(List.of(caSelection(selectedCa)));
+
+        // when
+        RaProfileDto created = raProfileService
+                .addRaProfile(authorityInstanceReference.getSecuredParentUuid(), request);
+
+        // then
+        assertLinkedTo(UUID.fromString(created.getUuid()), selectedCaCertificate);
+    }
+
+    @Test
+    void replacesTheLinkedCaCertificate_whenAnEditSwitchesTheCa() throws Exception {
+        // given
+        var previousCa = "ManagementCA";
+        var newCa = "IssuingCA";
+        X509Certificate previousCaCertificate = CertificateTestUtil.createCACertificate();
+        X509Certificate newCaCertificate = CertificateTestUtil.createCACertificate();
+        stubV2RaProfileAttributes();
+        stubCaChain(V2_CA_CERTIFICATES_PATH, previousCa, encoded(previousCaCertificate));
+        stubCaChain(V2_CA_CERTIFICATES_PATH, newCa, encoded(newCaCertificate));
+        SecuredParentUUID authorityUuid = authorityInstanceReference.getSecuredParentUuid();
+        raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), caEditRequest(previousCa));
+        assertLinkedTo(raProfile.getUuid(), previousCaCertificate);
+
+        // when
+        raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), caEditRequest(newCa));
+
+        // then
+        assertLinkedTo(raProfile.getUuid(), newCaCertificate);
+    }
+
+    @Test
+    void linksTheIssuerAndStoresTheWholeChain_whenTheChainHoldsSeveralCertificates() throws Exception {
+        // given
+        var selectedCa = "IssuingCA";
+        X509Certificate issuingCaCertificate = CertificateTestUtil.createCACertificate();
+        X509Certificate rootCaCertificate = CertificateTestUtil.createCACertificate();
+        stubV2RaProfileAttributes();
+        stubCaChain(V2_CA_CERTIFICATES_PATH, selectedCa, encoded(issuingCaCertificate), encoded(rootCaCertificate));
+
+        // when
+        raProfileService
+                .editRaProfile(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                        caEditRequest(selectedCa));
+
+        // then
+        assertLinkedTo(raProfile.getUuid(), issuingCaCertificate);
+        assertThat(certificateRepository.findByFingerprint(CertificateUtil.getThumbprint(rootCaCertificate)))
+                .isPresent();
+    }
+
+    @Test
+    void storesTheChainUpToAnUnreadableCertificate_whenTheChainHoldsOne() throws Exception {
+        // given
+        var selectedCa = "IssuingCA";
+        var unreadable = "not a certificate";
+        X509Certificate issuingCaCertificate = CertificateTestUtil.createCACertificate();
+        X509Certificate rootCaCertificate = CertificateTestUtil.createCACertificate();
+        stubV2RaProfileAttributes();
+        stubCaChain(V2_CA_CERTIFICATES_PATH, selectedCa, encoded(issuingCaCertificate), unreadable,
+                encoded(rootCaCertificate));
+
+        // when
+        raProfileService
+                .editRaProfile(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                        caEditRequest(selectedCa));
+
+        // then
+        assertLinkedTo(raProfile.getUuid(), issuingCaCertificate);
+        assertThat(certificateRepository.findByFingerprint(CertificateUtil.getThumbprint(rootCaCertificate))).isEmpty();
+    }
+
+    @Test
+    void keepsTheLink_whenTheIssuingCertificateIsUnreadable() throws Exception {
+        // given
+        var linkedCa = "ManagementCA";
+        var caWithUnreadableChain = "IssuingCA";
+        X509Certificate linkedCaCertificate = CertificateTestUtil.createCACertificate();
+        stubV2RaProfileAttributes();
+        stubCaChain(V2_CA_CERTIFICATES_PATH, linkedCa, encoded(linkedCaCertificate));
+        stubCaChain(V2_CA_CERTIFICATES_PATH, caWithUnreadableChain, "not a certificate");
+        SecuredParentUUID authorityUuid = authorityInstanceReference.getSecuredParentUuid();
+        raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), caEditRequest(linkedCa));
+
+        // when
+        raProfileService.editRaProfile(authorityUuid, raProfile.getSecuredUuid(), caEditRequest(caWithUnreadableChain));
+
+        // then
+        assertLinkedTo(raProfile.getUuid(), linkedCaCertificate);
+    }
+
+    @Test
+    void keepsTheLink_whenTheAttributesChangedSinceTheChainWasFetched() throws Exception {
+        // given
+        var currentCa = "IssuingCA";
+        X509Certificate currentCaCertificate = CertificateTestUtil.createCACertificate();
+        stubV2RaProfileAttributes();
+        stubCaChain(V2_CA_CERTIFICATES_PATH, currentCa, encoded(currentCaCertificate));
+        raProfileService
+                .editRaProfile(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                        caEditRequest(currentCa));
+        var fetchedWithPreviousCa = List.<RequestAttribute>of(caSelection("ManagementCA"));
+
+        // when
+        raProfileWriter
+                .linkAuthorityCertificate(currentRaProfileAttributes(), authorityInstanceReference.getUuid(),
+                        fetchedWithPreviousCa, UUID.randomUUID());
+
+        // then
+        assertLinkedTo(raProfile.getUuid(), currentCaCertificate);
+    }
+
+    @Test
+    void keepsTheLink_whenTheRaProfileMovedSinceTheChainWasFetched() throws Exception {
+        // given
+        var currentCa = "IssuingCA";
+        X509Certificate currentCaCertificate = CertificateTestUtil.createCACertificate();
+        stubV2RaProfileAttributes();
+        stubCaChain(V2_CA_CERTIFICATES_PATH, currentCa, encoded(currentCaCertificate));
+        raProfileService
+                .editRaProfile(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                        caEditRequest(currentCa));
+        var previousAuthorityUuid = UUID.randomUUID();
+        var fetchedWithSameCa = List.<RequestAttribute>of(caSelection(currentCa));
+
+        // when
+        raProfileWriter
+                .linkAuthorityCertificate(currentRaProfileAttributes(), previousAuthorityUuid, fetchedWithSameCa,
+                        UUID.randomUUID());
+
+        // then
+        assertLinkedTo(raProfile.getUuid(), currentCaCertificate);
+    }
+
+    @Test
+    void importsTheSelectedCaChain_whenCreatingAnRaProfileOnAV3Authority() throws Exception {
+        // given
+        var selectedCa = "ManagementCA";
+        AuthorityFixtures.Fixture v3 = AuthorityFixtures
+                .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
+                        connector2FunctionGroupRepository, authorityInstanceReferenceRepository, raProfileRepository,
+                        connectorInterfaceRepository), mockServer);
+        mockServer
+                .stubFor(WireMock
+                        .any(WireMock.urlPathMatching("/v3/authorityProvider(/authorities)?/raProfile/attributes"))
+                        .willReturn(WireMock.okJson(CA_ATTRIBUTE_DEFINITION)));
+        X509Certificate selectedCaCertificate = CertificateTestUtil.createCACertificate();
+        stubCaChain("/v3/authorityProvider/authorities/caCertificates", selectedCa, encoded(selectedCaCertificate));
+        AddRaProfileRequestDto request = new AddRaProfileRequestDto();
+        request.setName("v3RaProfileWithSelectedCa");
+        request.setAttributes(List.of(caSelection(selectedCa)));
+
+        // when
+        RaProfileDto created = raProfileService.addRaProfile(v3.authority().getSecuredParentUuid(), request);
+
+        // then
+        assertLinkedTo(UUID.fromString(created.getUuid()), selectedCaCertificate);
+    }
+
+    @Test
     void testListIssueCertificateAttributes() throws ConnectorException, NotFoundException {
         mockServer
                 .stubFor(WireMock
@@ -1207,5 +1404,73 @@ class RaProfileServiceITest extends ApprovalProfileData {
                 .stubFor(WireMock
                         .post(WireMock.urlPathMatching("/v1/authorityProvider/authorities/[^/]+/caCertificates"))
                         .willReturn(WireMock.okJson("{\"certificates\": []}")));
+    }
+
+    private void stubV2RaProfileAttributes() {
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/authorityProvider/authorities/[^/]+/raProfile/attributes"))
+                        .willReturn(WireMock.okJson(CA_ATTRIBUTE_DEFINITION)));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock
+                                .urlPathMatching(
+                                        "/v1/authorityProvider/authorities/[^/]+/raProfile/attributes/validate"))
+                        .willReturn(WireMock.okJson("true")));
+    }
+
+    /**
+     * Answers with the CA chain only when the request selects the given CA. A connector that picks the CA from the RA
+     * profile behaves the same way.
+     */
+    private void stubCaChain(String urlPattern, String ca, String... certificateData) {
+        String certificates = Stream
+                .of(certificateData)
+                .map("""
+                        {"certificateData": "%s", "meta": [], "certificateType": "X.509"}"""::formatted)
+                .collect(Collectors.joining(", "));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching(urlPattern))
+                        .withRequestBody(WireMock
+                                .matchingJsonPath(
+                                        "$.raProfileAttributes[?(@.name == '%s' && @.content[0].data == '%s')]"
+                                                .formatted(CA_ATTRIBUTE_NAME, ca)))
+                        .willReturn(WireMock.okJson("{\"certificates\": [%s]}".formatted(certificates))));
+    }
+
+    private static String encoded(X509Certificate certificate) throws CertificateEncodingException {
+        return Base64.getEncoder().encodeToString(certificate.getEncoded());
+    }
+
+    private ObjectAttributeContentInfo currentRaProfileAttributes() {
+        return ObjectAttributeContentInfo
+                .builder(Resource.RA_PROFILE, raProfile.getUuid())
+                .connector(connector.getUuid())
+                .build();
+    }
+
+    private static RequestAttributeV3 caSelection(String ca) {
+        return aDataAttributeValue()
+                .withUuid(CA_ATTRIBUTE_UUID)
+                .withName(CA_ATTRIBUTE_NAME)
+                .withStringContent(ca)
+                .build();
+    }
+
+    private static EditRaProfileRequestDto caEditRequest(String ca) {
+        EditRaProfileRequestDto request = new EditRaProfileRequestDto();
+        request.setAttributes(List.of(caSelection(ca)));
+        return request;
+    }
+
+    private void assertLinkedTo(UUID raProfileUuid, X509Certificate caCertificate) throws Exception {
+        String fingerprint = CertificateUtil.getThumbprint(caCertificate);
+        UUID linkedCertificateUuid = raProfileRepository
+                .findByUuid(raProfileUuid)
+                .orElseThrow()
+                .getAuthorityCertificateUuid();
+        assertThat(certificateRepository.findByFingerprint(fingerprint))
+                .hasValueSatisfying(stored -> assertThat(linkedCertificateUuid).isEqualTo(stored.getUuid()));
     }
 }

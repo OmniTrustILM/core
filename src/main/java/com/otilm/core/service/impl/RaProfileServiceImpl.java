@@ -83,6 +83,7 @@ import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.est.EstLabels;
 import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.authority.AdapterOperationResult;
+import com.otilm.core.service.handler.authority.AuthorityCertificateChainImporter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapter;
 import com.otilm.core.service.handler.authority.AuthorityProviderAdapterFactory;
 import com.otilm.core.service.model.SecuredList;
@@ -96,6 +97,7 @@ import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.ValidatorUtil;
 import com.otilm.core.util.X509ObjectToString;
 import jakarta.transaction.Transactional;
+import jakarta.transaction.Transactional.TxType;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
@@ -177,7 +179,19 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.CREATE,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    // NOT_SUPPORTED opens no transaction, so the rollback rule S8989 asks for never applies.
+    @SuppressWarnings("java:S8989")
+    @OutsideTransaction
     public RaProfileDto addRaProfile(SecuredParentUUID authorityInstanceUuid, AddRaProfileRequestDto request)
+            throws AlreadyExistException, ValidationException, ConnectorException, AttributeException,
+            NotFoundException {
+        RaProfileDto created = self.addInOwnTransaction(authorityInstanceUuid, request);
+        authorityCertificateChainImporter.importChain(UUID.fromString(created.getUuid()));
+        return created;
+    }
+
+    @Transactional(value = TxType.REQUIRES_NEW, rollbackOn = Exception.class)
+    RaProfileDto addInOwnTransaction(SecuredParentUUID authorityInstanceUuid, AddRaProfileRequestDto request)
             throws AlreadyExistException, ValidationException, ConnectorException, AttributeException,
             NotFoundException {
         if (StringUtils.isBlank(request.getName())) {
@@ -197,8 +211,6 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
         RaProfile raProfile = createRaProfile(request, authorityInstanceRef);
         raProfileRepository.save(raProfile);
-
-        setAuthorityCertificates(authorityInstanceRef, raProfile);
 
         RaProfileDto raProfileDto = toDto(raProfile);
         raProfileDto
@@ -267,7 +279,18 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.UPDATE,
             parentResource = Resource.AUTHORITY, parentAction = ResourceAction.DETAIL)
+    // NOT_SUPPORTED opens no transaction, so the rollback rule S8989 asks for never applies.
+    @SuppressWarnings("java:S8989")
+    @OutsideTransaction
     public RaProfileDto editRaProfile(SecuredParentUUID authorityInstanceUuid, SecuredUUID uuid,
+            EditRaProfileRequestDto request) throws ConnectorException, AttributeException, NotFoundException {
+        RaProfileDto edited = self.editInOwnTransaction(authorityInstanceUuid, uuid, request);
+        authorityCertificateChainImporter.importChain(uuid.getValue());
+        return edited;
+    }
+
+    @Transactional(value = TxType.REQUIRES_NEW, rollbackOn = Exception.class)
+    RaProfileDto editInOwnTransaction(SecuredParentUUID authorityInstanceUuid, SecuredUUID uuid,
             EditRaProfileRequestDto request) throws ConnectorException, AttributeException, NotFoundException {
         RaProfile raProfile = raProfileRepository
                 .findByUuid(uuid)
@@ -1185,8 +1208,6 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             entity.setEnabled(dto.isEnabled() != null && dto.isEnabled());
         }
         entity.setAuthorityInstanceName(authorityInstanceRef.getName());
-
-        setAuthorityCertificates(authorityInstanceRef, entity);
     }
 
     private RaProfileDto toDto(RaProfile raProfile) {
@@ -1394,29 +1415,12 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                         AttributeDefinitionUtils.deserialize(storedAttributes, BaseAttribute.class));
     }
 
-    private void setAuthorityCertificates(AuthorityInstanceReference authorityInstanceRef, RaProfile raProfile) {
-        try {
-            List<CertificateDetail> certificateChain = getAuthorityCertificateChain(
-                    SecuredParentUUID.fromUUID(authorityInstanceRef.getUuid()),
-                    SecuredUUID.fromUUID(raProfile.getUuid()));
-            raProfile
-                    .setAuthorityCertificateUuid(
-                            certificateChain.isEmpty() ? null : UUID.fromString(certificateChain.get(0).getUuid()));
-        } catch (NotFoundException ignored) {
-            // exception ignored since get CA certs from connector is optional
-            logger
-                    .debug("CA certificate chain not implemented for connector {}: {}",
-                            authorityInstanceRef.getConnector().getName(),
-                            authorityInstanceRef.getConnector().getUuid());
-        } catch (Exception e) {
-            logger.warn("CA certificate chain from RA profile authority could not be retrieved: {}", e.getMessage());
-        }
-    }
-
     // SETTERs
 
     private CommentInternalService commentService;
     private AuthorityCertificateTypes authorityCertificateTypes;
+    private AuthorityCertificateChainImporter authorityCertificateChainImporter;
+    private RaProfileServiceImpl self;
     private ComplianceProfileAssociationWriter complianceProfileAssociationWriter;
     private ConnectorCapabilityService connectorCapabilityService;
     private RenewalWindowWriter renewalWindowWriter;
@@ -1447,6 +1451,18 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Autowired
     public void setAuthorityCertificateTypes(AuthorityCertificateTypes authorityCertificateTypes) {
         this.authorityCertificateTypes = authorityCertificateTypes;
+    }
+
+    @Lazy
+    @Autowired
+    public void setSelf(RaProfileServiceImpl self) {
+        this.self = self;
+    }
+
+    @Autowired
+    public void setAuthorityCertificateChainImporter(
+            AuthorityCertificateChainImporter authorityCertificateChainImporter) {
+        this.authorityCertificateChainImporter = authorityCertificateChainImporter;
     }
 
     @Autowired
