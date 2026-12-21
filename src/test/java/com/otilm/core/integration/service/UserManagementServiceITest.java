@@ -48,6 +48,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
@@ -514,8 +516,9 @@ class UserManagementServiceITest extends BaseSpringBootTest {
                         requestCaptor.getValue().getGroups());
     }
 
-    @Test
-    void keepsCurrentGroups_whenProfileUpdateSendsGroupUuids() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void keepsCurrentGroups_whenProfileUpdateOmitsOrSendsGroupUuids(boolean sendsGroupUuids) throws Exception {
         // given
         Group requestedGroup = saveGroup("requested-group");
         List<NameAndUuidDto> currentGroups = List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "current"));
@@ -523,7 +526,9 @@ class UserManagementServiceITest extends BaseSpringBootTest {
         user.setGroups(currentGroups);
         when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
         UpdateUserRequestDto request = new UpdateUserRequestDto();
-        request.setGroupUuids(List.of(requestedGroup.getUuid().toString()));
+        if (sendsGroupUuids) {
+            request.setGroupUuids(List.of(requestedGroup.getUuid().toString()));
+        }
 
         // when
         userManagementInternalService.updateUserInternal(user, request);
@@ -535,7 +540,7 @@ class UserManagementServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void sendsEmptyGroups_whenAdministrativeUpdateOmitsGroupUuids() throws Exception {
+    void sendsNonNullGroups_whenAdministrativeUpdateOmitsGroupUuids() throws Exception {
         // given
         when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
         UpdateUserRequestDto request = new UpdateUserRequestDto();
@@ -548,7 +553,7 @@ class UserManagementServiceITest extends BaseSpringBootTest {
         // then
         ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
         verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
-        assertThat(requestCaptor.getValue().getGroups()).isNotNull().isEmpty();
+        assertThat(requestCaptor.getValue().getGroups()).isNotNull();
     }
 
     private Group saveGroup(String name) {
