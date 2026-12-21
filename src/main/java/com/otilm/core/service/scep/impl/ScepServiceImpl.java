@@ -31,6 +31,7 @@ import com.otilm.core.aop.AuditOperationOverride;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.certificate.request.NonCompliantCertificateRequestException;
 import com.otilm.core.certificate.request.RequestAttributePolicyViolationException;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.dao.entity.Certificate;
@@ -58,7 +59,9 @@ import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
+import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.service.handler.key.KeyProviderAdapterFactory;
+import com.otilm.core.service.protocol.ProtocolRaProfileAttributes;
 import com.otilm.core.service.registration.RegistrationChallengeGate;
 import com.otilm.core.service.registration.RegistrationChallengeStore;
 import com.otilm.core.service.registration.RegistrationIdentityMatcher;
@@ -86,10 +89,12 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Date;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
@@ -172,6 +177,7 @@ public class ScepServiceImpl implements ScepExternalService {
     private ClientOperationExternalService clientOperationExternalService;
     private CertificateInternalService certificateService;
     private CertificateValidationStatusPoller validationStatusPoller;
+    private InventoryIssuerPathFinder issuerPathFinder;
     private CryptographicKeyInternalService cryptographicKeyService;
     private KeyProviderAdapterFactory keyProviderAdapterFactory;
     private AttributeEngine attributeEngine;
@@ -252,6 +258,11 @@ public class ScepServiceImpl implements ScepExternalService {
     @Autowired
     public void setValidationStatusPoller(CertificateValidationStatusPoller validationStatusPoller) {
         this.validationStatusPoller = validationStatusPoller;
+    }
+
+    @Autowired
+    public void setIssuerPathFinder(InventoryIssuerPathFinder issuerPathFinder) {
+        this.issuerPathFinder = issuerPathFinder;
     }
 
     @Autowired
@@ -355,14 +366,16 @@ public class ScepServiceImpl implements ScepExternalService {
                 return;
             }
             raProfile = scepProfile.getRaProfile();
-            if (raProfile == null) {
+            UUID connectorUuid = ProtocolRaProfileAttributes.connectorUuid(raProfile);
+            if (connectorUuid == null) {
+                // No RA Profile, or one without a connector: the profile validation reports either.
                 return;
             }
 
             issueAttributes = attributeEngine
                     .getRequestObjectDataAttributesContent(ObjectAttributeContentInfo
                             .builder(Resource.SCEP_PROFILE, scepProfile.getUuid())
-                            .connector(scepProfile.getRaProfile().getAuthorityInstanceReference().getConnectorUuid())
+                            .connector(connectorUuid)
                             .operation(AttributeOperation.CERTIFICATE_ISSUE)
                             .build());
         }
@@ -377,7 +390,7 @@ public class ScepServiceImpl implements ScepExternalService {
 
         setRecipient(scepCaCertificate.getCertificateContent().getContent());
         try {
-            this.caCertificateChain = loadCertificateChain(scepCaCertificate, false);
+            this.caCertificateChain = loadCertificateChain(scepCaCertificate, true);
         } catch (NotFoundException e) {
             throw new ScepException("Failed to load certificate chain of SCEP profile CA certificate");
         }
@@ -421,6 +434,9 @@ public class ScepServiceImpl implements ScepExternalService {
         }
         if (raProfileBased && raProfile.getScepProfile() == null) {
             throw new ScepException("RA Profile does not contain associated SCEP Profile", FailInfo.BAD_REQUEST);
+        }
+        if (!raProfileBased && ProtocolRaProfileAttributes.connectorUuid(raProfile) == null) {
+            throw new ScepException("RA Profile does not have an authority with a connector", FailInfo.BAD_REQUEST);
         }
     }
 
@@ -778,14 +794,15 @@ public class ScepServiceImpl implements ScepExternalService {
         Certificate certificateEntity;
         try {
             certificateEntity = certificateService.getCertificateEntity(SecuredUUID.fromString(response.getUuid()));
+            // Stored before delivery is checked, so a retry with this transaction ID reaches the issued certificate
+            // instead of issuing another.
+            addTransactionEntity(scepRequest.getTransactionId(), response.getUuid());
             scepResponse.setCertificateChain(getIssuedCertificateChain(certificateEntity));
         } catch (NotFoundException e) {
             throw new ScepException(
                     String.format("Issued certificate not found in inventory: uuid=%s", response.getUuid()),
                     FailInfo.BAD_REQUEST);
         }
-
-        addTransactionEntity(scepRequest.getTransactionId(), response.getUuid());
 
         scepResponse.setPkiStatus(PkiStatus.SUCCESS);
         if (scepProfile.isIntuneEnabled()) {
@@ -923,52 +940,56 @@ public class ScepServiceImpl implements ScepExternalService {
         return scepResponse;
     }
 
-    private List<X509Certificate> loadCertificateChain(Certificate leafCertificate, boolean tolerateLeafNotChecked)
+    private List<X509Certificate> loadCertificateChain(Certificate certificate, boolean includeLeaf)
             throws ScepException, NotFoundException {
-        ArrayList<X509Certificate> certificateChain = new ArrayList<>();
-        String leafUuid = leafCertificate.getUuid().toString();
-        for (CertificateDetail certificate : certificateService
-                .getCertificateChain(leafCertificate.getSecuredUuid(), true)
+        List<X509Certificate> chain = new ArrayList<>();
+        for (CertificateDetail ca : certificateService
+                .getCertificateChain(certificate.getSecuredUuid(), includeLeaf)
                 .getCertificates()) {
-            // Only the freshly-issued leaf may be transiently NOT_CHECKED; CA / issuer certs
-            // must already be validated (see checkCertificateValidity).
-            boolean isFreshlyIssuedLeaf = tolerateLeafNotChecked && certificate.getUuid().equals(leafUuid);
-            checkCertificateValidity(certificate, isFreshlyIssuedLeaf);
-            try {
-                certificateChain.add(CertificateUtil.parseCertificate(certificate.getCertificateContent()));
-            } catch (CertificateException e) {
-                // This should not happen
-                throw new IllegalArgumentException(
-                        "Failed to parse certificate content: " + certificate.getCertificateContent());
-            }
+            checkCertificateValidity(ca, false);
+            chain.add(parseResponseCertificate(ca.getCertificateContent()));
         }
-
-        return certificateChain;
+        return chain;
     }
 
     private List<X509Certificate> getIssuedCertificateChain(Certificate certificate)
             throws ScepException, NotFoundException {
-        if (!this.scepProfile.isIncludeCaCertificateChain() && !this.scepProfile.isIncludeCaCertificate()) {
-            try {
-                // The freshly-issued end-entity certificate: tolerate a transient NOT_CHECKED.
-                checkCertificateValidity(certificate.mapToDto(), true);
-
-                return List.of(CertificateUtil.parseCertificate(certificate.getCertificateContent().getContent()));
-            } catch (CertificateException e) {
-                // This should not happen
-                throw new IllegalArgumentException(
-                        "Failed to parse certificate content: " + certificate.getCertificateContent().getContent());
+        CertificateValidationStatus status = checkCertificateValidity(certificate.mapToChainDto(), true);
+        boolean includeChain = scepProfile.isIncludeCaCertificateChain();
+        boolean includeCa = includeChain || scepProfile.isIncludeCaCertificate();
+        List<X509Certificate> chain = new ArrayList<>();
+        chain.add(parseResponseCertificate(certificate.getCertificateContent().getContent()));
+        if (status == CertificateValidationStatus.FAILED) {
+            if (includeCa) {
+                // Apply the same certificate and RA profile authorization as getCertificateChain.
+                certificateService.getCertificateEntity(certificate.getSecuredUuid());
             }
+            // The profile CA and the actual issuer can differ. Check the entire path even for a leaf-only response.
+            List<Certificate> issuers;
+            try {
+                issuers = issuerPathFinder.findCompleteIssuerPath(certificate);
+            } catch (InventoryIssuerPathFinder.SearchLimitException e) {
+                throw new ScepException("Could not verify the issued certificate's issuer chain", FailInfo.BAD_REQUEST);
+            }
+            if (issuers.isEmpty()) {
+                throw new ScepException("Issued certificate has no acceptable issuer chain", FailInfo.BAD_REQUEST);
+            }
+            if (includeCa) {
+                for (Certificate issuer : issuers) {
+                    chain.add(parseResponseCertificate(issuer.getCertificateContent().getContent()));
+                }
+            }
+        } else if (includeCa) {
+            chain.addAll(loadCertificateChain(certificate, false));
         }
+        return includeChain ? chain : chain.subList(0, Math.min(2, chain.size()));
+    }
 
-        logger.debug("Building the certificate chain for the response message");
-        // certificate is the freshly-issued end-entity cert (leaf); tolerate its transient
-        // NOT_CHECKED but require the CA / issuer entries to be already validated.
-        var certificateChain = loadCertificateChain(certificate, true);
-        if (this.scepProfile.isIncludeCaCertificateChain()) {
-            return certificateChain;
-        } else {
-            return certificateChain.subList(0, Math.min(2, certificateChain.size()));
+    private static X509Certificate parseResponseCertificate(String content) throws ScepException {
+        try {
+            return CertificateUtil.parseCertificate(content);
+        } catch (CertificateException e) {
+            throw new ScepException("Unable to parse certificate", e, FailInfo.BAD_REQUEST);
         }
     }
 
@@ -1198,10 +1219,8 @@ public class ScepServiceImpl implements ScepExternalService {
             clientOperationExternalService
                     .issueExistingCertificate(raProfile.getAuthorityInstanceReference().getSecuredParentUuid(),
                             raProfile.getSecuredUuid(), matchedRegistration.getUuid().toString(), requestDto);
-        } catch (RequestAttributePolicyViolationException e) {
-            // A policy violation is about CSR content, not registration identity, so it is not an enumeration
-            // oracle and carries its platform-authored detail — the same shaping the plain enrolment sites use.
-            // The failure precedes the enqueue, so the staged mapping goes.
+        } catch (RequestAttributePolicyViolationException | NonCompliantCertificateRequestException e) {
+            // Both refusals follow challenge verification and precede queueing, so there is nothing to poll.
             scepRegistrationTrackingWriter.discardPollMapping(scepRequest.getTransactionId(), scepProfile.getUuid());
             throw new ScepException(e.getMessage(), e, FailInfo.BAD_REQUEST); // platform-authored, safe
         } catch (ValidationException | NotFoundException e) {
@@ -1461,6 +1480,9 @@ public class ScepServiceImpl implements ScepExternalService {
                                     renewedCertificate.getValidationStatus()),
                     FailInfo.BAD_REQUEST);
         }
+        // The recorded validation status trails the validity period until the next scheduled validation, and
+        // is never updated when validation is turned off for the RA profile, so compare the dates themselves.
+        rejectOutsideValidityPeriod(renewedCertificate);
         // A subject DN mismatch rejects the request rather than merely withholding the waiver, which is the
         // behaviour that predates the waiver: signing with a certificate and then asking for a different
         // subject is treated as a malformed renewal, not as an enrollment the shared secret could authorize.
@@ -1472,6 +1494,23 @@ public class ScepServiceImpl implements ScepExternalService {
         // No need to verify the same key pair used in request since it is already handled by the rekey method in client
         // operations
         checkRenewalTimeframe(renewedCertificate);
+    }
+
+    private static void rejectOutsideValidityPeriod(Certificate certificate) throws ScepException {
+        Date now = new Date();
+        String reason = null;
+        if (certificate.getNotBefore() == null || certificate.getNotAfter() == null) {
+            reason = "has no validity period";
+        } else if (now.before(certificate.getNotBefore())) {
+            reason = "is not yet valid";
+        } else if (now.after(certificate.getNotAfter())) {
+            reason = "has expired";
+        }
+        if (reason != null) {
+            throw new ScepException(
+                    "Cannot renew certificate with UUID %s: it %s".formatted(certificate.getUuid(), reason),
+                    FailInfo.BAD_REQUEST);
+        }
     }
 
     /**
@@ -1555,20 +1594,22 @@ public class ScepServiceImpl implements ScepExternalService {
         }
     }
 
-    /**
-     * @param tolerateNotChecked {@code true} only for the freshly-issued end-entity certificate, whose async validation
-     * may not have landed yet: it is briefly waited on and NOT_CHECKED tolerated if unresolved. CA / issuer certs pass
-     * {@code false} — they are long-lived and must already be VALID/EXPIRING, so a NOT_CHECKED CA cert is rejected as
-     * before and never waited on.
-     */
-    private void checkCertificateValidity(CertificateDetail certificate, boolean tolerateNotChecked)
-            throws ScepException {
-        CertificateValidationStatus validationStatus = tolerateNotChecked
+    /** Only the newly issued leaf may have pending validation or an inconclusive revocation check. */
+    private CertificateValidationStatus checkCertificateValidity(CertificateDetail certificate,
+            boolean freshlyIssuedLeaf) throws ScepException {
+        CertificateValidationStatus validationStatus = freshlyIssuedLeaf
                 ? validationStatusPoller.resolveOrKeep(certificate)
                 : certificate.getValidationStatus();
+        if (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.FAILED) {
+            Optional<CertificateValidationStatus> current = validationStatusPoller
+                    .resolveFailedLeafForDelivery(UUID.fromString(certificate.getUuid()));
+            if (current.isPresent()) {
+                return current.get();
+            }
+        }
         boolean acceptable = validationStatus == CertificateValidationStatus.VALID
                 || validationStatus == CertificateValidationStatus.EXPIRING
-                || (tolerateNotChecked && validationStatus == CertificateValidationStatus.NOT_CHECKED);
+                || (freshlyIssuedLeaf && validationStatus == CertificateValidationStatus.NOT_CHECKED);
         if (!acceptable) {
             throw new ScepException(
                     String
@@ -1576,5 +1617,6 @@ public class ScepServiceImpl implements ScepExternalService {
                                     certificate.getUuid(), certificate.getFingerprint(), validationStatus.getLabel()),
                     FailInfo.BAD_REQUEST);
         }
+        return validationStatus;
     }
 }

@@ -1,11 +1,15 @@
 package com.otilm.core.integration.service;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
+import com.otilm.api.model.client.attribute.ResponseAttribute;
+import com.otilm.api.model.client.attribute.ResponseAttributeV3;
 import com.otilm.api.model.client.cmp.CmpProfileEditRequestDto;
 import com.otilm.api.model.client.cmp.CmpProfileRequestDto;
 import com.otilm.api.model.common.BulkActionMessageDto;
@@ -25,6 +29,8 @@ import com.otilm.api.model.core.cmp.ProtectionMethod;
 import com.otilm.api.model.core.protocol.ProtocolCertificateAssociationsRequestDto;
 import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.attribute.engine.AttributeOperation;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
@@ -35,16 +41,23 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.service.CmpProfileExternalService;
 import com.otilm.core.service.CmpProfileInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.mocks.AuthorityV2ConnectorStubs;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -53,11 +66,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
 class CmpProfileServiceITest extends BaseSpringBootTest {
+
+    private static final String STORED_ISSUE_ATTRIBUTE = "storedIssueAttribute";
 
     @Autowired
     private AttributeEngine attributeEngine;
@@ -87,6 +106,8 @@ class CmpProfileServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private RaProfileRepository raProfileRepository;
+    @Autowired
+    private EstRouteSeeder estRouteSeeder;
 
     private CmpProfile cmpProfile;
     private RequestAttributeV3 domainAttrRequestAttribute;
@@ -457,5 +478,447 @@ class CmpProfileServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(cmpProfile.getUuid().toString(), messages.getFirst().getUuid());
         Assertions.assertEquals(cmpProfile.getName(), messages.getFirst().getName());
         Assertions.assertNotNull(messages.getFirst().getMessage());
+    }
+
+    // ── DefaultRaProfileWithoutAuthority ─────────────────────────────────────
+
+    @Nested
+    class DefaultRaProfileWithoutAuthority {
+
+        @Test
+        void returnsDetailWithoutConnectorAttributes() throws Exception {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.getCmpProfile(cmpProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getRaProfile().getUuid()).isEqualTo(raProfileWithoutAuthority.getUuid().toString());
+            assertThat(dto.getRaProfile().getAuthorityInstanceUuid()).isNull();
+            assertThat(dto.getIssueCertificateAttributes()).isNullOrEmpty();
+        }
+
+        @Test
+        void removesDefaultRaProfile_whenEditOmitsIt() throws Exception {
+            // given
+            setUpDefaultRaProfileWithoutAuthority();
+            CmpProfileEditRequestDto request = createEditRequest();
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(dto.getRaProfile()).isNull();
+        }
+
+        @Test
+        void keepsDefaultRaProfile_whenEditNamesIt() throws Exception {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(dto.getRaProfile().getUuid()).isEqualTo(raProfileWithoutAuthority.getUuid().toString());
+        }
+
+        @Test
+        void rejectsEdit_whenItSendsIssueAttributes() {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+            request.setIssueCertificateAttributes(List.of(domainAttrRequestAttribute));
+
+            // when
+            ThrowingCallable edit = () -> cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThatThrownBy(edit)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("authority has a connector");
+        }
+
+        @Test
+        void rejectsEdit_whenItSendsRevokeAttributes() {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+            request.setRevokeCertificateAttributes(List.of(domainAttrRequestAttribute));
+
+            // when
+            ThrowingCallable edit = () -> cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThatThrownBy(edit)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("Revoke certificate attributes");
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenEditRemovesTheRaProfile() throws Exception {
+            // given
+            UUID connectorOfTheLostAuthority = setUpDefaultRaProfileOnConnector();
+            removeAuthorityOfDefaultRaProfile();
+            CmpProfileEditRequestDto request = createEditRequest();
+
+            // when
+            cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine
+                    .getObjectDataAttributesContent(buildIssueAttributesInfo(connectorOfTheLostAuthority))).isEmpty();
+        }
+
+        @Test
+        void rejectsCreate_whenItSendsIssueAttributes() {
+            // given
+            RaProfile raProfileWithoutAuthority = estRouteSeeder.seedRaProfileWithoutAuthority("raProfileOfNewProfile");
+            CmpProfileRequestDto request = createRequestForNewProfile();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+            request.setIssueCertificateAttributes(List.of(domainAttrRequestAttribute));
+
+            // when
+            ThrowingCallable create = () -> cmpProfileService.createCmpProfile(request);
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(
+                            "Issue certificate attributes need an RA Profile whose authority has a connector");
+        }
+
+        @Test
+        void rejectsCreate_whenItSendsRevokeAttributes() {
+            // given
+            RaProfile raProfileWithoutAuthority = estRouteSeeder.seedRaProfileWithoutAuthority("raProfileOfNewProfile");
+            CmpProfileRequestDto request = createRequestForNewProfile();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+            request.setRevokeCertificateAttributes(List.of(domainAttrRequestAttribute));
+
+            // when
+            ThrowingCallable create = () -> cmpProfileService.createCmpProfile(request);
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(
+                            "Revoke certificate attributes need an RA Profile whose authority has a connector");
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenEditKeepsTheRaProfile() throws Exception {
+            // given
+            UUID connectorOfTheLostAuthority = setUpDefaultRaProfileOnConnector();
+            removeAuthorityOfDefaultRaProfile();
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(cmpProfile.getRaProfile().getUuid().toString());
+
+            // when
+            cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine
+                    .getObjectDataAttributesContent(buildIssueAttributesInfo(connectorOfTheLostAuthority))).isEmpty();
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenDefaultRaProfileIsSwitched() throws Exception {
+            // given
+            UUID connectorOfTheLostAuthority = setUpDefaultRaProfileOnConnector();
+            removeAuthorityOfDefaultRaProfile();
+            RaProfile replacement = estRouteSeeder.seedRaProfileWithoutAuthority("replacementRaProfile");
+
+            // when
+            cmpProfileService.updateRaProfile(cmpProfile.getSecuredUuid(), replacement.getUuid().toString());
+
+            // then
+            assertThat(attributeEngine
+                    .getObjectDataAttributesContent(buildIssueAttributesInfo(connectorOfTheLostAuthority))).isEmpty();
+        }
+
+        // ── Helpers ──────────────────────────────────────────────────────────
+
+        private RaProfile setUpDefaultRaProfileWithoutAuthority() {
+            RaProfile raProfile = estRouteSeeder.seedRaProfileWithoutAuthority("raProfileWithoutAuthority");
+            cmpProfile.setRaProfile(raProfile);
+            cmpProfileRepository.save(cmpProfile);
+            return raProfile;
+        }
+
+        private void removeAuthorityOfDefaultRaProfile() {
+            RaProfile raProfile = cmpProfile.getRaProfile();
+            raProfile.setAuthorityInstanceReference(null);
+            raProfileRepository.save(raProfile);
+        }
+    }
+
+    // ── DefaultRaProfileWithConnector ────────────────────────────────────────
+
+    @Nested
+    class DefaultRaProfileWithConnector {
+
+        private WireMockServer connectorServer;
+
+        @BeforeEach
+        void startConnector() {
+            connectorServer = LoopbackWireMock.start();
+        }
+
+        @AfterEach
+        void stopConnector() {
+            connectorServer.stop();
+        }
+
+        @Test
+        void returnsStoredIssueAttributes() throws Exception {
+            // given
+            setUpDefaultRaProfileOnConnector();
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.getCmpProfile(cmpProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getIssueCertificateAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(STORED_ISSUE_ATTRIBUTE);
+        }
+
+        @Test
+        void returnsWrittenIssueAttributes_whenEditSendsThem() throws Exception {
+            // given
+            RaProfile raProfileOnConnector = estRouteSeeder.seedRaProfile(connectorServer, "raProfileOnLiveConnector");
+            var attributeUuid = UUID.randomUUID();
+            AuthorityV2ConnectorStubs
+                    .on(connectorServer)
+                    .stubIssueAttributes(
+                            aDataAttribute().withUuid(attributeUuid).withName(STORED_ISSUE_ATTRIBUTE).build())
+                    .stubRevokeAttributes();
+            var writtenByTheEdit = "written by the edit";
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileOnConnector.getUuid().toString());
+            request
+                    .setIssueCertificateAttributes(List
+                            .of(aDataAttributeValue()
+                                    .withUuid(attributeUuid)
+                                    .withName(STORED_ISSUE_ATTRIBUTE)
+                                    .withStringContent(writtenByTheEdit)
+                                    .build()));
+            cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.getCmpProfile(cmpProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getIssueCertificateAttributes())
+                    .singleElement()
+                    .extracting(CmpProfileServiceITest::readSingleContent)
+                    .isEqualTo(writtenByTheEdit);
+        }
+
+        @Test
+        void returnsWrittenRevokeAttributes_whenEditSendsThem() throws Exception {
+            // given
+            RaProfile raProfileOnConnector = estRouteSeeder.seedRaProfile(connectorServer, "raProfileOnLiveConnector");
+            var attributeUuid = UUID.randomUUID();
+            AuthorityV2ConnectorStubs
+                    .on(connectorServer)
+                    .stubIssueAttributes()
+                    .stubRevokeAttributes(
+                            aDataAttribute().withUuid(attributeUuid).withName(STORED_ISSUE_ATTRIBUTE).build());
+            var writtenByTheEdit = "written by the edit";
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileOnConnector.getUuid().toString());
+            request
+                    .setRevokeCertificateAttributes(List
+                            .of(aDataAttributeValue()
+                                    .withUuid(attributeUuid)
+                                    .withName(STORED_ISSUE_ATTRIBUTE)
+                                    .withStringContent(writtenByTheEdit)
+                                    .build()));
+            cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.getCmpProfile(cmpProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getRevokeCertificateAttributes())
+                    .singleElement()
+                    .extracting(CmpProfileServiceITest::readSingleContent)
+                    .isEqualTo(writtenByTheEdit);
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenEditMovesToAnotherConnector() throws Exception {
+            // given
+            UUID previousConnector = setUpDefaultRaProfileOnConnector();
+            RaProfile raProfileOnAnotherConnector = estRouteSeeder
+                    .seedRaProfile(connectorServer, "raProfileOnAnotherConnector");
+            AuthorityV2ConnectorStubs.on(connectorServer).stubIssueAttributes().stubRevokeAttributes();
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileOnAnotherConnector.getUuid().toString());
+
+            // when
+            cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine.getObjectDataAttributesContent(buildIssueAttributesInfo(previousConnector)))
+                    .isEmpty();
+        }
+
+        @Test
+        void deletesStoredRevokeAttributes_whenEditMovesToAnRaProfileWithoutAuthority() throws Exception {
+            // given
+            UUID previousConnector = setUpDefaultRaProfileOnConnector();
+            storeRevokeAttribute(previousConnector);
+            RaProfile raProfileWithoutAuthority = estRouteSeeder
+                    .seedRaProfileWithoutAuthority("raProfileWithoutAuthority");
+            CmpProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+
+            // when
+            cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine.getObjectDataAttributesContent(buildRevokeAttributesInfo(previousConnector)))
+                    .isEmpty();
+        }
+
+        // ── Helpers ──────────────────────────────────────────────────────────
+
+        private void storeRevokeAttribute(UUID connectorUuid) throws Exception {
+            var attributeUuid = UUID.randomUUID();
+            attributeEngine
+                    .updateDataAttributeDefinitions(connectorUuid, AttributeOperation.CERTIFICATE_REVOKE, List
+                            .of(aDataAttribute().withUuid(attributeUuid).withName("storedRevokeAttribute").build()));
+            attributeEngine
+                    .updateObjectDataAttributesContent(buildRevokeAttributesInfo(connectorUuid),
+                            List
+                                    .of(aDataAttributeValue()
+                                            .withUuid(attributeUuid)
+                                            .withName("storedRevokeAttribute")
+                                            .withStringContent("stored")
+                                            .build()));
+        }
+
+        private ObjectAttributeContentInfo buildRevokeAttributesInfo(UUID connectorUuid) {
+            return ObjectAttributeContentInfo
+                    .builder(Resource.CMP_PROFILE, cmpProfile.getUuid())
+                    .connector(connectorUuid)
+                    .operation(AttributeOperation.CERTIFICATE_REVOKE)
+                    .build();
+        }
+    }
+
+    // ── CertificateAssociationAttributes ─────────────────────────────────────
+
+    @Nested
+    class CertificateAssociationAttributes {
+
+        @Test
+        void hidesAttribute_whenCallerIsNotItsMember() throws Exception {
+            // given
+            saveAssociationWithDomainAttribute();
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS);
+
+            // when
+            CmpProfileDetailDto dto = cmpProfileService.getCmpProfile(cmpProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes()).isEmpty();
+        }
+
+        @Test
+        void keepsHiddenAttribute_whenCallerWhoIsNotItsMemberEdits() throws Exception {
+            // given
+            UUID associationUuid = saveAssociationWithDomainAttribute();
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS);
+            CmpProfileEditRequestDto request = createEditRequest();
+
+            // when
+            cmpProfileService.editCmpProfile(cmpProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(protocolCertificateAssociationsRepository
+                    .findById(associationUuid)
+                    .orElseThrow()
+                    .getCustomAttributes())
+                    .extracting(RequestAttribute::getName)
+                    .containsExactly(domainAttrRequestAttribute.getName());
+        }
+
+        // ── Helpers ──────────────────────────────────────────────────────────
+
+        private UUID saveAssociationWithDomainAttribute() {
+            ProtocolCertificateAssociations associations = new ProtocolCertificateAssociations();
+            associations.setCustomAttributes(List.of(domainAttrRequestAttribute));
+            protocolCertificateAssociationsRepository.save(associations);
+            cmpProfile.setCertificateAssociations(associations);
+            cmpProfile.setCertificateAssociationsUuid(associations.getUuid());
+            cmpProfileRepository.save(cmpProfile);
+            return associations.getUuid();
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private UUID setUpDefaultRaProfileOnConnector() throws Exception {
+        RaProfile raProfile = estRouteSeeder.seedRaProfile("raProfileOnConnector");
+        UUID connectorUuid = raProfileRepository
+                .findWithAuthorityByUuid(raProfile.getUuid())
+                .orElseThrow()
+                .getAuthorityInstanceReference()
+                .getConnectorUuid();
+        var attributeUuid = UUID.randomUUID();
+        attributeEngine
+                .updateDataAttributeDefinitions(connectorUuid, AttributeOperation.CERTIFICATE_ISSUE,
+                        List.of(aDataAttribute().withUuid(attributeUuid).withName(STORED_ISSUE_ATTRIBUTE).build()));
+        attributeEngine
+                .updateObjectDataAttributesContent(buildIssueAttributesInfo(connectorUuid),
+                        List
+                                .of(aDataAttributeValue()
+                                        .withUuid(attributeUuid)
+                                        .withName(STORED_ISSUE_ATTRIBUTE)
+                                        .withStringContent("stored")
+                                        .build()));
+        cmpProfile.setRaProfile(raProfile);
+        cmpProfileRepository.save(cmpProfile);
+        return connectorUuid;
+    }
+
+    private ObjectAttributeContentInfo buildIssueAttributesInfo(UUID connectorUuid) {
+        return ObjectAttributeContentInfo
+                .builder(Resource.CMP_PROFILE, cmpProfile.getUuid())
+                .connector(connectorUuid)
+                .operation(AttributeOperation.CERTIFICATE_ISSUE)
+                .build();
+    }
+
+    private static CmpProfileEditRequestDto createEditRequest() {
+        CmpProfileEditRequestDto request = new CmpProfileEditRequestDto();
+        request.setVariant(CmpProfileVariant.V2);
+        request.setRequestProtectionMethod(ProtectionMethod.SHARED_SECRET);
+        request.setResponseProtectionMethod(ProtectionMethod.SHARED_SECRET);
+        request.setSharedSecret("secret");
+        return request;
+    }
+
+    private static CmpProfileRequestDto createRequestForNewProfile() {
+        CmpProfileRequestDto request = new CmpProfileRequestDto();
+        request.setName("profileWithDefaultRaProfile");
+        request.setVariant(CmpProfileVariant.V2);
+        request.setRequestProtectionMethod(ProtectionMethod.SHARED_SECRET);
+        request.setResponseProtectionMethod(ProtectionMethod.SHARED_SECRET);
+        request.setSharedSecret("secret");
+        return request;
+    }
+
+    private static Object readSingleContent(ResponseAttribute attribute) {
+        return ((ResponseAttributeV3) attribute).getContent().getFirst().getData();
     }
 }

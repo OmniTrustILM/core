@@ -1,8 +1,15 @@
 package com.otilm.core.service.handler;
 
 import com.otilm.api.model.core.certificate.CertificateDetail;
+import com.otilm.api.model.core.certificate.CertificateValidationCheck;
+import com.otilm.api.model.core.certificate.CertificateValidationCheckDto;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
+import com.otilm.core.util.MetaDefinitions;
+import java.util.Date;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -125,6 +132,49 @@ public class CertificateValidationStatusPoller {
             log.debug("UUID={} | validation-status wait interrupted; keeping current status", certUuid);
             return currentStatus;
         }
+    }
+
+    /**
+     * Rechecks an apparent failure before delivery, since a concurrent revalidation may have cleared it. The scalar
+     * projection sees committed updates even when SCEP holds the leaf in its transaction. A returned FAILED still needs
+     * a complete, acceptable issuer path before delivery.
+     */
+    @Transactional(readOnly = true)
+    public Optional<CertificateValidationStatus> resolveFailedLeafForDelivery(UUID uuid) {
+        return certificateRepository
+                .findIssuedLeafValidation(uuid, new Date())
+                .filter(leaf -> leaf.status() == CertificateValidationStatus.VALID
+                        || leaf.status() == CertificateValidationStatus.EXPIRING
+                        || (leaf.status() == CertificateValidationStatus.FAILED && leaf.checks() != null
+                                && isRevocationOnlyFailure(leaf.checks())))
+                .map(IssuedLeafValidation::status);
+    }
+
+    private boolean isRevocationOnlyFailure(String json) {
+        Map<CertificateValidationCheck, CertificateValidationCheckDto> checks;
+        try {
+            checks = MetaDefinitions.deserializeValidation(json);
+        } catch (IllegalStateException e) {
+            return false;
+        }
+        if (checks == null || checks.isEmpty() || checks.containsValue(null)) {
+            return false;
+        }
+
+        Map<CertificateValidationCheck, CertificateValidationStatus> statuses = new EnumMap<>(
+                CertificateValidationCheck.class);
+        checks.forEach((check, result) -> statuses.put(check, result.getStatus()));
+        CertificateValidationStatus validity = statuses.get(CertificateValidationCheck.CERTIFICATE_VALIDITY);
+        CertificateValidationStatus ocsp = statuses.get(CertificateValidationCheck.OCSP_VERIFICATION);
+        CertificateValidationStatus crl = statuses.get(CertificateValidationCheck.CRL_VERIFICATION);
+        return statuses.get(CertificateValidationCheck.CERTIFICATE_CHAIN) == CertificateValidationStatus.VALID
+                && statuses.get(CertificateValidationCheck.SIGNATURE_VERIFICATION) == CertificateValidationStatus.VALID
+                && statuses.get(CertificateValidationCheck.BASIC_CONSTRAINTS) == CertificateValidationStatus.VALID
+                && statuses.get(CertificateValidationCheck.KEY_USAGE) == CertificateValidationStatus.NOT_CHECKED
+                && (validity == CertificateValidationStatus.VALID || validity == CertificateValidationStatus.EXPIRING)
+                && (ocsp == CertificateValidationStatus.FAILED || crl == CertificateValidationStatus.FAILED)
+                && (ocsp == CertificateValidationStatus.FAILED || ocsp == CertificateValidationStatus.NOT_CHECKED)
+                && (crl == CertificateValidationStatus.FAILED || crl == CertificateValidationStatus.NOT_CHECKED);
     }
 
     private Optional<CertificateValidationStatus> readStatus(UUID certUuid) {

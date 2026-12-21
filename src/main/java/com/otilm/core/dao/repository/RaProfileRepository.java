@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -58,6 +59,9 @@ public interface RaProfileRepository extends SecurityFilterRepository<RaProfile,
             + "OR r.scepProfileUuid IS NOT NULL OR r.cmpProfileUuid IS NOT NULL OR r.estProfileUuid IS NOT NULL)")
     boolean isActivatedForAProtocol(@Param("uuid") UUID uuid);
 
+    /** Whether the RA Profile belongs to the ACME Profile, read from the row and not from a managed entity. */
+    boolean existsByUuidAndAcmeProfileUuid(UUID uuid, UUID acmeProfileUuid);
+
     Optional<RaProfile> findByName(String name);
 
     boolean existsByNameAndEstProfileUuidIsNotNull(String name);
@@ -67,6 +71,19 @@ public interface RaProfileRepository extends SecurityFilterRepository<RaProfile,
     Optional<RaProfile> findByUuidAndEnabledIsTrue(UUID uuid);
 
     List<RaProfile> findAllByAcmeProfileUuid(UUID acmeProfileUuid);
+
+    @Query("SELECT r.uuid FROM RaProfile r WHERE r.acmeProfileUuid = :acmeProfileUuid")
+    List<UUID> findUuidsByAcmeProfileUuid(@Param("acmeProfileUuid") UUID acmeProfileUuid);
+
+    /**
+     * Deactivates ACME on the RA Profiles that still use the ACME Profile. An RA Profile moved to another ACME Profile
+     * by a transaction this statement waits for no longer matches once that transaction commits, and keeps its new
+     * profile. The statement bypasses auditing, so the caller passes the author.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE RaProfile r SET r.acmeProfileUuid = NULL, r.author = :author, r.updated = CURRENT_TIMESTAMP "
+            + "WHERE r.acmeProfileUuid = :acmeProfileUuid")
+    void removeAcmeProfile(@Param("acmeProfileUuid") UUID acmeProfileUuid, @Param("author") String author);
 
     List<RaProfile> findAllByScepProfileUuid(UUID scepProfileUuid);
 

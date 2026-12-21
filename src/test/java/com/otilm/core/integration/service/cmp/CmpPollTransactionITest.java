@@ -23,6 +23,7 @@ import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
+import com.otilm.core.dao.repository.cmp.CmpTransactionRepository;
 import com.otilm.core.messaging.jms.producers.ActionProducer;
 import com.otilm.core.messaging.model.ActionMessage;
 import com.otilm.core.service.cmp.CmpEntityUtil;
@@ -138,6 +139,8 @@ class CmpPollTransactionITest extends BaseSpringBootTest {
     @Autowired
     private CertificateRepository certificateRepository;
     @Autowired
+    private CmpTransactionRepository cmpTransactionRepository;
+    @Autowired
     private CertificateContentRepository certificateContentRepository;
     @Autowired
     private ConnectorRepository connectorRepository;
@@ -188,6 +191,40 @@ class CmpPollTransactionITest extends BaseSpringBootTest {
         pollFeature.setPollFeatureTimeout(configuredPollBudgetSeconds);
         mockServer.stop();
         completions.forEach(CompletableFuture::join);
+    }
+
+    @Test
+    void deliversOnPoll_whenTheIssuedCertificateRecoversAfterResponseFailure() throws Exception {
+        // given
+        PKIMessage request = irMessage();
+        X509CertificateHolder issued = issuedCertificate(ISSUED_SERIAL);
+        AtomicReference<UUID> issuedUuid = new AtomicReference<>();
+        completeQueuedActionsWith(uuid -> {
+            issuedUuid.set(uuid);
+            markIssued(uuid, issued, CertificateValidationStatus.FAILED);
+        });
+
+        // when
+        PKIMessage rejected = post(request);
+        new TransactionTemplate(transactionManager)
+                .executeWithoutResult(status -> certificateRepository
+                        .findByUuid(issuedUuid.get())
+                        .orElseThrow()
+                        .setValidationStatus(CertificateValidationStatus.VALID));
+        PKIMessage collected = post(pollReqMessage());
+
+        // then
+        PKIStatusInfo rejection = singleCertResponse(rejected).getStatus();
+        assertThat(rejection.getStatus().intValue()).isEqualTo(PKIStatus.REJECTION);
+        assertThat(rejection.getFailInfo().intValue()).isEqualTo(PKIFailureInfo.systemFailure);
+        CertResponse response = singleCertResponse(collected);
+        assertThat(response.getStatus().getStatus().intValue()).isEqualTo(PKIStatus.GRANTED);
+        assertThat(serialOf(response)).isEqualTo(ISSUED_SERIAL);
+        UUID submitted = certificateRepository.findByUuid(issuedUuid.get()).orElseThrow().getCertificateRequestUuid();
+        assertThat(submitted).isNotNull();
+        assertThat(cmpTransactionRepository.findByTransactionId(request.getHeader().getTransactionID().toString()))
+                .singleElement()
+                .satisfies(transaction -> assertThat(transaction.getCertificateRequestUuid()).isEqualTo(submitted));
     }
 
     @Test
@@ -274,6 +311,23 @@ class CmpPollTransactionITest extends BaseSpringBootTest {
         CertResponse certResponse = singleCertResponse(collected);
         assertThat(certResponse.getStatus().getStatus().intValue()).isEqualTo(PKIStatus.GRANTED);
         assertThat(serialOf(certResponse)).isEqualTo(ISSUED_SERIAL);
+    }
+
+    @Test
+    void answersWithARejection_whenTheDefaultRaProfileHasNoAuthority() throws Exception {
+        // given
+        raProfile.setAuthorityInstanceReference(null);
+        raProfileRepository.saveAndFlush(raProfile);
+
+        // when
+        PKIMessage response = post(irMessage());
+
+        // then
+        PKIStatusInfo status = singleCertResponse(response).getStatus();
+        assertThat(status.getStatus().intValue()).isEqualTo(PKIStatus.REJECTION);
+        assertThat(status.getFailInfo().intValue()).isEqualTo(PKIFailureInfo.systemFailure);
+        assertThat(status.getStatusString().getStringAtUTF8(0).getString())
+                .contains("RA Profile does not have an authority with a connector");
     }
 
     @Test
@@ -431,13 +485,18 @@ class CmpPollTransactionITest extends BaseSpringBootTest {
     }
 
     private void markIssued(UUID certificateUuid, X509CertificateHolder issued) {
+        markIssued(certificateUuid, issued, CertificateValidationStatus.VALID);
+    }
+
+    private void markIssued(UUID certificateUuid, X509CertificateHolder issued,
+            CertificateValidationStatus validation) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             CertificateContent content = certificateContentRepository.save(contentOf(issued));
             Certificate certificate = certificateRepository.findByUuid(certificateUuid).orElseThrow();
             certificate.setCertificateContent(content);
             certificate.setFingerprint(content.getFingerprint());
             certificate.setSerialNumber(issued.getSerialNumber().toString(16));
-            certificate.setValidationStatus(CertificateValidationStatus.VALID);
+            certificate.setValidationStatus(validation);
             certificate.setState(CertificateState.ISSUED);
         });
     }
