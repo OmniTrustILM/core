@@ -23,6 +23,7 @@
         <hsqldb.version>2.7.3</hsqldb.version>
         <nimbus-jose-jwt.version>10.11.1</nimbus-jose-jwt.version>
         <mockwebserver.version>5.5.1</mockwebserver.version>
+        <opentelemetry-api.version>1.69.1</opentelemetry-api.version>
         <commons-beanutils.version>1.11.0</commons-beanutils.version>
         <testcontainers.version>1.21.4</testcontainers.version>
         <git-commit-id-maven.version>10.1.1</git-commit-id-maven.version>
@@ -38,10 +39,22 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- Starter 2.34.0's declarative configuration extension requires SDK 1.68.0.
+                 Keep the baggage fix in API and context until the starter supports the newer SDK. -->
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-api</artifactId>
+                <version>${opentelemetry-api.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-context</artifactId>
+                <version>${opentelemetry-api.version}</version>
+            </dependency>
             <dependency>
                 <groupId>io.opentelemetry</groupId>
                 <artifactId>opentelemetry-bom</artifactId>
-                <version>1.69.1</version>
+                <version>1.68.0</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -212,11 +225,6 @@
         <dependency>
             <groupId>com.fasterxml.jackson.datatype</groupId>
             <artifactId>jackson-datatype-jsr310</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.github.victools</groupId>
-            <artifactId>jsonschema-generator</artifactId>
-            <version>5.0.0</version>
         </dependency>
 
         <dependency>
