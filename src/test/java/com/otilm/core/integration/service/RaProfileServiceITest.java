@@ -896,7 +896,7 @@ class RaProfileServiceITest extends ApprovalProfileData {
         // when
         Future<RaProfileAcmeDetailResponseDto> activation = lockContention
                 .callBlockedBy(deleteTheAcmeProfile,
-                        inThisRequest(() -> raProfileService
+                        propagateCurrentRequest(() -> raProfileService
                                 .activateAcmeForRaProfile(authorityInstanceReference.getSecuredParentUuid(),
                                         raProfile.getSecuredUuid(), deletedAcmeProfile.getSecuredUuid(), request)),
                         clearTheRaProfileAfterwards);
@@ -1169,7 +1169,7 @@ class RaProfileServiceITest extends ApprovalProfileData {
     }
 
     /** As the caller, with the request the response links are built from. */
-    private static <T> Callable<T> inThisRequest(Callable<T> call) {
+    private static <T> Callable<T> propagateCurrentRequest(Callable<T> call) {
         RequestAttributes request = RequestContextHolder.currentRequestAttributes();
         return DelegatingSecurityContextCallable.create(() -> {
             RequestContextHolder.setRequestAttributes(request);

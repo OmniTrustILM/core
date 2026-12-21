@@ -50,6 +50,7 @@ import com.otilm.core.service.acme.eab.AcmeEabKeys;
 import com.otilm.core.service.acme.identifier.AcmeIdentifierPolicy;
 import com.otilm.core.service.model.SecuredList;
 import com.otilm.core.service.v2.ExtendedAttributeService;
+import com.otilm.core.service.writer.RaProfileWriter;
 import com.otilm.core.util.ValidatorUtil;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -66,7 +67,6 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.AuditorAware;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -82,7 +82,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     private AcmeAccountRepository acmeAccountRepository;
     private RaProfileInternalService raProfileService;
     private RaProfileRepository raProfileRepository;
-    private AuditorAware<String> auditorAware;
+    private RaProfileWriter raProfileWriter;
     private AuthorityCertificateTypes authorityCertificateTypes;
     private ExtendedAttributeService extendedAttributeService;
     private AttributeEngine attributeEngine;
@@ -134,8 +134,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     }
 
     @Autowired
-    public void setAuditorAware(AuditorAware<String> auditorAware) {
-        this.auditorAware = auditorAware;
+    public void setRaProfileWriter(RaProfileWriter raProfileWriter) {
+        this.raProfileWriter = raProfileWriter;
     }
 
     @Autowired
@@ -832,7 +832,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         if (!authorizedRaProfileUuids.containsAll(raProfileUuids)) {
             throw new ValidationException(ValidationError.create(ASSOCIATED_WHILE_DELETING));
         }
-        raProfileRepository.removeAcmeProfile(locked.getUuid(), auditorAware.getCurrentAuditor().orElse(null));
+        raProfileWriter.removeAcmeProfile(locked.getUuid());
     }
 
     private BulkActionMessageDto deleteFailure(String uuid, AcmeProfile acmeProfile, Exception e) {

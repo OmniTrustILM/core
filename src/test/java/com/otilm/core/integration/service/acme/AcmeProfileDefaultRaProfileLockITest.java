@@ -170,7 +170,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
     @Test
     void keepsTheActivation_whenItLocksOneForceDeletedProfileBeforeAnRaProfileOfAnother() throws Exception {
         // given
-        List<AcmeProfile> inLockOrder = inLockOrder(acmeProfile, saveAcmeProfile("secondAcmeProfile"));
+        List<AcmeProfile> inLockOrder = sortByLockOrder(acmeProfile, saveAcmeProfile("secondAcmeProfile"));
         AcmeProfile lockedFirst = inLockOrder.getFirst();
         AcmeProfile heldByTheActivation = inLockOrder.getLast();
         RaProfile raProfileOfTheFirst = saveRaProfileUsing("raProfileOfTheFirst", lockedFirst);
@@ -218,7 +218,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
     }
 
     @Test
-    void keepsAnRaProfileOnTheProfileAnActivationMovesItTo_whileTheForceDeleteWaitsForIt() throws Exception {
+    void keepsAnRaProfileOnTheProfileAnActivationMovesItTo_whenTheForceDeleteWaitsForIt() throws Exception {
         // given
         RaProfile movedRaProfile = saveRaProfileUsing("movedRaProfile", acmeProfile);
         AcmeProfile movedToAcmeProfile = saveAcmeProfile("movedToAcmeProfile");
@@ -285,7 +285,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
     @Test
     void deletesEveryProfile_whenAnotherDeletionLocksThemInTheSameOrder() throws Exception {
         // given
-        List<AcmeProfile> inLockOrder = inLockOrder(acmeProfile, saveAcmeProfile("secondAcmeProfile"));
+        List<AcmeProfile> inLockOrder = sortByLockOrder(acmeProfile, saveAcmeProfile("secondAcmeProfile"));
         Runnable lockTheFirst = () -> acmeProfileRepository.findAndLockByUuid(inLockOrder.getFirst().getUuid());
         Runnable lockTheSecond = () -> acmeProfileRepository.findAndLockByUuid(inLockOrder.getLast().getUuid());
         List<SecuredUUID> deletedInReverse = List
@@ -396,7 +396,7 @@ class AcmeProfileDefaultRaProfileLockITest extends BaseSpringBootTest {
     }
 
     /** As the deletions lock them, which a race must follow to reach the profile they lock last. */
-    private static List<AcmeProfile> inLockOrder(AcmeProfile... acmeProfiles) {
+    private static List<AcmeProfile> sortByLockOrder(AcmeProfile... acmeProfiles) {
         return Stream.of(acmeProfiles).sorted(Comparator.comparing(profile -> profile.getUuid().toString())).toList();
     }
 
