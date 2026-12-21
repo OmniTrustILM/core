@@ -847,7 +847,8 @@ public class CryptographicKeyWriter {
     /**
      * Holds the key in share mode until the caller's transaction ends, so that {@link #deactivateUnusedKey} waits for
      * the certificate request the caller stores in it. Call it in the transaction that links the key to that request. A
-     * key that does not exist is left to the caller.
+     * key that does not exist is left to the caller. It is reached only through
+     * {@code CryptographicKeyInternalService.lockKeyForCertificateRequest}, which refuses to run outside a transaction.
      *
      * @param keyUuid UUID of the key the request uses
      * @throws ValidationException if an item of the key is deactivated or destroyed

@@ -30,6 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.CvcFixtures.read;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CryptographicKeyBuilder.aCryptographicKey;
 import static com.otilm.core.util.builders.EstProfileBuilder.anEstProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -149,7 +150,7 @@ public class PessimisticLockITest extends BaseSpringBootTest {
     @Test
     void locksTheCryptographicKeyRow_whenFindingItForShare() {
         // given
-        UUID uuid = cryptographicKeyRepository.save(new CryptographicKey()).getUuid();
+        UUID uuid = cryptographicKeyRepository.save(aCryptographicKey().build()).getUuid();
 
         // when
         Runnable findForShare = () -> cryptographicKeyRepository.findForShareByUuid(uuid).orElseThrow();
