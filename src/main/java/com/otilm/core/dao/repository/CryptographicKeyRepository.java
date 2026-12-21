@@ -28,6 +28,14 @@ public interface CryptographicKeyRepository extends SecurityFilterRepository<Cry
     @Query("SELECT key FROM CryptographicKey key WHERE key.uuid = :uuid")
     Optional<CryptographicKey> findForUpdateByUuid(@Param("uuid") UUID uuid);
 
+    /**
+     * Locks the key for share before certificates are bound to it: taken before the certificates are locked, it waits
+     * for a deletion of the key, which locks the key for update before the certificates bound to it, and returns
+     * nothing once the key is gone.
+     */
+    @Query(value = "SELECT uuid FROM {h-schema}cryptographic_key WHERE uuid = :uuid FOR SHARE", nativeQuery = true)
+    List<UUID> lockSharedByUuid(@Param("uuid") UUID uuid);
+
     @EntityGraph(attributePaths = {"groups", "owner", "items"})
     Optional<CryptographicKey> findWithAssociationsByUuid(UUID uuid);
 

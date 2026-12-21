@@ -1,6 +1,7 @@
 package com.otilm.core.service.writer;
 
 import com.otilm.core.dao.repository.RaProfileRepository;
+import java.util.Collection;
 import java.util.UUID;
 import org.springframework.data.domain.AuditorAware;
 import org.springframework.stereotype.Service;
@@ -21,10 +22,16 @@ public class RaProfileWriter {
     }
 
     /**
-     * Deactivates ACME on the RA Profiles that still use the ACME Profile, recording the caller as their author.
+     * Deactivates ACME on the RA Profiles that still use one of the ACME Profiles, recording the caller as their
+     * author. The RA Profiles are locked in UUID order first, so that a deletion of several ACME Profiles takes them in
+     * the order an RA Profile deletion does, and before the ACME Profiles themselves are deleted.
      */
     @Transactional
-    public void removeAcmeProfile(UUID acmeProfileUuid) {
-        raProfileRepository.removeAcmeProfile(acmeProfileUuid, auditorAware.getCurrentAuditor().orElse(null));
+    public void removeAcmeProfiles(Collection<UUID> acmeProfileUuids) {
+        if (acmeProfileUuids.isEmpty()) {
+            return;
+        }
+        raProfileRepository.lockByAcmeProfileUuids(acmeProfileUuids);
+        raProfileRepository.removeAcmeProfiles(acmeProfileUuids, auditorAware.getCurrentAuditor().orElse(null));
     }
 }

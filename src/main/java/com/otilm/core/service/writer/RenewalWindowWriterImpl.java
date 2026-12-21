@@ -55,6 +55,10 @@ public class RenewalWindowWriterImpl implements RenewalWindowWriter {
 
     @Override
     public void write(UUID certificateUuid, WindowWrite write) {
+        if (certificateRepository.lockAsReferenced(certificateUuid).isEmpty()) {
+            logger.debug("Certificate {} no longer exists; its renewal window is not written", certificateUuid);
+            return;
+        }
         certificateRepository
                 .findByUuid(certificateUuid)
                 .ifPresentOrElse(certificate -> apply(certificate, write), () -> logger
@@ -134,6 +138,9 @@ public class RenewalWindowWriterImpl implements RenewalWindowWriter {
     private void apply(Certificate certificate, WindowWrite write) {
         Instant now = Instant.now();
         UUID certificateUuid = certificate.getUuid();
+        // The certificate before its renewal row, as a deletion of the certificate holds it while it removes the row.
+        // A certificate inserted in this transaction and not yet flushed is not found, and needs no lock.
+        certificateRepository.lockAsReferenced(certificateUuid);
         Optional<CertificateRenewalInfo> locked = renewalInfoRepository.findAndLockByCertificateUuid(certificateUuid);
         RenewalState current = locked.map(RenewalWindowWriterImpl::toState).orElse(RenewalState.NONE);
         RenewalState next = decide(certificate, current, write, now);

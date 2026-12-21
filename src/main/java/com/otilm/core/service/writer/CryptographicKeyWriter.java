@@ -683,6 +683,7 @@ public class CryptographicKeyWriter {
                 .stream()
                 .map(UniquelyIdentified::getUuid)
                 .toList();
+        certificateRepository.lockByKeyUuids(List.of(keyUuid));
         certificateRepository.clearKeyAssociations(keyUuid);
         certificateRepository.clearAltKeyAssociations(keyUuid);
         attributeEngine.bulkDeleteObjectAttributeContent(Resource.CRYPTOGRAPHIC_KEY, itemUuids);
@@ -758,6 +759,7 @@ public class CryptographicKeyWriter {
         cryptographicKeyItemRepository.deleteAll(keyItems);
 
         if (!emptyKeyUuids.isEmpty()) {
+            certificateRepository.lockByKeyUuids(emptyKeyUuids);
             certificateRepository.clearKeyAssociationsIn(emptyKeyUuids);
             certificateRepository.clearAltKeyAssociationsIn(emptyKeyUuids);
             attributeEngine.bulkDeleteObjectAttributeContent(Resource.CRYPTOGRAPHIC_KEY, emptyKeyUuids);

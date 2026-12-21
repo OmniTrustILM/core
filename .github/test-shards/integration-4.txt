@@ -31,6 +31,7 @@ com/otilm/core/integration/service/AuthorityInstanceServiceITest.java
 com/otilm/core/integration/service/CbomContributedAssetsITest.java
 com/otilm/core/integration/service/CbomCryptoAssetCustomAttributesITest.java
 com/otilm/core/integration/service/CertificateChainCacheITest.java
+com/otilm/core/integration/service/CertificateLockOrderITest.java
 com/otilm/core/integration/service/CertificateValidationStatusPollerITest.java
 com/otilm/core/integration/service/ClientOperationServiceRegisterCustomAttributeITest.java
 com/otilm/core/integration/service/ClientOperationServiceV2ITest.java

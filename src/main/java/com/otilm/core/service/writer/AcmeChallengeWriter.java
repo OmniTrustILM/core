@@ -29,8 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
  * Writer bean for the status transitions of ACME challenges, authorizations and orders.
  *
  * <p>
- * Every method locks the order row first ({@code SELECT ... FOR UPDATE}) and re-reads the rows under that lock before
- * deciding anything, so all writes to one order — the same challenge accepted twice, sibling challenges of one
+ * Every method locks the order's account row and then the order row ({@code SELECT ... FOR UPDATE}), the order a
+ * deletion of the account, its ACME Profile or its RA Profile takes them in, and re-reads the rows under that lock
+ * before deciding anything, so all writes to one order — the same challenge accepted twice, sibling challenges of one
  * authorization, sibling authorizations of one order — are serialised. Methods use the default propagation
  * ({@code REQUIRED}): they join an ambient transaction if one is active and open one otherwise, which lets the
  * challenge endpoint keep its DNS and HTTP lookups outside any transaction.
@@ -137,10 +138,8 @@ public class AcmeChallengeWriter {
      * order.
      *
      * <p>
-     * The account is deliberately not written here. A caller deactivating an account walks its orders one by one and
-     * holds every lock until it commits, so writing the account between two of them would let a challenge failing
-     * concurrently hold the next order while waiting for the account this call had already written, deadlocking both.
-     * The caller counts the orders it closed once it has locked all of them.
+     * The account is not written here: a caller deactivating an account walks its orders one by one and counts the
+     * orders it closed in one statement once it has closed all of them.
      *
      * @return whether the order was still open, for the caller to count against the account
      */
@@ -160,13 +159,15 @@ public class AcmeChallengeWriter {
     }
 
     /**
-     * Marks the account's orders that expired before they were finalized invalid, taking their locks in the order
-     * {@link #deactivateOrder} callers walk them in. The account is not written here; the caller counts the result.
+     * Marks the account's orders that expired before they were finalized invalid, locking the account first and the
+     * orders in the order {@link #deactivateOrder} callers walk them in. The account is not written here; the caller
+     * counts the result.
      *
      * @return the number of orders marked invalid
      */
     @Transactional
     public int invalidateExpiredOrders(UUID accountUuid) {
+        acmeAccountRepository.lockByUuid(accountUuid);
         return acmeOrderRepository.invalidateExpiredOrders(accountUuid);
     }
 
@@ -305,10 +306,11 @@ public class AcmeChallengeWriter {
     }
 
     /**
-     * Locks the order row and re-reads the order alone, for a decision that rests only on the order's own status and
-     * certificate.
+     * Locks the order's account, then the order row, and re-reads the order alone, for a decision that rests only on
+     * the order's own status and certificate.
      */
     private AcmeOrder lockOrderRow(UUID orderUuid) {
+        acmeOrderRepository.findAcmeAccountUuidByUuid(orderUuid).ifPresent(acmeAccountRepository::lockByUuid);
         AcmeOrder order = acmeOrderRepository
                 .findWithLockByUuid(orderUuid)
                 .orElseThrow(() -> new IllegalStateException("ACME order " + orderUuid + " no longer exists"));

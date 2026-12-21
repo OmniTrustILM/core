@@ -62,6 +62,7 @@ import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.RaProfileProtocolAttributeRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
+import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
 import com.otilm.core.dao.repository.est.EstProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
@@ -90,6 +91,7 @@ import com.otilm.core.service.renewal.RenewalWindowWriter;
 import com.otilm.core.service.renewal.refresh.RenewalInfoEnrolment;
 import com.otilm.core.service.v2.ComplianceProfileExternalService;
 import com.otilm.core.service.v2.ExtendedAttributeService;
+import com.otilm.core.service.writer.AcmeProfileWriter;
 import com.otilm.core.service.writer.ComplianceProfileAssociationWriter;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.CertificateUtil;
@@ -100,6 +102,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -471,9 +474,10 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     public void bulkDeleteRaProfile(List<SecuredUUID> uuids) {
         // UUID order, as the compliance profile associate takes them, so their per-object locks cannot deadlock
         List<SecuredUUID> orderedUuids = uuids.stream().sorted(Comparator.comparing(SecuredUUID::getValue)).toList();
+        Set<UUID> lockedCertificates = lockForDeletion(orderedUuids.stream().map(SecuredUUID::getValue).toList());
         for (SecuredUUID uuid : orderedUuids) {
             try {
-                deleteRaProfile(uuid);
+                deleteReleasedRaProfile(uuid, lockedCertificates);
             } catch (NotFoundException e) {
                 logger.warn("Unable to find RA Profile with uuid {}. It may have already been deleted", uuid);
             }
@@ -483,7 +487,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.ENABLE)
     public void bulkDisableRaProfile(List<SecuredUUID> uuids) {
-        for (SecuredUUID uuid : uuids) {
+        for (SecuredUUID uuid : inLockOrder(uuids)) {
             try {
                 RaProfile entity = raProfileRepository
                         .findByUuid(uuid)
@@ -500,7 +504,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.ENABLE)
     public void bulkEnableRaProfile(List<SecuredUUID> uuids) {
-        for (SecuredUUID uuid : uuids) {
+        for (SecuredUUID uuid : inLockOrder(uuids)) {
             try {
                 RaProfile entity = raProfileRepository
                         .findByUuid(uuid)
@@ -1198,18 +1202,53 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
         return dto;
     }
 
+    /**
+     * Each RA Profile is written before the next is read, so a bulk change locks them one by one in this order: the
+     * UUID order a deletion of RA Profiles or of ACME Profiles locks them in. The canonical text of a UUID sorts as
+     * PostgreSQL sorts the uuid type.
+     */
+    private static List<SecuredUUID> inLockOrder(List<SecuredUUID> uuids) {
+        return uuids.stream().sorted(Comparator.comparing(uuid -> uuid.getValue().toString())).toList();
+    }
+
     private void deleteRaProfileInt(SecuredUUID uuid) throws NotFoundException {
+        Set<UUID> lockedCertificates = lockForDeletion(List.of(uuid.getValue()));
+        deleteReleasedRaProfile(uuid, lockedCertificates);
+    }
+
+    /**
+     * Takes what deleting the RA Profiles writes in the order every other path takes it, before the first is deleted:
+     * the ACME Profiles that default to them are released first, as an ACME Profile deletion or an activation of ACME
+     * locks them before an RA Profile, then the RA Profiles, the ACME Accounts the database deletes with them and the
+     * certificates detached from them are locked, each in UUID order.
+     *
+     * @return the certificates locked, the only ones the deletion detaches
+     */
+    private Set<UUID> lockForDeletion(List<UUID> raProfileUuids) {
+        if (raProfileUuids.isEmpty()) {
+            return Set.of();
+        }
+        acmeProfileWriter.removeDefaultRaProfiles(raProfileUuids);
+        raProfileRepository.lockForDeletion(raProfileUuids);
+        acmeAccountRepository.lockForDeletionByRaProfileUuids(raProfileUuids);
+        return new HashSet<>(certificateRepository.lockByRaProfileUuids(raProfileUuids));
+    }
+
+    /**
+     * Deletes an RA Profile once {@link #lockForDeletion} has run for it; a bulk deletion runs it for every RA Profile
+     * it deletes before it deletes the first. A certificate moved to the RA Profile after the lock is left alone.
+     */
+    private void deleteReleasedRaProfile(SecuredUUID uuid, Set<UUID> lockedCertificates) throws NotFoundException {
         RaProfile raProfile = raProfileRepository
                 .findByUuid(uuid)
                 .orElseThrow(() -> new NotFoundException(RaProfile.class, uuid));
         requireNotEstDefault(raProfile);
-        List<AcmeProfile> acmeProfiles = acmeProfileRepository.findByRaProfile(raProfile);
-        for (AcmeProfile acmeProfile : acmeProfiles) {
-            acmeProfile.setRaProfile(null);
-            acmeProfile.setRaProfileUuid(null);
-            acmeProfileRepository.save(acmeProfile);
-        }
-        for (Certificate certificate : certificateRepository.findByRaProfile(raProfile)) {
+        List<Certificate> certificates = certificateRepository
+                .findByRaProfile(raProfile)
+                .stream()
+                .filter(certificate -> lockedCertificates.contains(certificate.getUuid()))
+                .toList();
+        for (Certificate certificate : certificates) {
             certificate.setRaProfile(null);
             certificate.setRaProfileUuid(null);
             certificateRepository.save(certificate);
@@ -1418,6 +1457,8 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     private CommentInternalService commentService;
     private AuthorityCertificateTypes authorityCertificateTypes;
     private ComplianceProfileAssociationWriter complianceProfileAssociationWriter;
+    private AcmeProfileWriter acmeProfileWriter;
+    private AcmeAccountRepository acmeAccountRepository;
     private ConnectorCapabilityService connectorCapabilityService;
     private RenewalWindowWriter renewalWindowWriter;
     private RenewalInfoEnrolment renewalInfoEnrolment;
@@ -1430,6 +1471,16 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
     @Autowired
     public void setConnectorCapabilityService(ConnectorCapabilityService connectorCapabilityService) {
         this.connectorCapabilityService = connectorCapabilityService;
+    }
+
+    @Autowired
+    public void setAcmeProfileWriter(AcmeProfileWriter acmeProfileWriter) {
+        this.acmeProfileWriter = acmeProfileWriter;
+    }
+
+    @Autowired
+    public void setAcmeAccountRepository(AcmeAccountRepository acmeAccountRepository) {
+        this.acmeAccountRepository = acmeAccountRepository;
     }
 
     @Autowired

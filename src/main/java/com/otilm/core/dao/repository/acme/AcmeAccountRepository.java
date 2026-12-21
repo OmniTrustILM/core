@@ -3,6 +3,8 @@ package com.otilm.core.dao.repository.acme;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.repository.SecurityFilterRepository;
 import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -27,6 +29,39 @@ public interface AcmeAccountRepository extends SecurityFilterRepository<AcmeAcco
     boolean existsByAcmeProfileUuidAndIsDefaultRaProfileTrue(UUID acmeProfileUuid);
 
     /**
+     * Locks the account row as an update of it does, for a path that goes on to lock the account's orders: every such
+     * path, and a deletion of the account or of what it belongs to, takes the account before its orders.
+     */
+    @Query(value = "SELECT uuid FROM {h-schema}acme_account WHERE uuid = :uuid FOR NO KEY UPDATE", nativeQuery = true)
+    Optional<UUID> lockByUuid(@Param("uuid") UUID uuid);
+
+    /**
+     * Locks, in UUID order, the accounts the database deletes with the RA Profiles, before the first of them is
+     * deleted: the cascade would take them RA Profile by RA Profile, against the order every other path locks accounts
+     * in. Taken after the RA Profile rows.
+     */
+    @Query(value = """
+            SELECT uuid FROM {h-schema}acme_account
+            WHERE ra_profile_uuid IN (:raProfileUuids)
+            ORDER BY uuid
+            FOR UPDATE
+            """, nativeQuery = true)
+    List<UUID> lockForDeletionByRaProfileUuids(@Param("raProfileUuids") Collection<UUID> raProfileUuids);
+
+    /**
+     * Locks, in UUID order, the accounts the database deletes with the ACME Profiles, for the same reason as
+     * {@link #lockForDeletionByRaProfileUuids}. Taken after the ACME Profile rows and any RA Profile rows the deletion
+     * writes.
+     */
+    @Query(value = """
+            SELECT uuid FROM {h-schema}acme_account
+            WHERE acme_profile_uuid IN (:acmeProfileUuids)
+            ORDER BY uuid
+            FOR UPDATE
+            """, nativeQuery = true)
+    List<UUID> lockForDeletionByAcmeProfileUuids(@Param("acmeProfileUuids") Collection<UUID> acmeProfileUuids);
+
+    /**
      * Counts one more failed order against the account in the database itself, so that orders of one account failing
      * concurrently cannot lose a count the way a read-modify-write of the entity would.
      */
@@ -49,6 +84,18 @@ public interface AcmeAccountRepository extends SecurityFilterRepository<AcmeAcco
     @Modifying(flushAutomatically = true)
     @Query("UPDATE AcmeAccount a SET a.failedOrders = a.failedOrders + :count, a.updated = :now WHERE a.uuid = :uuid")
     int incrementFailedOrdersBy(@Param("uuid") UUID uuid, @Param("count") int count, @Param("now") OffsetDateTime now);
+
+    /**
+     * Locks the default accounts of an ACME Profile in UUID order, so that moving them to a new RA Profile takes them
+     * as every other path that writes several accounts does.
+     */
+    @Query(value = """
+            SELECT uuid FROM {h-schema}acme_account
+            WHERE acme_profile_uuid = :acmeProfileUuid AND is_default_ra_profile
+            ORDER BY uuid
+            FOR NO KEY UPDATE
+            """, nativeQuery = true)
+    List<UUID> lockDefaultAccounts(@Param("acmeProfileUuid") UUID acmeProfileUuid);
 
     /**
      * Moves the default accounts of an ACME Profile to its new RA Profile. Lock the profile row first, as

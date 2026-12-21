@@ -22,6 +22,7 @@ import com.otilm.core.messaging.jms.producers.ValidationProducer;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.LockContention;
 import com.otilm.core.util.mockbeans.ProducerMocks;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -40,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.filter.annotation.TypeExcludeFilters;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -79,6 +81,10 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
     private SettingsCache settingsCache;
     @Autowired
     private PlatformTransactionManager transactionManager;
+    @Autowired
+    private LockContention lockContention;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @BeforeEach
     void enablePlatformValidation() {
@@ -350,6 +356,35 @@ class TrustedCertificateWriterITest extends BaseSpringBootTest {
         assertThat(row.isPlatformRemovalPending()).isTrue();
         assertThat(row.getPlatformUuid()).isEqualTo("p1");
         assertThat(row.getPlatformState()).isEqualTo(TrustedCertificatePlatformState.REMOVING);
+    }
+
+    @Test
+    void keepsTheRemovalOnTheRowAddedMeanwhile_whenTheFirstRowIsBeingAdded() throws Exception {
+        // given
+        X509CertificateEntity ca = persistCa(false);
+        Runnable addTheFirstRow = () -> {
+            // the advisory lock insert takes before the row
+            jdbcTemplate
+                    .queryForList("SELECT pg_advisory_xact_lock(hashtext(?))",
+                            "trusted-certificate-first-row:" + ca.getUuid());
+            jdbcTemplate.update("""
+                    INSERT INTO trusted_certificate (uuid, certificate_uuid, validation, platform,
+                                                     platform_removal_pending, created_at, updated_at)
+                    VALUES (?, ?, true, false, false, now(), now())
+                    """, UUID.randomUUID(), ca.getUuid());
+        };
+        Runnable keepTheRemoval = () -> writer
+                .keepPendingRemoval(ca.getUuid(), "p1", TrustedCertificatePlatformState.REMOVING, null,
+                        OffsetDateTime.now(ZoneOffset.UTC));
+
+        // when
+        Future<?> kept = lockContention.runBlockedBy(addTheFirstRow, keepTheRemoval);
+        kept.get(30, TimeUnit.SECONDS);
+
+        // then
+        TrustedCertificate row = trustedCertificateRepository.findByCertificateUuid(ca.getUuid()).orElseThrow();
+        assertThat(row.isValidation()).isTrue();
+        assertThat(row.isPlatformRemovalPending()).isTrue();
     }
 
     @Test

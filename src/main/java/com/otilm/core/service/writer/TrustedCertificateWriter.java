@@ -2,6 +2,7 @@ package com.otilm.core.service.writer;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificateApplyState;
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.TrustedCertificateSync;
 import com.otilm.core.dao.entity.X509CertificateEntity;
@@ -36,10 +37,22 @@ public class TrustedCertificateWriter {
     private final X509CertificateRepository x509CertificateRepository;
     private final SubtreeRevalidation subtreeRevalidation;
     private final EntityManager entityManager;
+    private final ClusterOperationSynchronizer synchronizer;
+
+    /**
+     * Serializes the first trust row of a certificate with a writer that locks the certificate before it adds that row,
+     * such as an RA Profile switch that also trusts it: the row's unique key would otherwise be locked before the
+     * certificate by one and after it by the other.
+     */
+    @Transactional
+    public void lockTheFirstTrustRow(UUID certificateUuid) {
+        synchronizer.lock("trusted-certificate-first-row:" + certificateUuid);
+    }
 
     @Transactional
     public TrustedCertificate insert(X509CertificateEntity certificate, boolean validation, boolean platform,
             TrustedCertificatePlatformState state) {
+        lockTheFirstTrustRow(certificate.getUuid());
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         TrustedCertificate row = new TrustedCertificate();
         row.setCertificateUuid(certificate.getUuid());
@@ -393,6 +406,8 @@ public class TrustedCertificateWriter {
 
     private void keepRemoval(UUID certificateUuid, String platformUuid, TrustedCertificatePlatformState state,
             String message, OffsetDateTime checkedAt) {
+        // It may add the certificate's first row, as insert does
+        lockTheFirstTrustRow(certificateUuid);
         TrustedCertificate row = trustedCertificateRepository
                 .findByCertificateUuidForUpdate(certificateUuid)
                 .orElseGet(() -> newRow(certificateUuid, checkedAt));

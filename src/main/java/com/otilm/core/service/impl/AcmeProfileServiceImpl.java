@@ -170,6 +170,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.CREATE)
+    @Transactional(rollbackFor = Exception.class)
     public AcmeProfileDto createAcmeProfile(AcmeProfileRequestDto request) throws AlreadyExistException,
             ValidationException, ConnectorException, AttributeException, NotFoundException {
         if (request.getName() == null || request.getName().isEmpty()) {
@@ -193,7 +194,9 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         }
 
         RaProfile raProfile = null;
+        String raProfileAttributes = null;
         if (request.getRaProfileUuid() != null && !request.getRaProfileUuid().isEmpty()) {
+            raProfileAttributes = attributesBeforeTheChecks(request.getRaProfileUuid());
             raProfile = getX509RaProfile(request.getRaProfileUuid());
             if (ValidatorUtil.containsUnreservedCharacters(raProfile.getName())) {
                 throw new ValidationException(ValidationError
@@ -235,6 +238,10 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
             acmeProfile.setIdentifierAuthorizationMode(request.getIdentifierAuthorizationMode());
         }
         requirePolicyWhenPreauthorizedOnly(acmeProfile);
+        // Loaded before the lock: the permission lookup may call out
+        SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        // Before the first write, which a refusal here would otherwise leave behind
+        lockTheNewDefault(raProfile, raProfileAttributes);
         if (request.getCertificateAssociations() != null && !request.getCertificateAssociations().isEmpty()) {
             ProtocolCertificateAssociations certificateAssociation = new ProtocolCertificateAssociations();
             certificateAssociation.setOwnerUuid(request.getCertificateAssociations().getOwnerUuid());
@@ -246,7 +253,6 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         }
         acmeProfile = acmeProfileRepository.save(acmeProfile);
 
-        SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
         return updateAndMapDtoAttributes(acmeProfile, raProfile, request.getIssueCertificateAttributes(),
                 request.getRevokeCertificateAttributes(), request.getCustomAttributes(), customAttributesFilter);
     }
@@ -259,7 +265,9 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         attributeEngine.validateCustomAttributesContent(Resource.ACME_PROFILE, request.getCustomAttributes());
 
         RaProfile raProfile = null;
+        String raProfileAttributes = null;
         if (request.getRaProfileUuid() != null) {
+            raProfileAttributes = attributesBeforeTheChecks(request.getRaProfileUuid());
             raProfile = getX509RaProfile(request.getRaProfileUuid());
             if (ValidatorUtil.containsUnreservedCharacters(raProfile.getName())) {
                 throw new ValidationException(ValidationError
@@ -274,6 +282,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
 
         acmeProfile = lockedAsItStands(acmeProfile).orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
+        lockTheNewDefault(raProfile, raProfileAttributes);
         if (request.isRequireContact() != null) {
             acmeProfile.setRequireContact(request.isRequireContact());
         }
@@ -369,7 +378,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
 
         if (raProfile != null) {
             // Keep as the last because it will flush and evict all entities from the Hibernate first-level cache.
-            acmeAccountRepository.updateRaProfileForDefaultAccounts(acmeProfile.getUuid(), raProfile.getUuid());
+            moveDefaultAccounts(acmeProfile.getUuid(), raProfile.getUuid());
         }
 
         return updateAndMapDtoAttributes(acmeProfile, raProfile, request.getIssueCertificateAttributes(),
@@ -592,6 +601,7 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         requireNoDependentRaProfiles(acmeProfile);
         Optional<AcmeProfile> locked = lockedAsItStands(acmeProfile);
         if (locked.isPresent()) {
+            lockAccountsDeletedWith(List.of(locked.get()));
             deleteUnlessRaProfilesUseIt(locked.get());
         }
     }
@@ -599,7 +609,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.ENABLE)
     public void enableAcmeProfile(SecuredUUID uuid) throws NotFoundException {
-        AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
+        AcmeProfile acmeProfile = lockedAsItStands(getAcmeProfileEntity(uuid))
+                .orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
         if (acmeProfile.isEnabled() != null && acmeProfile.isEnabled()) {
             throw new ValidationException("ACME Profile is already enabled");
         }
@@ -610,7 +621,8 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.ENABLE)
     public void disableAcmeProfile(SecuredUUID uuid) throws NotFoundException {
-        AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
+        AcmeProfile acmeProfile = lockedAsItStands(getAcmeProfileEntity(uuid))
+                .orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
         if (!acmeProfile.isEnabled()) {
             throw new ValidationException("ACME Profile is already disabled");
         }
@@ -621,34 +633,24 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.ENABLE)
     public void bulkEnableAcmeProfile(List<SecuredUUID> uuids) {
-        for (SecuredUUID uuid : uuids) {
-            try {
-                AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
-                if (acmeProfile.isEnabled()) {
-                    logger.warn("ACME Profile is already enabled");
-                }
-                acmeProfile.setEnabled(true);
-                acmeProfileRepository.save(acmeProfile);
-            } catch (NotFoundException e) {
-                logger.warn(e.getMessage());
+        for (AcmeProfile acmeProfile : lockedInOneOrder(existingProfiles(uuids))) {
+            if (Boolean.TRUE.equals(acmeProfile.isEnabled())) {
+                logger.warn("ACME Profile {} is already enabled", acmeProfile.getName());
             }
+            acmeProfile.setEnabled(true);
+            acmeProfileRepository.save(acmeProfile);
         }
     }
 
     @Override
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.ENABLE)
     public void bulkDisableAcmeProfile(List<SecuredUUID> uuids) {
-        for (SecuredUUID uuid : uuids) {
-            try {
-                AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
-                if (acmeProfile.isEnabled() != null && acmeProfile.isEnabled()) {
-                    logger.warn("ACME Profile is already disabled");
-                }
-                acmeProfile.setEnabled(false);
-                acmeProfileRepository.save(acmeProfile);
-            } catch (NotFoundException e) {
-                logger.warn(e.getMessage());
+        for (AcmeProfile acmeProfile : lockedInOneOrder(existingProfiles(uuids))) {
+            if (!Boolean.TRUE.equals(acmeProfile.isEnabled())) {
+                logger.warn("ACME Profile {} is already disabled", acmeProfile.getName());
             }
+            acmeProfile.setEnabled(false);
+            acmeProfileRepository.save(acmeProfile);
         }
     }
 
@@ -667,7 +669,9 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                 messages.add(deleteFailure(uuid.toString(), acmeProfile, e));
             }
         }
-        for (AcmeProfile locked : lockedInOneOrder(deletable)) {
+        List<AcmeProfile> lockedProfiles = lockedInOneOrder(deletable);
+        lockAccountsDeletedWith(lockedProfiles);
+        for (AcmeProfile locked : lockedProfiles) {
             try {
                 deleteUnlessRaProfilesUseIt(locked);
             } catch (Exception e) {
@@ -681,11 +685,13 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     @ExternalAuthorization(resource = Resource.ACME_PROFILE, action = ResourceAction.UPDATE)
     public void updateRaProfile(SecuredUUID uuid, String raProfileUuid) throws NotFoundException {
         AcmeProfile acmeProfile = getAcmeProfileEntity(uuid);
+        String raProfileAttributes = attributesBeforeTheChecks(raProfileUuid);
         RaProfile newRaProfile = getX509RaProfile(raProfileUuid);
         acmeProfile = lockedAsItStands(acmeProfile).orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
+        lockTheNewDefault(newRaProfile, raProfileAttributes);
         acmeProfile.setRaProfile(newRaProfile);
         acmeProfileRepository.save(acmeProfile);
-        acmeAccountRepository.updateRaProfileForDefaultAccounts(acmeProfile.getUuid(), newRaProfile.getUuid());
+        moveDefaultAccounts(acmeProfile.getUuid(), newRaProfile.getUuid());
     }
 
     @Override
@@ -709,6 +715,9 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                         .map(UniquelyIdentifiedAndAudited::getSecuredUuid)
                         .toList();
                 raProfileService.checkUpdatePermissions(raProfileUuids);
+                // Their ACME Profile is cleared by one statement, so a copy kept managed would still point to a
+                // profile deleted after it.
+                raProfiles.getAll().forEach(entityManager::detach);
                 authorizedRaProfileUuids
                         .put(acmeProfile.getUuid(), raProfileUuids.stream().map(SecuredUUID::getValue).toList());
                 deletable.add(acmeProfile);
@@ -716,9 +725,19 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
                 messages.add(deleteFailure(uuid.toString(), acmeProfile, e));
             }
         }
+        List<AcmeProfile> removable = new ArrayList<>();
         for (AcmeProfile locked : lockedInOneOrder(deletable)) {
             try {
-                removeFromItsRaProfiles(locked, authorizedRaProfileUuids.get(locked.getUuid()));
+                requireOnlyAuthorizedRaProfiles(locked, authorizedRaProfileUuids.get(locked.getUuid()));
+                removable.add(locked);
+            } catch (Exception e) {
+                messages.add(deleteFailure(locked.getUuid().toString(), locked, e));
+            }
+        }
+        raProfileWriter.removeAcmeProfiles(removable.stream().map(AcmeProfile::getUuid).toList());
+        lockAccountsDeletedWith(removable);
+        for (AcmeProfile locked : removable) {
+            try {
                 deleteWithItsContent(locked);
             } catch (Exception e) {
                 messages.add(deleteFailure(locked.getUuid().toString(), locked, e));
@@ -762,6 +781,18 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
         return acmeProfileRepository.findByUuid(uuid).orElseThrow(() -> new NotFoundException(AcmeProfile.class, uuid));
     }
 
+    private List<AcmeProfile> existingProfiles(List<SecuredUUID> uuids) {
+        List<AcmeProfile> existing = new ArrayList<>();
+        for (SecuredUUID uuid : uuids) {
+            try {
+                existing.add(getAcmeProfileEntity(uuid));
+            } catch (NotFoundException e) {
+                logger.warn(e.getMessage());
+            }
+        }
+        return existing;
+    }
+
     /**
      * The profile re-read under the row lock newAccount takes before it binds a default account, so that deciding about
      * the default RA Profile, moving the default accounts and deleting the profile cannot interleave with it or with
@@ -776,10 +807,10 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     }
 
     /**
-     * The profiles under their row locks, taken by every bulk deletion in one order and before any RA Profile row, as
-     * an activation of ACME on an RA Profile takes them, so that none waits for a row another holds while holding one
-     * it needs. The canonical text of a UUID sorts as PostgreSQL sorts the uuid type. Profiles deleted meanwhile are
-     * left out.
+     * The profiles under their row locks, taken by every bulk change in one order and before any RA Profile row, as an
+     * activation of ACME on an RA Profile takes them, so that none waits for a row another holds while holding one it
+     * needs. The canonical text of a UUID sorts as PostgreSQL sorts the uuid type. Profiles deleted meanwhile are left
+     * out.
      */
     private List<AcmeProfile> lockedInOneOrder(List<AcmeProfile> acmeProfiles) {
         List<AcmeProfile> inLockOrder = acmeProfiles
@@ -824,15 +855,62 @@ public class AcmeProfileServiceImpl implements AcmeProfileExternalService, AcmeP
     }
 
     /**
-     * Deactivates ACME on the RA Profiles of the locked profile, which the caller was authorized to update before the
-     * lock. Refuses when an RA Profile took the profile in between, since that one was not authorized.
+     * Refuses when an RA Profile took the locked profile after the caller was authorized to update its RA Profiles,
+     * since that one was not authorized.
      */
-    private void removeFromItsRaProfiles(AcmeProfile locked, List<UUID> authorizedRaProfileUuids) {
+    private void requireOnlyAuthorizedRaProfiles(AcmeProfile locked, List<UUID> authorizedRaProfileUuids) {
         List<UUID> raProfileUuids = raProfileRepository.findUuidsByAcmeProfileUuid(locked.getUuid());
         if (!authorizedRaProfileUuids.containsAll(raProfileUuids)) {
             throw new ValidationException(ValidationError.create(ASSOCIATED_WHILE_DELETING));
         }
-        raProfileWriter.removeAcmeProfile(locked.getUuid());
+    }
+
+    /**
+     * Locks the accounts the database deletes with the locked profiles, in UUID order and before the first profile is
+     * deleted, as every other path that locks several accounts takes them.
+     */
+    private void lockAccountsDeletedWith(List<AcmeProfile> lockedProfiles) {
+        if (!lockedProfiles.isEmpty()) {
+            acmeAccountRepository
+                    .lockForDeletionByAcmeProfileUuids(lockedProfiles.stream().map(AcmeProfile::getUuid).toList());
+        }
+    }
+
+    /**
+     * Locks the RA Profile an edit makes the default for share, after the ACME Profile and before the ACME Profile row
+     * refers to it, as every write that adds an ACME Account to an RA Profile does: a deletion of the RA Profile then
+     * either waits for the edit and removes the default accounts with it, or has deleted it and the edit is refused.
+     * The edit is also refused when the authority of the RA Profile, or the attributes of either, changed since it was
+     * checked to issue X.509: the check would then answer for settings the RA Profile no longer has.
+     *
+     * @param checkedAttributes the attributes as {@link #attributesBeforeTheChecks} read them
+     */
+    private void lockTheNewDefault(RaProfile raProfile, String checkedAttributes) throws NotFoundException {
+        if (raProfile == null) {
+            return;
+        }
+        boolean locked = !raProfileRepository
+                .lockSharedWithAuthority(raProfile.getUuid(), raProfile.getAuthorityInstanceReferenceUuid())
+                .isEmpty();
+        if (locked && Objects
+                .equals(checkedAttributes, raProfileRepository.findAttributesFingerprint(raProfile.getUuid()))) {
+            return;
+        }
+        if (!raProfileRepository.existsById(raProfile.getUuid())) {
+            throw new NotFoundException(RaProfile.class, raProfile.getSecuredUuid());
+        }
+        throw new ValidationException("RA Profile %s was changed meanwhile. Try again.".formatted(raProfile.getName()));
+    }
+
+    /** The attributes of the RA Profile and its authority before any check calls the authority. */
+    private String attributesBeforeTheChecks(String raProfileUuid) {
+        return raProfileRepository.findAttributesFingerprint(SecuredUUID.fromString(raProfileUuid).getValue());
+    }
+
+    /** Moves the default accounts once {@link #lockTheNewDefault} has locked their new RA Profile. */
+    private void moveDefaultAccounts(UUID acmeProfileUuid, UUID raProfileUuid) {
+        acmeAccountRepository.lockDefaultAccounts(acmeProfileUuid);
+        acmeAccountRepository.updateRaProfileForDefaultAccounts(acmeProfileUuid, raProfileUuid);
     }
 
     private BulkActionMessageDto deleteFailure(String uuid, AcmeProfile acmeProfile, Exception e) {

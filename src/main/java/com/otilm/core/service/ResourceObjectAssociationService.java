@@ -25,6 +25,12 @@ public interface ResourceObjectAssociationService {
 
     NameAndUuidDto setOwner(Resource resource, UUID objectUuid, UUID ownerUuid) throws NotFoundException;
 
+    /**
+     * Looks up the user's username from user management, so a later {@link #setOwner} finds it without calling out
+     * while its transaction holds locks.
+     */
+    void resolveOwnerUsername(UUID ownerUuid) throws NotFoundException;
+
     void setOwner(Resource resource, UUID objectUuid, UUID ownerUuid, String ownerUsername);
 
     void setOwnerFromProfile(Resource resource, UUID objectUuid);

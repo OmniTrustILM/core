@@ -99,7 +99,7 @@ class AcmeFinalizeTransactionITest extends BaseSpringBootTest {
             select count(*) from pg_stat_activity
              where datname = current_database()
                and wait_event_type = 'Lock'
-               and query ilike '%acme_order%'
+               and (query ilike '%acme_order%' or query ilike '%acme_account%')
             """;
 
     @Autowired

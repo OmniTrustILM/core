@@ -92,6 +92,10 @@ public interface TrustedCertificateRepository extends SecurityFilterRepository<T
     @Query("SELECT t FROM TrustedCertificate t WHERE t.certificateUuid = :certificateUuid")
     Optional<TrustedCertificate> findByCertificateUuidForUpdate(@Param("certificateUuid") UUID certificateUuid);
 
+    @Query(value = "SELECT uuid FROM {h-schema}trusted_certificate WHERE certificate_uuid = :certificateUuid FOR NO KEY UPDATE",
+            nativeQuery = true)
+    List<UUID> lockByCertificateUuid(@Param("certificateUuid") UUID certificateUuid);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE TrustedCertificate t

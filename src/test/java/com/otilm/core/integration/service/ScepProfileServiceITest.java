@@ -61,11 +61,16 @@ import com.otilm.core.service.ScepProfileInternalService;
 import com.otilm.core.service.model.SecuredItem;
 import com.otilm.core.service.model.SecuredList;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.LockContention;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -73,10 +78,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.concurrent.DelegatingSecurityContextCallable;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
@@ -118,6 +128,10 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private IntuneConfigProperties intuneConfigProperties;
+    @Autowired
+    private LockContention lockContention;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockitoSpyBean
     private RaProfileInternalService raProfileService;
@@ -333,6 +347,56 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         request.setName("sameName");
 
         Assertions.assertThrows(AlreadyExistException.class, () -> scepProfileService.createScepProfile(request));
+    }
+
+    @Test
+    void locksTheNewCaCertificate_beforeItWritesTheProfile() throws Exception {
+        // given
+        X509CertificateEntity newCaCertificate = saveAnotherCaCertificateLike(certificate);
+        ScepProfileEditRequestDto request = new ScepProfileEditRequestDto();
+        request.setCaCertificateUuid(newCaCertificate.getUuid().toString());
+        SecuredUUID scepProfileUuid = scepProfile.getSecuredUuid();
+        Runnable lockAsADeletionDoes = () -> jdbcTemplate
+                .queryForList("SELECT uuid FROM certificate WHERE uuid = ? FOR UPDATE", newCaCertificate.getUuid());
+        AtomicLong profileWritesWhileWaiting = new AtomicLong(-1);
+        Runnable countProfileWrites = () -> profileWritesWhileWaiting.set(jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+                 WHERE c.relname = 'scep_profile' AND l.mode = 'RowExclusiveLock' AND l.pid <> pg_backend_pid()
+                """, Long.class));
+        Callable<ScepProfileDetailDto> edit = DelegatingSecurityContextCallable
+                .create(() -> scepProfileService.editScepProfile(scepProfileUuid, request),
+                        SecurityContextHolder.getContext());
+
+        // when
+        Future<ScepProfileDetailDto> edited = lockContention
+                .callBlockedBy(lockAsADeletionDoes, edit, countProfileWrites);
+        edited.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(profileWritesWhileWaiting.get()).isZero();
+    }
+
+    @Test
+    void checksPermissions_beforeItLocksTheNewCaCertificate() throws Exception {
+        // given
+        X509CertificateEntity newCaCertificate = saveAnotherCaCertificateLike(certificate);
+        ScepProfileEditRequestDto request = new ScepProfileEditRequestDto();
+        request.setCaCertificateUuid(newCaCertificate.getUuid().toString());
+        SecuredUUID scepProfileUuid = scepProfile.getSecuredUuid();
+        Runnable lockAsADeletionDoes = () -> jdbcTemplate
+                .queryForList("SELECT uuid FROM certificate WHERE uuid = ? FOR UPDATE", newCaCertificate.getUuid());
+        AtomicLong checksWhileWaiting = new AtomicLong(-1);
+        Runnable countChecks = () -> checksWhileWaiting.set(Mockito.mockingDetails(opaClient).getInvocations().size());
+        Callable<ScepProfileDetailDto> edit = DelegatingSecurityContextCallable
+                .create(() -> scepProfileService.editScepProfile(scepProfileUuid, request),
+                        SecurityContextHolder.getContext());
+
+        // when
+        Future<ScepProfileDetailDto> edited = lockContention.callBlockedBy(lockAsADeletionDoes, edit, countChecks);
+        edited.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(Mockito.mockingDetails(opaClient).getInvocations()).hasSize((int) checksWhileWaiting.get());
     }
 
     @Test
@@ -1049,5 +1113,23 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(scepProfile.getIntuneApplicationKey(), properties.get("AAD_APP_KEY"));
         Assertions.assertEquals(scepProfile.getIntuneTenant(), properties.get("TENANT"));
         Assertions.assertNotNull(properties.get("PROVIDER_NAME_AND_VERSION"));
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private X509CertificateEntity saveAnotherCaCertificateLike(X509CertificateEntity caCertificate) {
+        X509CertificateEntity another = aCertificate().build();
+        another.setSubjectDn(caCertificate.getSubjectDn());
+        another.setIssuerDn(caCertificate.getIssuerDn());
+        another.setSerialNumber("987654321");
+        CertificateContent content = new CertificateContent();
+        content.setContent("987654321");
+        content = certificateContentRepository.save(content);
+        another.setCertificateContent(content);
+        another.setCertificateContentId(content.getId());
+        another.setState(CertificateState.ISSUED);
+        another.setValidationStatus(CertificateValidationStatus.VALID);
+        another.setKey(caCertificate.getKey());
+        return certificateRepository.save(another);
     }
 }

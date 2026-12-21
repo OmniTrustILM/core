@@ -26,6 +26,7 @@ import com.otilm.core.service.writer.AcmeChallengeWriter;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -100,7 +101,7 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     @Override
     @ExternalAuthorization(resource = Resource.ACME_ACCOUNT, action = ResourceAction.ENABLE)
     public void bulkEnableAccount(List<SecuredUUID> uuids) {
-        for (SecuredUUID uuid : uuids) {
+        for (SecuredUUID uuid : inLockOrder(uuids)) {
             try {
                 AcmeAccount acmeAccount = getAcmeAccountEntity(uuid);
                 if (!acmeAccount.getStatus().equals(AccountStatus.VALID)) {
@@ -120,7 +121,7 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     @Override
     @ExternalAuthorization(resource = Resource.ACME_ACCOUNT, action = ResourceAction.ENABLE)
     public void bulkDisableAccount(List<SecuredUUID> uuids) {
-        for (SecuredUUID uuid : uuids) {
+        for (SecuredUUID uuid : inLockOrder(uuids)) {
             try {
                 AcmeAccount acmeAccount = getAcmeAccountEntity(uuid);
                 if (!acmeAccount.isEnabled()) {
@@ -137,7 +138,7 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
     @Override
     @ExternalAuthorization(resource = Resource.ACME_ACCOUNT, action = ResourceAction.REVOKE)
     public void bulkRevokeAccount(List<SecuredUUID> uuids) {
-        for (SecuredUUID uuid : uuids) {
+        for (SecuredUUID uuid : inLockOrder(uuids)) {
             try {
                 revokeAccount(uuid);
             } catch (NotFoundException e) {
@@ -175,6 +176,15 @@ public class AcmeAccountServiceImpl implements AcmeAccountExternalService, AcmeA
         }
 
         return acmeAccount.mapToDtoForUi();
+    }
+
+    /**
+     * Each account is written before the next is read, so a bulk change locks the accounts one by one in this order:
+     * the UUID order a deletion of RA Profiles or ACME Profiles locks the accounts it deletes in. The canonical text of
+     * a UUID sorts as PostgreSQL sorts the uuid type.
+     */
+    private static List<SecuredUUID> inLockOrder(List<SecuredUUID> uuids) {
+        return uuids.stream().sorted(Comparator.comparing(uuid -> uuid.getValue().toString())).toList();
     }
 
     private AcmeAccount getAcmeAccountEntity(SecuredUUID uuid) throws NotFoundException {

@@ -2,6 +2,7 @@ package com.otilm.core.service.handler;
 
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import java.security.KeyPairGenerator;
@@ -22,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -33,6 +35,8 @@ class CertificateHandlerDiscoveredKeyUploadTest {
     private CertificateRepository certificateRepository;
     @Mock
     private X509CertificateRepository x509CertificateRepository;
+    @Mock
+    private CryptographicKeyRepository cryptographicKeyRepository;
 
     @Mock
     private CryptographicKeyInternalService cryptographicKeyService;
@@ -45,6 +49,13 @@ class CertificateHandlerDiscoveredKeyUploadTest {
         handler = new CertificateHandler();
         handler.setCertificateRepository(certificateRepository);
         handler.setX509CertificateRepository(x509CertificateRepository);
+        handler.setCryptographicKeyRepository(cryptographicKeyRepository);
+        lenient()
+                .when(cryptographicKeyRepository.lockSharedByUuid(any()))
+                .thenAnswer(call -> List.of(call.<UUID>getArgument(0)));
+        lenient()
+                .when(certificateRepository.lockInUuidOrder(any()))
+                .thenAnswer(call -> List.copyOf(call.getArgument(0)));
         handler.setCryptographicKeyInternalService(cryptographicKeyService);
 
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");

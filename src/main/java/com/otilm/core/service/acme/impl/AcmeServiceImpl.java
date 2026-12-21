@@ -117,7 +117,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -131,6 +130,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
 import org.bouncycastle.util.io.pem.PemObject;
@@ -455,8 +455,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         Account request = AcmeJsonProcessor.getPayloadAsRequestObject(jwsRequest.getJwsObject(), Account.class);
         logger.debug("Account Update request: {}", request.toString());
         boolean deactivate = request.getStatus() != null && request.getStatus().equals(AccountStatus.DEACTIVATED);
-        // The orders are locked and settled before the account row is touched, so the account row is written only
-        // after every order lock is held, in the order the other writers take them.
         if (deactivate) {
             logger.info("Deactivating Account with ID: {}", accountId);
             deactivateOrders(account);
@@ -568,7 +566,34 @@ public class AcmeServiceImpl implements AcmeExternalService {
             LoggingHelper
                     .putLogResourceInfo(com.otilm.api.model.core.auth.Resource.ACME_ACCOUNT, true,
                             acmeAccount.getUuid().toString(), acmeAccount.getAccountId());
+            // Checked as it stands under the row lock a deactivation takes before it closes the account's orders, so
+            // that an order is either added before the deactivation lists them or refused once it has committed. An
+            // RA Profile URL is checked again under the RA Profile's lock, taken first as every path takes it, since
+            // the account or the RA Profile may have moved meanwhile. Through the ACME Profile URL the order goes to
+            // the account's RA Profile, which an edit of the profile's default may have changed meanwhile.
+            if (acmeProfileRepository.lockSharedByUuid(acmeAccount.getAcmeProfileUuid()).isEmpty()) {
+                throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                        "ACME Profile is not found");
+            }
+            // The default the URL is checked against, as it stands under the ACME Profile's lock
+            entityManager.refresh(acmeAccount.getAcmeProfile());
+            List<UUID> lockedRaProfile = isRaProfileBased
+                    ? raProfileRepository.lockSharedByName(acmeProfileName)
+                    : raProfileRepository
+                            .lockSharedInUuidOrder(Stream
+                                    .of(acmeAccount.getRaProfileUuid(), acmeAccount.getAcmeProfile().getRaProfileUuid())
+                                    .filter(Objects::nonNull)
+                                    .collect(Collectors.toSet()));
+            if (acmeAccountRepository.lockByUuid(acmeAccount.getUuid()).isEmpty()) {
+                throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ACCOUNT_DOES_NOT_EXIST);
+            }
+            entityManager.refresh(acmeAccount);
             validateAccount(acmeAccount);
+            if (isRaProfileBased) {
+                requireAccountStillOfRaProfile(acmeAccount, lockedRaProfile);
+            }
+            requireRaProfileOfAccountStillEnabled(acmeAccount, lockedRaProfile);
+            requireNewOrdersStillAccepted(acmeAccount.getAcmeProfile(), isRaProfileBased, lockedRaProfile);
             logger.info("ACME Account set: {}", acmeAccount);
         } catch (NotFoundException e) {
             logger.error("Requested Account with ID {} does not exists", acmeAccountId);
@@ -1179,19 +1204,23 @@ public class AcmeServiceImpl implements AcmeExternalService {
      * A default account takes the RA profile the locked row names: an administrator who switched it meanwhile has
      * already moved the stored default accounts, and this one would otherwise keep the RA profile read before. An
      * account of an RA profile URL keeps that RA profile only while it still belongs to this ACME profile, as every
-     * later request through that URL requires.
+     * later request through that URL requires. Either RA profile is locked for share first, so a deletion of it either
+     * waits for this account and removes it with the RA profile, or has removed the RA profile and the account is
+     * refused.
      */
     private void bindToTheRaProfileAsItStands(AcmeAccount account, AcmeProfile locked)
             throws AcmeProblemDocumentException {
         if (account.isDefaultRaProfile()) {
-            if (locked.getRaProfile() == null) {
+            if (locked.getRaProfile() == null
+                    || raProfileRepository.lockSharedByUuid(locked.getRaProfileUuid()).isEmpty()) {
                 logger
                         .info("ACME profile '{}': RA Profile removed while the account was being created",
                                 locked.getName());
                 throw noRaProfileOfTheAcmeProfile();
             }
             account.setRaProfile(locked.getRaProfile());
-        } else if (!raProfileRepository.existsByUuidAndAcmeProfileUuid(account.getRaProfileUuid(), locked.getUuid())) {
+        } else if (raProfileRepository.lockSharedByUuid(account.getRaProfileUuid()).isEmpty()
+                || !raProfileRepository.existsByUuidAndAcmeProfileUuid(account.getRaProfileUuid(), locked.getUuid())) {
             logger
                     .info("ACME profile '{}': RA Profile left the ACME profile while the account was being created",
                             locked.getName());
@@ -1257,26 +1286,22 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
     }
 
+    /**
+     * The account row is locked before its orders are listed, as newOrder locks it before it adds one, so an order
+     * created while the account is being deactivated is closed with the others. The orders are then taken in UUID
+     * order, as their expiry locks them, so that two writers of one account's orders cannot each hold one the other
+     * waits for.
+     */
     private void deactivateOrders(AcmeAccount acmeAccount) {
+        acmeAccountRepository.lockByUuid(acmeAccount.getUuid());
         int closed = 0;
-        // The orders are taken in a fixed order. Each lock is held until this request commits, so two
-        // deactivations of one account, or a deactivation and the expiry of its orders, walking them in different
-        // orders would each hold the order the other waits for. The canonical text of a UUID sorts as PostgreSQL
-        // sorts the uuid type, which the expiry locks in; UUID.compareTo compares signed halves and does not.
-        List<AcmeOrder> orders = acmeAccount
-                .getOrders()
-                .stream()
-                .sorted(Comparator.comparing(order -> order.getUuid().toString()))
-                .toList();
-        for (AcmeOrder order : orders) {
-            if (acmeChallengeWriter.deactivateOrder(order.getUuid())) {
+        for (UUID orderUuid : acmeOrderRepository.findUuidsByAcmeAccountUuid(acmeAccount.getUuid())) {
+            if (acmeChallengeWriter.deactivateOrder(orderUuid)) {
                 closed++;
             }
         }
-        // The account is written once, after every order has been locked: writing it earlier would make a
-        // validation holding a later order wait for the account while this request waits for that order. It is not
-        // re-read: the count is written in SQL and never by the entity, and the copy keeps the version this request
-        // checked the account against, so a Revoke committed meanwhile fails the request's write.
+        // The account is not re-read: the count is written in SQL and never by the entity, and the copy keeps the
+        // version this request checked the account against, so a Revoke committed meanwhile fails the request's write.
         acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), closed);
     }
 
@@ -1851,6 +1876,31 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
     }
 
+    /** Like {@link #requireAccountOfRaProfile}, on the RA Profile row as it stands under its lock. */
+    private void requireAccountStillOfRaProfile(AcmeAccount account, List<UUID> lockedRaProfile)
+            throws AcmeProblemDocumentException {
+        if (!lockedRaProfile.contains(account.getRaProfileUuid()) || !raProfileRepository
+                .existsByUuidAndAcmeProfileUuid(account.getRaProfileUuid(), account.getAcmeProfileUuid())) {
+            throw accountOfAnotherProfile();
+        }
+    }
+
+    /**
+     * The RA Profile an order through the ACME Profile URL goes to, checked as {@code validateAcme} checks the default
+     * of the profile, on the RA Profile of the account as it stands under its lock.
+     */
+    private void requireRaProfileOfAccountStillEnabled(AcmeAccount account, List<UUID> lockedRaProfile)
+            throws AcmeProblemDocumentException {
+        if (!lockedRaProfile.contains(account.getRaProfileUuid())) {
+            throw new AcmeProblemDocumentException(HttpStatus.CONFLICT, Problem.SERVER_INTERNAL,
+                    "The RA Profile of the account changed meanwhile. Try again.");
+        }
+        if (!raProfileRepository.existsByUuidAndEnabledTrue(account.getRaProfileUuid())) {
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                    "RA Profile is not enabled");
+        }
+    }
+
     private static AcmeProblemDocumentException accountOfAnotherProfile() {
         return new AcmeProblemDocumentException(HttpStatus.FORBIDDEN, Problem.UNAUTHORIZED,
                 "The account does not belong to the profile in the request URL");
@@ -1931,6 +1981,24 @@ public class AcmeServiceImpl implements AcmeExternalService {
         if (!readOnly) {
             rejectWhenNewOrdersAreDisabled(acmeProfile);
         }
+    }
+
+    /**
+     * Like {@code validateAcme}, on the ACME Profile as it stands under its lock, which an RA Profile deletion takes
+     * before it clears the default.
+     */
+    private void requireNewOrdersStillAccepted(AcmeProfile acmeProfile, boolean isRaProfileBased,
+            List<UUID> lockedRaProfiles) throws AcmeProblemDocumentException {
+        if (!acmeProfile.isEnabled()) {
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                    "ACME Profile is not enabled");
+        }
+        if (!isRaProfileBased && (!lockedRaProfiles.contains(acmeProfile.getRaProfileUuid())
+                || !raProfileRepository.existsByUuidAndEnabledTrue(acmeProfile.getRaProfileUuid()))) {
+            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                    "RA Profile is not enabled");
+        }
+        rejectWhenNewOrdersAreDisabled(acmeProfile);
     }
 
     private static void rejectWhenNewOrdersAreDisabled(AcmeProfile acmeProfile) throws AcmeProblemDocumentException {

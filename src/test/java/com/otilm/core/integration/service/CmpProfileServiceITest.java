@@ -43,6 +43,7 @@ import com.otilm.core.util.BaseSpringBootTest;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -296,6 +299,30 @@ class CmpProfileServiceITest extends BaseSpringBootTest {
         Assertions.assertNotNull(cmpProfileNew);
         Assertions.assertNotNull(cmpProfileNew.getCertificateAssociations());
 
+    }
+
+    @Test
+    void keepsTheSharedSecret_whenTheSigningCertificateIsNotFound() {
+        // given
+        var storedSecret = "secret";
+        cmpProfile.setRequestProtectionMethod(ProtectionMethod.SHARED_SECRET);
+        cmpProfile.setResponseProtectionMethod(ProtectionMethod.SHARED_SECRET);
+        cmpProfile.setSharedSecret(storedSecret);
+        cmpProfileRepository.save(cmpProfile);
+        CmpProfileEditRequestDto request = new CmpProfileEditRequestDto();
+        request.setVariant(CmpProfileVariant.V2);
+        request.setRequestProtectionMethod(ProtectionMethod.SIGNATURE);
+        request.setResponseProtectionMethod(ProtectionMethod.SIGNATURE);
+        request.setSigningCertificateUuid(UUID.randomUUID().toString());
+        SecuredUUID uuid = cmpProfile.getSecuredUuid();
+
+        // when
+        ThrowingCallable edit = () -> cmpProfileService.editCmpProfile(uuid, request);
+
+        // then
+        assertThatThrownBy(edit).isInstanceOf(NotFoundException.class);
+        assertThat(cmpProfileRepository.findByUuid(cmpProfile.getUuid()).orElseThrow().getSharedSecret())
+                .isEqualTo(storedSecret);
     }
 
     @Test

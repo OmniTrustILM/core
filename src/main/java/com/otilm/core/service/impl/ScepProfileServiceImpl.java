@@ -32,6 +32,7 @@ import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.UniquelyIdentifiedAndAudited;
 import com.otilm.core.dao.entity.scep.ScepProfile;
 import com.otilm.core.dao.entity.scep.ScepProfile_;
+import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
 import com.otilm.core.model.auth.ResourceAction;
@@ -39,6 +40,7 @@ import com.otilm.core.security.authz.AnyPrincipalEndpoint;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.CommentInternalService;
 import com.otilm.core.service.RaProfileInternalService;
@@ -70,12 +72,18 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
     private CertificateInternalService certificateService;
     private AttributeEngine attributeEngine;
     private ProtocolCertificateAssociationsRepository certificateAssociationRepository;
+    private CertificateRepository certificateRepository;
 
     private CommentInternalService commentService;
 
     @Autowired
     public void setCommentService(CommentInternalService commentService) {
         this.commentService = commentService;
+    }
+
+    @Autowired
+    public void setCertificateRepository(CertificateRepository certificateRepository) {
+        this.certificateRepository = certificateRepository;
     }
 
     @Autowired
@@ -210,7 +218,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
         scepProfile = scepProfileRepository.save(scepProfile);
 
         return updateAndMapDtoAttributes(scepProfile, raProfile, request.getIssueCertificateAttributes(),
-                request.getCustomAttributes());
+                request.getCustomAttributes(), attributeEngine.loadCustomAttributesSecurityResourceFilter());
     }
 
     @Override
@@ -221,6 +229,8 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
             throw new ValidationException(ValidationError.create("CA Certificate cannot be empty"));
         }
 
+        // Before any lock: the permission lookup may call out, and the attribute merge below locks
+        SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
         boolean intuneEnabled = Boolean.TRUE.equals(request.getEnableIntune());
         Certificate certificate = certificateService
                 .getCertificateEntity(SecuredUUID.fromString(request.getCaCertificateUuid()));
@@ -228,7 +238,6 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
             throw new ValidationException(
                     ValidationError.create("CA Certificate is not acceptable as SCEP CA certificate for this profile"));
         }
-
         ScepProfile scepProfile = getScepProfileEntity(uuid);
 
         // An absent challengeSource keeps the stored value — collapsing it would silently flip
@@ -256,6 +265,11 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
             raProfile = getX509RaProfile(request.getRaProfileUuid());
             extendedAttributeService
                     .mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
+        }
+        // After the connector calls and before the profile row is written, which a deletion of the certificate clears
+        // under its lock
+        if (certificateRepository.lockAsReferenced(certificate.getUuid()).isEmpty()) {
+            throw new NotFoundException(Certificate.class, certificate.getUuid());
         }
 
         scepProfile.setRequireManualApproval(false);
@@ -306,7 +320,7 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
         scepProfile = scepProfileRepository.save(scepProfile);
 
         return updateAndMapDtoAttributes(scepProfile, raProfile, request.getIssueCertificateAttributes(),
-                request.getCustomAttributes());
+                request.getCustomAttributes(), customAttributesFilter);
     }
 
     private ScepProfileDetailDto mapToDetailDto(ScepProfile scepProfile) {
@@ -337,13 +351,13 @@ public class ScepProfileServiceImpl implements ScepProfileExternalService, ScepP
     }
 
     private ScepProfileDetailDto updateAndMapDtoAttributes(ScepProfile scepProfile, RaProfile raProfile,
-            List<RequestAttribute> issueCertificateAttributes, List<RequestAttribute> customAttributes)
-            throws NotFoundException, AttributeException {
+            List<RequestAttribute> issueCertificateAttributes, List<RequestAttribute> customAttributes,
+            SecurityResourceFilter customAttributesFilter) throws NotFoundException, AttributeException {
         ScepProfileDetailDto dto = scepProfile.mapToDetailDto();
         dto
                 .setCustomAttributes(attributeEngine
                         .updateObjectCustomAttributesContent(Resource.SCEP_PROFILE, scepProfile.getUuid(),
-                                customAttributes));
+                                customAttributes, customAttributesFilter));
         if (raProfile != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine

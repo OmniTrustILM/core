@@ -288,6 +288,11 @@ public class ResourceObjectAssociationServiceImpl implements ResourceObjectAssoc
         return group;
     }
 
+    @Override
+    public void resolveOwnerUsername(UUID ownerUuid) throws NotFoundException {
+        getUserUsername(ownerUuid);
+    }
+
     private void createOwnerAssociation(Resource resource, UUID objectUuid, UUID ownerUuid, String username) {
         OwnerAssociation association = new OwnerAssociation();
         association.setResource(resource);

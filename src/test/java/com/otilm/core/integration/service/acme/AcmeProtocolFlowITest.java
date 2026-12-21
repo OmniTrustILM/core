@@ -3,6 +3,7 @@ package com.otilm.core.integration.service.acme;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.acme.AcmeProfileRequestDto;
 import com.otilm.api.model.client.raprofile.ActivateAcmeForRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.AddRaProfileRequestDto;
@@ -14,6 +15,7 @@ import com.otilm.api.model.core.acme.Challenge;
 import com.otilm.api.model.core.acme.ChallengeStatus;
 import com.otilm.api.model.core.acme.ChallengeType;
 import com.otilm.api.model.core.acme.OrderStatus;
+import com.otilm.api.model.core.protocol.ProtocolCertificateAssociationsRequestDto;
 import com.otilm.api.model.core.raprofile.RaProfileDto;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.acme.AcmeAuthorization;
@@ -27,6 +29,7 @@ import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
+import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.acme.AcmeAuthorizationRepository;
 import com.otilm.core.dao.repository.acme.AcmeChallengeRepository;
@@ -43,6 +46,7 @@ import com.otilm.core.service.acme.AcmeExternalService;
 import com.otilm.core.service.acme.AcmeTestUtil;
 import com.otilm.core.service.v2.ClientOperationInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.LockContention;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import jakarta.persistence.EntityManager;
@@ -60,9 +64,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.awaitility.Awaitility;
 import org.bouncycastle.pkcs.PKCS10CertificationRequest;
 import org.junit.jupiter.api.AfterEach;
@@ -72,7 +79,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.EntityManagerHolder;
+import org.springframework.security.concurrent.DelegatingSecurityContextCallable;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -82,6 +92,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * End-to-end integration test for the ACME (RFC 8555) protocol implementation.
@@ -148,6 +159,12 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
     private AcmeChallengeRepository acmeChallengeRepository;
     @Autowired
     private EntityManagerFactory entityManagerFactory;
+    @Autowired
+    private ProtocolCertificateAssociationsRepository protocolCertificateAssociationsRepository;
+    @Autowired
+    private LockContention lockContention;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     // ── Test constants ────────────────────────────────────────────────────────
 
@@ -332,6 +349,33 @@ public class AcmeProtocolFlowITest extends BaseSpringBootTest {
         // then
         assertThat(queuedCertificate.get()).isNotNull();
         assertThat(linkedCertificateWhenQueued.get()).isEqualTo(queuedCertificate.get());
+    }
+
+    @Test
+    void keepsNoCertificateAssociations_whenTheDefaultRaProfileIsDeletedWhileTheCreationWaits() {
+        // given
+        AuthorityFixtures.Fixture fixture = createAuthorityFixture();
+        UUID deletedMeanwhile = fixture.raProfile().getUuid();
+        long associationsBefore = protocolCertificateAssociationsRepository.count();
+        var associations = new ProtocolCertificateAssociationsRequestDto();
+        associations.setOwnerUuid(UUID.randomUUID());
+        var request = new AcmeProfileRequestDto();
+        request.setName(ACME_PROFILE_NAME);
+        request.setRaProfileUuid(deletedMeanwhile.toString());
+        request.setDnsResolverIp("8.8.8.8");
+        request.setDnsResolverPort("53");
+        request.setCertificateAssociations(associations);
+        Runnable deleteIt = () -> jdbcTemplate.update("DELETE FROM ra_profile WHERE uuid = ?", deletedMeanwhile);
+        Callable<AcmeProfileDto> createTheProfile = DelegatingSecurityContextCallable
+                .create(() -> acmeProfileService.createAcmeProfile(request), SecurityContextHolder.getContext());
+
+        // when
+        Future<AcmeProfileDto> created = lockContention.callBlockedBy(deleteIt, createTheProfile);
+        ThrowingCallable theCreation = () -> created.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThatThrownBy(theCreation).rootCause().isInstanceOf(NotFoundException.class);
+        assertThat(protocolCertificateAssociationsRepository.count()).isEqualTo(associationsBefore);
     }
 
     // ── Infrastructure setup helpers ──────────────────────────────────────────

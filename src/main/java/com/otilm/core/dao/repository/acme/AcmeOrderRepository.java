@@ -3,11 +3,15 @@ package com.otilm.core.dao.repository.acme;
 import com.otilm.core.dao.entity.acme.AcmeOrder;
 import com.otilm.core.dao.repository.SecurityFilterRepository;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -37,6 +41,24 @@ public interface AcmeOrderRepository extends SecurityFilterRepository<AcmeOrder,
     boolean existsLiveOrderReplacing(@Param("certificateUuid") UUID certificateUuid);
 
     /**
+     * Locks the orders that refer to the certificates in UUID order, as the deactivation of an account takes its
+     * orders, before the certificates' deletion clears the references in whatever order the foreign keys reach them.
+     */
+    @QueryHints(@QueryHint(name = "org.hibernate.flushMode", value = "MANUAL"))
+    @Query(value = """
+            SELECT uuid FROM {h-schema}acme_order
+             WHERE certificate_ref IN (:certificateUuids) OR replaces_certificate_uuid IN (:certificateUuids)
+             ORDER BY uuid FOR NO KEY UPDATE
+            """, nativeQuery = true)
+    List<UUID> lockReferringToCertificates(@Param("certificateUuids") Collection<UUID> certificateUuids);
+
+    @Query("SELECT o.uuid FROM AcmeOrder o WHERE o.acmeAccountUuid = :acmeAccountUuid ORDER BY o.uuid")
+    List<UUID> findUuidsByAcmeAccountUuid(@Param("acmeAccountUuid") UUID acmeAccountUuid);
+
+    @Query("SELECT o.acmeAccountUuid FROM AcmeOrder o WHERE o.uuid = :uuid")
+    Optional<UUID> findAcmeAccountUuidByUuid(@Param("uuid") UUID uuid);
+
+    /**
      * Locks the order row ({@code SELECT ... FOR UPDATE}) so that every status write to the order, its authorizations
      * and their challenges is serialised on it. Must be called inside an active transaction, otherwise the lock is
      * released as soon as the query completes.
@@ -52,9 +74,10 @@ public interface AcmeOrderRepository extends SecurityFilterRepository<AcmeOrder,
     void recordErrorDetailByCertificate(UUID certificateUuid, String errorDetail);
 
     /**
-     * Marks the account's orders that expired before they were finalized invalid. The orders are locked in UUID order
-     * before any is written, the order every other path that locks several orders of one account takes them in, so this
-     * cannot hold one order while waiting for another that such a path holds.
+     * Marks the account's orders that expired before they were finalized invalid. Lock the account first, as
+     * {@link AcmeAccountRepository#lockByUuid} does. The orders are locked in UUID order before any is written, the
+     * order every other path that locks several orders of one account takes them in, so this cannot hold one order
+     * while waiting for another that such a path holds.
      *
      * @return the number of orders marked invalid
      */

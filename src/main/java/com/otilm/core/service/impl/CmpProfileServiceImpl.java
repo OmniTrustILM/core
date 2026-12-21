@@ -31,6 +31,7 @@ import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.UniquelyIdentifiedAndAudited;
 import com.otilm.core.dao.entity.cmp.CmpProfile;
 import com.otilm.core.dao.entity.cmp.CmpProfile_;
+import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
 import com.otilm.core.model.auth.ResourceAction;
@@ -38,6 +39,7 @@ import com.otilm.core.security.authz.AnyPrincipalEndpoint;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.CmpProfileExternalService;
 import com.otilm.core.service.CmpProfileInternalService;
@@ -75,12 +77,18 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
     private CertificateInternalService certificateService;
     private AttributeEngine attributeEngine;
     private ProtocolCertificateAssociationsRepository certificateAssociationRepository;
+    private CertificateRepository certificateRepository;
 
     private CommentInternalService commentService;
 
     @Autowired
     public void setCommentService(CommentInternalService commentService) {
         this.commentService = commentService;
+    }
+
+    @Autowired
+    public void setCertificateRepository(CertificateRepository certificateRepository) {
+        this.certificateRepository = certificateRepository;
     }
 
     @Autowired
@@ -161,10 +169,10 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
         }
 
         // validate and set variant configuration
-        validateAndSetVariantConfiguration(cmpProfile, request);
+        cmpProfile.setVariant(validateVariantConfiguration(request));
 
         // validate and set protection methods
-        validateAndSetProtectionMethods(cmpProfile, request);
+        validateAndSetProtectionMethods(cmpProfile, request, resolveSigningCertificate(request));
 
         // validate custom attributes
         attributeEngine.validateCustomAttributesContent(Resource.CMP_PROFILE, request.getCustomAttributes());
@@ -194,7 +202,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
 
         CmpProfileDetailDto dto = updateAndMapDtoAttributes(cmpProfile, raProfile,
                 request.getIssueCertificateAttributes(), request.getRevokeCertificateAttributes(),
-                request.getCustomAttributes());
+                request.getCustomAttributes(), attributeEngine.loadCustomAttributesSecurityResourceFilter());
 
         logger.info("CMP Profile created successfully: name={}, uuid={}", cmpProfile.getName(), cmpProfile.getUuid());
 
@@ -215,31 +223,36 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
 
     @Override
     @ExternalAuthorization(resource = Resource.CMP_PROFILE, action = ResourceAction.UPDATE)
+    // A checked exception would otherwise commit what the edit already changed on the profile
+    @Transactional(rollbackOn = Exception.class)
     public CmpProfileDetailDto editCmpProfile(SecuredUUID cmpProfileUuid, CmpProfileEditRequestDto request)
             throws ConnectorException, AttributeException, NotFoundException {
         CmpProfile cmpProfile = getCmpProfileEntity(cmpProfileUuid);
-
-        // An absent challengeSource keeps the stored value on edit.
-        if (request.getChallengeSource() != null) {
-            cmpProfile.setChallengeSource(request.getChallengeSource());
-        }
-        // Validate the registration rules before variant validation so its actionable messages win over the
-        // variant's generic protection-method complaint.
-        if (cmpProfile.getChallengeSource() == ProtocolChallengeSource.CERTIFICATE_REGISTRATION) {
-            validateRegistrationChallengeSource(request);
-        }
-
-        // validate and set variant configuration
-        validateAndSetVariantConfiguration(cmpProfile, request);
-
-        // validate and set protection methods
-        validateAndSetProtectionMethods(cmpProfile, request);
-
-        // validate custom attributes
+        // Before any lock: the permission lookups and the connector may call out, and the attribute merge locks
+        SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
         attributeEngine.validateCustomAttributesContent(Resource.CMP_PROFILE, request.getCustomAttributes());
 
-        // check if RA Profile is provided
+        // An absent challengeSource keeps the stored value on edit.
+        ProtocolChallengeSource challengeSource = request.getChallengeSource() != null
+                ? request.getChallengeSource()
+                : cmpProfile.getChallengeSource();
+        // Validate the registration rules before variant validation so its actionable messages win over the
+        // variant's generic protection-method complaint.
+        if (challengeSource == ProtocolChallengeSource.CERTIFICATE_REGISTRATION) {
+            validateRegistrationChallengeSource(request);
+        }
+        CmpProfileVariant variant = validateVariantConfiguration(request);
+        UUID signingCertificateUuid = resolveSigningCertificate(request);
+        // After the signing certificate's permission check, as the connector attribute merge may lock
         RaProfile raProfile = getProvidedRaProfile(request);
+        // The profile is changed only from here: a flush before this lock would lock its row first
+        lockTheSigningCertificate(signingCertificateUuid);
+
+        cmpProfile.setChallengeSource(challengeSource);
+        cmpProfile.setVariant(variant);
+
+        // validate and set protection methods
+        validateAndSetProtectionMethods(cmpProfile, request, signingCertificateUuid);
 
         // delete old connector data attributes content
         UUID oldConnectorUuid = cmpProfile.getRaProfile() == null
@@ -275,7 +288,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
 
         CmpProfileDetailDto dto = updateAndMapDtoAttributes(cmpProfile, raProfile,
                 request.getIssueCertificateAttributes(), request.getRevokeCertificateAttributes(),
-                request.getCustomAttributes());
+                request.getCustomAttributes(), customAttributesFilter);
 
         logger.info("CMP Profile updated successfully: name={}, uuid={}", cmpProfile.getName(), cmpProfile.getUuid());
 
@@ -429,7 +442,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
      * @param request CMP Profile request DTO
      * @throws ValidationException When the variant configuration is not valid
      */
-    private void validateAndSetVariantConfiguration(CmpProfile cmpProfile, CmpProfileRequestDto request)
+    private static CmpProfileVariant validateVariantConfiguration(CmpProfileRequestDto request)
             throws ValidationException {
         switch (request.getVariant()) {
             case V2 -> {
@@ -452,7 +465,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
                                     + ProtectionMethod.SIGNATURE.getCode())
                             + " when request protection method is " + ProtectionMethod.SIGNATURE.getCode());
                 }
-                cmpProfile.setVariant(CmpProfileVariant.V2);
+                return CmpProfileVariant.V2;
             }
             case V2_3GPP -> {
                 if (request.getRequestProtectionMethod() != ProtectionMethod.SIGNATURE) {
@@ -465,7 +478,7 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
                             .create("Response protection method for the 3GPP CMP response must be "
                                     + ProtectionMethod.SIGNATURE.getCode()));
                 }
-                cmpProfile.setVariant(CmpProfileVariant.V2_3GPP);
+                return CmpProfileVariant.V2_3GPP;
             }
             case V3 -> throw new ValidationException(ValidationError.create("CMPv3 is not supported yet"));
             default ->
@@ -478,10 +491,10 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
      *
      * @param cmpProfile CMP Profile entity
      * @param request CMP Profile request DTO
-     * @throws NotFoundException When the certificate for signature response protection is not found
+     * @param signingCertificateUuid the signing certificate {@link #resolveSigningCertificate} found
      */
-    private void validateAndSetProtectionMethods(CmpProfile cmpProfile, CmpProfileRequestDto request)
-            throws NotFoundException {
+    private static void validateAndSetProtectionMethods(CmpProfile cmpProfile, CmpProfileRequestDto request,
+            UUID signingCertificateUuid) {
         // Registration rules were validated ahead of variant validation; here only the secret is cleared.
         boolean registrationMode = cmpProfile.getChallengeSource() == ProtocolChallengeSource.CERTIFICATE_REGISTRATION;
 
@@ -504,20 +517,42 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
         // validate and set response protection method
         switch (request.getResponseProtectionMethod()) {
             case SHARED_SECRET -> cmpProfile.setSigningCertificateUuid(null);
-            case SIGNATURE -> {
-                if (request.getSigningCertificateUuid() == null || request.getSigningCertificateUuid().isEmpty()) {
-                    throw new ValidationException(ValidationError.create("Signing certificate cannot be empty"));
-                }
-                Certificate certificate = certificateService
-                        .getCertificateEntity(SecuredUUID.fromString(request.getSigningCertificateUuid()));
-                if (!CertificateEligibilityUtil.isCertificateCmpAcceptable(certificate)) {
-                    throw new ValidationException(
-                            ValidationError.create("Signing certificate cannot be used for CMP Profile"));
-                }
-                cmpProfile.setSigningCertificateUuid(UUID.fromString(request.getSigningCertificateUuid()));
-            }
+            case SIGNATURE -> cmpProfile.setSigningCertificateUuid(signingCertificateUuid);
             default -> throw new ValidationException(
                     ValidationError.create("Protection method for the CMP response not supported"));
+        }
+    }
+
+    /**
+     * Finds the signing certificate of a signature-protected response and checks that it can sign one, without changing
+     * the profile.
+     *
+     * @return the signing certificate, or {@code null} when the response is not signed
+     * @throws NotFoundException When the certificate for signature response protection is not found
+     */
+    private UUID resolveSigningCertificate(CmpProfileRequestDto request) throws NotFoundException {
+        if (request.getResponseProtectionMethod() != ProtectionMethod.SIGNATURE) {
+            return null;
+        }
+        if (request.getSigningCertificateUuid() == null || request.getSigningCertificateUuid().isEmpty()) {
+            throw new ValidationException(ValidationError.create("Signing certificate cannot be empty"));
+        }
+        Certificate certificate = certificateService
+                .getCertificateEntity(SecuredUUID.fromString(request.getSigningCertificateUuid()));
+        if (!CertificateEligibilityUtil.isCertificateCmpAcceptable(certificate)) {
+            throw new ValidationException(ValidationError.create("Signing certificate cannot be used for CMP Profile"));
+        }
+        return certificate.getUuid();
+    }
+
+    /**
+     * Locks the signing certificate before the profile row is written, which a deletion of the certificate clears under
+     * its lock.
+     */
+    private void lockTheSigningCertificate(UUID signingCertificateUuid) throws NotFoundException {
+        if (signingCertificateUuid != null
+                && certificateRepository.lockAsReferenced(signingCertificateUuid).isEmpty()) {
+            throw new NotFoundException(Certificate.class, signingCertificateUuid);
         }
     }
 
@@ -621,12 +656,13 @@ public class CmpProfileServiceImpl implements CmpProfileExternalService, CmpProf
 
     private CmpProfileDetailDto updateAndMapDtoAttributes(CmpProfile cmpProfile, RaProfile raProfile,
             List<RequestAttribute> issueCertificateAttributes, List<RequestAttribute> revokeCertificateAttributes,
-            List<RequestAttribute> customAttributes) throws NotFoundException, AttributeException {
+            List<RequestAttribute> customAttributes, SecurityResourceFilter customAttributesFilter)
+            throws NotFoundException, AttributeException {
         CmpProfileDetailDto dto = cmpProfile.mapToDetailDto();
         dto
                 .setCustomAttributes(attributeEngine
                         .updateObjectCustomAttributesContent(Resource.CMP_PROFILE, cmpProfile.getUuid(),
-                                customAttributes));
+                                customAttributes, customAttributesFilter));
         if (raProfile != null) {
             dto
                     .setIssueCertificateAttributes(attributeEngine

@@ -128,6 +128,7 @@ import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
+import com.otilm.core.dao.repository.acme.AcmeOrderRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
@@ -191,6 +192,7 @@ import com.otilm.core.service.writer.CertificateValidationWriter;
 import com.otilm.core.service.writer.ComplianceProfileAssociationWriter;
 import com.otilm.core.service.writer.DiscoveryCertificateContentWriter;
 import com.otilm.core.service.writer.PendingNotificationWriter;
+import com.otilm.core.service.writer.TrustedCertificateWriter;
 import com.otilm.core.service.writer.est.EstProfileWriter;
 import com.otilm.core.service.writer.registration.CertificateRegistrationAuthorizationWriter;
 import com.otilm.core.settings.SettingsCache;
@@ -206,6 +208,8 @@ import com.otilm.core.util.SearchHelper;
 import com.otilm.core.util.SortOrderBuilder;
 import com.otilm.core.util.X509ObjectToString;
 import com.otilm.core.validation.certificate.ICertificateValidator;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
@@ -225,11 +229,13 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -276,6 +282,8 @@ public class CertificateServiceImpl
             CertificateInternalService,
             AttributeResourceService {
 
+    /** Keeps each statement's bound UUIDs well below PostgreSQL's limit of 65,535 parameters. */
+    private static final int DN_UPDATE_BATCH_SIZE = 10_000;
     private static final String UNDEFINED_CERTIFICATE_OBJECT_NAME = CertificateEventHistoryInternalService.UNDEFINED_OBJECT_NAME;
 
     private static final String NOT_ISSUED_SUFFIX = " (Not Issued)";
@@ -307,6 +315,9 @@ public class CertificateServiceImpl
     private PlatformTransactionManager transactionManager;
 
     private CertificateRepository certificateRepository;
+    private AcmeOrderRepository acmeOrderRepository;
+    @PersistenceContext
+    private EntityManager entityManager;
     private X509CertificateRepository x509CertificateRepository;
     private CvcCertificateRepository cvcCertificateRepository;
     private CertificateTypeHandlerRegistry typeHandlerRegistry;
@@ -357,6 +368,7 @@ public class CertificateServiceImpl
     private TrustedCertificateRepository trustedCertificateRepository;
     private PlatformTrustManager platformTrustManager;
     private TrustedCertificateInternalService trustedCertificateInternalService;
+    private TrustedCertificateWriter trustedCertificateWriter;
     private ValidationProducer validationProducer;
     private AuthenticationCache authenticationCache;
     private CertificateUploadService certificateUploadService;
@@ -418,6 +430,11 @@ public class CertificateServiceImpl
     @Autowired
     public void setRenewalInfoRepository(CertificateRenewalInfoRepository renewalInfoRepository) {
         this.renewalInfoRepository = renewalInfoRepository;
+    }
+
+    @Autowired
+    public void setAcmeOrderRepository(AcmeOrderRepository acmeOrderRepository) {
+        this.acmeOrderRepository = acmeOrderRepository;
     }
 
     @Autowired
@@ -677,6 +694,11 @@ public class CertificateServiceImpl
     public void setTrustedCertificateInternalService(
             TrustedCertificateInternalService trustedCertificateInternalService) {
         this.trustedCertificateInternalService = trustedCertificateInternalService;
+    }
+
+    @Autowired
+    public void setTrustedCertificateWriter(TrustedCertificateWriter trustedCertificateWriter) {
+        this.trustedCertificateWriter = trustedCertificateWriter;
     }
 
     @Autowired
@@ -982,21 +1004,17 @@ public class CertificateServiceImpl
             throw new ValidationException(DELETE_REFUSAL.formatted(name, certificate.getUuid(), USER_BOUND_REFUSAL));
         }
         // Checked before the location removals below, which reach connectors and cannot be rolled back.
-        Optional<TrustedCertificate> trust = trustedCertificateRepository.findByCertificateUuid(certificate.getUuid());
-        if (trust.isPresent()) {
-            String refusal = trustRefusalOf(trust.get());
-            certificateEventHistoryService
-                    .addEventHistorySurvivingRollback(certificate.getUuid(), CertificateEvent.DELETE,
-                            CertificateEventStatus.FAILED, refusal, null);
-            throw new ValidationException(DELETE_REFUSAL.formatted(name, certificate.getUuid(), refusal));
-        }
+        refuseDeleteWhileTrusted(certificate, name);
         refuseDeleteWhileSigningProfilesHold(certificate);
 
         locationInternalService.removeCertificatesFromLocationsOnDelete(List.of(uuid));
 
-        // If there is some CRL for this certificate, clear its CA certificate UUID.
+        // Before what depends on the certificate, as an RA switch or an RA profile deletion locks it before its
+        // attributes
+        certificateRepository.lockForDeletionInUuidOrder(List.of(uuid.getValue()));
+        acmeOrderRepository.lockReferringToCertificates(List.of(uuid.getValue()));
+        refuseDeleteOfACertificateTrustedMeanwhile(certificate, name);
         crlService.clearCrlsForCaCertificate(List.of(uuid.getValue()));
-
         certificate.setOwner(null);
         certificate.getGroups().clear();
         objectAssociationService.removeObjectAssociations(Resource.CERTIFICATE, uuid.getValue());
@@ -1055,22 +1073,66 @@ public class CertificateServiceImpl
             authorizationEnforcer.enforce(Resource.TRUSTED_CERTIFICATE, ResourceAction.UPDATE);
             getCertificateEntity(uuid);
         }
+        Optional<RaProfileSwitch> identified = Optional.empty();
         if (request.getRaProfileUuid() != null) {
-            switchRaProfile(uuid,
+            identified = identifyForRaProfileSwitch(uuid,
                     request.getRaProfileUuid().isEmpty() ? null : SecuredUUID.fromString(request.getRaProfileUuid()),
                     request.getAttributes());
+            boolean associationsFollow = request.getGroupUuids() != null || request.getOwnerUuid() != null;
+            prepareAssociationsAfterTheSwitch(identified, request.getOwnerUuid(), associationsFollow);
+        }
+        if (identified.isPresent()) {
+            lockTheDestinationAsIdentified(identified.get());
+        }
+        // Before any write here, as adding the first trust row takes it before the row
+        if (request.getTrustedCa() != null) {
+            trustedCertificateWriter.lockTheFirstTrustRow(uuid.getValue());
+        }
+        if (identified.isPresent()) {
+            applyRaProfileSwitch(identified.get(), request.getAttributes());
         }
         if (request.getGroupUuids() != null) {
-            this
-                    .updateCertificateGroups(uuid,
-                            request.getGroupUuids().stream().map(UUID::fromString).collect(Collectors.toSet()));
+            updateCertificateGroups(certificateForAssociations(uuid, identified.isPresent()),
+                    request.getGroupUuids().stream().map(UUID::fromString).collect(Collectors.toSet()));
         }
         if (request.getOwnerUuid() != null) {
-            updateOwner(uuid, request.getOwnerUuid().isEmpty() ? null : request.getOwnerUuid());
+            updateOwner(certificateForAssociations(uuid, identified.isPresent()),
+                    request.getOwnerUuid().isEmpty() ? null : request.getOwnerUuid());
         }
         if (request.getTrustedCa() != null) {
             trustedCertificateInternalService.setValidationPurpose(uuid.getValue(), request.getTrustedCa());
         }
+    }
+
+    /**
+     * Makes the calls the group and owner changes after an RA Profile switch would make, before the switch locks the
+     * certificate: the access check under the RA Profile the certificate moves to, and the owner's username.
+     */
+    private void prepareAssociationsAfterTheSwitch(Optional<RaProfileSwitch> identified, String ownerUuid,
+            boolean associationsFollow) throws NotFoundException {
+        if (identified.isEmpty() || !associationsFollow) {
+            return;
+        }
+        RaProfile destination = identified.get().destination();
+        raProfileService
+                .evaluateCertificateRaProfilePermissions(identified.get().certificate().getSecuredUuid(),
+                        SecuredParentUUID.fromUUID(destination == null ? null : destination.getUuid()));
+        if (ownerUuid != null && !ownerUuid.isEmpty()) {
+            objectAssociationService.resolveOwnerUsername(UUID.fromString(ownerUuid));
+        }
+    }
+
+    /**
+     * The certificate for a group or owner change. After a switch its access was checked under the new RA Profile
+     * before the switch locked it, so it is read without calling the access check again under that lock.
+     */
+    private Certificate certificateForAssociations(SecuredUUID uuid, boolean switched) throws NotFoundException {
+        if (!switched) {
+            return getCertificateEntityWithAssociations(uuid);
+        }
+        return certificateRepository
+                .findWithAssociationsByUuid(uuid.getValue())
+                .orElseThrow(() -> new NotFoundException(Certificate.class, uuid));
     }
 
     @Async
@@ -1103,11 +1165,17 @@ public class CertificateServiceImpl
             throw new NotSupportedException("Bulk updating of certificates by filters is not supported.");
         }
 
+        Optional<String> ownerLookupFailure = ownerUuid == null
+                ? Optional.empty()
+                : resolveOwnerBeforeTheBatch(ownerUuid);
         UUID loggedUserUuid = null;
         for (String certificateUuidString : request.getCertificateUuids()) {
             SecuredUUID certificateUuid = SecuredUUID.fromString(certificateUuidString);
             TransactionStatus status = transactionManager.getTransaction(new DefaultTransactionDefinition());
             try {
+                ownerLookupFailure.ifPresent(failure -> {
+                    throw new ValidationException(failure);
+                });
                 bulkUpdateCertificateObjects(request, certificateUuid, groupUuids, ownerUuid, removeRaProfile);
                 transactionManager.commit(status);
             } catch (Exception e) {
@@ -1126,21 +1194,43 @@ public class CertificateServiceImpl
         }
     }
 
+    /**
+     * Looks the owner up once, before any certificate of the batch is locked.
+     *
+     * @return why the owner cannot be set, which fails every certificate of the batch before it is locked
+     */
+    private Optional<String> resolveOwnerBeforeTheBatch(String ownerUuid) {
+        try {
+            objectAssociationService.resolveOwnerUsername(UUID.fromString(ownerUuid));
+            return Optional.empty();
+        } catch (NotFoundException | IllegalArgumentException e) {
+            log.debug("Owner {} of the bulk update could not be looked up: {}", ownerUuid, e.getMessage());
+            return Optional.of("Owner %s of the bulk update could not be looked up".formatted(ownerUuid));
+        }
+    }
+
     private void bulkUpdateCertificateObjects(MultipleCertificateObjectUpdateDto request, SecuredUUID certificateUuid,
             Set<UUID> groupUuids, String ownerUuid, boolean removeRaProfile)
             throws NotFoundException, CertificateOperationException, AttributeException {
         authorizationEnforcer.enforce(Resource.CERTIFICATE, ResourceAction.DETAIL, certificateUuid);
-        if (groupUuids != null) {
-            updateCertificateGroups(certificateUuid, groupUuids);
-        }
-        if (request.getOwnerUuid() != null) {
-            updateOwner(certificateUuid, ownerUuid);
-        }
+        // The switch first, as in updateCertificateObjects: it locks the certificate before its associations change
+        Optional<RaProfileSwitch> identified = Optional.empty();
         if (request.getRaProfileUuid() != null) {
             // One raProfileUuid governs the whole batch, so one identify-attribute set applies to every certificate.
-            switchRaProfile(certificateUuid,
+            identified = identifyForRaProfileSwitch(certificateUuid,
                     removeRaProfile ? null : SecuredUUID.fromString(request.getRaProfileUuid()),
                     request.getAttributes());
+            prepareAssociationsAfterTheSwitch(identified, null, groupUuids != null || request.getOwnerUuid() != null);
+        }
+        if (identified.isPresent()) {
+            lockTheDestinationAsIdentified(identified.get());
+            applyRaProfileSwitch(identified.get(), request.getAttributes());
+        }
+        if (groupUuids != null) {
+            updateCertificateGroups(certificateForAssociations(certificateUuid, identified.isPresent()), groupUuids);
+        }
+        if (request.getOwnerUuid() != null) {
+            updateOwner(certificateForAssociations(certificateUuid, identified.isPresent()), ownerUuid);
         }
     }
 
@@ -1233,6 +1323,7 @@ public class CertificateServiceImpl
         Map<UUID, SigningProfileCertificateUse> uses = signingProfileUsesOf(permittedUuids);
         List<Certificate> deletable = new ArrayList<>();
         List<BulkDeleteRefusal> refusals = new ArrayList<>();
+        Map<UUID, String> refusalHistory = new LinkedHashMap<>();
         for (Certificate certificate : fetched) {
             UUID uuid = certificate.getUuid();
             String name = CertificateUtil.formatCommonName(certificate.getCommonName());
@@ -1256,31 +1347,58 @@ public class CertificateServiceImpl
                 deletable.add(certificate);
                 continue;
             }
-            certificateEventHistoryService
-                    .addEventHistory(uuid, CertificateEvent.DELETE, CertificateEventStatus.FAILED, historyMessage,
-                            (String) null);
+            refusalHistory.put(uuid, historyMessage);
             refusals.add(new BulkDeleteRefusal(uuid, certificate.getRaProfileUuid(), detail));
         }
 
-        deleteWithDependents(deletable);
-        return new BulkDeleteResult(deletable.size(), refusals);
+        List<BulkDeleteRefusal> trustedMeanwhile = deleteWithDependents(deletable, refusalHistory);
+        refusals.addAll(trustedMeanwhile);
+        return new BulkDeleteResult(deletable.size() - trustedMeanwhile.size(), refusals);
     }
 
     /**
      * Removes what depends on the certificates, then the certificates. It receives only the certificates the batch may
      * delete, so none of its steps can reach one that was set aside, such as one a Signing Profile version holds.
+     *
+     * @param refusalHistory what the history of each certificate the batch refused records, written once the
+     * certificate is locked with the others
+     * @return the refusals of the certificates trusted while the deletion waited for their locks, which it keeps
      */
-    private void deleteWithDependents(List<Certificate> certificates) {
-        if (certificates.isEmpty()) {
-            return;
+    private List<BulkDeleteRefusal> deleteWithDependents(List<Certificate> deletable,
+            Map<UUID, String> refusalHistory) {
+        if (deletable.isEmpty()) {
+            if (!refusalHistory.isEmpty()) {
+                recordRefusals(refusalHistory,
+                        certificateRepository.lockForDeletionInUuidOrder(refusalHistory.keySet()));
+            }
+            return List.of();
         }
+        List<Certificate> certificates = deletable;
         List<UUID> certificateUuids = certificates.stream().map(Certificate::getUuid).toList();
         List<SecuredUUID> securedCertificateUuids = certificateUuids.stream().map(SecuredUUID::fromUUID).toList();
 
         locationInternalService.removeCertificatesFromLocationsOnDelete(securedCertificateUuids);
 
+        // Before what depends on the certificates, as an RA switch or an RA profile deletion locks them before their
+        // attributes
+        List<UUID> locked = certificateRepository
+                .lockForDeletionInUuidOrder(
+                        Stream.concat(certificateUuids.stream(), refusalHistory.keySet().stream()).toList());
+        recordRefusals(refusalHistory, locked);
+        acmeOrderRepository.lockReferringToCertificates(certificateUuids);
+        List<BulkDeleteRefusal> trustedMeanwhile = refuseCertificatesTrustedMeanwhile(certificates);
+        if (!trustedMeanwhile.isEmpty()) {
+            Set<UUID> kept = trustedMeanwhile
+                    .stream()
+                    .map(BulkDeleteRefusal::certificateUuid)
+                    .collect(Collectors.toSet());
+            certificates = certificates.stream().filter(c -> !kept.contains(c.getUuid())).toList();
+            certificateUuids = certificates.stream().map(Certificate::getUuid).toList();
+        }
+        if (certificates.isEmpty()) {
+            return trustedMeanwhile;
+        }
         crlService.clearCrlsForCaCertificate(certificateUuids);
-
         certificates.forEach(c -> {
             c.setOwner(null);
             c.getGroups().clear();
@@ -1305,12 +1423,75 @@ public class CertificateServiceImpl
         certificateRepository.deleteAllInBatch(certificates);
         certificateContentRepository.deleteUnusedCertificateContents();
         certificateRequestWriter.deleteUnreferenced(certificateRequestUuids);
+        return trustedMeanwhile;
+    }
+
+    /**
+     * Records the refusals of the certificates still there once locked. Written before the locks, a history row, which
+     * refers to its certificate, would lock one out of order.
+     */
+    private void recordRefusals(Map<UUID, String> refusalHistory, Collection<UUID> locked) {
+        Set<UUID> stillThere = new HashSet<>(locked);
+        refusalHistory.forEach((uuid, message) -> {
+            if (stillThere.contains(uuid)) {
+                certificateEventHistoryService
+                        .addEventHistory(uuid, CertificateEvent.DELETE, CertificateEventStatus.FAILED, message,
+                                (String) null);
+            }
+        });
+    }
+
+    /**
+     * Refuses, as the batch refuses a trusted certificate before it starts, the certificates trusted while the deletion
+     * waited for their locks. The history is written in the batch's own transaction, which holds the locks.
+     */
+    private List<BulkDeleteRefusal> refuseCertificatesTrustedMeanwhile(List<Certificate> certificates) {
+        Map<UUID, Certificate> byUuid = certificates
+                .stream()
+                .collect(Collectors.toMap(Certificate::getUuid, Function.identity()));
+        List<BulkDeleteRefusal> refusals = new ArrayList<>();
+        for (TrustedCertificate trust : trustedCertificateRepository.findAllByCertificateUuidIn(byUuid.keySet())) {
+            Certificate certificate = byUuid.get(trust.getCertificateUuid());
+            String refusal = trustRefusalOf(trust);
+            log.info("Skipped deleting certificate {}: {}", certificate.getUuid(), refusal);
+            certificateEventHistoryService
+                    .addEventHistory(certificate.getUuid(), CertificateEvent.DELETE, CertificateEventStatus.FAILED,
+                            refusal, (String) null);
+            String name = CertificateUtil.formatCommonName(certificate.getCommonName());
+            refusals
+                    .add(new BulkDeleteRefusal(certificate.getUuid(), certificate.getRaProfileUuid(),
+                            DELETE_REFUSAL.formatted(name, certificate.getUuid(), refusal)));
+        }
+        return refusals;
     }
 
     /**
      * Why a trusted certificate cannot be deleted. Platform trust set in the deployment configuration cannot be removed
      * in ILM, so its refusal names where it is changed instead of pointing to Remove.
      */
+    private void refuseDeleteWhileTrusted(Certificate certificate, String name) {
+        Optional<TrustedCertificate> trust = trustedCertificateRepository.findByCertificateUuid(certificate.getUuid());
+        if (trust.isPresent()) {
+            String refusal = trustRefusalOf(trust.get());
+            certificateEventHistoryService
+                    .addEventHistorySurvivingRollback(certificate.getUuid(), CertificateEvent.DELETE,
+                            CertificateEventStatus.FAILED, refusal, null);
+            throw new ValidationException(DELETE_REFUSAL.formatted(name, certificate.getUuid(), refusal));
+        }
+    }
+
+    /**
+     * Refuses the deletion when a trust row was added while it waited for the certificate's lock. No history is kept: a
+     * record surviving the rollback is written on another connection, which would wait for that same lock.
+     */
+    private void refuseDeleteOfACertificateTrustedMeanwhile(Certificate certificate, String name) {
+        Optional<TrustedCertificate> trust = trustedCertificateRepository.findByCertificateUuid(certificate.getUuid());
+        if (trust.isPresent()) {
+            throw new ValidationException(
+                    DELETE_REFUSAL.formatted(name, certificate.getUuid(), trustRefusalOf(trust.get())));
+        }
+    }
+
     private String trustRefusalOf(TrustedCertificate trust) {
         return trust.isPlatform() && platformTrustManager.isPlatformTrustFromDeployment(trust)
                 ? DEPLOYMENT_TRUST_REFUSAL
@@ -2582,6 +2763,7 @@ public class CertificateServiceImpl
     @Override
     @Transactional
     public void clearKeyAssociations(UUID keyUuid) {
+        certificateRepository.lockByKeyUuids(List.of(keyUuid));
         certificateRepository.clearKeyAssociations(keyUuid);
         certificateRepository.clearAltKeyAssociations(keyUuid);
     }
@@ -2589,6 +2771,7 @@ public class CertificateServiceImpl
     @Override
     @Transactional
     public void bulkClearKeyAssociations(List<UUID> keyUuids) {
+        certificateRepository.lockByKeyUuids(keyUuids);
         certificateRepository.clearKeyAssociationsIn(keyUuids);
         certificateRepository.clearAltKeyAssociationsIn(keyUuids);
     }
@@ -2650,14 +2833,20 @@ public class CertificateServiceImpl
         if (publicKeyFingerprint == null) {
             return;
         }
+        // Only the certificates locked in UUID order: one that matches only once they are locked is left as it is
+        Set<UUID> locked = new HashSet<>(certificateRepository.lockByKeyFingerprint(publicKeyFingerprint));
         for (Certificate certificate : certificateRepository.findByPublicKeyFingerprint(publicKeyFingerprint)) {
-            certificate.setKeyUuid(keyUuid);
-            certificateRepository.save(certificate);
+            if (locked.contains(certificate.getUuid())) {
+                certificate.setKeyUuid(keyUuid);
+                certificateRepository.save(certificate);
+            }
         }
         for (X509CertificateEntity certificate : x509CertificateRepository
                 .findByAltKeyFingerprint(publicKeyFingerprint)) {
-            certificate.setAltKeyUuid(keyUuid);
-            x509CertificateRepository.save(certificate);
+            if (locked.contains(certificate.getUuid())) {
+                certificate.setAltKeyUuid(keyUuid);
+                x509CertificateRepository.save(certificate);
+            }
         }
     }
 
@@ -3242,6 +3431,7 @@ public class CertificateServiceImpl
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.ARCHIVE)
     public void bulkArchiveCertificates(List<SecuredUUID> securedUuids) {
         List<UUID> uuids = securedUuids.stream().map(SecuredUUID::getValue).distinct().toList();
+        certificateRepository.lockInUuidOrder(uuids);
         certificateRepository.archiveCertificates(true, uuids);
         for (UUID uuid : uuids) {
             certificateEventHistoryService
@@ -3254,6 +3444,7 @@ public class CertificateServiceImpl
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.ARCHIVE)
     public void bulkUnarchiveCertificates(List<SecuredUUID> securedUuids) {
         List<UUID> uuids = securedUuids.stream().map(SecuredUUID::getValue).distinct().toList();
+        certificateRepository.lockInUuidOrder(uuids);
         certificateRepository.archiveCertificates(false, uuids);
         for (UUID uuid : uuids) {
             certificateEventHistoryService
@@ -3268,8 +3459,16 @@ public class CertificateServiceImpl
         String escapedOid = oid.replaceAll(regex, "\\\\$1");
         String escapedOldCode = oldCode.replaceAll(regex, "\\\\$1");
 
-        certificateRepository.updateCertificateIssuerDN(escapedOid, newCode, escapedOldCode);
-        certificateRepository.updateCertificateSubjectDN(escapedOid, newCode, escapedOldCode);
+        // Only the certificates locked in UUID order: one that matches only once they are locked is left as it is
+        List<UUID> locked = certificateRepository.lockByDnAttributeOid(escapedOid);
+        if (locked.isEmpty()) {
+            return;
+        }
+        for (int from = 0; from < locked.size(); from += DN_UPDATE_BATCH_SIZE) {
+            List<UUID> batch = locked.subList(from, Math.min(from + DN_UPDATE_BATCH_SIZE, locked.size()));
+            certificateRepository.updateCertificateIssuerDN(escapedOid, newCode, escapedOldCode, batch);
+            certificateRepository.updateCertificateSubjectDN(escapedOid, newCode, escapedOldCode, batch);
+        }
     }
 
     @Override
@@ -3467,41 +3666,66 @@ public class CertificateServiceImpl
 
     public void switchRaProfile(SecuredUUID uuid, SecuredUUID raProfileUuid, List<RequestAttribute> identifyAttributes)
             throws NotFoundException, CertificateOperationException, AttributeException {
+        Optional<RaProfileSwitch> identified = identifyForRaProfileSwitch(uuid, raProfileUuid, identifyAttributes);
+        if (identified.isPresent()) {
+            lockTheDestinationAsIdentified(identified.get());
+            applyRaProfileSwitch(identified.get(), identifyAttributes);
+        }
+    }
+
+    /**
+     * A switch of the RA Profile of a certificate as the authority of the new RA Profile identified it, before anything
+     * is locked.
+     *
+     * @param destinationAttributes the stored attributes of the new RA Profile and its authority as they were before
+     * the authority was called, from {@link RaProfileRepository#findAttributesFingerprint}
+     */
+    private record RaProfileSwitch(Certificate certificate, RaProfile destination, String destinationAttributes,
+            List<MetadataAttribute> identifiedMeta) {
+    }
+
+    /**
+     * Has the authority of the new RA Profile identify the certificate, with no lock held.
+     *
+     * @return empty when the certificate already has the RA Profile
+     */
+    private Optional<RaProfileSwitch> identifyForRaProfileSwitch(SecuredUUID uuid, SecuredUUID raProfileUuid,
+            List<RequestAttribute> identifyAttributes) throws NotFoundException, CertificateOperationException {
         Certificate certificate = getCertificateEntity(uuid);
-        if (certificate.isArchived()) {
-            throw new ValidationException(
-                    "Certificate with UUID %s is archived and its RA Profile cannot be updated.".formatted(uuid));
-        }
-        if (certificate.getState() == CertificateState.PENDING_ISSUE
-                || certificate.getState() == CertificateState.PENDING_REVOKE) {
-            throw new ValidationException(
-                    "Cannot switch RA profile for certificate with a pending operation. Finalize or cancel the pending operation first. Certificate: %s"
-                            .formatted(certificate.toStringShort()));
-        }
+        requireRaProfileSwitchable(certificate, certificate.isArchived(), certificate.getState());
 
         // check if there is change in RA profile compared to current state
         if ((raProfileUuid == null && certificate.getRaProfileUuid() == null)
                 || (raProfileUuid != null && certificate.getRaProfileUuid() != null)
                         && certificate.getRaProfileUuid().toString().equals(raProfileUuid.toString())) {
-            return;
+            return Optional.empty();
         }
+        if (raProfileUuid == null) {
+            return Optional.of(new RaProfileSwitch(certificate, null, null, null));
+        }
+        RaProfile newRaProfile = raProfileRepository
+                .findByUuid(raProfileUuid)
+                .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
+        String destinationAttributes = raProfileRepository.findAttributesFingerprint(newRaProfile.getUuid());
+        List<MetadataAttribute> identifiedMeta = identifyByNewAuthority(certificate, newRaProfile, identifyAttributes);
+        return Optional.of(new RaProfileSwitch(certificate, newRaProfile, destinationAttributes, identifiedMeta));
+    }
 
-        // removing RA profile
-        RaProfile newRaProfile = null;
+    private void applyRaProfileSwitch(RaProfileSwitch identified, List<RequestAttribute> identifyAttributes)
+            throws NotFoundException, CertificateOperationException, AttributeException {
+        Certificate certificate = identified.certificate();
+        RaProfile newRaProfile = identified.destination();
+        List<MetadataAttribute> identifiedMeta = identified.identifiedMeta();
         RaProfile currentRaProfile = certificate.getRaProfile();
-        String newRaProfileName = UNDEFINED_CERTIFICATE_OBJECT_NAME;
+        String newRaProfileName = newRaProfile != null ? newRaProfile.getName() : UNDEFINED_CERTIFICATE_OBJECT_NAME;
         String currentRaProfileName = currentRaProfile != null
                 ? currentRaProfile.getName()
                 : UNDEFINED_CERTIFICATE_OBJECT_NAME;
-        List<MetadataAttribute> identifiedMeta = null;
-        if (raProfileUuid != null) {
-            newRaProfile = raProfileRepository
-                    .findByUuid(raProfileUuid)
-                    .orElseThrow(() -> new NotFoundException(RaProfile.class, raProfileUuid));
-            newRaProfileName = newRaProfile.getName();
-            identifiedMeta = identifyByNewAuthority(certificate, newRaProfile, identifyAttributes);
-        }
 
+        lockWithItsRaProfileAsRead(certificate);
+        if (newRaProfile != null) {
+            persistIdentifyAttributes(certificate, newRaProfile, identifyAttributes);
+        }
         certificate.setRaProfile(newRaProfile);
         certificateRepository.save(certificate);
         renewalWindowWriter.onRaProfileChanged(certificate, currentRaProfile);
@@ -3549,6 +3773,63 @@ public class CertificateServiceImpl
         certificateEventHistoryService
                 .addEventHistory(certificate.getUuid(), CertificateEvent.UPDATE_RA_PROFILE,
                         CertificateEventStatus.SUCCESS, currentRaProfileName + " -> " + newRaProfileName, "");
+    }
+
+    /**
+     * Locks the certificate before the switch writes anything of it, after the authority of the new RA Profile
+     * identified it, as a deletion of an RA Profile locks its certificates before their attributes and renewal state.
+     * Its trust row, if any, is locked first, as a trust change locks it before the certificate. The switch is checked
+     * again as the certificate stands: a change of its RA Profile committed since it was read is not overwritten, and
+     * the switch is refused and can be tried again.
+     */
+    private void lockWithItsRaProfileAsRead(Certificate certificate) throws NotFoundException {
+        trustedCertificateRepository.lockByCertificateUuid(certificate.getUuid());
+        if (certificateRepository.lockInUuidOrder(List.of(certificate.getUuid())).isEmpty()) {
+            throw new NotFoundException(Certificate.class, certificate.getSecuredUuid());
+        }
+        CertificateRepository.RaProfileSwitchState committed = certificateRepository
+                .findRaProfileSwitchState(certificate.getUuid())
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificate.getSecuredUuid()));
+        requireRaProfileSwitchable(certificate, committed.getArchived(), committed.getState());
+        if (!Objects.equals(committed.getRaProfileUuid(), certificate.getRaProfileUuid())) {
+            throw new ValidationException("The RA Profile of certificate %s was changed meanwhile. Try again."
+                    .formatted(certificate.getUuid()));
+        }
+    }
+
+    /**
+     * Holds the RA Profile the certificate moves to against changes while the switch writes, and refuses the switch
+     * when its authority, or the attributes of either, changed since the authority identified the certificate: the
+     * identification would then answer for settings the RA Profile no longer has.
+     */
+    private void lockTheDestinationAsIdentified(RaProfileSwitch identified) {
+        RaProfile newRaProfile = identified.destination();
+        if (newRaProfile == null) {
+            return;
+        }
+        if (raProfileRepository
+                .lockSharedWithAuthority(newRaProfile.getUuid(), newRaProfile.getAuthorityInstanceReferenceUuid())
+                .isEmpty()
+                || !Objects
+                        .equals(identified.destinationAttributes(),
+                                raProfileRepository.findAttributesFingerprint(newRaProfile.getUuid()))) {
+            throw new ValidationException(
+                    "RA Profile %s was deleted or changed meanwhile. Try again.".formatted(newRaProfile.getName()));
+        }
+        // Its renewal settings may have changed while the authority identified the certificate
+        entityManager.refresh(newRaProfile);
+    }
+
+    private static void requireRaProfileSwitchable(Certificate certificate, boolean archived, CertificateState state) {
+        if (archived) {
+            throw new ValidationException("Certificate with UUID %s is archived and its RA Profile cannot be updated."
+                    .formatted(certificate.getUuid()));
+        }
+        if (state == CertificateState.PENDING_ISSUE || state == CertificateState.PENDING_REVOKE) {
+            throw new ValidationException(
+                    "Cannot switch RA profile for certificate with a pending operation. Finalize or cancel the pending operation first. Certificate: %s"
+                            .formatted(certificate.toStringShort()));
+        }
     }
 
     /**
@@ -3639,6 +3920,11 @@ public class CertificateServiceImpl
                     .format("Cannot switch RA profile for certificate. Authority of RA profile %s uses a connector interface version this platform does not support. Certificate: %s",
                             newRaProfile.getName(), certificate.toStringShort()));
         }
+        return identifiedMeta;
+    }
+
+    private void persistIdentifyAttributes(Certificate certificate, RaProfile newRaProfile,
+            List<RequestAttribute> identifyAttributes) throws CertificateOperationException {
         // Persist only after the authority accepted the identification: the adapter takes the values as a
         // parameter, so nothing needs the write earlier, a rejected identification leaves no write behind, and no
         // row lock is held across the connector round trips. The write replaces this (certificate, connector)
@@ -3660,7 +3946,6 @@ public class CertificateServiceImpl
                     .format("Cannot switch RA profile for certificate. Failed to persist identify attributes: %s. Certificate: %s",
                             e.getMessage(), certificate.toStringShort()));
         }
-        return identifiedMeta;
     }
 
     /**
@@ -3693,11 +3978,13 @@ public class CertificateServiceImpl
 
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.UPDATE)
     public void updateCertificateGroups(SecuredUUID uuid, Set<UUID> groupUuids) throws NotFoundException {
-        Certificate certificate = getCertificateEntityWithAssociations(uuid);
+        updateCertificateGroups(getCertificateEntityWithAssociations(uuid), groupUuids);
+    }
 
+    private void updateCertificateGroups(Certificate certificate, Set<UUID> groupUuids) throws NotFoundException {
         if (certificate.isArchived()) {
-            throw new ValidationException(
-                    "Certificate with UUID %s is archived and its groups cannot be updated.".formatted(uuid));
+            throw new ValidationException("Certificate with UUID %s is archived and its groups cannot be updated."
+                    .formatted(certificate.getUuid()));
         }
 
         if (groupUuids == null) {
@@ -3726,11 +4013,13 @@ public class CertificateServiceImpl
 
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.UPDATE)
     public void updateOwner(SecuredUUID uuid, String ownerUuid) throws NotFoundException {
-        Certificate certificate = getCertificateEntityWithAssociations(uuid);
+        updateOwner(getCertificateEntityWithAssociations(uuid), ownerUuid);
+    }
 
+    private void updateOwner(Certificate certificate, String ownerUuid) throws NotFoundException {
         if (certificate.isArchived()) {
-            throw new ValidationException(
-                    "Certificate with UUID %s is archived and its owner cannot be updated.".formatted(uuid));
+            throw new ValidationException("Certificate with UUID %s is archived and its owner cannot be updated."
+                    .formatted(certificate.getUuid()));
         }
 
         // if there is no change, do not update and save request to Auth service
@@ -3751,7 +4040,7 @@ public class CertificateServiceImpl
         }
         certificateRepository.save(certificate);
         NameAndUuidDto newOwner = objectAssociationService
-                .setOwner(Resource.CERTIFICATE, uuid.getValue(), newOwnerUuid);
+                .setOwner(Resource.CERTIFICATE, certificate.getUuid(), newOwnerUuid);
         if (newOwner != null) {
             newOwnerName = newOwner.getName();
         }

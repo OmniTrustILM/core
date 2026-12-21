@@ -9,6 +9,7 @@ import com.otilm.core.aop.CertificateRepositoryCacheEvictionAspect;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.repository.custom.CustomCertificateRepository;
+import jakarta.persistence.QueryHint;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.Date;
@@ -20,6 +21,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -489,11 +491,11 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                          '\\1' || :newCode || '\\3',
                          'g'
                      )
-                WHERE subject_dn_normalized ~ ('(^|, )' || :oid || '=');
+                WHERE subject_dn_normalized ~ ('(^|, )' || :oid || '=') AND uuid IN (:uuids);
             """, nativeQuery = true)
     @Modifying
     void updateCertificateSubjectDN(@Param("oid") String oid, @Param("newCode") String newCode,
-            @Param("oldCode") String oldCode);
+            @Param("oldCode") String oldCode, @Param("uuids") Collection<UUID> uuids);
 
     /**
      * Fetches the UUIDs of an entire certificate ancestor chain in a single recursive CTE query, starting from the
@@ -631,11 +633,11 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
                         '\\1' || :newCode || '\\3',
                         'g'
                     )
-                WHERE issuer_dn_normalized ~ ('(^|, )' || :oid || '=');
+                WHERE issuer_dn_normalized ~ ('(^|, )' || :oid || '=') AND uuid IN (:uuids);
             """, nativeQuery = true)
     @Modifying
     void updateCertificateIssuerDN(@Param("oid") String oid, @Param("newCode") String newCode,
-            @Param("oldCode") String oldCode);
+            @Param("oldCode") String oldCode, @Param("uuids") Collection<UUID> uuids);
 
     /**
      * Populates almost all of the {@link CertificateDto} properties for the page of certificates the uuid list names.
@@ -704,4 +706,66 @@ public interface CertificateRepository extends CertificateBaseRepository<Certifi
     @Query("UPDATE #{#entityName} c SET c.signatureAlgorithm = :signatureAlgorithm, c.updated = CURRENT_TIMESTAMP "
             + "WHERE c.uuid = :uuid")
     void updateSignatureAlgorithm(@Param("uuid") UUID uuid, @Param("signatureAlgorithm") String signatureAlgorithm);
+
+    /**
+     * Locks the certificates of the RA Profiles about to be deleted, in UUID order. A certificate moved away while the
+     * lock waits is left out, so the deletion does not overwrite the move.
+     */
+    @Query(value = "SELECT uuid FROM {h-schema}certificate WHERE ra_profile_uuid IN (:raProfileUuids) ORDER BY uuid FOR NO KEY UPDATE",
+            nativeQuery = true)
+    List<UUID> lockByRaProfileUuids(@Param("raProfileUuids") Collection<UUID> raProfileUuids);
+
+    /**
+     * Locks the certificates in UUID order before a statement that writes them all, as every bulk writer of them does.
+     */
+    @Query(value = "SELECT uuid FROM {h-schema}certificate WHERE uuid IN (:uuids) ORDER BY uuid FOR NO KEY UPDATE",
+            nativeQuery = true)
+    List<UUID> lockInUuidOrder(@Param("uuids") Collection<UUID> uuids);
+
+    /**
+     * Locks the certificates as {@link #lockInUuidOrder} does, for their deletion: {@code FOR UPDATE} also waits for a
+     * row that refers to one through a foreign key, such as a trust row being added, which the delete would otherwise
+     * wait for while holding the certificate.
+     */
+    @Query(value = "SELECT uuid FROM {h-schema}certificate WHERE uuid IN (:uuids) ORDER BY uuid FOR UPDATE",
+            nativeQuery = true)
+    List<UUID> lockForDeletionInUuidOrder(@Param("uuids") Collection<UUID> uuids);
+
+    /**
+     * Locks the certificate as a reference to it from another row would. A writer that is about to refer to it takes
+     * this before it writes the referring row, so it waits for a deletion of the certificate instead of holding that
+     * row while the deletion waits to clear it. It flushes nothing, so a writer may take it once its own entity is
+     * changed but not yet written.
+     */
+    @QueryHints(@QueryHint(name = "org.hibernate.flushMode", value = "MANUAL"))
+    @Query(value = "SELECT uuid FROM {h-schema}certificate WHERE uuid = :uuid FOR KEY SHARE", nativeQuery = true)
+    List<UUID> lockAsReferenced(@Param("uuid") UUID uuid);
+
+    /**
+     * Locks the certificates bound to the keys, as key or alternative key, in UUID order before their associations are
+     * cleared, which takes two statements that would otherwise lock them in two different orders.
+     */
+    @Query(value = "SELECT uuid FROM {h-schema}certificate WHERE key_uuid IN (:keyUuids) OR alt_key_uuid IN (:keyUuids) ORDER BY uuid FOR NO KEY UPDATE",
+            nativeQuery = true)
+    List<UUID> lockByKeyUuids(@Param("keyUuids") Collection<UUID> keyUuids);
+
+    /** What decides whether the RA Profile of a certificate may be switched, as committed. */
+    interface RaProfileSwitchState {
+        UUID getRaProfileUuid();
+
+        Boolean getArchived();
+
+        CertificateState getState();
+    }
+
+    @Query("SELECT c.raProfileUuid AS raProfileUuid, c.archived AS archived, c.state AS state FROM Certificate c WHERE c.uuid = :uuid")
+    Optional<RaProfileSwitchState> findRaProfileSwitchState(@Param("uuid") UUID uuid);
+
+    @Query(value = "SELECT uuid FROM {h-schema}certificate WHERE public_key_fingerprint = :fingerprint OR alt_key_fingerprint = :fingerprint ORDER BY uuid FOR NO KEY UPDATE",
+            nativeQuery = true)
+    List<UUID> lockByKeyFingerprint(@Param("fingerprint") String fingerprint);
+
+    @Query(value = "SELECT uuid FROM {h-schema}certificate WHERE issuer_dn_normalized ~ ('(^|, )' || :oid || '=') OR subject_dn_normalized ~ ('(^|, )' || :oid || '=') ORDER BY uuid FOR NO KEY UPDATE",
+            nativeQuery = true)
+    List<UUID> lockByDnAttributeOid(@Param("oid") String oid);
 }

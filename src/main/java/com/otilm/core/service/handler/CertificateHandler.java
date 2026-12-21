@@ -16,6 +16,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.Discovery;
 import com.otilm.core.dao.entity.DiscoveryCertificate;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.DiscoveryCertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.events.handlers.discovery.DiscoveryFailureReason;
@@ -55,6 +56,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 @Service
 public class CertificateHandler {
@@ -73,10 +75,16 @@ public class CertificateHandler {
     private CryptographicKeyInternalService cryptographicKeyService;
 
     private CertificateRepository certificateRepository;
+    private CryptographicKeyRepository cryptographicKeyRepository;
     private X509CertificateRepository x509CertificateRepository;
     private DiscoveryCertificateRepository discoveryCertificateRepository;
     private DiscoveryWriter discoveryWriter;
     private TransactionHandler transactionHandler;
+
+    @Autowired
+    public void setCryptographicKeyRepository(CryptographicKeyRepository cryptographicKeyRepository) {
+        this.cryptographicKeyRepository = cryptographicKeyRepository;
+    }
 
     @Autowired
     public void setDiscoveryWriter(DiscoveryWriter discoveryWriter) {
@@ -294,6 +302,11 @@ public class CertificateHandler {
         if (keyUuid == null) {
             return false;
         }
+        if (!lockKeyThenCertificates(keyUuid, certificateUuids)) {
+            // Nothing is left to bind, so the key created for it is not kept
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return false;
+        }
         certificateRepository.setKeyUuid(keyUuid, certificateUuids);
         return true;
     }
@@ -310,7 +323,35 @@ public class CertificateHandler {
         if (keyUuid == null) {
             return false;
         }
+        if (!lockKeyThenCertificates(keyUuid, certificateUuids)) {
+            // Nothing is left to bind, so the key created for it is not kept
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return false;
+        }
         x509CertificateRepository.setAltKeyUuidAndHybridCertificate(keyUuid, certificateUuids);
+        return true;
+    }
+
+    /**
+     * Locks the key, then the certificates in UUID order, before the statement that binds them to it: a deletion of the
+     * key locks the key before the certificates bound to it, and other writers of several certificates lock them in
+     * UUID order.
+     *
+     * @return false when the key or all the certificates were deleted meanwhile, so nothing can be bound
+     */
+    private boolean lockKeyThenCertificates(UUID keyUuid, List<UUID> certificateUuids) {
+        if (cryptographicKeyRepository.lockSharedByUuid(keyUuid).isEmpty()) {
+            logger
+                    .warn("Key {} was deleted before discovered certificates {} could be bound to it", keyUuid,
+                            certificateUuids);
+            return false;
+        }
+        if (certificateRepository.lockInUuidOrder(certificateUuids).isEmpty()) {
+            logger
+                    .warn("Discovered certificates {} were deleted before key {} could be bound to them",
+                            certificateUuids, keyUuid);
+            return false;
+        }
         return true;
     }
 

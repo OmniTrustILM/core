@@ -12,6 +12,7 @@ import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.attribute.custom.CustomAttributeCreateRequestDto;
 import com.otilm.api.model.client.certificate.CertificateResponseDto;
 import com.otilm.api.model.client.certificate.CertificateSearchRequestDto;
+import com.otilm.api.model.client.certificate.CertificateUpdateObjectsDto;
 import com.otilm.api.model.client.certificate.MultipleCertificateObjectUpdateDto;
 import com.otilm.api.model.client.certificate.RemoveCertificateDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
@@ -179,6 +180,7 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateTestData;
 import com.otilm.core.util.CertificateTestUtil;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.LockContention;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
 import com.otilm.core.util.PkiFixtures;
@@ -218,7 +220,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -246,7 +252,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.concurrent.DelegatingSecurityContextCallable;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -303,6 +312,12 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateRepository certificateRepository;
+
+    @Autowired
+    private LockContention lockContention;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private InventoryIssuerPathFinder issuerPathFinder;
@@ -3321,6 +3336,24 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void leavesTheTrustAsItWas_whenAGroupOfTheSameRequestIsMissing() {
+            // given
+            var missingGroup = UUID.randomUUID().toString();
+            var request = aCertificateUpdateObjectsRequest()
+                    .withGroupUuids(List.of(missingGroup))
+                    .withTrustedCa(true)
+                    .build();
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable update = () -> certificateService.updateCertificateObjects(uuid, request);
+
+            // then
+            assertThatThrownBy(update).isInstanceOf(NotFoundException.class);
+            assertThat(trustedCertificateRepository.findByCertificateUuid(certificate.getUuid())).isEmpty();
+        }
+
+        @Test
         void recordsOneTrustChange_whenTrustedCaIsSetTwice() throws Exception {
             // given
             turnOnAuditLogs();
@@ -3374,6 +3407,271 @@ class CertificateServiceITest extends BaseSpringBootTest {
             // then
             assertThat(certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getRaProfile())
                     .isEqualTo(raProfile);
+        }
+
+        @Test
+        void writesNoIdentifyAttributes_beforeTheCertificateIsLocked() throws Exception {
+            // given
+            stubAuthorityIdentify();
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            var request = aCertificateUpdateObjectsRequest().withRaProfileUuid(raProfile.getUuid().toString()).build();
+            Runnable lockTheCertificate = () -> jdbcTemplate
+                    .queryForList("SELECT uuid FROM certificate WHERE uuid = ? FOR UPDATE", certificate.getUuid());
+            AtomicLong attributeWritesWhileWaiting = new AtomicLong(-1);
+            Runnable countAttributeWrites = () -> attributeWritesWhileWaiting.set(jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+                     WHERE c.relname = 'attribute_content_2_object' AND l.mode = 'RowExclusiveLock'
+                       AND l.pid <> pg_backend_pid()
+                    """, Long.class));
+
+            // when
+            Future<Object> switched = lockContention
+                    .callBlockedBy(lockTheCertificate, updateAsTheCaller(certificateSecuredUuid, request),
+                            countAttributeWrites);
+            switched.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThat(attributeWritesWhileWaiting.get()).isZero();
+        }
+
+        @Test
+        void appliesTheRenewalPolicyOfTheRaProfileAsLocked_whenItChangesWhileTheSwitchWaits() throws Exception {
+            // given
+            stubAuthorityIdentify();
+            certificate.setState(CertificateState.ISSUED);
+            certificate.setNotBefore(Date.from(Instant.now().minus(1, ChronoUnit.DAYS)));
+            certificate.setNotAfter(Date.from(Instant.now().plus(9, ChronoUnit.DAYS)));
+            certificateRepository.save(certificate);
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            var request = aCertificateUpdateObjectsRequest().withRaProfileUuid(raProfile.getUuid().toString()).build();
+            Runnable enableItsRenewalWindow = () -> jdbcTemplate
+                    .update("UPDATE ra_profile SET renewal_window_enabled = true WHERE uuid = ?", raProfile.getUuid());
+
+            // when
+            Future<Object> switched = lockContention
+                    .callBlockedBy(enableItsRenewalWindow, updateAsTheCaller(certificateSecuredUuid, request));
+
+            // then
+            switched.get(30, TimeUnit.SECONDS);
+            assertThat(jdbcTemplate
+                    .queryForList(
+                            "SELECT window_start FROM certificate_renewal_info WHERE certificate_uuid = ? AND window_start IS NOT NULL",
+                            certificate.getUuid()))
+                    .hasSize(1);
+        }
+
+        @Test
+        void refusesTheSwitch_whenTheAuthorityOfTheRaProfileChangesWhileTheSwitchWaits() {
+            // given
+            stubAuthorityIdentify();
+            UUID raProfileBeforeTheSwitch = certificate.getRaProfileUuid();
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            var request = aCertificateUpdateObjectsRequest().withRaProfileUuid(raProfile.getUuid().toString()).build();
+            Runnable removeItsAuthority = () -> jdbcTemplate
+                    .update("UPDATE ra_profile SET authority_instance_ref_uuid = NULL WHERE uuid = ?",
+                            raProfile.getUuid());
+            Callable<Object> switchRaProfile = updateAsTheCaller(certificateSecuredUuid, request);
+
+            // when
+            Future<Object> switched = lockContention.callBlockedBy(removeItsAuthority, switchRaProfile);
+            ThrowingCallable awaitTheSwitch = () -> switched.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThatThrownBy(awaitTheSwitch).rootCause().isInstanceOf(ValidationException.class);
+            assertThat(certificateRepository.findRaProfileUuidByUuid(certificate.getUuid()))
+                    .isEqualTo(Optional.ofNullable(raProfileBeforeTheSwitch));
+        }
+
+        @Test
+        void locksTheTrustRowBeforeTheCertificate_whenSwitchingRaProfile() throws Exception {
+            // given
+            stubAuthorityIdentify();
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            var request = aCertificateUpdateObjectsRequest().withRaProfileUuid(raProfile.getUuid().toString()).build();
+            UUID trustUuid = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO trusted_certificate (uuid, certificate_uuid, validation, platform,
+                                                     platform_removal_pending, created_at, updated_at)
+                    VALUES (?, ?, true, false, false, now(), now())
+                    """, trustUuid, certificate.getUuid());
+            Runnable lockTheTrustRow = () -> jdbcTemplate
+                    .queryForList("SELECT uuid FROM trusted_certificate WHERE uuid = ? FOR UPDATE", trustUuid);
+            Runnable lockTheCertificateWithoutWaiting = () -> jdbcTemplate
+                    .queryForList("SELECT uuid FROM certificate WHERE uuid = ? FOR UPDATE NOWAIT",
+                            certificate.getUuid());
+
+            // when
+            Future<Object> switched = lockContention
+                    .callBlockedBy(lockTheTrustRow, updateAsTheCaller(certificateSecuredUuid, request),
+                            lockTheCertificateWithoutWaiting);
+            switched.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThat(certificateRepository.findRaProfileUuidByUuid(certificate.getUuid()))
+                    .contains(raProfile.getUuid());
+        }
+
+        @Test
+        void looksTheOwnerUp_beforeTheSwitchLocksTheCertificate() throws Exception {
+            // given
+            stubAuthorityIdentify();
+            WireMockServer userManagement = mockUpdateUser();
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            var request = aCertificateUpdateObjectsRequest()
+                    .withRaProfileUuid(raProfile.getUuid().toString())
+                    .withOwnerUuid(UUID.randomUUID().toString())
+                    .build();
+            Runnable lockTheCertificate = () -> jdbcTemplate
+                    .queryForList("SELECT uuid FROM certificate WHERE uuid = ? FOR UPDATE", certificate.getUuid());
+            AtomicInteger lookupsWhileWaiting = new AtomicInteger(-1);
+            Runnable countLookups = () -> lookupsWhileWaiting
+                    .set(userManagement
+                            .findAll(WireMock.getRequestedFor(WireMock.urlPathMatching("/auth/users/[^/]+")))
+                            .size());
+
+            // when
+            Future<Object> updated = lockContention
+                    .callBlockedBy(lockTheCertificate, updateAsTheCaller(certificateSecuredUuid, request),
+                            countLookups);
+            updated.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThat(lookupsWhileWaiting.get()).isEqualTo(1);
+        }
+
+        @Test
+        void waitsForAFirstTrustRowBeingAdded_whenTheSwitchAlsoTrustsTheCertificate() throws Exception {
+            // given
+            stubAuthorityIdentify();
+            makeTheCertificateACaValidFor(Duration.ofDays(365));
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            var request = aCertificateUpdateObjectsRequest()
+                    .withRaProfileUuid(raProfile.getUuid().toString())
+                    .withTrustedCa(true)
+                    .build();
+            Runnable addTheFirstTrustRow = () -> {
+                // the advisory lock TrustedCertificateWriter.insert takes before the row
+                jdbcTemplate
+                        .queryForList("SELECT pg_advisory_xact_lock(hashtext(?))",
+                                "trusted-certificate-first-row:" + certificate.getUuid());
+                jdbcTemplate.update("""
+                        INSERT INTO trusted_certificate (uuid, certificate_uuid, validation, platform,
+                                                         platform_removal_pending, created_at, updated_at)
+                        VALUES (?, ?, true, false, false, now(), now())
+                        """, UUID.randomUUID(), certificate.getUuid());
+            };
+            Runnable flagTheCertificate = () -> jdbcTemplate
+                    .update("UPDATE certificate SET trusted_ca = true WHERE uuid = ?", certificate.getUuid());
+
+            // when
+            Future<Object> updated = lockContention
+                    .callBlockedBy(addTheFirstTrustRow, updateAsTheCaller(certificateSecuredUuid, request),
+                            flagTheCertificate);
+            updated.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThat(certificateRepository.findRaProfileUuidByUuid(certificate.getUuid()))
+                    .contains(raProfile.getUuid());
+        }
+
+        @Test
+        void waitsForAFirstTrustRowBeingAdded_beforeItChangesTheOwner() throws Exception {
+            // given
+            makeTheCertificateACaValidFor(Duration.ofDays(365));
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            var request = aCertificateUpdateObjectsRequest().withOwnerUuid("").withTrustedCa(true).build();
+            Runnable takeTheFirstTrustRowLock = () -> jdbcTemplate
+                    .queryForList("SELECT pg_advisory_xact_lock(hashtext(?))",
+                            "trusted-certificate-first-row:" + certificate.getUuid());
+            Runnable renameTheOwner = () -> jdbcTemplate
+                    .update("UPDATE owner_association SET owner_username = 'renamed' WHERE object_uuid = ?",
+                            certificate.getUuid());
+
+            // when
+            Future<Object> updated = lockContention
+                    .callBlockedBy(takeTheFirstTrustRowLock, updateAsTheCaller(certificateSecuredUuid, request),
+                            renameTheOwner);
+            updated.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThat(associationService.getOwner(Resource.CERTIFICATE, certificate.getUuid())).isNull();
+        }
+
+        @Test
+        void checksAccessUnderTheNewRaProfile_beforeTheSwitchLocksTheCertificate() throws Exception {
+            // given
+            stubAuthorityIdentify();
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            String newRaProfileUuid = raProfile.getUuid().toString();
+            var request = aCertificateUpdateObjectsRequest()
+                    .withRaProfileUuid(newRaProfileUuid)
+                    .withGroupUuids(List.of())
+                    .build();
+            AtomicLong checksWhileWaiting = new AtomicLong(-1);
+            Runnable countChecks = () -> checksWhileWaiting
+                    .set(Mockito
+                            .mockingDetails(opaClient)
+                            .getInvocations()
+                            .stream()
+                            .filter(call -> Arrays.toString(call.getArguments()).contains(newRaProfileUuid))
+                            .count());
+
+            // when
+            Future<Object> updated = lockContention
+                    .callBlockedBy(lockTheCertificateRow(), updateAsTheCaller(certificateSecuredUuid, request),
+                            countChecks);
+            updated.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThat(checksWhileWaiting.get()).isPositive();
+        }
+
+        @Test
+        void refusesTheSwitch_whenTheAttributesOfTheRaProfileChangeWhileTheSwitchWaits() throws Exception {
+            // given
+            stubAuthorityIdentify();
+            attributeEngine.updateDataAttributeDefinitions(null, null, CsrAttributes.csrAttributesAsDataAttributesV3());
+            UUID raProfileBeforeTheSwitch = certificate.getRaProfileUuid();
+            SecuredUUID certificateSecuredUuid = certificate.getSecuredUuid();
+            var request = aCertificateUpdateObjectsRequest().withRaProfileUuid(raProfile.getUuid().toString()).build();
+            Runnable editItsAttributes = () -> {
+                jdbcTemplate.update("UPDATE ra_profile SET description = 'edited' WHERE uuid = ?", raProfile.getUuid());
+                storeCommonNameAttribute(Resource.RA_PROFILE, raProfile.getUuid());
+            };
+
+            // when
+            Future<Object> switched = lockContention
+                    .callBlockedBy(editItsAttributes, updateAsTheCaller(certificateSecuredUuid, request));
+            ThrowingCallable awaitTheSwitch = () -> switched.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThatThrownBy(awaitTheSwitch).rootCause().isInstanceOf(ValidationException.class);
+            assertThat(certificateRepository.findRaProfileUuidByUuid(certificate.getUuid()))
+                    .isEqualTo(Optional.ofNullable(raProfileBeforeTheSwitch));
+        }
+
+        @Test
+        void switchesTheRaProfile_beforeTheGroupsChangeInBulk() throws Exception {
+            // given
+            stubAuthorityIdentify();
+            MultipleCertificateObjectUpdateDto request = new MultipleCertificateObjectUpdateDto();
+            request.setCertificateUuids(List.of(certificate.getUuid().toString()));
+            request.setRaProfileUuid(raProfile.getUuid().toString());
+            request.setGroupUuids(List.of(group.getUuid().toString()));
+            Callable<Object> updateInBulk = DelegatingSecurityContextCallable.create(() -> {
+                certificateService.bulkUpdateCertificatesObjects(SecurityFilter.create(), request);
+                return null;
+            }, SecurityContextHolder.getContext());
+            AtomicLong groupWritesWhileWaiting = new AtomicLong(-1);
+            Runnable countGroupWrites = () -> groupWritesWhileWaiting.set(rowWritesOfOthers("group_association"));
+
+            // when
+            Future<Object> updated = lockContention
+                    .callBlockedBy(lockTheCertificateRow(), updateInBulk, countGroupWrites);
+            updated.get(30, TimeUnit.SECONDS);
+
+            // then
+            assertThat(groupWritesWhileWaiting.get()).isZero();
         }
 
         @Test
@@ -5141,6 +5439,41 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     private @NonNull RequestAttributeV3 getAttribute() throws AlreadyExistException, AttributeException {
         return getRequestAttribute();
+    }
+
+    private Callable<Object> updateAsTheCaller(SecuredUUID certificateUuid, CertificateUpdateObjectsDto request) {
+        return DelegatingSecurityContextCallable.create(() -> {
+            certificateService.updateCertificateObjects(certificateUuid, request);
+            return null;
+        }, SecurityContextHolder.getContext());
+    }
+
+    private Runnable lockTheCertificateRow() {
+        return () -> jdbcTemplate
+                .queryForList("SELECT uuid FROM certificate WHERE uuid = ? FOR UPDATE", certificate.getUuid());
+    }
+
+    /** Counts the other sessions that have written rows of the table in their open transaction. */
+    private long rowWritesOfOthers(String table) {
+        return jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+                 WHERE c.relname = ? AND l.mode = 'RowExclusiveLock' AND l.pid <> pg_backend_pid()
+                """, Long.class, table);
+    }
+
+    private void storeCommonNameAttribute(Resource resource, UUID objectUuid) {
+        RequestAttributeV3 commonNameAttr = new RequestAttributeV3();
+        commonNameAttr.setUuid(UUID.fromString(CsrAttributes.COMMON_NAME_UUID));
+        commonNameAttr.setName(CsrAttributes.COMMON_NAME_ATTRIBUTE_NAME);
+        commonNameAttr.setContentType(AttributeContentType.STRING);
+        commonNameAttr.setContent(List.of(new StringAttributeContentV3("edited.com", "edited.com")));
+        try {
+            attributeEngine
+                    .updateObjectDataAttributesContent(ObjectAttributeContentInfo.builder(resource, objectUuid).build(),
+                            List.of(commonNameAttr));
+        } catch (AttributeException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void stubAuthorityIdentify() {

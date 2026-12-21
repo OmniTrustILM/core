@@ -2,13 +2,20 @@ package com.otilm.core.integration.service.acme;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.api.exception.AcmeProblemDocumentException;
+import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.core.acme.Account;
 import com.otilm.api.model.core.acme.AccountStatus;
 import com.otilm.api.model.core.acme.Problem;
+import com.otilm.core.dao.entity.AuthorityInstanceReference;
+import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.repository.AcmeProfileRepository;
+import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
+import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
 import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
@@ -24,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -38,6 +46,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 
+import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -63,6 +72,10 @@ class AcmeNewAccountRaProfileITest extends BaseSpringBootTest {
     private AcmeNonceRepository acmeNonceRepository;
     @Autowired
     private RaProfileRepository raProfileRepository;
+    @Autowired
+    private ConnectorRepository connectorRepository;
+    @Autowired
+    private AuthorityInstanceReferenceRepository authorityInstanceReferenceRepository;
     @Autowired
     private LockContention lockContention;
     @Autowired
@@ -181,6 +194,73 @@ class AcmeNewAccountRaProfileITest extends BaseSpringBootTest {
         // then
         assertRefusedAsMalformed(awaitCreation);
         assertThat(acmeAccountRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    void refusesTheAccount_whenTheRaProfileOfTheUrlIsDeletedWhileTheAccountIsCreated() {
+        // given
+        Runnable deleteUrlRaProfileAsADeletionDoes = () -> {
+            jdbcTemplate
+                    .queryForList("SELECT uuid FROM ra_profile WHERE uuid = ? FOR NO KEY UPDATE",
+                            urlRaProfile.getUuid());
+            jdbcTemplate.update("DELETE FROM ra_profile WHERE uuid = ?", urlRaProfile.getUuid());
+        };
+
+        // when
+        Future<ResponseEntity<Account>> created = lockContention
+                .callBlockedBy(deleteUrlRaProfileAsADeletionDoes,
+                        callAsAdministrator(this::newAccountThroughRaProfileUrl));
+        ThrowingCallable awaitCreation = () -> created.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertRefusedAsMalformed(awaitCreation);
+        assertThat(acmeAccountRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    void refusesTheSwitch_whenTheNewDefaultRaProfileIsDeletedWhileTheSwitchWaits() {
+        // given
+        Runnable deleteTheNewDefaultAsADeletionDoes = () -> {
+            jdbcTemplate
+                    .queryForList("SELECT uuid FROM ra_profile WHERE uuid = ? FOR NO KEY UPDATE",
+                            switchedToRaProfile.getUuid());
+            jdbcTemplate.update("DELETE FROM ra_profile WHERE uuid = ?", switchedToRaProfile.getUuid());
+        };
+        Callable<Object> switchTheDefault = Executors
+                .callable(asAdministrator(() -> switchDefaultRaProfileTo(switchedToRaProfile)));
+
+        // when
+        Future<Object> switched = lockContention.callBlockedBy(deleteTheNewDefaultAsADeletionDoes, switchTheDefault);
+        ThrowingCallable awaitTheSwitch = () -> switched.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThatThrownBy(awaitTheSwitch).rootCause().isInstanceOf(NotFoundException.class);
+        assertThat(acmeProfileRepository.findByUuid(acmeProfile.getSecuredUuid()).orElseThrow().getRaProfileUuid())
+                .isEqualTo(defaultRaProfile.getUuid());
+    }
+
+    @Test
+    void refusesTheSwitch_whenTheAuthorityOfTheNewDefaultChangesWhileTheSwitchWaits() {
+        // given
+        Connector connector = connectorRepository
+                .save(aConnector().withGeneratedUuid().withVersion(ConnectorVersion.V1).build());
+        AuthorityInstanceReference anotherAuthority = new AuthorityInstanceReference();
+        anotherAuthority.setConnectorUuid(connector.getUuid());
+        authorityInstanceReferenceRepository.save(anotherAuthority);
+        Runnable moveItToAnotherAuthority = () -> jdbcTemplate
+                .update("UPDATE ra_profile SET authority_instance_ref_uuid = ? WHERE uuid = ?",
+                        anotherAuthority.getUuid(), switchedToRaProfile.getUuid());
+        Callable<Object> switchTheDefault = Executors
+                .callable(asAdministrator(() -> switchDefaultRaProfileTo(switchedToRaProfile)));
+
+        // when
+        Future<Object> switched = lockContention.callBlockedBy(moveItToAnotherAuthority, switchTheDefault);
+        ThrowingCallable awaitTheSwitch = () -> switched.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThatThrownBy(awaitTheSwitch).rootCause().isInstanceOf(ValidationException.class);
+        assertThat(acmeProfileRepository.findByUuid(acmeProfile.getSecuredUuid()).orElseThrow().getRaProfileUuid())
+                .isEqualTo(defaultRaProfile.getUuid());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
