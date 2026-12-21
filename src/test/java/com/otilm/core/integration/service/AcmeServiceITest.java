@@ -4727,7 +4727,10 @@ class AcmeServiceITest extends BaseSpringBootTest {
     private static Stream<Named<String>> notBeforeValuesThatAreNotTimestampsInRange() {
         return Stream
                 .of(named("text that is not a timestamp", "not-a-date"), named("an empty string", ""),
-                        named("an instant from before the Gregorian calendar", "1500-03-10T12:00:00Z"));
+                        named("an instant from before the Gregorian calendar", "1500-03-10T12:00:00Z"),
+                        named("hour 24 as the end of the day", "2026-11-05T24:00:00Z"),
+                        named("a decimal point without fraction digits", "2026-11-05T10:00:00.Z"),
+                        named("an offset with seconds", "2026-11-05T10:00:00+02:00:30"));
     }
 
     /** A certificate with a key of its own, issued to the fixture's ACME account like the fixture's certificate. */
