@@ -128,6 +128,9 @@ public interface CertificateInternalService extends ResourceExtensionService {
      */
     List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
 
+    /** Returns no issuers unless the inventory has an acceptable path all the way to a root. */
+    List<CertificateDetail> getCompleteIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
+
     /**
      * Hot-path variant for digital signing. Best-effort (no AIA fetch, no DB writes), no authorization — must not be
      * called from REST controllers. Returns an empty list if UUID is unknown or cert has no stored content; the empty
@@ -155,6 +158,15 @@ public interface CertificateInternalService extends ResourceExtensionService {
     SigningCertificate getSigningCertificate(UUID certificateUuid) throws NotFoundException;
 
     void validate(Certificate certificate);
+
+    /**
+     * Validates the certificate now, unless the checks that decide whether scheduled validation validates a certificate
+     * exclude it, as they do when its RA profile disables validation. An excluded certificate keeps its stored status.
+     * No authorization check. Call it outside a transaction: validation may query OCSP responders and fetch CRLs.
+     *
+     * @throws NotFoundException if no certificate exists for the UUID
+     */
+    void validateIfEnabled(UUID certificateUuid) throws NotFoundException;
 
     /**
      * Creates the Certificate entity

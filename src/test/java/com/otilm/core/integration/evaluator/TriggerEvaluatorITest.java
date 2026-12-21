@@ -58,6 +58,7 @@ import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateLocation;
 import com.otilm.core.dao.entity.CertificateProtocolAssociation;
 import com.otilm.core.dao.entity.CertificateRelation;
+import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.Comment;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.CryptographicKey;
@@ -69,6 +70,7 @@ import com.otilm.core.dao.entity.Location;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
+import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.entity.workflows.Action;
 import com.otilm.core.dao.entity.workflows.ConditionItem;
@@ -139,6 +141,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateRequestEntityBuilder.aCertificateRequest;
+import static com.otilm.core.util.builders.CryptographicKeyItemBuilder.aKeyItem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -203,6 +207,9 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateTriggerEvaluator certificateTriggerEvaluator;
+
+    @Autowired
+    private TriggerEvaluator<CertificateRequestEntity> certificateRequestTriggerEvaluator;
 
     @Autowired
     private NotificationProfileExternalService notificationProfileService;
@@ -456,6 +463,25 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
 
         // then
         assertThatThrownBy(evaluateCondition).isInstanceOf(RuleException.class);
+    }
+
+    @Test
+    void refusesAFieldComparedWithAnExpectedValue_whenTheEvaluatorHasNoAnswerOfItsOwnForIt() {
+        // given — the base evaluator reads a field's value and cannot know what its expected value stands for
+        CryptographicKeyItem keyItem = aKeyItem().build();
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.PRIVATE_KEY.name());
+        condition.setOperator(FilterConditionOperator.EQUALS);
+        condition.setValue(true);
+
+        // when
+        ThrowingCallable evaluateCondition = () -> cryptographicKeyTriggerEvaluator
+                .evaluateConditionItem(condition, keyItem, Resource.CRYPTOGRAPHIC_KEY);
+
+        // then
+        assertThatThrownBy(evaluateCondition)
+                .isInstanceOf(RuleException.class)
+                .hasMessageContaining("cannot be evaluated");
     }
 
     @ParameterizedTest
@@ -841,6 +867,69 @@ class TriggerEvaluatorITest extends BaseSpringBootTest {
         // when
         boolean matches = certificateTriggerEvaluator
                 .evaluateConditionItem(condition, certificate, Resource.CERTIFICATE);
+
+        // then
+        assertThat(matches).isEqualTo(expectedMatch);
+    }
+
+    @ParameterizedTest
+    @MethodSource("keyUsageConditionCases")
+    void evaluatesKeyUsageOfACertificateRequest_whenConditionUsesCodes(FilterConditionOperator operator,
+            List<CertificateKeyUsage> requestedKeyUsages, boolean expectedMatch) throws Exception {
+        // given
+        var presentKeyUsages = EnumSet
+                .of(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.KEY_ENCIPHERMENT,
+                        CertificateKeyUsage.KEY_AGREEMENT);
+        X509CertificateRequestEntity request = aCertificateRequest().build();
+        request.setKeyUsage(BitMaskEnum.convertSetToBitMask(presentKeyUsages));
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.CERT_REQUEST_KEY_USAGE.name());
+        condition.setOperator(operator);
+        condition.setValue(requestedKeyUsages.stream().map(CertificateKeyUsage::getCode).toList());
+
+        // when
+        boolean matches = certificateRequestTriggerEvaluator
+                .evaluateConditionItem(condition, request, Resource.CERTIFICATE_REQUEST);
+
+        // then
+        assertThat(matches).isEqualTo(expectedMatch);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"EMPTY, true", "NOT_EMPTY, false"})
+    void evaluatesEmptiness_whenTheCertificateRequestAsksForNoKeyUsage(FilterConditionOperator operator,
+            boolean expectedMatch) throws Exception {
+        // given
+        var noKeyUsage = 0;
+        X509CertificateRequestEntity request = aCertificateRequest().build();
+        request.setKeyUsage(noKeyUsage);
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.CERT_REQUEST_KEY_USAGE.name());
+        condition.setOperator(operator);
+
+        // when
+        boolean matches = certificateRequestTriggerEvaluator
+                .evaluateConditionItem(condition, request, Resource.CERTIFICATE_REQUEST);
+
+        // then
+        assertThat(matches).isEqualTo(expectedMatch);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"EMPTY, false", "NOT_EMPTY, true"})
+    void evaluatesEmptiness_whenTheCertificateRequestAsksForAKeyUsage(FilterConditionOperator operator,
+            boolean expectedMatch) throws Exception {
+        // given
+        var requestedKeyUsage = CertificateKeyUsage.DIGITAL_SIGNATURE;
+        X509CertificateRequestEntity request = aCertificateRequest().build();
+        request.setKeyUsage(requestedKeyUsage.getBit());
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier(FilterField.CERT_REQUEST_KEY_USAGE.name());
+        condition.setOperator(operator);
+
+        // when
+        boolean matches = certificateRequestTriggerEvaluator
+                .evaluateConditionItem(condition, request, Resource.CERTIFICATE_REQUEST);
 
         // then
         assertThat(matches).isEqualTo(expectedMatch);

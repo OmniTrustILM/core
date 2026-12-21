@@ -1,5 +1,6 @@
 package com.otilm.core.dao.repository;
 
+import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.model.compliance.ComplianceResultDto;
@@ -156,6 +157,8 @@ public interface CryptographicKeyItemRepository extends ComplianceSubjectReposit
     List<CryptographicKeyItem> findByKeyUuidIn(List<UUID> keyUuids);
 
     boolean existsByKeyUuid(UUID keyUuid);
+
+    boolean existsByKeyUuidAndType(UUID keyUuid, KeyType type);
 
     /**
      * Returns the remote key reference UUIDs stored for the specified token instance, regardless of key state.

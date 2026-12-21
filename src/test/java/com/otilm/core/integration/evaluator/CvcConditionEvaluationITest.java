@@ -7,36 +7,26 @@ import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.certificate.type.Validity;
 import com.otilm.core.certificate.type.ValidityPrecision;
 import com.otilm.core.dao.entity.Certificate;
-import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
-import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.entity.workflows.ConditionItem;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.evaluator.CertificateTriggerEvaluator;
-import com.otilm.core.evaluator.TriggerEvaluator;
 import com.otilm.core.util.BaseSpringBootTest;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
-import java.util.List;
-import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
-import static com.otilm.core.util.builders.CertificateRequestEntityBuilder.aCertificateRequest;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Conditions on the fields of a CVC, evaluated on the certificate in memory. */
 class CvcConditionEvaluationITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateTriggerEvaluator certificateTriggerEvaluator;
-
-    @Autowired
-    private TriggerEvaluator<CertificateRequestEntity> certificateRequestTriggerEvaluator;
 
     @Autowired
     private CertificateRepository certificateRepository;
@@ -92,26 +82,6 @@ class CvcConditionEvaluationITest extends BaseSpringBootTest {
 
         // then
         assertThat(satisfied).isFalse();
-    }
-
-    @Test
-    void failsTheCondition_whenAnEnumFieldHoldsANumberInsteadOfAnIdentifier() {
-        // given — the key usage of a request is stored as a bit mask, not as the code of a usage
-        var keyUsageBitMask = 128;
-        X509CertificateRequestEntity request = aCertificateRequest().build();
-        request.setKeyUsage(keyUsageBitMask);
-
-        // when
-        ThrowingCallable evaluating = () -> certificateRequestTriggerEvaluator
-                .evaluateConditionItem(createCondition(FilterField.CERT_REQUEST_KEY_USAGE,
-                        FilterConditionOperator.EQUALS, List.of("digitalSignature")), request,
-                        Resource.CERTIFICATE_REQUEST);
-
-        // then
-        assertThatThrownBy(evaluating)
-                .isInstanceOf(RuleException.class)
-                .hasMessageContaining("cannot be evaluated")
-                .hasMessageNotContaining("cannot be used with operator");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

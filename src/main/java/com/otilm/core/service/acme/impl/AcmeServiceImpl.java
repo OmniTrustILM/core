@@ -437,7 +437,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
         // Parse and check the JWS request
         AcmeJwsRequest jwsRequest = new AcmeJwsRequest(requestJson);
         validateRequest(jwsRequest, acmeProfileName, requestUri, isRaProfileBased);
-        validateAccount(accountId);
+        requireOwnership(jwsRequest, accountId);
 
         logger.debug("Request to update the ACME Account with ID: {}", accountId);
         AcmeAccount account;
@@ -451,7 +451,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
 
         validateAccount(account);
-        requireOwnership(jwsRequest, account);
 
         Account request = AcmeJsonProcessor.getPayloadAsRequestObject(jwsRequest.getJwsObject(), Account.class);
         logger.debug("Account Update request: {}", request.toString());
@@ -508,6 +507,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         String account = keyChange.account();
         String accountId = account.substring(account.lastIndexOf('/') + 1);
+        requireOwnership(jwsRequest, accountId);
 
         AcmeAccount acmeAccount;
         try {
@@ -520,7 +520,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
 
         validateAccount(acmeAccount);
-        requireOwnership(jwsRequest, acmeAccount);
 
         if (!acmeAccount.getPublicKey().equals(AcmePublicKeyProcessor.publicKeyPemStringFromObject(oldKey))) {
             logger.error("Public key of the Account with ID: {} does not match with old key in request", accountId);
@@ -607,9 +606,10 @@ public class AcmeServiceImpl implements AcmeExternalService {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ACCOUNT_DOES_NOT_EXIST);
         }
 
-        Integer invalidatedOrders = acmeOrderRepository.invalidateExpiredOrders(acmeAccount, new Date());
-        acmeAccount.setFailedOrders(acmeAccount.getFailedOrders() + invalidatedOrders);
-        acmeAccountRepository.save(acmeAccount);
+        // Counted in the database: a write of the entity here would make every listing a write that conflicts with
+        // an administrator's change of the account.
+        int invalidatedOrders = acmeChallengeWriter.invalidateExpiredOrders(acmeAccount.getUuid());
+        acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), invalidatedOrders);
 
         logger.debug("Request to list Orders for the Account with ID: {}", accountId);
         List<String> orders = acmeAccount
@@ -752,7 +752,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
      *
      * <p>
      * <b>EntityManager:</b> not {@code NOT_SUPPORTED} either. Once the request has read outside a transaction, the
-     * transactions started under it run on EntityManagers of their own, so the order {@code validateOrder} reconciles
+     * transactions started under it run on EntityManagers of their own, so the order {@code settleOrder} reconciles
      * would come back detached.
      *
      * <p>
@@ -778,7 +778,9 @@ public class AcmeServiceImpl implements AcmeExternalService {
         byte[] csr = decodeBase64Url(request.getCsr(), "CSR");
 
         logger.debug("Request to finalize the Order with ID: {}", orderId);
-        AcmeOrder order = validateOrder(orderId);
+        AcmeOrder order = loadOrder(orderId);
+        requireOwnership(jwsRequest, order.getAcmeAccount());
+        order = settleOrder(order);
         LoggingHelper
                 .putLogResourceInfo(com.otilm.api.model.core.auth.Resource.ACME_ORDER, false,
                         order.getUuid().toString(), order.getOrderId());
@@ -789,7 +791,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
         }
 
         validateAccount(order.getAcmeAccount());
-        requireOwnership(jwsRequest, order.getAcmeAccount());
         logger.debug("Order found : {}", order);
 
         if (!order.getStatus().equals(OrderStatus.READY)) { // A request to finalize an order will result in error if
@@ -1112,8 +1113,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
         if (!isRaProfileBased && acmeProfile.getRaProfile() == null) {
             logger.error("RA Profile is not associated for the ACME Profile: {}", acmeProfile);
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
-                    "RA Profile is not associated for the selected ACME profile");
+            throw noRaProfileOfTheAcmeProfile();
         }
         if (oldAccount == null) {
             if (accountRequest.isOnlyReturnExisting()) {
@@ -1164,6 +1164,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
                     .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                             "The ACME Profile no longer exists"));
             requireBindingStillAccepted(locked, eabSecretUuid);
+            bindToTheRaProfileAsItStands(account, locked);
             acmeAccountRepository.save(account);
             transactionManager.commit(transaction);
         } catch (RuntimeException | AcmeProblemDocumentException e) {
@@ -1193,6 +1194,40 @@ public class AcmeServiceImpl implements AcmeExternalService {
     private static int orderValidity(AcmeProfile profile) {
         Integer validity = profile.getValidity();
         return validity == null ? AcmeConstants.DEFAULT_ORDER_VALIDITY : validity;
+    }
+
+    /**
+     * A default account takes the RA profile the locked row names: an administrator who switched it meanwhile has
+     * already moved the stored default accounts, and this one would otherwise keep the RA profile read before. An
+     * account of an RA profile URL keeps that RA profile only while it still belongs to this ACME profile, as every
+     * later request through that URL requires.
+     */
+    private void bindToTheRaProfileAsItStands(AcmeAccount account, AcmeProfile locked)
+            throws AcmeProblemDocumentException {
+        if (account.isDefaultRaProfile()) {
+            if (locked.getRaProfile() == null) {
+                logger
+                        .info("ACME profile '{}': RA Profile removed while the account was being created",
+                                locked.getName());
+                throw noRaProfileOfTheAcmeProfile();
+            }
+            account.setRaProfile(locked.getRaProfile());
+        } else if (!raProfileRepository.existsByUuidAndAcmeProfileUuid(account.getRaProfileUuid(), locked.getUuid())) {
+            logger
+                    .info("ACME profile '{}': RA Profile left the ACME profile while the account was being created",
+                            locked.getName());
+            throw acmeProfileNotAssociatedWithTheRaProfile();
+        }
+    }
+
+    private static AcmeProblemDocumentException noRaProfileOfTheAcmeProfile() {
+        return new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                "RA Profile is not associated for the selected ACME profile");
+    }
+
+    private static AcmeProblemDocumentException acmeProfileNotAssociatedWithTheRaProfile() {
+        return new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
+                "ACME Profile is not associated with the RA Profile");
     }
 
     /** The profile as the locked row has it, not as it was when the binding was verified. */
@@ -1246,12 +1281,13 @@ public class AcmeServiceImpl implements AcmeExternalService {
     private void deactivateOrders(AcmeAccount acmeAccount) {
         int closed = 0;
         // The orders are taken in a fixed order. Each lock is held until this request commits, so two
-        // deactivations of one account walking them in different orders would each hold the order the other
-        // waits for.
+        // deactivations of one account, or a deactivation and the expiry of its orders, walking them in different
+        // orders would each hold the order the other waits for. The canonical text of a UUID sorts as PostgreSQL
+        // sorts the uuid type, which the expiry locks in; UUID.compareTo compares signed halves and does not.
         List<AcmeOrder> orders = acmeAccount
                 .getOrders()
                 .stream()
-                .sorted(Comparator.comparing(AcmeOrder::getUuid))
+                .sorted(Comparator.comparing(order -> order.getUuid().toString()))
                 .toList();
         for (AcmeOrder order : orders) {
             if (acmeChallengeWriter.deactivateOrder(order.getUuid())) {
@@ -1259,10 +1295,10 @@ public class AcmeServiceImpl implements AcmeExternalService {
             }
         }
         // The account is written once, after every order has been locked: writing it earlier would make a
-        // validation holding a later order wait for the account while this request waits for that order. It is
-        // then re-read so that writing it back afterwards carries this count rather than the one loaded before.
+        // validation holding a later order wait for the account while this request waits for that order. It is not
+        // re-read: the count is written in SQL and never by the entity, and the copy keeps the version this request
+        // checked the account against, so a Revoke committed meanwhile fails the request's write.
         acmeChallengeWriter.countFailedOrders(acmeAccount.getUuid(), closed);
-        entityManager.refresh(acmeAccount);
     }
 
     private void validateKey(JWSObject jwsRequestObject, JWSObject jwsInnerObject) throws AcmeProblemDocumentException {
@@ -1877,8 +1913,7 @@ public class AcmeServiceImpl implements AcmeExternalService {
                 .orElseThrow(() -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
                         "Given RA Profile in the request URL is not found"));
         if (raProfile.getAcmeProfile() == null) {
-            throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
-                    "ACME Profile is not associated with the RA Profile");
+            throw acmeProfileNotAssociatedWithTheRaProfile();
         }
         if (!raProfile.getEnabled()) {
             throw new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.MALFORMED,
@@ -1929,10 +1964,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
                     .put("Link", "<" + acmeProfile.getTermsOfServiceChangeUrl() + ">;rel=\"terms-of-service\"");
             throw new AcmeProblemDocumentException(HttpStatus.FORBIDDEN, problemDocument, additionalHeaders);
         }
-    }
-
-    private AcmeOrder validateOrder(String orderId) throws AcmeProblemDocumentException {
-        return settleOrder(loadOrder(orderId));
     }
 
     private AcmeOrder loadOrder(String orderId) throws AcmeProblemDocumentException {
@@ -2115,14 +2146,6 @@ public class AcmeServiceImpl implements AcmeExternalService {
 
     /** The payload of a request to update an authorization (RFC 8555 section 7.5.2). */
     private record AuthorizationUpdate(String status) {
-    }
-
-    private void validateAccount(String accountId) throws AcmeProblemDocumentException {
-        AcmeAccount acmeAccount = acmeAccountRepository
-                .findByAccountId(accountId)
-                .orElseThrow(
-                        () -> new AcmeProblemDocumentException(HttpStatus.BAD_REQUEST, Problem.ACCOUNT_DOES_NOT_EXIST));
-        validateAccount(acmeAccount);
     }
 
 }

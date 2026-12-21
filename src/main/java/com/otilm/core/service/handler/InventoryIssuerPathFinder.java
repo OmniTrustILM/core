@@ -6,6 +6,7 @@ import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.X509CertificateRepository;
+import com.otilm.core.dao.repository.X509CertificateRepository.IssuerEligibility;
 import com.otilm.core.util.CaIssuerCheck;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.CertificateException;
@@ -14,8 +15,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,9 +67,19 @@ public class InventoryIssuerPathFinder {
      * inventory holds more candidates than the search may read
      */
     public List<Certificate> find(Certificate certificate) {
+        return findPath(certificate).issuers();
+    }
+
+    /** Return the selected issuers only when the entire path to a root is acceptable. */
+    public List<Certificate> findCompleteIssuerPath(Certificate certificate) {
+        Path path = findPath(certificate);
+        return path.complete() && path.acceptable() ? path.issuers() : List.of();
+    }
+
+    private Path findPath(Certificate certificate) {
         X509Certificate x509 = parseOrNull(certificate);
         if (x509 == null) {
-            return List.of();
+            return Path.ENDS_HERE;
         }
         Search search = new Search();
         search.onPath.add(certificate.getUuid());
@@ -74,7 +88,7 @@ public class InventoryIssuerPathFinder {
         if (path.beyondDepth()) {
             throw new SearchLimitException("The issuer path is longer than %d certificates".formatted(maxDepth));
         }
-        return path.issuers();
+        return path;
     }
 
     /**
@@ -122,8 +136,10 @@ public class InventoryIssuerPathFinder {
         Path partial = null;
         Path firstRefused = null;
         boolean beyondDepth = false;
-        for (Signer signer : signersOf(certificate, x509, search)) {
-            Path tried = trySigner(x509, signer, casBelow, search);
+        List<Signer> signers = signersOf(certificate, x509, search);
+        Map<UUID, IssuerEligibility> eligibility = readEligibility(signers);
+        for (Signer signer : signers) {
+            Path tried = trySigner(x509, signer, eligibility.get(signer.certificate().getUuid()), casBelow, search);
             if (tried.acceptable() && tried.complete()) {
                 return tried;
             }
@@ -144,8 +160,10 @@ public class InventoryIssuerPathFinder {
         return beyondDepth ? Path.BEYOND_DEPTH : Path.ENDS_HERE;
     }
 
-    private Path trySigner(X509Certificate x509, Signer signer, int casBelow, Search search) {
-        if (!signer.verified() || !isUsable(signer) || CaIssuerCheck.refusalOf(x509, signer.x509(), casBelow) != null
+    private Path trySigner(X509Certificate x509, Signer signer, IssuerEligibility eligibility, int casBelow,
+            Search search) {
+        if (!signer.verified() || !isUsable(signer, eligibility)
+                || CaIssuerCheck.refusalOf(x509, signer.x509(), casBelow) != null
                 || allowsNoNameBelow(signer, search)) {
             return new Path(List.of(signer.certificate()), false, false, false);
         }
@@ -230,16 +248,31 @@ public class InventoryIssuerPathFinder {
         return signers;
     }
 
+    /** Read fresh state once per candidate set, including any signer found only through the stored issuer link. */
+    private Map<UUID, IssuerEligibility> readEligibility(List<Signer> signers) {
+        List<UUID> uuids = signers
+                .stream()
+                .filter(Signer::verified)
+                .map(signer -> signer.certificate().getUuid())
+                .toList();
+        if (uuids.isEmpty()) {
+            return Map.of();
+        }
+        return x509CertificateRepository
+                .findIssuerEligibility(uuids)
+                .stream()
+                .collect(Collectors.toMap(IssuerEligibility::uuid, Function.identity()));
+    }
+
     /**
      * Whether the stored record lets the signer be sent as an issuer: not revoked, found valid, and trusted as
      * {@link CaIssuerCheck#trustRefusalOf} reads its mark.
      */
-    private static boolean isUsable(Signer signer) {
-        Certificate certificate = signer.certificate();
-        boolean foundValid = certificate.getValidationStatus() == CertificateValidationStatus.VALID
-                || certificate.getValidationStatus() == CertificateValidationStatus.EXPIRING;
-        return foundValid && certificate.getState() != CertificateState.REVOKED && CaIssuerCheck
-                .trustRefusalOf(signer.x509(), X509CertificateEntity.from(certificate).getTrustedCa()) == null;
+    private static boolean isUsable(Signer signer, IssuerEligibility issuer) {
+        return issuer != null && issuer.state() != CertificateState.REVOKED
+                && (issuer.status() == CertificateValidationStatus.VALID
+                        || issuer.status() == CertificateValidationStatus.EXPIRING)
+                && CaIssuerCheck.trustRefusalOf(signer.x509(), issuer.trustedCa()) == null;
     }
 
     private static X509Certificate parseOrNull(Certificate certificate) {

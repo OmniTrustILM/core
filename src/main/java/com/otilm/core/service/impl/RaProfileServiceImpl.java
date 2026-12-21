@@ -516,11 +516,8 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
     @Override
     @ExternalAuthorization(resource = Resource.RA_PROFILE, action = ResourceAction.UPDATE)
-    public void bulkRemoveAssociatedAcmeProfile(List<SecuredUUID> uuids) {
-        List<RaProfile> raProfiles = raProfileRepository
-                .findAllByUuidIn(uuids.stream().map(SecuredUUID::getValue).toList());
-        raProfiles.forEach(raProfile -> raProfile.setAcmeProfile(null));
-        raProfileRepository.saveAll(raProfiles);
+    public void checkUpdatePermissions(List<SecuredUUID> uuids) {
+        // The authorization annotation is the whole check; there is nothing to do once it passes.
     }
 
     @Override
@@ -559,7 +556,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
             throw new ValidationException(ValidationError
                     .create("Cannot activate ACME protocol for RA profile without associated authority and its connector"));
         }
-        AcmeProfile acmeProfile = acmeProfileRepository
+        acmeProfileRepository
                 .findByUuid(acmeProfileUuid)
                 .orElseThrow(() -> new NotFoundException(AcmeProfile.class, acmeProfileUuid));
         UUID connectorUuid = raProfile.getAuthorityInstanceReference().getConnectorUuid();
@@ -568,6 +565,7 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
 
         extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueCertificateAttributes());
         extendedAttributeService.mergeAndValidateRevokeAttributes(raProfile, request.getRevokeCertificateAttributes());
+        AcmeProfile acmeProfile = lockAcmeProfileBeforeTheRaProfile(acmeProfileUuid);
         requireSameAttributesUnderLock(raProfile, connectorUuid, checkedAttributes);
 
         RaProfileProtocolAttribute raProfileProtocolAttribute = raProfile.getProtocolAttribute();
@@ -1331,6 +1329,17 @@ public class RaProfileServiceImpl implements RaProfileExternalService, RaProfile
                     raProfile.setProtocolAttribute(protocolAttribute);
                     return raProfileRepository.save(raProfile);
                 });
+    }
+
+    /**
+     * Locks the ACME profile before the RA Profile row, in the order a force delete of ACME profiles takes them, so
+     * that neither waits for a row the other holds while holding one it needs. Throws when the profile was deleted
+     * meanwhile.
+     */
+    private AcmeProfile lockAcmeProfileBeforeTheRaProfile(SecuredUUID acmeProfileUuid) throws NotFoundException {
+        return acmeProfileRepository
+                .findAndLockByUuid(acmeProfileUuid.getValue())
+                .orElseThrow(() -> new NotFoundException(AcmeProfile.class, acmeProfileUuid));
     }
 
     /** For an activation that holds no lock while the connector answers: locks the row, then compares. */

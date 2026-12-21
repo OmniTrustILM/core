@@ -113,10 +113,9 @@ public class CrlServiceImpl implements CrlService {
      * those that waited find it stored.
      *
      * <p>
-     * A certificate the stored base CRL lists stays revoked when only its delta CRL is due and cannot be read, also
-     * when a wait ends first ({@link #throwUnlessStoredCrlLists}). After a failure the stored CRL is read again, and
-     * one stored meanwhile is used unless this validation read a delta CRL whose write failed, or was declined while
-     * the stored CRL was older.
+     * When a due CRL cannot be read, also when a wait ends first, {@link #throwUnlessStoredCrlLists} decides whether
+     * the stored CRL still answers. After a failure the stored CRL is read again, and one stored meanwhile is used
+     * unless this validation read a delta CRL whose write failed, or was declined while the stored CRL was older.
      */
     @Override
     @OutsideTransaction
@@ -141,7 +140,7 @@ public class CrlServiceImpl implements CrlService {
             });
         } catch (IOException e) {
             Crl crlStoredNow = findStoredCrl(issuerDn, issuerSerialNumber);
-            if (crlStoredNow == null || isBaseCrlDue(crlStoredNow)) {
+            if (crlStoredNow == null) {
                 throw e;
             }
             if (isDue(crlStoredNow, certificate) || e instanceof StoredCrlOlderThanDeltaCrlException) {
@@ -203,6 +202,11 @@ public class CrlServiceImpl implements CrlService {
         } else if (isBaseCrlDue(crl)) {
             refreshExistingCrl(crl, crlDistributionPoints, issuerDn, issuerSerialNumber, caCertificateUuid, read,
                     BigInteger.ZERO);
+            if (isBaseCrlDue(crl)) {
+                throwUnlessStoredCrlLists(certificate, crl,
+                        new IOException("The cached base CRL is still expired after refresh"));
+                return crl.getUuid();
+            }
         }
 
         if (crl != null && certificate.getExtensionValue(Extension.freshestCRL.getId()) != null && isDeltaCrlDue(crl)) {
@@ -244,19 +248,21 @@ public class CrlServiceImpl implements CrlService {
     }
 
     /**
-     * Without a current delta CRL the revocation status of a certificate that the stored CRL does not list is unknown,
-     * so the failure stands. A certificate that it lists stays revoked: a delta CRL takes a certificate off only when
-     * its hold is released or it expired, which cannot be assumed without seeing it.
+     * An unavailable update cannot establish a clean result, so the stored CRL answers only for a serial it lists, as
+     * revoked. A hold that only an expired base CRL lists stays inconclusive: the CA may have lifted it, and a
+     * revocation here moves the certificate to {@code REVOKED} for good.
      */
-    private void throwUnlessStoredCrlLists(X509Certificate certificate, Crl crl, IOException deltaCrlFailure)
+    private void throwUnlessStoredCrlLists(X509Certificate certificate, Crl crl, IOException refreshFailure)
             throws IOException {
         String serialNumber = certificate.getSerialNumber().toString(16);
-        if (findCrlEntryForCertificate(serialNumber, crl.getUuid()) == null) {
-            throw deltaCrlFailure;
+        CrlEntry entry = findCrlEntryForCertificate(serialNumber, crl.getUuid());
+        if (entry == null
+                || (isBaseCrlDue(crl) && entry.getRevocationReason() == CertificateRevocationReason.CERTIFICATE_HOLD)) {
+            throw refreshFailure;
         }
         logger
-                .debug("Serial number {} stays revoked as the stored CRL lists it, though no delta CRL applies",
-                        serialNumber, deltaCrlFailure);
+                .debug("Serial number {} stays revoked as the stored CRL lists it despite the failed refresh",
+                        serialNumber, refreshFailure);
     }
 
     /**

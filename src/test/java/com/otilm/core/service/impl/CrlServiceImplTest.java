@@ -85,6 +85,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -188,6 +189,94 @@ class CrlServiceImplTest {
     class StoredCrlFallback {
 
         @Test
+        void keepsListedSerialRevoked_whenExpiredBaseCannotBeRefreshedWithoutAUrl() throws Exception {
+            // given
+            X509Certificate certificate = buildCertificateWithoutDownloadUrl();
+            Crl expired = buildExpiredBaseCrl();
+            storedRow.set(expired);
+            String serial = certificate.getSerialNumber().toString(16);
+            when(crlEntryRepository
+                    .findById(argThat((CrlEntryId id) -> expired.getUuid().equals(id.getCrlUuid())
+                            && serial.equals(id.getSerialNumber()))))
+                    .thenReturn(Optional.of(new CrlEntry()));
+
+            // when
+            UUID crlUuid = crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThat(crlUuid).isEqualTo(expired.getUuid());
+        }
+
+        @Test
+        void failsCrlCheck_whenExpiredBaseCannotBeRefreshedWithoutAUrl() throws Exception {
+            // given
+            X509Certificate certificate = buildCertificateWithoutDownloadUrl();
+            Crl expired = buildExpiredBaseCrl();
+            storedRow.set(expired);
+
+            // when
+            ThrowingCallable check = () -> crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThatThrownBy(check).isInstanceOf(IOException.class).hasMessageContaining("expired");
+        }
+
+        @Test
+        void keepsListedSerialRevoked_whenExpiredBaseCannotBeDownloaded() throws Exception {
+            // given
+            X509Certificate certificate = selfSignedCertificate(false);
+            Crl expired = buildExpiredBaseCrl();
+            storedRow.set(expired);
+            when(crlDownloader.download(eq(BASE_CRL_URL), anyLong())).thenThrow(new IOException("Connection refused"));
+            String serial = certificate.getSerialNumber().toString(16);
+            when(crlEntryRepository
+                    .findById(argThat((CrlEntryId id) -> expired.getUuid().equals(id.getCrlUuid())
+                            && serial.equals(id.getSerialNumber()))))
+                    .thenReturn(Optional.of(new CrlEntry()));
+
+            // when
+            UUID crlUuid = crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThat(crlUuid).isEqualTo(expired.getUuid());
+        }
+
+        @Test
+        void failsCrlCheck_whenAnExpiredBaseCannotBeDownloadedAndOnlyHoldsTheSerial() throws Exception {
+            // given
+            X509Certificate certificate = selfSignedCertificate(false);
+            Crl expired = buildExpiredBaseCrl();
+            storedRow.set(expired);
+            when(crlDownloader.download(eq(BASE_CRL_URL), anyLong())).thenThrow(new IOException("Connection refused"));
+            when(crlEntryRepository.findById(any(CrlEntryId.class)))
+                    .thenReturn(Optional.of(buildCrlEntry(CertificateRevocationReason.CERTIFICATE_HOLD)));
+
+            // when
+            ThrowingCallable check = () -> crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThatThrownBy(check)
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("Failed to read a usable CRL");
+        }
+
+        @Test
+        void keepsHeldSerialRevoked_whenOnlyTheDeltaCrlOfACurrentBaseIsDue() throws Exception {
+            // given
+            X509Certificate certificate = selfSignedCertificate(true);
+            storedRow.set(currentBaseCrlWithDueDeltaCrl());
+            when(crlEntryRepository.findById(any(CrlEntryId.class)))
+                    .thenReturn(Optional.of(buildCrlEntry(CertificateRevocationReason.CERTIFICATE_HOLD)));
+            holdDownloadPermit(releasePermit);
+
+            // when
+            UUID crlUuid = crlService.getCurrentCrl(certificate, certificate);
+
+            // then
+            assertThat(crlUuid).isEqualTo(storedRow.get().getUuid());
+        }
+
+        @Test
         void keepsCertificateRevoked_whenPermitWaitTimesOutAndStoredCrlListsIt() throws Exception {
             // given
             X509Certificate certificate = selfSignedCertificate(true);
@@ -249,6 +338,25 @@ class CrlServiceImplTest {
         }
 
         // ── Helpers ──────────────────────────────────────────────────────────
+
+        private static X509Certificate buildCertificateWithoutDownloadUrl() throws Exception {
+            GeneralName directory = new GeneralName(new X500Name(ISSUER_DN));
+            DistributionPoint point = new DistributionPoint(new DistributionPointName(new GeneralNames(directory)),
+                    null, null);
+            return buildSelfSignedCertificateWithPoints(null, new CRLDistPoint(new DistributionPoint[]{point}));
+        }
+
+        private static CrlEntry buildCrlEntry(CertificateRevocationReason reason) {
+            CrlEntry entry = new CrlEntry();
+            entry.setRevocationReason(reason);
+            return entry;
+        }
+
+        private static Crl buildExpiredBaseCrl() {
+            Crl expired = currentBaseCrl();
+            expired.setNextUpdate(Date.from(Instant.now().minus(Duration.ofDays(1))));
+            return expired;
+        }
 
         /** Holds the issuer lock and the only download permit in a download that lasts until the test ends. */
         private void startAnotherValidationDownloadingTheCrl(X509Certificate certificate) throws Exception {
@@ -895,10 +1003,15 @@ class CrlServiceImplTest {
     /** Names the delta CRL at {@code deltaCrlUrl} unless it is {@code null}. */
     private static X509Certificate selfSignedCertificateWithDeltaCrl(String deltaCrlUrl, String... crlUrls)
             throws Exception {
+        return buildSelfSignedCertificateWithPoints(deltaCrlUrl, distributionPoints(crlUrls));
+    }
+
+    private static X509Certificate buildSelfSignedCertificateWithPoints(String deltaCrlUrl, CRLDistPoint points)
+            throws Exception {
         X500Name name = new X500Name(ISSUER_DN);
         X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(name, BigInteger.ONE, new Date(0),
                 Date.from(Instant.parse("9999-12-31T23:59:59Z")), name, issuerKeyPair.getPublic());
-        builder.addExtension(Extension.cRLDistributionPoints, false, distributionPoints(crlUrls));
+        builder.addExtension(Extension.cRLDistributionPoints, false, points);
         if (deltaCrlUrl != null) {
             builder.addExtension(Extension.freshestCRL, false, distributionPoints(deltaCrlUrl));
         }

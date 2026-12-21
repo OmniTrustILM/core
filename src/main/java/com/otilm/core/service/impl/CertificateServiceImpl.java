@@ -75,6 +75,7 @@ import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.engine.AttributeColumnProjector;
 import com.otilm.core.attribute.engine.AttributeContentPurpose;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -1510,6 +1511,18 @@ public class CertificateServiceImpl
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        return readIssuerChain(uuid, false);
+    }
+
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public List<CertificateDetail> getCompleteIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        return readIssuerChain(uuid, true);
+    }
+
+    private List<CertificateDetail> readIssuerChain(SecuredUUID uuid, boolean requireComplete)
+            throws NotFoundException {
         // The permission is checked before the transaction starts, so the check holds no database connection.
         Certificate certificate = certificateRepository
                 .findByUuid(uuid)
@@ -1523,7 +1536,10 @@ public class CertificateServiceImpl
         return readOnly
                 .execute(status -> certificateRepository
                         .findByUuid(certificate.getUuid())
-                        .map(stored -> toChainDetails(issuerPathFinder.find(stored)))
+                        .map(stored -> requireComplete
+                                ? issuerPathFinder.findCompleteIssuerPath(stored)
+                                : issuerPathFinder.find(stored))
+                        .map(this::toChainDetails)
                         .orElse(List.of()));
     }
 
@@ -1636,6 +1652,21 @@ public class CertificateServiceImpl
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void validate(Certificate certificate) {
+        validateWhenItsTypeIsValidated(certificate);
+    }
+
+    @Override
+    @OutsideTransaction
+    public void validateIfEnabled(UUID certificateUuid) throws NotFoundException {
+        Certificate certificate = certificateRepository
+                .findWithAssociationsByUuid(certificateUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+        if (CertificateUtil.isValidationEnabled(certificate, null)) {
+            validateWhenItsTypeIsValidated(certificate);
+        }
+    }
+
+    private void validateWhenItsTypeIsValidated(Certificate certificate) {
         if (!isValidated(certificate.getCertificateType())) {
             log.debug("Skipping validation of certificate {}: its type has no validation", certificate.getUuid());
             return;
