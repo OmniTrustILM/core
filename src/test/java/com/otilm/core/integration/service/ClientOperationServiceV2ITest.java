@@ -28,6 +28,7 @@ import com.otilm.api.model.client.certificate.ManuallyIssueCertificateRequestDto
 import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
+import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.NameAndIdDto;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.AttributeType;
@@ -141,6 +142,7 @@ import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.ApprovalProfileExternalService;
+import com.otilm.core.service.AuthorityInstanceExternalService;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.service.CertificateInternalService;
@@ -308,6 +310,9 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
     @Autowired
     private ClientOperationExternalService clientOperationService;
+
+    @Autowired
+    private AuthorityInstanceExternalService authorityInstanceService;
 
     @Autowired
     private ClientOperationInternalService clientOperationInternalService;
@@ -7187,6 +7192,106 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                     .hasMessageNotContaining(locationEcho);
             assertThat(certificateRepository.findByUuid(certificateUuid).orElseThrow().getState())
                     .isEqualTo(CertificateState.FAILED);
+        }
+    }
+
+    // ── RaProfileWithoutAuthority ─────────────────────────────────────────────
+
+    @Nested
+    class RaProfileWithoutAuthority {
+
+        private SecuredParentUUID deletedAuthorityUuid;
+
+        @BeforeEach
+        void forceDeleteTheAuthorityOfTheRaProfile() throws Exception {
+            deletedAuthorityUuid = authorityInstanceReference.getSecuredParentUuid();
+            mockServer.stubFor(WireMock.delete(WireMock.anyUrl()).willReturn(WireMock.noContent()));
+
+            List<BulkActionMessageDto> failures = authorityInstanceService
+                    .forceDeleteAuthorityInstance(List.of(authorityInstanceReference.getSecuredUuid()));
+
+            assertThat(failures).isEmpty();
+            assertThat(raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow())
+                    .returns(true, RaProfile::getEnabled)
+                    .returns(null, RaProfile::getAuthorityInstanceReferenceUuid);
+            mockServer.resetRequests();
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("attributeOperations")
+        void refusesWithoutCallingTheConnector_whenThePathNamesTheDeletedAuthority(String operation,
+                AuthorityScopedOperation call) {
+            // given
+            var raProfileUuid = raProfile.getSecuredUuid();
+
+            // when
+            ThrowingCallable callOperation = () -> call
+                    .call(clientOperationService, deletedAuthorityUuid, raProfileUuid, null);
+
+            // then
+            assertThatThrownBy(callOperation).isInstanceOf(ValidationException.class);
+            mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("attributeOperations")
+        void refusesWithoutCallingTheConnector_whenThePathNamesAnotherAuthority(String operation,
+                AuthorityScopedOperation call) {
+            // given
+            var existingAuthorityUuid = anotherAuthorityUuid();
+            var raProfileUuid = raProfile.getSecuredUuid();
+
+            // when
+            ThrowingCallable callOperation = () -> call
+                    .call(clientOperationService, existingAuthorityUuid, raProfileUuid, null);
+
+            // then
+            assertThatThrownBy(callOperation).isInstanceOf(ValidationException.class);
+            mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("attributeOperations")
+        void throwsNotFound_whenTheRaProfileIsDisabled(String operation, AuthorityScopedOperation call) {
+            // given
+            var disabledRaProfile = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
+            disabledRaProfile.setEnabled(false);
+            var raProfileUuid = raProfileRepository.save(disabledRaProfile).getSecuredUuid();
+
+            // when
+            ThrowingCallable callOperation = () -> call
+                    .call(clientOperationService, deletedAuthorityUuid, raProfileUuid, null);
+
+            // then
+            assertThatThrownBy(callOperation).isInstanceOf(NotFoundException.class);
+            mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static Stream<Arguments> attributeOperations() {
+            return Stream
+                    .of(operation("list issue attributes",
+                            (service, authority, profile, certificateUuid) -> service
+                                    .listIssueCertificateAttributes(authority, profile)),
+                            operation("list renew attributes",
+                                    (service, authority, profile, certificateUuid) -> service
+                                            .listRenewCertificateAttributes(authority, profile)),
+                            operation("list revoke attributes",
+                                    (service, authority, profile, certificateUuid) -> service
+                                            .listRevokeCertificateAttributes(authority, profile)),
+                            operation("list register attributes",
+                                    (service, authority, profile, certificateUuid) -> service
+                                            .listRegisterCertificateAttributes(authority, profile)),
+                            operation("list identify attributes",
+                                    (service, authority, profile, certificateUuid) -> service
+                                            .listIdentifyCertificateAttributes(authority, profile)),
+                            operation("validate issue attributes",
+                                    (service, authority, profile, certificateUuid) -> service
+                                            .validateIssueCertificateAttributes(authority, profile, List.of())),
+                            operation("validate revoke attributes",
+                                    (service, authority, profile, certificateUuid) -> service
+                                            .validateRevokeCertificateAttributes(authority, profile, List.of())));
         }
     }
 
