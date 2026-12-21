@@ -18,6 +18,7 @@ public final class WireMockResponseGate implements ServeEventListener {
 
     private volatile Pattern heldPath;
     private volatile CountDownLatch release;
+    private volatile boolean timedOut;
     private final Semaphore held = new Semaphore(0);
 
     public CountDownLatch hold() {
@@ -27,6 +28,7 @@ public final class WireMockResponseGate implements ServeEventListener {
     /** Holds only the answers to requests whose URL path matches, so the operation's earlier connector calls pass. */
     public CountDownLatch hold(String urlPathPattern) {
         heldPath = Pattern.compile(urlPathPattern);
+        timedOut = false;
         held.drainPermits();
         release = new CountDownLatch(1);
         return release;
@@ -39,6 +41,11 @@ public final class WireMockResponseGate implements ServeEventListener {
         }
     }
 
+    /** Whether a held answer went out once the gate's wait ran out, before the test released it. */
+    public boolean timedOut() {
+        return timedOut;
+    }
+
     @Override
     public void beforeResponseSent(ServeEvent serveEvent, Parameters parameters) {
         CountDownLatch gate = release;
@@ -47,7 +54,9 @@ public final class WireMockResponseGate implements ServeEventListener {
         }
         held.release();
         try {
-            gate.await(10, TimeUnit.SECONDS);
+            if (!gate.await(10, TimeUnit.SECONDS)) {
+                timedOut = true;
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

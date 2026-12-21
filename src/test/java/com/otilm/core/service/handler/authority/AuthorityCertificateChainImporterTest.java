@@ -71,6 +71,7 @@ class AuthorityCertificateChainImporterTest {
         // then
         assertThat(logged.list).singleElement().satisfies(warning -> {
             assertThat(warning.getLevel()).isEqualTo(Level.WARN);
+            assertThat(warning.getThrowableProxy()).isNull();
             assertThat(warning.getFormattedMessage())
                     .contains(raProfileUuid.toString(), QueryTimeoutException.class.getName())
                     .doesNotContain(failure.getMessage());
@@ -81,7 +82,7 @@ class AuthorityCertificateChainImporterTest {
     @Test
     void callsNoAuthority_whenTheRaProfileMovedToAnotherAuthority() {
         // given
-        var raProfile = raProfileUnder(UUID.randomUUID());
+        var raProfile = createRaProfileUnder(UUID.randomUUID());
         var authorityTheRequestWasAuthorizedFor = UUID.randomUUID();
         when(raProfileRepository.findWithAuthorityByUuid(raProfile.getUuid())).thenReturn(Optional.of(raProfile));
 
@@ -94,7 +95,7 @@ class AuthorityCertificateChainImporterTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static RaProfile raProfileUnder(UUID authorityUuid) {
+    private static RaProfile createRaProfileUnder(UUID authorityUuid) {
         var authority = new AuthorityInstanceReference();
         authority.setUuid(authorityUuid);
         var raProfile = new RaProfile();

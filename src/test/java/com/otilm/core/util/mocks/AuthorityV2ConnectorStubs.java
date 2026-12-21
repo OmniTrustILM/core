@@ -3,12 +3,15 @@ package com.otilm.core.util.mocks;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.matching.StringValuePattern;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * The answers of a v2 authority provider connector that issues and renews at once. They are stubbed on a WireMock
@@ -25,6 +28,11 @@ public final class AuthorityV2ConnectorStubs {
     public static final String RENEW_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/renew";
 
     private static final String REVOKE_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/revoke";
+
+    /** The path that the CA chain request is sent to, for a test that holds its answer. */
+    public static final String CA_CERTIFICATES_PATH = "/v1/authorityProvider/authorities/[^/]+/caCertificates";
+
+    private static final String RA_PROFILE_PATH = "/v1/authorityProvider/authorities/[^/]+/raProfile";
 
     private final WireMockServer server;
 
@@ -136,6 +144,44 @@ public final class AuthorityV2ConnectorStubs {
      */
     public AuthorityV2ConnectorStubs stubRevokeAttributes(BaseAttribute... definitions) {
         return stubAttributes(REVOKE_PATH, definitions);
+    }
+
+    /**
+     * Answers what {@code RaProfileServiceImpl.mergeAndValidateAttributes} asks the authority when an RA Profile is
+     * created or edited: the authority accepts the RA Profile attributes of the request and defines the given ones.
+     */
+    public AuthorityV2ConnectorStubs stubRaProfileAttributes(BaseAttribute... definitions) {
+        return stubAttributes(RA_PROFILE_PATH, definitions);
+    }
+
+    /**
+     * Answers the CA chain request that {@code AuthorityProviderV2Adapter.getCaCertificates} sends with the given
+     * certificates, given as Base64 DER, when its RA Profile attributes select the CA.
+     */
+    public AuthorityV2ConnectorStubs stubCaChain(String caAttributeName, String selectedCa, String... certificateData) {
+        server
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching(CA_CERTIFICATES_PATH))
+                        .withRequestBody(selectingCa(caAttributeName, selectedCa))
+                        .willReturn(caChain(certificateData)));
+        return this;
+    }
+
+    /** Matches a CA chain request whose RA Profile attributes select the CA, for a v3 stub as well. */
+    public static StringValuePattern selectingCa(String caAttributeName, String selectedCa) {
+        return WireMock
+                .matchingJsonPath("$.raProfileAttributes[?(@.name == '%s' && @.content[0].data == '%s')]"
+                        .formatted(caAttributeName, selectedCa));
+    }
+
+    /** Answers a CA chain request with the certificates, given as Base64 DER, for a v3 stub as well. */
+    public static ResponseDefinitionBuilder caChain(String... certificateData) {
+        String certificates = Stream
+                .of(certificateData)
+                .map("""
+                        {"certificateData": "%s", "meta": [], "certificateType": "X.509"}"""::formatted)
+                .collect(Collectors.joining(", "));
+        return WireMock.okJson("{\"certificates\": [%s]}".formatted(certificates));
     }
 
     private AuthorityV2ConnectorStubs stubAttributes(String operationPath, BaseAttribute... definitions) {
