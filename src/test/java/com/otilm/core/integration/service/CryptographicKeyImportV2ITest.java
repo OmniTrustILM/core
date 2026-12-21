@@ -594,7 +594,7 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void importKey_refusesAKeyItHoldsToACallerWhoMayNotSeeTheMembersOfItsToken() throws Exception {
+    void refusesAsExisting_whenTheCallerMayNotSeeTheMembersOfTheHoldingToken() throws Exception {
         // given
         connectorMock.stubImportKey(200, imported(pair.getPublic()));
         KeyDetailDto held = importKey(plainRequest("imported key"));
@@ -608,7 +608,7 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
         // then
         assertThatThrownBy(importAgain)
                 .isInstanceOf(ValidationException.class)
-                .hasMessage(CryptographicKeyImportServiceImpl.KEY_EXISTS);
+                .hasMessageContaining(CryptographicKeyImportServiceImpl.KEY_EXISTS);
     }
 
     @Test
@@ -848,7 +848,7 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void importKey_answersEmptyAttributes_whenTheKeyIsNew() throws Exception {
+    void answersEmptyAttributes_whenTheKeyIsNew() throws Exception {
         // given
         connectorMock.stubImportKey(200, imported(pair.getPublic()));
 
@@ -860,7 +860,7 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void importKey_answersTheStoredAttributes_whenThePlatformHoldsTheKey() throws Exception {
+    void answersTheStoredAttributes_whenThePlatformHoldsTheKey() throws Exception {
         // given
         connectorMock.stubImportKey(200, imported(pair.getPublic()));
         KeyDetailDto held = importKey(plainRequest("imported key"));

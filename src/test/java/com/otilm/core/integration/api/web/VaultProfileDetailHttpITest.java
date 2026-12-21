@@ -1,17 +1,19 @@
 package com.otilm.core.integration.api.web;
 
+import com.jayway.jsonpath.JsonPath;
 import com.otilm.core.dao.entity.VaultProfile;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.seeders.SecretSeeder;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @AutoConfigureMockMvc
 class VaultProfileDetailHttpITest extends BaseSpringBootTest {
@@ -28,12 +30,16 @@ class VaultProfileDetailHttpITest extends BaseSpringBootTest {
         VaultProfile profileOnVaultWithoutConnector = secretSeeder.seedVaultProfile("without-connector");
 
         // when
-        ResultActions detail = mockMvc
+        MockHttpServletResponse detail = mockMvc
                 .perform(get("/v1/vaults/{vaultUuid}/vaultProfiles/{vaultProfileUuid}",
                         profileOnVaultWithoutConnector.getVaultInstanceUuid(),
-                        profileOnVaultWithoutConnector.getUuid()));
+                        profileOnVaultWithoutConnector.getUuid()))
+                .andReturn()
+                .getResponse();
 
         // then
-        detail.andExpectAll(status().isOk(), jsonPath("$.attributes").isArray(), jsonPath("$.attributes").isEmpty());
+        List<Object> attributes = JsonPath.read(detail.getContentAsString(), "$.attributes");
+        assertThat(detail.getStatus()).isEqualTo(HttpStatus.OK.value());
+        assertThat(attributes).isEmpty();
     }
 }
