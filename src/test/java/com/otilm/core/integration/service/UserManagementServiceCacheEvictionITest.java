@@ -69,14 +69,15 @@ class UserManagementServiceCacheEvictionITest extends BaseSpringBootTest {
     }
 
     @Test
-    void updateUserInternal_evictsUserCache() throws Exception {
+    void evictsUserCache_whenInternalUpdateCompletes() throws Exception {
         // given
         UUID userUuid = UUID.randomUUID();
         when(userManagementApiClient.updateUser(eq(userUuid.toString()), any()))
                 .thenReturn(userDetailDto(userUuid.toString()));
 
         // when
-        userManagementInternalService.updateUserInternal(userUuid.toString(), new UpdateUserRequestDto(), "", "");
+        userManagementInternalService
+                .updateUserInternal(userDetailDto(userUuid.toString()), new UpdateUserRequestDto());
 
         // then
         verify(authenticationCache).evictByUserUuid(userUuid);
