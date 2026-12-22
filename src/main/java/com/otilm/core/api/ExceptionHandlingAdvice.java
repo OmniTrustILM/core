@@ -24,6 +24,7 @@ import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.common.AuthenticationServiceExceptionDto;
 import com.otilm.api.model.common.ErrorMessageDto;
+import com.otilm.api.model.common.enums.IPlatformEnum;
 import com.otilm.api.model.core.acme.ProblemDocument;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.ReferenceAccessDeniedException;
@@ -46,8 +47,10 @@ import jakarta.validation.ConstraintViolationException;
 import java.net.ConnectException;
 import java.security.cert.CertificateException;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -185,15 +188,39 @@ public class ExceptionHandlingAdvice {
     }
 
     /**
-     * Handler for {@link MethodArgumentTypeMismatchException}.
+     * Handler for {@link MethodArgumentTypeMismatchException}. The exception's own message names the target class and
+     * the parameter's annotations, so it is only logged; the response names the parameter and, for an enum, the values
+     * it accepts.
      *
-     * @return
+     * @return {@link ErrorMessageDto}
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ErrorMessageDto handleMethodArgumentTypeMismatchException(MethodArgumentTypeMismatchException ex) {
         LOG.info("HTTP 400: {}", ex.getMessage());
-        return ErrorMessageDto.getInstance(ex.getMessage());
+        return ErrorMessageDto.getInstance(describeTypeMismatch(ex.getName(), ex.getRequiredType()));
+    }
+
+    private static String describeTypeMismatch(String parameterName, Class<?> requiredType) {
+        String message = "Invalid value for parameter '" + parameterName + "'.";
+        if (requiredType == null || !requiredType.isEnum()) {
+            return message;
+        }
+        String allowedValues = Arrays
+                .stream(requiredType.getEnumConstants())
+                .map(ExceptionHandlingAdvice::wireValueOf)
+                .collect(Collectors.joining(", "));
+        return message + " Allowed values: " + allowedValues + ".";
+    }
+
+    /**
+     * A platform enum is accepted by its code (see {@code IPlatformEnumConverterFactory}), any other enum by its
+     * constant name.
+     */
+    private static String wireValueOf(Object enumConstant) {
+        return enumConstant instanceof IPlatformEnum platformEnum
+                ? platformEnum.getCode()
+                : ((Enum<?>) enumConstant).name();
     }
 
     /**

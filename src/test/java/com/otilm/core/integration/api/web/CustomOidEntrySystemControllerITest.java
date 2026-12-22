@@ -4,10 +4,12 @@ import com.otilm.api.model.core.oid.OidCategory;
 import com.otilm.api.model.core.oid.SystemOid;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.Arrays;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -50,5 +52,23 @@ class CustomOidEntrySystemControllerITest extends BaseSpringBootTest {
     @Test
     void listSystemOidEntries_rejectsUnknownCategoryCode() throws Exception {
         mockMvc.perform(get("/v1/oids/system").param("category", "notACategory")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void namesTheCategoryAndItsCodes_whenCategoryIsUnknown() throws Exception {
+        // given
+        var unknownCategory = "notACategory";
+        var categoryCodes = Arrays
+                .stream(OidCategory.values())
+                .map(OidCategory::getCode)
+                .collect(Collectors.joining(", "));
+
+        // when
+        ResultActions response = mockMvc.perform(get("/v1/oids/system").param("category", unknownCategory));
+
+        // then
+        response
+                .andExpectAll(status().isBadRequest(), jsonPath("$.message")
+                        .value("Invalid value for parameter 'category'. Allowed values: " + categoryCodes + "."));
     }
 }
