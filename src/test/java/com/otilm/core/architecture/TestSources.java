@@ -231,7 +231,8 @@ final class TestSources {
     private static boolean assertsOnAnInlineCall(BlockStmt body) {
         return !body
                 .findAll(MethodCallExpr.class,
-                        call -> EXCEPTION_ASSERTIONS.contains(call.getNameAsString()) && call.getArguments().size() == 1
+                        call -> EXCEPTION_ASSERTIONS.contains(call.getNameAsString())
+                                && call.getArguments().isNonEmpty()
                                 && (call.getArgument(0) instanceof LambdaExpr
                                         || call.getArgument(0) instanceof MethodReferenceExpr))
                 .isEmpty();

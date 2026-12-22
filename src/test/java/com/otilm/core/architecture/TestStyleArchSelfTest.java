@@ -438,7 +438,8 @@ class TestStyleArchSelfTest {
         @ValueSource(classes = {
                 PlantedInlineThrownBy.class,
                 PlantedInlineIsThrownBy.class,
-                PlantedMethodReferenceThrownBy.class})
+                PlantedMethodReferenceThrownBy.class,
+                PlantedDescribedInlineThrownBy.class})
         void reportsTheTest_whenItAssertsOnACallWrittenInline(Class<?> departure) {
             // given
             JavaClasses planted = importPlanted(departure);
@@ -790,6 +791,15 @@ class TestStyleArchSelfTest {
         @Test
         void rejectsTheCall() {
             assertThatThrownBy(() -> Math.floorDiv(1, 0)).isInstanceOf(ArithmeticException.class);
+        }
+    }
+
+    @Disabled(PLANTED)
+    static class PlantedDescribedInlineThrownBy {
+
+        @Test
+        void rejectsTheCall() {
+            assertThatThrownBy(() -> Math.floorDiv(1, 0), "dividing by %d", 0).isInstanceOf(ArithmeticException.class);
         }
     }
 
