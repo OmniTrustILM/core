@@ -305,7 +305,7 @@ class ExceptionHandlingAdviceTest {
     @Test
     void namesParameterAndAllowedCodes_whenPlatformEnumValueIsUnknown() throws Exception {
         // given
-        var unknownCategory = typeMismatch("category", OidCategory.class);
+        var unknownCategory = createTypeMismatch("category", OidCategory.class);
 
         // when
         ErrorMessageDto response = advice.handleMethodArgumentTypeMismatchException(unknownCategory);
@@ -319,7 +319,7 @@ class ExceptionHandlingAdviceTest {
     @Test
     void namesParameterAndAllowedConstants_whenPlainEnumValueIsUnknown() throws Exception {
         // given
-        var unknownColour = typeMismatch("colour", PlainColour.class);
+        var unknownColour = createTypeMismatch("colour", PlainColour.class);
 
         // when
         ErrorMessageDto response = advice.handleMethodArgumentTypeMismatchException(unknownColour);
@@ -332,7 +332,7 @@ class ExceptionHandlingAdviceTest {
     @Test
     void namesOnlyTheParameter_whenValueIsNotAnEnum() throws Exception {
         // given
-        var malformedUuid = typeMismatch("uuid", UUID.class);
+        var malformedUuid = createTypeMismatch("uuid", UUID.class);
 
         // when
         ErrorMessageDto response = advice.handleMethodArgumentTypeMismatchException(malformedUuid);
@@ -341,12 +341,14 @@ class ExceptionHandlingAdviceTest {
         assertThat(response.getMessage()).isEqualTo("Invalid value for parameter 'uuid'.");
     }
 
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
     private enum PlainColour {
         RED,
         GREEN
     }
 
-    private static MethodArgumentTypeMismatchException typeMismatch(String parameterName, Class<?> requiredType)
+    private static MethodArgumentTypeMismatchException createTypeMismatch(String parameterName, Class<?> requiredType)
             throws NoSuchMethodException {
         MethodParameter parameter = new MethodParameter(
                 ExceptionHandlingAdviceTest.class.getDeclaredMethod("dummy", String.class), 0);

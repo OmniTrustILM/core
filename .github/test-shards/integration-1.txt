@@ -1,6 +1,7 @@
 com/otilm/core/integration/aop/AuditLogAspectITest.java
 com/otilm/core/integration/api/web/CbomContributedAssetsHttpITest.java
 com/otilm/core/integration/api/web/CertificateListingPageSizeHttpITest.java
+com/otilm/core/integration/api/web/CertificateUuidPathHttpITest.java
 com/otilm/core/integration/api/web/CommentControllerAuditITest.java
 com/otilm/core/integration/api/web/CommentSortDirectionBindingITest.java
 com/otilm/core/integration/api/web/CryptographicAssetAuthorizationHttpITest.java
