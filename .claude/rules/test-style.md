@@ -1,6 +1,8 @@
 # Test style
 
-New and changed test methods follow this style, even in a file whose other tests do not. Restyle the rest of a file only when the task asks for it, so a diff stays about its change.
+New and changed test methods follow this style, even in a file whose other tests do not. A test method is changed when the diff changes what it tests: its arrangement, its call or its assertions. A method edited only to follow a change elsewhere, such as a renamed type, a dropped argument or a swapped fixture, keeps its form. The rest of a file is restyled only when the task asks for it, so a diff stays about its change.
+
+`TestStyleArchTest` enforces the mechanical part of this style with freezing rules: a departure recorded in its store passes, and a new one, including one in a renamed or moved test, fails the build. Before handing a change over, run it and check each added or changed test against this file.
 
 ## Shape of a test
 
@@ -34,7 +36,7 @@ void throwsUnsupported_whenListingTheWholeToken() {
 
 - A test body has `// given`, `// when` and `// then` blocks separated by blank lines. With nothing to arrange, `// given — <the state that exists or is absent>` names what the test relies on.
 - An exception test binds the call to a `ThrowingCallable` named after it in `// when` and asserts it with `assertThatThrownBy` in `// then`, which may go on to check interactions or state.
-- Assertions use AssertJ through static imports of `assertThat` and `assertThatThrownBy`. A message check uses `hasMessageContaining`, and other exception state, such as an error code, is checked inside `isInstanceOfSatisfying(...)`, which hands the check the exception as its own type.
+- Assertions use AssertJ through static imports of its entry points, such as `assertThat`, `assertThatThrownBy` and `assertThatCode`, and a MockMvc test may check the response with `andExpect` matchers. A message check uses `hasMessageContaining`, and other exception state, such as an error code, is checked inside `isInstanceOfSatisfying(...)`, which hands the check the exception as its own type.
 - The result under test keeps its explicit type; arrange-side locals may use `var` where the right-hand side shows the type.
 - The value that drives the scenario is bound to a local named for why it matters (`tooShortForSha256`, `unknownDigestOid`), and `// then` asserts against that local. A multi-KB literal (base64, PEM) becomes a `private static final` constant.
 - A test method declares `throws Exception` when its body makes checked calls and omits the clause otherwise.
@@ -47,9 +49,9 @@ void throwsUnsupported_whenListingTheWholeToken() {
 
 ## Names
 
-- Test methods follow `verb_outcome_whenCondition`, starting with what the system does: `throwsNotFound_whenTspProfileDoesNotExist`, `returnsGrantedToken_whenAllDependenciesSucceed`, `rejectsWithTimeNotAvailable_whenTimeQualityIsDegraded`. The `_when` part drops out when the enclosing `@Nested` class already says it.
-- A method-under-test prefix such as `listKeys_throws…` marks a group: those tests move into a `@Nested` class named after the method, and each name starts with the verb.
-- `@BeforeEach` methods are named for what they arrange: `createCertificate()`, `stubHappyPathCollaborators()`, `wireProvider()`.
+- Test methods are named for the behaviour they check, starting with what the system does: `throwsNotFound_whenTspProfileDoesNotExist`, `returnsGrantedToken_whenAllDependenciesSucceed`, `asksAgain_afterTheLoaderFailed`. The usual shape is `verb_outcome_whenCondition`, whose condition opens with whatever word reads best and drops out when the enclosing `@Nested` class already says it.
+- Tests sharing a method-under-test prefix such as `listKeys_throws…` usually form a group: a `@Nested` class named after the method, where each name starts with the verb.
+- Lifecycle methods are named for what they arrange or release: `createCertificate()`, `stubHappyPathCollaborators()`, `stopMockServer()`.
 
 ## Layout of a class
 
@@ -60,7 +62,7 @@ void throwsUnsupported_whenListingTheWholeToken() {
   // ── Helpers ───────────────────────────────────────────────────────────────
   ```
 
-- A helper that touches only its parameters is `private static`, and one that calls injected beans is `private`. Helpers are named as verb phrases (`verifyRequest(...)`). A multi-line check that several tests share becomes a `private static void assertXxx(...)` named after the expected state.
+- A helper that touches only its parameters is `private static`, and one that calls injected beans is `private`. A helper that acts is named as a verb phrase (`verifyRequest(...)`), and one that returns test data is named for what it returns (`aTrustedRow()`, `bodiesReceivedBy(...)`). A multi-line check that several tests share becomes a `private static void assertXxx(...)` named after the expected state.
 - A `@MethodSource` factory sits with the helpers but is named for the cases it returns (`invalidSelections()`), and a case whose bare value leaves its purpose unclear is wrapped as `named("private key may be exported", KeyType.PRIVATE_KEY)`.
 
 ## Spring and Mockito
