@@ -9,11 +9,13 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.api.model.core.est.EstAuthenticationPolicy;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateStatusPoll;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.Secret;
 import com.otilm.core.dao.entity.est.EstProfile;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.CertificateStatusPollRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.est.EstProfileRepository;
 import com.otilm.core.messaging.jms.listeners.ActionsListener;
@@ -127,6 +129,9 @@ class EstServerKeyGenerationITest extends BaseSpringBootTest {
 
     @Autowired
     private CertificateRepository certificateRepository;
+
+    @Autowired
+    private CertificateStatusPollRepository statusPollRepository;
 
     @Autowired
     private CertificateProtocolAssociationRepository protocolAssociations;
@@ -290,7 +295,7 @@ class EstServerKeyGenerationITest extends BaseSpringBootTest {
         seedRaBasicProfile(seedAsyncV3RaProfile(), true);
         byte[] request = EstCsrFixtures.signedRequestBody(CLIENT_SUBJECT);
         Future<ResponseEntity<byte[]>> generation = generateInTheBackground(request);
-        UUID certificateUuid = awaitPendingIssue();
+        UUID certificateUuid = awaitScheduledStatusPoll();
         V3ConnectorStubs.stubIssueStatusCompleted(connector, base64(certificateForTheIssuedRequest()));
 
         // when
@@ -343,15 +348,18 @@ class EstServerKeyGenerationITest extends BaseSpringBootTest {
         });
     }
 
-    private UUID awaitPendingIssue() {
+    /**
+     * Waits for the status poll, which is scheduled only once the connector has accepted the issue. The state is no
+     * sign of that: the certificate is committed as PENDING_ISSUE before the connector is called.
+     */
+    private UUID awaitScheduledStatusPoll() {
         return Awaitility
                 .await()
                 .atMost(ANSWER_TIMEOUT)
-                .until(() -> certificateRepository
+                .until(() -> statusPollRepository
                         .findAll()
                         .stream()
-                        .filter(certificate -> certificate.getState() == CertificateState.PENDING_ISSUE)
-                        .map(Certificate::getUuid)
+                        .map(CertificateStatusPoll::getCertificateUuid)
                         .findFirst(), Optional::isPresent)
                 .orElseThrow();
     }
