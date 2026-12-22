@@ -2400,7 +2400,7 @@ class KeyProviderV2AdapterTest {
         void refusesDefinitions_whenTheyEchoATokenValueStoredEncrypted() throws Exception {
             // given
             var tokenPin = "4815162342";
-            var pinRow = sealedRow("token-pin", tokenPin);
+            var pinRow = createSealedRow("token-pin", tokenPin);
             stubAttributes(Resource.TOKEN, profile.tokenInstanceReferenceUuid(), List.of(pinRow),
                     List.of(resolvedFrom(pinRow, new StringAttributeContentV2(tokenPin))));
             when(operationsClient.listSignAttributes(any(), any())).thenReturn(definitionsWithDefault(tokenPin));
