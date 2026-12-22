@@ -19,7 +19,9 @@ import java.util.HashMap;
 import java.util.Map;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.Assertions;
@@ -125,7 +127,7 @@ class SecretsUtilTest {
     @Test
     void returnsPlaintext_whenValueIsV1WrittenByAnEarlierRelease() throws Exception {
         // given
-        var storedByEarlierRelease = encryptAsEarlierReleases(PLAINTEXT);
+        String storedByEarlierRelease = encryptAsEarlierReleases(PLAINTEXT);
 
         // when
         String decrypted = SecretsUtil.decodeAndDecryptSecretString(storedByEarlierRelease);
@@ -137,7 +139,7 @@ class SecretsUtilTest {
     @Test
     void returnsPlaintext_whenValueIsV2Encoded() {
         // given
-        var encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V2);
+        String encoded = SecretsUtil.encryptAndEncodeSecretString(PLAINTEXT, SecretEncodingVersion.V2);
 
         // when
         String decrypted = SecretsUtil.decodeAndDecryptSecretString(encoded);
@@ -145,6 +147,19 @@ class SecretsUtilTest {
         // then
         assertThat(encoded).startsWith("v2|");
         assertThat(encoded.split("\\|")).hasSize(5);
+        assertThat(decrypted).isEqualTo(PLAINTEXT);
+    }
+
+    @Test
+    void returnsPlaintext_whenV2ValueStoresAnotherIterationCount() throws Exception {
+        // given
+        int raisedIterations = 2500;
+        String storedByLaterRelease = encryptAsV2Reference(PLAINTEXT, raisedIterations);
+
+        // when
+        String decrypted = SecretsUtil.decodeAndDecryptSecretString(storedByLaterRelease);
+
+        // then
         assertThat(decrypted).isEqualTo(PLAINTEXT);
     }
 
@@ -193,7 +208,7 @@ class SecretsUtilTest {
     @ParameterizedTest
     @ValueSource(strings = {"plain-text-secret", "v3|a|b|c|1000", "v2|a|b|c"})
     void throwsIllegalArgument_whenValueIsNotASupportedEncoding(String unsupported) {
-        // given — a value no encoding version names
+        // given — a value that is not a well-formed v1 or v2 encoding
 
         // when
         ThrowingCallable decrypt = () -> SecretsUtil.decodeAndDecryptSecretString(unsupported);
@@ -235,5 +250,24 @@ class SecretsUtilTest {
         Cipher cipher = Cipher.getInstance(EARLIER_RELEASE_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
         cipher.init(mode, key);
         return cipher;
+    }
+
+    // The documented v2 format, kept independent of SecretsUtil: this release must read what a later one writes.
+    private static String encryptAsV2Reference(String plaintext, int iterations) throws Exception {
+        var random = new SecureRandom();
+        byte[] salt = new byte[16];
+        random.nextBytes(salt);
+        byte[] nonce = new byte[12];
+        random.nextBytes(nonce);
+        byte[] key = SecretKeyFactory
+                .getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(new PBEKeySpec(ENCRYPTION_KEY.toCharArray(), salt, iterations, 256))
+                .getEncoded();
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+        byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+        Base64.Encoder encoder = Base64.getEncoder();
+        return "v2|" + encoder.encodeToString(nonce) + "|" + encoder.encodeToString(ciphertext) + "|"
+                + encoder.encodeToString(salt) + "|" + iterations;
     }
 }
