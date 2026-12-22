@@ -146,16 +146,13 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     }
 
     @BeforeEach
-    void createTspProfileWithVault() {
+    void createTspProfileAndStubMappedUser() {
         vaultProfile = secretSeeder.seedVaultProfile("tsa");
         tspProfile = new TspProfile();
         tspProfile.setName("tsa");
         tspProfile.setVaultProfileUuid(vaultProfile.getUuid());
         tspProfile = tspProfileRepository.save(tspProfile);
-    }
 
-    @BeforeEach
-    void stubMappedUser() {
         var mappedUser = new UserDetailDto();
         mappedUser.setUuid(MAPPED_USER_UUID.toString());
         mappedUser.setUsername("mapped-user");
