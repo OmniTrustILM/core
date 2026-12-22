@@ -1551,8 +1551,8 @@ class RaProfileServiceITest extends ApprovalProfileData {
     }
 
     /**
-     * Force-deletes the authority as an operator does when it still has RA profiles: the RA profile stays, enabled,
-     * with no authority. Connector requests made by the deletion are cleared afterwards.
+     * Clears the deletion's own connector requests, so that only requests made by the attribute lookup count against
+     * the tests' no-connector-call assertion.
      */
     private void forceDeleteTheAuthorityOfTheRaProfile() throws ValidationException, NotFoundException {
         mockServer.stubFor(WireMock.delete(WireMock.anyUrl()).willReturn(WireMock.noContent()));
