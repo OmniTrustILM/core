@@ -24,6 +24,7 @@ import com.otilm.api.model.client.raprofile.EditRaProfileRequestDto;
 import com.otilm.api.model.client.raprofile.RaProfileAcmeDetailResponseDto;
 import com.otilm.api.model.client.raprofile.RaProfileCmpDetailResponseDto;
 import com.otilm.api.model.client.raprofile.RaProfileScepDetailResponseDto;
+import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeVersion;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
@@ -85,6 +86,7 @@ import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.ApprovalProfileData;
 import com.otilm.core.service.ApprovalProfileExternalService;
+import com.otilm.core.service.AuthorityInstanceExternalService;
 import com.otilm.core.service.RaProfileExternalService;
 import com.otilm.core.service.RaProfileInternalService;
 import com.otilm.core.service.writer.RaProfileWriter;
@@ -160,6 +162,9 @@ class RaProfileServiceITest extends ApprovalProfileData {
 
     @Autowired
     private RaProfileInternalService raProfileInternalService;
+
+    @Autowired
+    private AuthorityInstanceExternalService authorityInstanceService;
 
     @Autowired
     private ApprovalProfileExternalService approvalProfileService;
@@ -1431,6 +1436,40 @@ class RaProfileServiceITest extends ApprovalProfileData {
                         reloadedRaProfile().getAuthorityInstanceReferenceUuid());
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("attributeListings")
+    void throwsNotFoundWithoutCallingTheConnector_whenTheAuthorityOfTheRaProfileWasForceDeleted(String endpoint,
+            AuthorityScopedCall call) throws Exception {
+        // given
+        var deletedAuthorityUuid = authorityInstanceReference.getSecuredParentUuid();
+        forceDeleteTheAuthorityOfTheRaProfile();
+        var raProfileUuid = raProfile.getSecuredUuid();
+
+        // when
+        ThrowingCallable listAttributes = () -> call.call(raProfileService, deletedAuthorityUuid, raProfileUuid);
+
+        // then
+        assertThatThrownBy(listAttributes).isInstanceOf(NotFoundException.class);
+        mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("attributeListings")
+    void throwsNotFoundWithoutCallingTheConnector_whenAnRaProfileWithoutAuthorityIsRequestedUnderAnotherAuthority(
+            String endpoint, AuthorityScopedCall call) throws Exception {
+        // given
+        forceDeleteTheAuthorityOfTheRaProfile();
+        var existingAuthorityUuid = anotherAuthority().getSecuredParentUuid();
+        var raProfileUuid = raProfile.getSecuredUuid();
+
+        // when
+        ThrowingCallable listAttributes = () -> call.call(raProfileService, existingAuthorityUuid, raProfileUuid);
+
+        // then
+        assertThatThrownBy(listAttributes).isInstanceOf(NotFoundException.class);
+        mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
+    }
+
     @FunctionalInterface
     private interface AuthorityScopedCall {
         void call(RaProfileExternalService service, SecuredParentUUID authorityUuid, SecuredUUID raProfileUuid)
@@ -1503,6 +1542,29 @@ class RaProfileServiceITest extends ApprovalProfileData {
 
     private static Arguments call(String endpoint, AuthorityScopedCall call) {
         return Arguments.of(endpoint, call);
+    }
+
+    private static Stream<Arguments> attributeListings() {
+        return Stream
+                .of(call("list issue attributes", RaProfileExternalService::listIssueCertificateAttributes),
+                        call("list revoke attributes", RaProfileExternalService::listRevokeCertificateAttributes));
+    }
+
+    /**
+     * Clears the deletion's own connector requests, so that only requests made by the attribute lookup count against
+     * the tests' no-connector-call assertion.
+     */
+    private void forceDeleteTheAuthorityOfTheRaProfile() throws ValidationException, NotFoundException {
+        mockServer.stubFor(WireMock.delete(WireMock.anyUrl()).willReturn(WireMock.noContent()));
+
+        List<BulkActionMessageDto> failures = authorityInstanceService
+                .forceDeleteAuthorityInstance(List.of(authorityInstanceReference.getSecuredUuid()));
+
+        assertThat(failures).isEmpty();
+        assertThat(reloadedRaProfile())
+                .returns(true, RaProfile::getEnabled)
+                .returns(null, RaProfile::getAuthorityInstanceReferenceUuid);
+        mockServer.resetRequests();
     }
 
     private AuthorityInstanceReference anotherAuthority() {
