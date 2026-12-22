@@ -31,6 +31,7 @@ import com.otilm.api.model.connector.secrets.content.SecretContent;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.connector.v2.ConnectorDetailDto;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.api.model.core.scheduler.PaginationRequestDto;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
@@ -42,6 +43,7 @@ import com.otilm.api.model.core.secret.SecretState;
 import com.otilm.api.model.core.secret.SecretUpdateObjectsDto;
 import com.otilm.api.model.core.secret.SecretUpdateRequestDto;
 import com.otilm.api.model.core.secret.SecretVersionDto;
+import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.engine.AttributeColumnProjector;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.AttributeEngine.CustomAttributeContentFilter;
@@ -87,11 +89,13 @@ import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.AttributeResourceService;
 import com.otilm.core.service.CommentInternalService;
+import com.otilm.core.service.PreparedSecret;
 import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.SecretExternalService;
 import com.otilm.core.service.SecretInternalService;
 import com.otilm.core.service.VaultInstanceInternalService;
+import com.otilm.core.service.store.NewSecret;
 import com.otilm.core.service.v2.ConnectorExternalService;
 import com.otilm.core.service.writer.ComplianceProfileAssociationWriter;
 import com.otilm.core.util.AuthHelper;
@@ -364,18 +368,8 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
             parentAction = ResourceAction.DETAIL)
     public SecretDetailDto createSecret(SecretRequestDto secretRequest, SecuredParentUUID vaultInstanceUuid,
             UUID sourceVaultProfileUuid) throws NotFoundException, AttributeException, AlreadyExistException {
-        if (secretRepository.existsByName(secretRequest.getName())) {
-            throw new AlreadyExistException("Secret with name '" + secretRequest.getName() + "' already exists");
-        }
-
-        VaultProfile vaultProfile = vaultProfileRepository
-                .findByUuid(SecuredUUID.fromUUID(sourceVaultProfileUuid))
-                .orElseThrow(() -> new NotFoundException(VaultProfile.class, sourceVaultProfileUuid.toString()));
-
-        if (!vaultProfile.getVaultInstanceUuid().equals(vaultInstanceUuid.getValue())) {
-            throw new ValidationException("Vault Profile with UUID %s is not a member of Vault Instance with UUID %s"
-                    .formatted(vaultProfile.getUuid(), vaultInstanceUuid));
-        }
+        requireAvailableName(secretRequest.getName());
+        VaultProfile vaultProfile = getVaultProfileOf(vaultInstanceUuid, sourceVaultProfileUuid);
 
         VaultInstance vaultInstance = vaultInstanceRepository
                 .findByUuid(vaultInstanceUuid)
@@ -391,13 +385,7 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
         secret.setType(secretRequest.getSecret().getType());
         SecretVersion secretVersion = new SecretVersion();
         secretVersion.setVersion(1);
-        String fingerprint;
-        try {
-            fingerprint = SecretsUtil.calculateSecretContentFingerprint(secretRequest.getSecret());
-        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
-            throw new ValidationException("Unable to calculate secret fingerprint: " + e.getMessage());
-        }
-        secretVersion.setFingerprint(fingerprint);
+        secretVersion.setFingerprint(fingerprintOf(secretRequest.getSecret()));
         secretVersionRepository.save(secretVersion);
 
         secret.setLatestVersion(secretVersion);
@@ -421,21 +409,93 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                                 .connector(vaultInstance.getConnectorUuid())
                                 .build(), secretRequest.getAttributes()));
 
-        SecretActionData actionData;
+        SecretActionData actionData = SecretActionData
+                .builder()
+                .encryptedContent(encrypt(secretRequest.getSecret()))
+                .name(secretRequest.getName())
+                .attributes(secretRequest.getAttributes())
+                .build();
+        produceActionMessage(actionData, vaultProfile, secret, ResourceAction.CREATE);
+        return secretDetailDto;
+    }
+
+    private void requireAvailableName(String name) throws AlreadyExistException {
+        if (secretRepository.existsByName(name)) {
+            throw new AlreadyExistException("Secret with name '" + name + "' already exists");
+        }
+    }
+
+    private VaultProfile getVaultProfileOf(SecuredParentUUID vaultInstanceUuid, UUID vaultProfileUuid)
+            throws NotFoundException {
+        VaultProfile vaultProfile = vaultProfileRepository
+                .findByUuid(SecuredUUID.fromUUID(vaultProfileUuid))
+                .orElseThrow(() -> new NotFoundException(VaultProfile.class, vaultProfileUuid.toString()));
+        if (!vaultProfile.getVaultInstanceUuid().equals(vaultInstanceUuid.getValue())) {
+            throw new ValidationException("Vault Profile with UUID %s is not a member of Vault Instance with UUID %s"
+                    .formatted(vaultProfile.getUuid(), vaultInstanceUuid));
+        }
+        return vaultProfile;
+    }
+
+    private static String fingerprintOf(SecretContent content) {
         try {
-            actionData = SecretActionData
-                    .builder()
-                    .encryptedContent(SecretsUtil
-                            .encryptAndEncodeSecretString(MAPPER.writeValueAsString(secretRequest.getSecret()),
-                                    SecretEncodingVersion.V1))
-                    .name(secretRequest.getName())
-                    .attributes(secretRequest.getAttributes())
-                    .build();
+            return SecretsUtil.calculateSecretContentFingerprint(content);
+        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
+            throw new ValidationException("Unable to calculate secret fingerprint: " + e.getMessage());
+        }
+    }
+
+    private static String encrypt(SecretContent content) {
+        try {
+            return SecretsUtil
+                    .encryptAndEncodeSecretString(MAPPER.writeValueAsString(content), SecretEncodingVersion.V1);
         } catch (JsonProcessingException e) {
             throw new ValidationException("Unable to encrypt secret: " + e.getMessage());
         }
-        produceActionMessage(actionData, vaultProfile, secret, ResourceAction.CREATE);
-        return secretDetailDto;
+    }
+
+    @Override
+    @ExternalAuthorization(resource = Resource.SECRET, action = ResourceAction.CREATE, parentResource = Resource.VAULT,
+            parentAction = ResourceAction.DETAIL)
+    @OutsideTransaction
+    public PreparedSecret prepareOwnedSecret(String name, @Sensitive SecretContent content,
+            SecuredParentUUID vaultInstanceUuid, UUID sourceVaultProfileUuid)
+            throws NotFoundException, AlreadyExistException {
+        requireAvailableName(name);
+        VaultProfile vaultProfile = getVaultProfileOf(vaultInstanceUuid, sourceVaultProfileUuid);
+        refuseWhenSecretsRequireCustomAttributes();
+
+        NameAndUuidDto requester = AuthHelper.getUserIdentification();
+        NewSecret newSecret = new NewSecret(name, content.getType(), fingerprintOf(content), vaultProfile.getUuid(),
+                UUID.fromString(requester.getUuid()), requester.getName());
+        return new PreparedSecret(newSecret, encrypt(content));
+    }
+
+    private void refuseWhenSecretsRequireCustomAttributes() {
+        List<RequestAttribute> noAttributes = List.of();
+        attributeEngine.validateCustomAttributesContent(Resource.SECRET, noAttributes);
+    }
+
+    @Override
+    @OutsideTransaction
+    public void publishOwnedSecretCreationBestEffort(UUID secretUuid, @Sensitive PreparedSecret preparedSecret) {
+        NewSecret secret = preparedSecret.secret();
+        SecretActionData actionData = SecretActionData
+                .builder()
+                .encryptedContent(preparedSecret.encryptedContent())
+                .name(secret.name())
+                .attributes(List.of())
+                .build();
+        UUID requesterUuid = secret.ownerUuid();
+        ActionMessage createAction = buildActionMessage(actionData, secret.sourceVaultProfileUuid(), secretUuid,
+                ResourceAction.CREATE, requesterUuid);
+        try {
+            actionProducer.produceMessage(createAction);
+        } catch (RuntimeException e) {
+            logger
+                    .error("Secret {} is saved, but delivery of its CREATE action could not be confirmed, so its content may be missing from the vault",
+                            secretUuid, e);
+        }
     }
 
     private void checkCreateSecretPermissions(UUID vaultInstanceUuid) {
@@ -507,28 +567,15 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                         .formatted(secret.getName(), secret.getState().getLabel()));
             }
             SecretVersion latestVersion = secret.getLatestVersion();
-            String newFingerprint;
-            try {
-                newFingerprint = SecretsUtil.calculateSecretContentFingerprint(secretRequest.getSecret());
-            } catch (NoSuchAlgorithmException | JsonProcessingException e) {
-                throw new ValidationException("Unable to calculate secret fingerprint: " + e.getMessage());
-            }
-
+            String newFingerprint = fingerprintOf(secretRequest.getSecret());
             boolean contentChanged = !newFingerprint.equals(latestVersion.getFingerprint());
             if (contentChanged) {
-                SecretActionData actionData;
-                try {
-                    actionData = SecretActionData
-                            .builder()
-                            .attributes(secretRequest.getAttributes())
-                            .encryptedContent(SecretsUtil
-                                    .encryptAndEncodeSecretString(MAPPER.writeValueAsString(secretRequest.getSecret()),
-                                            SecretEncodingVersion.V1))
-                            .originalState(secret.getState())
-                            .build();
-                } catch (JsonProcessingException e) {
-                    throw new ValidationException("Unable to encrypt secret: " + e.getMessage());
-                }
+                SecretActionData actionData = SecretActionData
+                        .builder()
+                        .attributes(secretRequest.getAttributes())
+                        .encryptedContent(encrypt(secretRequest.getSecret()))
+                        .originalState(secret.getState())
+                        .build();
                 produceActionMessage(actionData, currentSourceVaultProfile, secret, ResourceAction.UPDATE);
             }
         }
@@ -538,14 +585,9 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
 
     private void produceActionMessage(SecretActionData secretActionData, VaultProfile currentSourceVaultProfile,
             Secret secret, ResourceAction resourceAction) {
-        final ActionMessage actionMessage = new ActionMessage();
-        actionMessage.setApprovalProfileResource(Resource.VAULT_PROFILE);
-        actionMessage.setApprovalProfileResourceUuid(currentSourceVaultProfile.getUuid());
-        actionMessage.setData(secretActionData);
-        actionMessage.setUserUuid(UUID.fromString(AuthHelper.getUserIdentification().getUuid()));
-        actionMessage.setResource(Resource.SECRET);
-        actionMessage.setResourceAction(resourceAction);
-        actionMessage.setResourceUuid(secret.getUuid());
+        UUID requesterUuid = UUID.fromString(AuthHelper.getUserIdentification().getUuid());
+        final ActionMessage actionMessage = buildActionMessage(secretActionData, currentSourceVaultProfile.getUuid(),
+                secret.getUuid(), resourceAction, requesterUuid);
         // actionsListener consumes this on another thread in its own transaction; publishing before the creating
         // transaction commits leaves that transaction unable to load the secret, so defer the send until after commit.
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -554,6 +596,19 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                 actionProducer.produceMessage(actionMessage);
             }
         });
+    }
+
+    private static ActionMessage buildActionMessage(SecretActionData actionData, UUID sourceVaultProfileUuid,
+            UUID secretUuid, ResourceAction resourceAction, UUID requesterUuid) {
+        ActionMessage actionMessage = new ActionMessage();
+        actionMessage.setApprovalProfileResource(Resource.VAULT_PROFILE);
+        actionMessage.setApprovalProfileResourceUuid(sourceVaultProfileUuid);
+        actionMessage.setData(actionData);
+        actionMessage.setUserUuid(requesterUuid);
+        actionMessage.setResource(Resource.SECRET);
+        actionMessage.setResourceAction(resourceAction);
+        actionMessage.setResourceUuid(secretUuid);
+        return actionMessage;
     }
 
     private void checkUpdateSecretPermissions() {
@@ -571,13 +626,7 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
         SecretVersion newVersion = new SecretVersion();
         newVersion.setSecret(secret);
         newVersion.setVersion(secret.getLatestVersion().getVersion() + 1);
-        String newFingerprint;
-        try {
-            newFingerprint = SecretsUtil.calculateSecretContentFingerprint(secretRequest.getSecret());
-        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
-            throw new ValidationException("Unable to calculate secret fingerprint: " + e.getMessage());
-        }
-        newVersion.setFingerprint(newFingerprint);
+        newVersion.setFingerprint(fingerprintOf(secretRequest.getSecret()));
         newVersion.setVaultProfile(currentSourceVaultProfile);
         SecretResponseDto sourceVaultProfileResponse;
         try {
@@ -975,12 +1024,7 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
         } catch (ConnectorException e) {
             throw withoutTheVaultsWords ? outboundContainment.withoutWords(e, requestFor(secret)) : e;
         }
-        String secretContentFingerprint = null;
-        try {
-            secretContentFingerprint = SecretsUtil.calculateSecretContentFingerprint(secretContent.getContent());
-        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
-            throw new ValidationException("Unable to calculate secret fingerprint: " + e.getMessage());
-        }
+        String secretContentFingerprint = fingerprintOf(secretContent.getContent());
         if (!secret.getLatestVersion().getFingerprint().equals(secretContentFingerprint)) {
             SecretVersion newVersion = new SecretVersion();
             newVersion.setSecret(secret);

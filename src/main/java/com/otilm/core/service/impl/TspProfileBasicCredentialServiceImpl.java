@@ -12,11 +12,10 @@ import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialUpdate
 import com.otilm.api.model.connector.secrets.content.BasicAuthSecretContent;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.auth.UserDetailDto;
-import com.otilm.api.model.core.secret.SecretDetailDto;
-import com.otilm.api.model.core.secret.SecretRequestDto;
 import com.otilm.api.model.core.secret.SecretUpdateRequestDto;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.config.cache.CacheEvictor;
+import com.otilm.core.dao.CryptoAssetConstraintTranslator;
 import com.otilm.core.dao.entity.VaultProfile;
 import com.otilm.core.dao.entity.signing.TspProfile;
 import com.otilm.core.dao.entity.signing.TspProfileBasicCredential;
@@ -28,11 +27,16 @@ import com.otilm.core.reference.ObjectRef;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
+import com.otilm.core.service.PreparedSecret;
 import com.otilm.core.service.SecretExternalService;
+import com.otilm.core.service.SecretInternalService;
 import com.otilm.core.service.TspProfileBasicCredentialExternalService;
 import com.otilm.core.service.TspProfileBasicCredentialInternalService;
 import com.otilm.core.service.UserManagementExternalService;
 import com.otilm.core.service.VaultProfileInternalService;
+import com.otilm.core.service.store.NewSecret;
+import com.otilm.core.service.writer.signing.CreatedBasicCredential;
+import com.otilm.core.service.writer.signing.NewBasicCredential;
 import com.otilm.core.service.writer.signing.TspProfileBasicCredentialWriter;
 import java.util.List;
 import java.util.Objects;
@@ -56,7 +60,8 @@ public class TspProfileBasicCredentialServiceImpl
     private TspProfileBasicCredentialRepository credentialRepository;
     private TspProfileBasicCredentialWriter credentialWriter;
     private VaultProfileInternalService vaultProfileService;
-    private SecretExternalService secretService;
+    private SecretExternalService secretExternalService;
+    private SecretInternalService secretInternalService;
     private UserManagementExternalService userManagementService;
     private CacheEvictor cacheEvictor;
 
@@ -87,7 +92,7 @@ public class TspProfileBasicCredentialServiceImpl
             parentResource = Resource.TSP_PROFILE, parentAction = ResourceAction.DETAIL)
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public TspBasicCredentialDto create(SecuredParentUUID tspProfileUuid, TspBasicCredentialCreateRequestDto request)
-            throws AlreadyExistException, AttributeException, ConnectorCommunicationException, NotFoundException {
+            throws AlreadyExistException, NotFoundException {
         TspProfile profile = getTspProfile(tspProfileUuid);
         if (profile.getVaultProfileUuid() == null) {
             throw new ValidationException(
@@ -96,27 +101,20 @@ public class TspProfileBasicCredentialServiceImpl
         if (request.getPassword() == null || request.getPassword().isBlank()) {
             throw new ValidationException("Password is required when creating a Basic credential.");
         }
-        validateMappedUser(request.getMappedUserUuid());
+        UserDetailDto mappedUser = getMappableUser(request.getMappedUserUuid());
+        // Preparing checks the caller's permissions, so a refused caller never learns that a username is taken.
+        PreparedSecret preparedSecret = prepareSecret(profile, request);
+        ensureUsernameAvailable(profile.getUuid(), request.getUsername());
 
-        UUID secretUuid = createVaultSecret(profile, request.getUsername(), request.getPassword());
-        TspProfileBasicCredential row = new TspProfileBasicCredential();
-        row.setTspProfile(profile);
-        row.setUsername(request.getUsername());
-        row.setSecretUuid(secretUuid);
-        row.setMappedUserUuid(request.getMappedUserUuid());
-        try {
-            row = credentialWriter.insert(row);
-        } catch (DataIntegrityViolationException e) {
-            deleteVaultSecretQuietly(secretUuid);
-            throw new AlreadyExistException(
-                    "A Basic credential with username '" + request.getUsername() + "' already exists on this profile.");
-        } catch (RuntimeException e) {
-            deleteVaultSecretQuietly(secretUuid);
-            log.warn("Failed to persist Basic credential for TSP Profile {}", profile.getUuid(), e);
-            throw e;
-        }
+        NewBasicCredential newCredential = new NewBasicCredential(profile.getUuid(), request.getUsername(),
+                request.getMappedUserUuid());
+        CreatedBasicCredential created = saveWithSecret(newCredential, preparedSecret.secret());
         evictProfileModel(profile);
-        return TspProfileBasicCredentialMapper.mapToDto(row, resolveUserName(row.getMappedUserUuid()));
+        secretInternalService.publishOwnedSecretCreationBestEffort(created.secretUuid(), preparedSecret);
+
+        return TspProfileBasicCredentialMapper
+                .mapToDto(created.credentialUuid(), request.getUsername(), request.getMappedUserUuid(),
+                        mappedUser.getUsername());
     }
 
     @Override
@@ -129,7 +127,7 @@ public class TspProfileBasicCredentialServiceImpl
         TspProfile profile = getTspProfile(tspProfileUuid);
         TspProfileBasicCredential credential = getCredentialScoped(tspProfileUuid, uuid);
         ensureUsernameAvailable(profile.getUuid(), request.getUsername(), credential.getUuid());
-        validateMappedUser(request.getMappedUserUuid());
+        getMappableUser(request.getMappedUserUuid());
 
         boolean rotate = request.getPassword() != null && !request.getPassword().isBlank();
         boolean usernameChanged = !Objects.equals(credential.getUsername(), request.getUsername());
@@ -145,8 +143,7 @@ public class TspProfileBasicCredentialServiceImpl
         try {
             credential = credentialWriter.update(credential);
         } catch (DataIntegrityViolationException e) {
-            throw new AlreadyExistException(
-                    "A Basic credential with username '" + request.getUsername() + "' already exists on this profile.");
+            throw usernameTaken(request.getUsername());
         }
 
         evictProfileModel(profile);
@@ -209,6 +206,12 @@ public class TspProfileBasicCredentialServiceImpl
         return row;
     }
 
+    private void ensureUsernameAvailable(UUID tspProfileUuid, String username) throws AlreadyExistException {
+        if (credentialRepository.findByTspProfileUuidAndUsername(tspProfileUuid, username).isPresent()) {
+            throw usernameTaken(username);
+        }
+    }
+
     /**
      * Rejects a username already taken by a different credential on the same profile, BEFORE any vault rotation runs.
      */
@@ -217,27 +220,48 @@ public class TspProfileBasicCredentialServiceImpl
         Optional<TspProfileBasicCredential> existing = credentialRepository
                 .findByTspProfileUuidAndUsername(tspProfileUuid, username);
         if (existing.isPresent() && !existing.get().getUuid().equals(excludeCredentialUuid)) {
-            throw new AlreadyExistException(
-                    "A Basic credential with username '" + username + "' already exists on this profile.");
+            throw usernameTaken(username);
         }
     }
 
-    private UUID createVaultSecret(TspProfile profile, String username, String password)
-            throws AlreadyExistException, AttributeException, ConnectorCommunicationException, NotFoundException {
+    private static AlreadyExistException usernameTaken(String username) {
+        return new AlreadyExistException(
+                "A Basic credential with username '" + username + "' already exists on this profile.");
+    }
+
+    private PreparedSecret prepareSecret(TspProfile profile, TspBasicCredentialCreateRequestDto request)
+            throws AlreadyExistException, NotFoundException {
         VaultProfile vaultProfile = resolveVaultProfile(profile.getVaultProfileUuid());
-        UUID vaultInstanceUuid = vaultProfile.getVaultInstanceUuid();
-        SecretRequestDto secretRequest = new SecretRequestDto();
-        secretRequest
-                .setName("tsp-basic-" + profile.getUuid() + "-" + username + "-"
-                        + UUID.randomUUID().toString().substring(0, 8));
-        secretRequest.setSecret(new BasicAuthSecretContent(username, password));
+        String secretName = secretNameWithRandomSuffix(profile, request.getUsername());
+        BasicAuthSecretContent content = new BasicAuthSecretContent(request.getUsername(), request.getPassword());
+        return secretExternalService
+                .prepareOwnedSecret(secretName, content,
+                        SecuredParentUUID.fromUUID(vaultProfile.getVaultInstanceUuid()), vaultProfile.getUuid());
+    }
+
+    private static String secretNameWithRandomSuffix(TspProfile profile, String username) {
+        String randomSuffix = UUID.randomUUID().toString().substring(0, 8);
+        return "tsp-basic-" + profile.getUuid() + "-" + username + "-" + randomSuffix;
+    }
+
+    /** The unique constraint refuses the insert when a concurrent create took the username after the check. */
+    private CreatedBasicCredential saveWithSecret(NewBasicCredential newCredential, NewSecret newSecret)
+            throws AlreadyExistException {
         try {
-            SecretDetailDto created = secretService
-                    .createSecret(secretRequest, SecuredParentUUID.fromUUID(vaultInstanceUuid), vaultProfile.getUuid());
-            return UUID.fromString(created.getUuid());
-        } catch (ConnectorException e) {
-            throw vaultUnavailable("create", profile.getUuid().toString(), e);
+            return credentialWriter.create(newCredential, newSecret);
+        } catch (DataIntegrityViolationException e) {
+            if (isUsernameCollision(e)) {
+                throw usernameTaken(newCredential.username());
+            }
+            throw e;
         }
+    }
+
+    private static boolean isUsernameCollision(DataIntegrityViolationException e) {
+        return CryptoAssetConstraintTranslator
+                .constraintNameOf(e)
+                .filter(TspProfileBasicCredential.UNIQUE_USERNAME_CONSTRAINT::equals)
+                .isPresent();
     }
 
     private void rotateVaultSecret(UUID secretUuid, String username, String password)
@@ -245,7 +269,7 @@ public class TspProfileBasicCredentialServiceImpl
         SecretUpdateRequestDto updateRequest = new SecretUpdateRequestDto();
         updateRequest.setSecret(new BasicAuthSecretContent(username, password));
         try {
-            secretService.updateSecret(secretUuid, updateRequest);
+            secretExternalService.updateSecret(secretUuid, updateRequest);
         } catch (ConnectorException e) {
             throw vaultUnavailable("rotate", secretUuid.toString(), e);
         }
@@ -255,7 +279,7 @@ public class TspProfileBasicCredentialServiceImpl
     private void checkSecretDeletions(List<TspProfileBasicCredential> credentials) {
         for (TspProfileBasicCredential credential : credentials) {
             try {
-                secretService.checkOwnedSecretDeletion(credential.getSecretUuid(), asOwner(credential));
+                secretExternalService.checkOwnedSecretDeletion(credential.getSecretUuid(), asOwner(credential));
             } catch (NotFoundException e) {
                 log
                         .debug("Basic credential secret {} already absent; nothing refuses its delete.",
@@ -268,7 +292,7 @@ public class TspProfileBasicCredentialServiceImpl
             throws AttributeException, ConnectorCommunicationException {
         UUID secretUuid = credential.getSecretUuid();
         try {
-            secretService.deleteOwnedSecret(secretUuid, asOwner(credential));
+            secretExternalService.deleteOwnedSecret(secretUuid, asOwner(credential));
         } catch (NotFoundException e) {
             log.info("Basic credential secret {} already absent in vault; treating delete as idempotent.", secretUuid);
         } catch (ConnectorException e) {
@@ -288,16 +312,6 @@ public class TspProfileBasicCredentialServiceImpl
         return new ConnectorCommunicationException("The vault connector is currently unavailable.", null);
     }
 
-    private void deleteVaultSecretQuietly(UUID secretUuid) {
-        try {
-            secretService.deleteSecret(secretUuid, true);
-        } catch (AttributeException | ConnectorException | NotFoundException | ValidationException e) {
-            log
-                    .warn("Orphan Basic credential secret {} could not be cleaned up after a failed insert; manual reconciliation may be needed.",
-                            secretUuid, e);
-        }
-    }
-
     private VaultProfile resolveVaultProfile(UUID vaultProfileUuid) {
         if (vaultProfileUuid == null) {
             throw new ValidationException("A vault profile is required when Basic credentials are configured.");
@@ -309,7 +323,7 @@ public class TspProfileBasicCredentialServiceImpl
         }
     }
 
-    private void validateMappedUser(UUID mappedUserUuid) throws NotFoundException {
+    private UserDetailDto getMappableUser(UUID mappedUserUuid) throws NotFoundException {
         UserDetailDto user = userManagementService.getUser(mappedUserUuid.toString());
         if (user == null) {
             throw new NotFoundException("Mapped user does not exist: " + mappedUserUuid);
@@ -318,6 +332,7 @@ public class TspProfileBasicCredentialServiceImpl
             throw new ValidationException(
                     "A Basic credential cannot be mapped to a system user: " + user.getUsername());
         }
+        return user;
     }
 
     private String resolveUserName(UUID mappedUserUuid) {
@@ -356,8 +371,13 @@ public class TspProfileBasicCredentialServiceImpl
     }
 
     @Autowired
-    public void setSecretService(SecretExternalService secretService) {
-        this.secretService = secretService;
+    public void setSecretExternalService(SecretExternalService secretExternalService) {
+        this.secretExternalService = secretExternalService;
+    }
+
+    @Autowired
+    public void setSecretInternalService(SecretInternalService secretInternalService) {
+        this.secretInternalService = secretInternalService;
     }
 
     @Autowired

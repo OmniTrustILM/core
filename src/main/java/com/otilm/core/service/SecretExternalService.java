@@ -8,6 +8,7 @@ import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.common.PaginationResponseDto;
 import com.otilm.api.model.connector.secrets.content.SecretContent;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.api.model.core.search.SearchFieldDataByGroupDto;
 import com.otilm.api.model.core.secret.SecretDetailDto;
 import com.otilm.api.model.core.secret.SecretDto;
@@ -30,6 +31,14 @@ public interface SecretExternalService {
     SecretDetailDto createSecret(SecretRequestDto secretRequest, SecuredParentUUID vaultInstanceUuid,
             UUID sourceVaultProfileUuid)
             throws NotFoundException, AttributeException, AlreadyExistException, ConnectorException;
+
+    /**
+     * Checks and encrypts a new secret for the caller's writer to save together with the object that owns it. After the
+     * commit, {@link SecretInternalService#publishOwnedSecretCreationBestEffort} sends the content to the vault.
+     */
+    PreparedSecret prepareOwnedSecret(String name, @Sensitive SecretContent content,
+            SecuredParentUUID vaultInstanceUuid, UUID sourceVaultProfileUuid)
+            throws NotFoundException, AlreadyExistException;
 
     SecretDetailDto updateSecret(UUID uuid, SecretUpdateRequestDto secretRequest)
             throws NotFoundException, AttributeException, ConnectorException;

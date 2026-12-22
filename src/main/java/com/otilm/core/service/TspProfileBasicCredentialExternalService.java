@@ -19,7 +19,7 @@ public interface TspProfileBasicCredentialExternalService {
     TspBasicCredentialDto get(SecuredParentUUID tspProfileUuid, SecuredUUID uuid) throws NotFoundException;
 
     TspBasicCredentialDto create(SecuredParentUUID tspProfileUuid, TspBasicCredentialCreateRequestDto request)
-            throws AlreadyExistException, AttributeException, ConnectorCommunicationException, NotFoundException;
+            throws AlreadyExistException, NotFoundException;
 
     TspBasicCredentialDto update(SecuredParentUUID tspProfileUuid, SecuredUUID uuid,
             TspBasicCredentialUpdateRequestDto request)
