@@ -18,8 +18,11 @@ import com.otilm.api.model.core.workflows.EventStatus;
 import com.otilm.api.model.core.workflows.ExecutionItemRequestDto;
 import com.otilm.api.model.core.workflows.ExecutionRequestDto;
 import com.otilm.api.model.core.workflows.ExecutionType;
+import com.otilm.api.model.core.workflows.NotificationDeliveryStatus;
 import com.otilm.api.model.core.workflows.ObjectEventHistoryDto;
+import com.otilm.api.model.core.workflows.TriggerHistoryNotificationDto;
 import com.otilm.api.model.core.workflows.TriggerHistoryObjectSummaryDto;
+import com.otilm.api.model.core.workflows.TriggerHistoryObjectTriggerSummaryDto;
 import com.otilm.api.model.core.workflows.TriggerRequestDto;
 import com.otilm.api.model.core.workflows.TriggerType;
 import com.otilm.core.dao.entity.CertificateContent;
@@ -46,10 +49,13 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 class EventServiceITest extends BaseSpringBootTest {
 
@@ -88,6 +94,7 @@ class EventServiceITest extends BaseSpringBootTest {
 
     // trigger with SEND_NOTIFICATION execution — used to verify notificationsSent logic
     private UUID triggerWithNotificationUuid;
+    private UUID notificationProfileUuid;
     // ignore trigger — used to verify objectsIgnored count
     private UUID ignoreTriggerUuid;
 
@@ -106,11 +113,12 @@ class EventServiceITest extends BaseSpringBootTest {
         profileRequest.setRecipientType(RecipientType.NONE);
         profileRequest.setRepetitions(1);
         profileRequest.setInternalNotification(true);
-        String notificationProfileUuid = notificationProfileService.createNotificationProfile(profileRequest).getUuid();
+        notificationProfileUuid = UUID
+                .fromString(notificationProfileService.createNotificationProfile(profileRequest).getUuid());
 
         // SEND_NOTIFICATION execution
         ExecutionItemRequestDto executionItemRequest = new ExecutionItemRequestDto();
-        executionItemRequest.setNotificationProfileUuid(notificationProfileUuid);
+        executionItemRequest.setNotificationProfileUuid(notificationProfileUuid.toString());
         ExecutionRequestDto executionRequest = new ExecutionRequestDto();
         executionRequest.setName("TestSendNotificationExecution");
         executionRequest.setResource(Resource.CERTIFICATE);
@@ -482,6 +490,230 @@ class EventServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(1, response.getTotalItems());
         EventHistoryDto dto = response.getItems().getFirst();
         Assertions.assertEquals(Resource.CERTIFICATE, dto.getResource());
+    }
+
+    // ── NotificationOutcomes ──────────────────────────────────────────────────
+
+    @Nested
+    class NotificationOutcomes {
+
+        @Test
+        void returnsDeliveredOfTotal_whenOneOfThreeNotificationsFailed() throws Exception {
+            // given
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, false);
+            saveNotificationOutcomes(th, NotificationDeliveryStatus.DELIVERED, NotificationDeliveryStatus.DELIVERED,
+                    NotificationDeliveryStatus.FAILED);
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getNotificationsDelivered()).isEqualTo(2);
+            assertThat(history.getNotificationsTotal()).isEqualTo(3);
+        }
+
+        @Test
+        void listsOutcomeOfEachNotification_whenOneOfThreeNotificationsFailed() throws Exception {
+            // given
+            var failureReason = "template variable is missing";
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, false);
+            saveNotificationOutcomes(th, NotificationDeliveryStatus.DELIVERED, NotificationDeliveryStatus.DELIVERED);
+            triggerInternalService
+                    .recordTriggerHistoryNotificationOutcome(th.getUuid(), null, notificationProfileUuid,
+                            NotificationDeliveryStatus.FAILED, failureReason);
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getNotifications())
+                    .extracting(n -> n.getNotificationProfile().getName(), TriggerHistoryNotificationDto::getStatus,
+                            TriggerHistoryNotificationDto::getMessage)
+                    .containsExactlyInAnyOrder(tuple("TestProfile", NotificationDeliveryStatus.DELIVERED, null),
+                            tuple("TestProfile", NotificationDeliveryStatus.DELIVERED, null),
+                            tuple("TestProfile", NotificationDeliveryStatus.FAILED, failureReason));
+        }
+
+        @Test
+        void returnsExecutionOfNotification_whenOutcomeWasRecordedForAnExecution() throws Exception {
+            // given
+            ExecutionItemRequestDto item = new ExecutionItemRequestDto();
+            item.setNotificationProfileUuid(notificationProfileUuid.toString());
+            ExecutionRequestDto executionRequest = new ExecutionRequestDto();
+            executionRequest.setName("NotifyOwners");
+            executionRequest.setResource(Resource.CERTIFICATE);
+            executionRequest.setType(ExecutionType.SEND_NOTIFICATION);
+            executionRequest.setItems(List.of(item));
+            String executionUuid = actionService.createExecution(executionRequest).getUuid();
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, true);
+            triggerInternalService
+                    .recordTriggerHistoryNotificationOutcome(th.getUuid(), UUID.fromString(executionUuid),
+                            notificationProfileUuid, NotificationDeliveryStatus.DELIVERED, null);
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getNotifications())
+                    .extracting(n -> n.getExecution().getUuid(), n -> n.getExecution().getName())
+                    .containsExactly(tuple(executionUuid, "NotifyOwners"));
+        }
+
+        @Test
+        void countsPendingInTotal_whenNotificationIsNotProcessedYet() throws Exception {
+            // given
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, true);
+            saveNotificationOutcomes(th, NotificationDeliveryStatus.DELIVERED, NotificationDeliveryStatus.PENDING);
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getNotificationsDelivered()).isEqualTo(1);
+            assertThat(history.getNotificationsTotal()).isEqualTo(2);
+        }
+
+        @Test
+        void leavesSuppressedOutOfTotal_whenProfileWithheldTheNotification() throws Exception {
+            // given
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, true);
+            saveNotificationOutcomes(th, NotificationDeliveryStatus.DELIVERED, NotificationDeliveryStatus.SUPPRESSED);
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getNotificationsDelivered()).isEqualTo(1);
+            assertThat(history.getNotificationsTotal()).isEqualTo(1);
+        }
+
+        @Test
+        void doesNotRepeatFailureRecords_whenNotificationOutcomesAreRecorded() throws Exception {
+            // given
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, false);
+            triggerInternalService.createTriggerHistoryRecord(th.getUuid(), null, null, "template variable is missing");
+            saveNotificationOutcomes(th, NotificationDeliveryStatus.DELIVERED, NotificationDeliveryStatus.DELIVERED,
+                    NotificationDeliveryStatus.FAILED);
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getRecords()).hasSize(1);
+        }
+
+        @Test
+        void doesNotRepeatFailureRecord_whenItsExecutionSendsBySeveralProfiles() throws Exception {
+            // given
+            NotificationProfileRequestDto secondProfileRequest = new NotificationProfileRequestDto();
+            secondProfileRequest.setName("SecondProfile");
+            secondProfileRequest.setRecipientType(RecipientType.NONE);
+            secondProfileRequest.setInternalNotification(true);
+            String secondProfileUuid = notificationProfileService
+                    .createNotificationProfile(secondProfileRequest)
+                    .getUuid();
+            ExecutionItemRequestDto firstItem = new ExecutionItemRequestDto();
+            firstItem.setNotificationProfileUuid(notificationProfileUuid.toString());
+            ExecutionItemRequestDto secondItem = new ExecutionItemRequestDto();
+            secondItem.setNotificationProfileUuid(secondProfileUuid);
+            ExecutionRequestDto executionRequest = new ExecutionRequestDto();
+            executionRequest.setName("TwoProfilesExecution");
+            executionRequest.setResource(Resource.CERTIFICATE);
+            executionRequest.setType(ExecutionType.SEND_NOTIFICATION);
+            executionRequest.setItems(List.of(firstItem, secondItem));
+            UUID twoProfilesExecutionUuid = UUID.fromString(actionService.createExecution(executionRequest).getUuid());
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, false);
+            triggerInternalService
+                    .createTriggerHistoryRecord(th.getUuid(), null, twoProfilesExecutionUuid,
+                            "template variable is missing");
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getRecords()).hasSize(1);
+        }
+
+        @Test
+        void returnsNoCounts_whenNoNotificationOutcomeWasRecorded() throws Exception {
+            // given — a run from before outcomes were recorded
+            saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory, true, true);
+
+            // when
+            ObjectEventHistoryDto history = eventService
+                    .getEventHistory(Resource.CERTIFICATE, certificateUuid, pagination(10, 1))
+                    .getItems()
+                    .getFirst();
+
+            // then
+            assertThat(history.getNotificationsDelivered()).isNull();
+            assertThat(history.getNotificationsTotal()).isNull();
+            assertThat(history.getNotifications()).isEmpty();
+        }
+
+        @Test
+        void returnsDeliveredOfTotalPerTrigger_whenListingEventHistory() throws Exception {
+            // given
+            TriggerHistory th = saveTriggerHistory(triggerWithNotificationUuid, certificateUuid, savedEventHistory,
+                    true, false);
+            saveNotificationOutcomes(th, NotificationDeliveryStatus.DELIVERED, NotificationDeliveryStatus.DELIVERED,
+                    NotificationDeliveryStatus.FAILED);
+
+            // when
+            TriggerHistoryObjectTriggerSummaryDto triggerSummary = eventService
+                    .getEventHistory(ResourceEvent.CERTIFICATE_DISCOVERED, Resource.CERTIFICATE, certificateUuid,
+                            eventHistoryRequest())
+                    .getItems()
+                    .getFirst()
+                    .getObjectHistories()
+                    .getItems()
+                    .getFirst()
+                    .getTriggers()
+                    .getFirst();
+
+            // then
+            assertThat(triggerSummary.getNotificationsDelivered()).isEqualTo(2);
+            assertThat(triggerSummary.getNotificationsTotal()).isEqualTo(3);
+            assertThat(triggerSummary.getNotifications()).hasSize(3);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private void saveNotificationOutcomes(TriggerHistory triggerHistory, NotificationDeliveryStatus... statuses) {
+            for (NotificationDeliveryStatus status : statuses) {
+                triggerInternalService
+                        .recordTriggerHistoryNotificationOutcome(triggerHistory.getUuid(), null,
+                                notificationProfileUuid, status, null);
+            }
+        }
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────

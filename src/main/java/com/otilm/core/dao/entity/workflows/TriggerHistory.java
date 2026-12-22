@@ -15,13 +15,16 @@ import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.proxy.HibernateProxy;
 
 @Getter
@@ -80,6 +83,12 @@ public class TriggerHistory extends UniquelyIdentified {
     @OneToMany(mappedBy = "triggerHistory", fetch = FetchType.LAZY)
     @ToString.Exclude
     private List<TriggerHistoryRecord> records = new ArrayList<>();
+
+    // Loaded in batches rather than joined with the records: a join would repeat every record once per notification.
+    @OneToMany(mappedBy = "triggerHistory", fetch = FetchType.LAZY)
+    @BatchSize(size = 100)
+    @ToString.Exclude
+    private Set<TriggerHistoryNotification> notifications = new HashSet<>();
 
     @Column(name = "event_history_uuid")
     private UUID eventHistoryUuid;
