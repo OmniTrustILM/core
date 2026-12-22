@@ -19,6 +19,7 @@ import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
+import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyFormat;
@@ -52,6 +53,7 @@ import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
 import com.otilm.api.model.core.settings.logging.ResourceLoggingSettingsDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.OutboundSecretContainment;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.AuditLog;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyEventHistory;
@@ -105,6 +107,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.KeyGenerator;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.awaitility.Awaitility;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8DecryptorProviderBuilder;
@@ -125,7 +128,10 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.concurrent.DelegatingSecurityContextCallable;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -589,6 +595,24 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refusesAsExisting_whenTheCallerMayNotSeeTheMembersOfTheHoldingToken() throws Exception {
+        // given
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyDetailDto held = importKey(plainRequest("imported key"));
+        UUID holdingToken = moveToAnotherToken(UUID.fromString(held.getUuid()));
+        denyResourceAccess(Resource.TOKEN, ResourceAction.MEMBERS, holdingToken);
+        KeyImportRequestDto sameKeyAnotherFile = protectedRequest("the same key again");
+
+        // when
+        ThrowingCallable importAgain = () -> importKey(sameKeyAnotherFile);
+
+        // then
+        assertThatThrownBy(importAgain)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(CryptographicKeyImportServiceImpl.KEY_EXISTS);
+    }
+
+    @Test
     void importKey_refusesAKeyThePlatformHoldsDeactivated() throws Exception {
         // given
         connectorMock.stubImportKey(200, imported(pair.getPublic()));
@@ -822,6 +846,32 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
 
         // then
         assertThat(detail.isRemovableFromInventory()).isEqualTo(tokenListsKeys);
+    }
+
+    @Test
+    void answersEmptyAttributes_whenTheKeyIsNew() throws Exception {
+        // given
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+
+        // when
+        KeyDetailDto detail = importKey(plainRequest("imported key"));
+
+        // then
+        assertThat(detail.getAttributes()).isNotNull().isEmpty();
+    }
+
+    @Test
+    void answersTheStoredAttributes_whenThePlatformHoldsTheKey() throws Exception {
+        // given
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyDetailDto held = importKey(plainRequest("imported key"));
+        DataAttributeV3 keyLabel = storeKeyLabel(UUID.fromString(held.getUuid()), "payments");
+
+        // when
+        KeyDetailDto again = importKey(protectedRequest("the same key again"));
+
+        // then
+        assertThat(again.getAttributes()).extracting(ResponseAttribute::getName).containsExactly(keyLabel.getName());
     }
 
     @Test
@@ -1552,6 +1602,33 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
         department.setProperties(properties);
         attributeEngine.updateCustomAttributeDefinition(department, List.of(Resource.CRYPTOGRAPHIC_KEY));
         return department;
+    }
+
+    /** Moves the key into another token, whose provider is never asked, and returns that token's UUID. */
+    private UUID moveToAnotherToken(UUID keyUuid) {
+        V2TokenFixture.V2Token another = v2TokenFixture.start();
+        another.connectorMock().stop();
+        CryptographicKey key = cryptographicKeyRepository.findByUuid(keyUuid).orElseThrow();
+        key.setTokenProfileUuid(another.profile().getUuid());
+        key.setTokenInstanceReferenceUuid(another.token().getUuid());
+        cryptographicKeyRepository.saveAndFlush(key);
+        return another.token().getUuid();
+    }
+
+    private DataAttributeV3 storeKeyLabel(UUID keyUuid, String value) throws Exception {
+        DataAttributeV3 keyLabel = aDataAttribute().withName("keyLabel").withLabel("Key label").build();
+        attributeEngine.updateDataAttributeDefinitions(token.getConnectorUuid(), null, List.of(keyLabel));
+        RequestAttribute content = aDataAttributeValue()
+                .withUuid(keyLabel.getUuid())
+                .withName(keyLabel.getName())
+                .withStringContent(value)
+                .build();
+        attributeEngine
+                .updateObjectDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(Resource.CRYPTOGRAPHIC_KEY, keyUuid)
+                        .connector(token.getConnectorUuid())
+                        .build(), List.of(content));
+        return keyLabel;
     }
 
     private static RequestAttribute departmentValue(CustomAttributeV3 department, String value) {

@@ -20,6 +20,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Class contains the common operations and helper functions to process the acme request
@@ -37,6 +38,13 @@ public class AcmeCommonHelper {
      */
     private static final Instant EARLIEST_TIMESTAMP = Instant.EPOCH;
     private static final Instant LATEST_TIMESTAMP = Instant.parse("9999-12-31T23:59:59.999999999Z");
+
+    /**
+     * The RFC 3339 date-time syntax, which {@link Instant#parse} reads more leniently: it also takes hour 24, a decimal
+     * point without digits and an offset with seconds.
+     */
+    private static final Pattern RFC_3339_DATE_TIME = Pattern
+            .compile("\\d{4}-\\d{2}-\\d{2}[Tt]([01]\\d|2[0-3]):\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:\\d{2})");
 
     public static String keyAuthorizationGenerator(String token, String publicKey) throws NoSuchAlgorithmException {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -81,9 +89,9 @@ public class AcmeCommonHelper {
     }
 
     /**
-     * The instant an RFC 3339 timestamp names, or null for none. {@link Instant#parse} reads it: a leap second is the
-     * last second of its day, and a fraction finer than nanoseconds or an offset beyond ±18:00, which no time zone
-     * uses, is not supported.
+     * The instant an RFC 3339 timestamp names, or null for none. {@link Instant#parse} reads it once its syntax is
+     * checked: a leap second is the last second of its day, and a fraction finer than nanoseconds or an offset beyond
+     * ±18:00, which no time zone uses, is not supported.
      *
      * @throws DateTimeException when the text is not a supported timestamp, or names an instant before 1970 or after
      * 9999
@@ -91,6 +99,9 @@ public class AcmeCommonHelper {
     public static Date getDateFromString(String date) {
         if (date == null) {
             return null;
+        }
+        if (!RFC_3339_DATE_TIME.matcher(date).matches()) {
+            throw new DateTimeException("The text is not an RFC 3339 timestamp");
         }
         Instant instant = Instant.parse(date);
         if (instant.isBefore(EARLIEST_TIMESTAMP) || instant.isAfter(LATEST_TIMESTAMP)) {

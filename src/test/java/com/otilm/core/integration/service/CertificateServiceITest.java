@@ -182,6 +182,7 @@ import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
 import com.otilm.core.util.PkiFixtures;
+import com.otilm.core.util.PqcKeyFixtures;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.WireMockPorts;
 import com.otilm.core.util.X509ObjectToString;
@@ -199,6 +200,7 @@ import java.security.InvalidKeyException;
 import java.security.KeyPair;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
+import java.security.PublicKey;
 import java.security.SignatureException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
@@ -224,10 +226,17 @@ import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.OperatorCreationException;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.AfterEach;
@@ -3735,6 +3744,142 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .from(certificateRepository.findByUuid(linked.getUuid()).orElseThrow());
             assertThat(stored.getAltKeyUuid()).isEqualTo(key.getUuid());
             assertThat(stored.getKeyUuid()).isNull();
+        }
+
+        @Test
+        void storesTheRequest_whenItNamesADisabledKey() throws Exception {
+            // given
+            CryptographicKey disabledKey = seedKeyWithAPrivateKey(KeyState.ACTIVE, false, null);
+
+            // when
+            CertificateDetail submitted = submitRequestNaming(disabledKey.getUuid(), null);
+
+            // then
+            assertThat(
+                    certificateRepository.findByUuid(UUID.fromString(submitted.getUuid())).orElseThrow().getKeyUuid())
+                    .isEqualTo(disabledKey.getUuid());
+        }
+
+        @Test
+        void refusesTheRequest_whenItNamesADeactivatedKey() {
+            // given
+            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true, null);
+
+            // when
+            ThrowingCallable submit = () -> submitRequestNaming(deactivatedKey.getUuid(), null);
+
+            // then
+            assertThatThrownBy(submit).isInstanceOf(ValidationException.class);
+            assertThat(certificateRepository.existsUsingKey(deactivatedKey.getUuid())).isFalse();
+        }
+
+        @Test
+        void refusesTheRequest_whenItNamesADeactivatedAlternativeKey() {
+            // given
+            CryptographicKey deactivatedAltKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true, null);
+
+            // when
+            ThrowingCallable submit = () -> submitRequestNaming(null, deactivatedAltKey.getUuid());
+
+            // then
+            assertThatThrownBy(submit).isInstanceOf(ValidationException.class);
+            assertThat(certificateRepository.existsUsingKey(deactivatedAltKey.getUuid())).isFalse();
+        }
+
+        @Test
+        void refusesTheRequest_whenItsPublicKeyMatchesADeactivatedKey() throws Exception {
+            // given
+            String requestKeyFingerprint = publicKeyFingerprintOf(SAMPLE_PKCS10);
+            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true, requestKeyFingerprint);
+
+            // when
+            ThrowingCallable submit = () -> submitRequestNaming(null, null);
+
+            // then
+            assertThatThrownBy(submit).isInstanceOf(ValidationException.class);
+            assertThat(certificateRepository.existsUsingKey(deactivatedKey.getUuid())).isFalse();
+        }
+
+        @Test
+        void refusesTheRequest_whenItsAlternativePublicKeyMatchesADeactivatedKey() throws Exception {
+            // given
+            KeyPair alternativeKeyPair = PqcKeyFixtures.keyPair();
+            String hybridRequest = hybridRequestWithAlternativeKey(alternativeKeyPair);
+            CryptographicKey deactivatedAltKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true,
+                    publicKeyFingerprintOf(alternativeKeyPair.getPublic()));
+
+            // when
+            ThrowingCallable submit = () -> certificateService
+                    .submitCertificateRequest(hybridRequest, CertificateRequestFormat.PKCS10, List.of(), List.of(),
+                            List.of(), List.of(), null, null, raProfile.getUuid(), null, null, null);
+
+            // then
+            assertThatThrownBy(submit)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("deactivated or destroyed");
+            assertThat(certificateRepository.existsUsingKey(deactivatedAltKey.getUuid())).isFalse();
+        }
+
+        @Test
+        void refusesTheSignedCompletion_whenItNamesADeactivatedKey() {
+            // given
+            CryptographicKey deactivatedKey = seedKeyWithAPrivateKey(KeyState.DEACTIVATED, true, null);
+            Certificate registered = certificateRepository
+                    .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
+            ClientCertificateIssueRequestDto completion = new ClientCertificateIssueRequestDto();
+            completion.setFormat(CertificateRequestFormat.PKCS10);
+            completion.setKeyUuid(deactivatedKey.getUuid());
+
+            // when
+            ThrowingCallable complete = () -> certificateService
+                    .addSignedCertificateRequestToExisting(registered.getUuid(), SAMPLE_PKCS10, completion);
+
+            // then
+            assertThatThrownBy(complete)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("deactivated or destroyed");
+            assertThat(certificateRepository.existsUsingKey(deactivatedKey.getUuid())).isFalse();
+            assertThat(certificateRepository.findByUuid(registered.getUuid()).orElseThrow().getCertificateRequestUuid())
+                    .isNull();
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private CryptographicKey seedKeyWithAPrivateKey(KeyState state, boolean enabled, String fingerprint) {
+            CryptographicKeyItem privateKey = aKeyItem().withType(KeyType.PRIVATE_KEY).withState(state).build();
+            privateKey.setEnabled(enabled);
+            privateKey.setFingerprint(fingerprint);
+            return seedKey(aCryptographicKey().build(), privateKey);
+        }
+
+        private CertificateDetail submitRequestNaming(UUID keyUuid, UUID altKeyUuid) throws Exception {
+            return certificateService
+                    .submitCertificateRequest(SAMPLE_PKCS10, CertificateRequestFormat.PKCS10, List.of(), List.of(),
+                            List.of(), List.of(), keyUuid, altKeyUuid, raProfile.getUuid(), null, null, null);
+        }
+
+        private static String publicKeyFingerprintOf(String pkcs10) throws Exception {
+            return publicKeyFingerprintOf(
+                    new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(pkcs10)).getPublicKey());
+        }
+
+        private static String publicKeyFingerprintOf(PublicKey publicKey) throws NoSuchAlgorithmException {
+            String encodedPublicKey = Base64.getEncoder().encodeToString(publicKey.getEncoded());
+            return CertificateUtil.getThumbprint(encodedPublicKey.getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** A request for an EC key and, as its alternative public key, the given ML-DSA key, signed with both. */
+        private static String hybridRequestWithAlternativeKey(KeyPair alternativeKeyPair) throws Exception {
+            KeyPair keyPair = PkiFixtures.keyPair();
+            SubjectPublicKeyInfo alternativeKey = SubjectPublicKeyInfo
+                    .getInstance(alternativeKeyPair.getPublic().getEncoded());
+            ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate());
+            ContentSigner alternativeSigner = new JcaContentSignerBuilder("ML-DSA")
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .build(alternativeKeyPair.getPrivate());
+            byte[] request = new JcaPKCS10CertificationRequestBuilder(new X500Name("CN=hybrid-request"),
+                    keyPair.getPublic()).build(signer, alternativeKey, alternativeSigner).getEncoded();
+            return Base64.getEncoder().encodeToString(request);
         }
     }
 

@@ -46,9 +46,6 @@ public interface CertificateInternalService extends ResourceExtensionService {
 
     Certificate getCertificateEntityByFingerprint(String fingerprint) throws NotFoundException;
 
-    Certificate getCertificateEntityByIssuerDnNormalizedAndSerialNumber(String issuerDn, String serialNumber)
-            throws NotFoundException;
-
     Optional<Certificate> findCertificateEntityByUserUuid(UUID userUuid);
 
     boolean checkCertificateExistsByFingerprint(String fingerprint);

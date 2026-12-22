@@ -28,6 +28,10 @@ public interface CryptographicKeyRepository extends SecurityFilterRepository<Cry
     @Query("SELECT key FROM CryptographicKey key WHERE key.uuid = :uuid")
     Optional<CryptographicKey> findForUpdateByUuid(@Param("uuid") UUID uuid);
 
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT key FROM CryptographicKey key WHERE key.uuid = :uuid")
+    Optional<CryptographicKey> findForShareByUuid(@Param("uuid") UUID uuid);
+
     @EntityGraph(attributePaths = {"groups", "owner", "items"})
     Optional<CryptographicKey> findWithAssociationsByUuid(UUID uuid);
 

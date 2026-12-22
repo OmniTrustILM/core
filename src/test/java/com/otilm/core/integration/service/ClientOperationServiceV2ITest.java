@@ -109,6 +109,7 @@ import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.repository.ApprovalRepository;
+import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
@@ -149,6 +150,7 @@ import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateExternalService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.ComplianceInternalService;
+import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import com.otilm.core.service.CryptographicOperationExternalService;
 import com.otilm.core.service.CryptographicOperationInternalService;
@@ -171,11 +173,13 @@ import com.otilm.core.util.StructuredExtensionCodec;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
+import com.otilm.core.util.builders.V3ConnectorStubs;
 import com.otilm.core.util.seeders.ApprovalProfileSeeder;
 import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.io.IOException;
 import java.io.InputStream;
@@ -231,6 +235,7 @@ import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.pkcs.PKCS10CertificationRequest;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -244,6 +249,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.mockito.stubbing.Answer;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -266,6 +272,7 @@ import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
@@ -282,6 +289,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -402,7 +410,13 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     @Autowired
     private CryptographicKeyInternalService keyInternalService;
     @Autowired
+    private CryptographicKeyExternalService keyExternalService;
+    @Autowired
     private PlatformTransactionManager transactionManager;
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
+    @Autowired
+    private AttributeDefinitionRepository attributeDefinitionRepository;
     @Autowired
     private DataSource dataSource;
     @Autowired
@@ -495,6 +509,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     @AfterEach
     void tearDown() {
         mockServer.stop();
+        clientOperationServiceImpl.setKeyService(keyExternalService);
     }
 
     @Test
@@ -1060,6 +1075,47 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
         Assertions.assertTrue(refusal.getMessage().contains("RA profile is different than RA profile of request"));
         Assertions.assertFalse(refusal.getMessage().contains(certificate.getSerialNumber()));
+    }
+
+    @Test
+    void namesTheCertificateInItsShortForm_whenRefusingToRevokeACertificateThatIsNotIssued() {
+        // given
+        var notIssued = CertificateState.FAILED;
+        certificate.setState(notIssued);
+        certificateRepository.save(certificate);
+        var request = new ClientCertificateRevocationDto();
+
+        // when
+        ThrowingCallable revoke = () -> clientOperationService
+                .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                        certificate.getUuid().toString(), request);
+
+        // then
+        assertThatThrownBy(revoke)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Certificate: " + certificate.toStringShort())
+                .hasMessageNotContaining("validationStatus=");
+    }
+
+    @Test
+    void namesTheCertificateInItsShortForm_whenRefusingToRevokeACertificateOfADisabledRaProfile() {
+        // given
+        var disabled = false;
+        raProfile.setEnabled(disabled);
+        raProfileRepository.save(raProfile);
+        var request = new ClientCertificateRevocationDto();
+
+        // when
+        ThrowingCallable revoke = () -> clientOperationService
+                .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                        certificate.getUuid().toString(), request);
+
+        // then
+        assertThatThrownBy(revoke)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("disabled RA profile")
+                .hasMessageContaining("Certificate: " + certificate.toStringShort())
+                .hasMessageNotContaining("validationStatus=");
     }
 
     @Test
@@ -3402,6 +3458,116 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         Assertions
                 .assertEquals(CertificateState.PENDING_APPROVAL,
                         certificateRepository.findByUuid(certificateUuid).orElseThrow().getState());
+    }
+
+    @Test
+    void keepsTheCertificateRevoked_whenTheAuthorityAcceptsAsynchronouslyAfterAConcurrentRevocation() throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(202));
+
+        // when
+        revokeWhileAConcurrentActionRevokesFirst();
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(stored.getState()).isEqualTo(CertificateState.REVOKED);
+    }
+
+    @Test
+    void recordsNoSecondRevocation_whenTheAuthorityRevokesAfterAConcurrentRevocation() throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(204));
+
+        // when
+        revokeWhileAConcurrentActionRevokesFirst();
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(stored))
+                .noneMatch(entry -> entry.getEvent() == CertificateEvent.REVOKE
+                        && entry.getStatus() == CertificateEventStatus.SUCCESS);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {204, 202})
+    void destroysTheRequestedKey_whenTheAuthorityAnswersAfterAConcurrentRevocation(int authorityAnswer)
+            throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(authorityAnswer));
+        CryptographicKey key = createCryptographicKey(null);
+        certificate.setKey(key);
+        certificateRepository.save(certificate);
+        var destroying = mock(CryptographicKeyExternalService.class);
+        clientOperationServiceImpl.setKeyService(destroying);
+        ClientCertificateRevocationDto destroyingTheKey = new ClientCertificateRevocationDto();
+        destroyingTheKey.setAttributes(List.of());
+        destroyingTheKey.setDestroyKey(true);
+
+        // when
+        revokeWhileAConcurrentActionRevokesFirst(destroyingTheKey);
+
+        // then
+        verify(destroying).destroyKey(List.of(key.getUuid().toString()));
+    }
+
+    @Test
+    void keepsTheCertificateAwaitingRevocation_whenTheAuthorityAcceptsAsynchronouslyAfterAConcurrentAcceptance()
+            throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(202));
+        ClientCertificateRevocationDto request = new ClientCertificateRevocationDto();
+        request.setAttributes(List.of());
+
+        // when
+        revokeWhileAConcurrentActionIsAcceptedFirst(request, false);
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(stored.getState()).isEqualTo(CertificateState.PENDING_REVOKE);
+        assertThat(stored.getPendingRevokeDestroyKey()).isFalse();
+        assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(stored))
+                .noneMatch(entry -> entry.getStatus() == CertificateEventStatus.FAILED);
+    }
+
+    @Test
+    void defersTheRequestedKeyDestruction_whenTheAuthorityAcceptsAsynchronouslyAfterAConcurrentAcceptance()
+            throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(202));
+        CryptographicKey key = createCryptographicKey(null);
+        certificate.setKey(key);
+        certificateRepository.save(certificate);
+        var destroying = mock(CryptographicKeyExternalService.class);
+        clientOperationServiceImpl.setKeyService(destroying);
+        ClientCertificateRevocationDto destroyingTheKey = new ClientCertificateRevocationDto();
+        destroyingTheKey.setAttributes(List.of());
+        destroyingTheKey.setDestroyKey(true);
+
+        // when
+        revokeWhileAConcurrentActionIsAcceptedFirst(destroyingTheKey, false);
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(stored.getPendingRevokeDestroyKey()).isTrue();
+        verifyNoInteractions(destroying);
+    }
+
+    @Test
+    void keepsTheConcurrentRequestToDestroyTheKey_whenTheAuthorityAcceptsAsynchronouslyAfterAConcurrentAcceptance()
+            throws Exception {
+        // given
+        stubRevokeResponse(WireMock.aResponse().withStatus(202));
+        ClientCertificateRevocationDto keepingTheKey = new ClientCertificateRevocationDto();
+        keepingTheKey.setAttributes(List.of());
+        keepingTheKey.setDestroyKey(false);
+        var concurrentActionDestroysTheKey = true;
+
+        // when
+        revokeWhileAConcurrentActionIsAcceptedFirst(keepingTheKey, concurrentActionDestroysTheKey);
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(stored.getPendingRevokeDestroyKey()).isEqualTo(concurrentActionDestroysTheKey);
     }
 
     @Test
@@ -5796,6 +5962,343 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
     }
 
+    // ── RevokeQueueing ────────────────────────────────────────────────────────
+
+    @Nested
+    class RevokeQueueing {
+
+        @BeforeEach
+        void stubRevokeAttributesAccepted() {
+            mockServer
+                    .stubFor(WireMock
+                            .get(WireMock
+                                    .urlPathMatching(
+                                            "/v2/authorityProvider/authorities/[^/]+/certificates/revoke/attributes"))
+                            .willReturn(WireMock.okJson("[]")));
+            mockServer
+                    .stubFor(WireMock
+                            .post(WireMock
+                                    .urlPathMatching(
+                                            "/v2/authorityProvider/authorities/[^/]+/certificates/revoke/attributes/validate"))
+                            .willReturn(WireMock.okJson("true")));
+        }
+
+        @Test
+        void queuesTheRevokeOutsideATransaction() throws Exception {
+            // given
+            List<Boolean> transactionActiveWhenQueued = new ArrayList<>();
+            doAnswer(invocation -> {
+                transactionActiveWhenQueued.add(TransactionSynchronizationManager.isActualTransactionActive());
+                return null;
+            }).when(actionProducer).produceMessage(any());
+
+            // when
+            clientOperationService
+                    .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                            certificate.getUuid().toString(), createRevocationRequest());
+
+            // then
+            assertThat(transactionActiveWhenQueued).containsExactly(false);
+        }
+
+        @Test
+        void queuesTheRevokeOutsideTheCallersTransaction() {
+            // given
+            List<Boolean> transactionActiveWhenQueued = new ArrayList<>();
+            doAnswer(invocation -> {
+                transactionActiveWhenQueued.add(TransactionSynchronizationManager.isActualTransactionActive());
+                return null;
+            }).when(actionProducer).produceMessage(any());
+
+            // when
+            new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(callerTransaction -> revokeIgnoringRefusal());
+
+            // then
+            assertThat(transactionActiveWhenQueued).containsExactly(false);
+        }
+
+        @Test
+        void holdsNoConnection_whenTheAuthorityValidatesTheRevokeAttributes() throws Exception {
+            // given
+            AtomicReference<SessionImplementor> revokingSession = new AtomicReference<>();
+            doAnswer(recordingTheBoundSessionIn(revokingSession))
+                    .when(extendedAttributeService)
+                    .mergeAndValidateRevokeAttributes(any(), any());
+            List<Exception> refusals = new ArrayList<>();
+
+            // when
+            boolean connectedWhileTheAuthorityAnswers = isSessionConnectedWhileTheAuthorityAnswers(revokingSession,
+                    () -> refusals.addAll(revokeIgnoringRefusal()));
+
+            // then
+            assertThat(refusals).isEmpty();
+            assertThat(connectedWhileTheAuthorityAnswers).isFalse();
+        }
+
+        @ParameterizedTest
+        @MethodSource("connectorsOfAnAuthorityWithAConnectorInterface")
+        void holdsNoConnection_whenAnAuthorityWithAConnectorInterfaceValidatesTheRevokeAttributes(
+                boolean connectorHasFunctionGroups) throws Exception {
+            // given
+            WireMockServer authorityWithInterface = new WireMockServer(
+                    LoopbackWireMock.options().extensions(responseGate));
+            authorityWithInterface.start();
+            try {
+                V3ConnectorStubs.stubAttributesAndValidate(authorityWithInterface);
+                var v3 = AuthorityFixtures
+                        .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
+                                connector2FunctionGroupRepository, authorityInstanceReferenceRepository,
+                                raProfileRepository, connectorInterfaceRepository), authorityWithInterface);
+                if (!connectorHasFunctionGroups) {
+                    connector2FunctionGroupRepository
+                            .deleteAll(connector2FunctionGroupRepository.findAllByConnector(v3.connector()));
+                }
+                X509CertificateEntity revoked = certificateRepository
+                        .save(aCertificate()
+                                .withSerialNumber("v3-revoke")
+                                .withState(CertificateState.ISSUED)
+                                .withValidationStatus(CertificateValidationStatus.VALID)
+                                .withRaProfile(v3.raProfile())
+                                .build());
+                AtomicReference<SessionImplementor> revokingSession = new AtomicReference<>();
+                doAnswer(recordingTheBoundSessionIn(revokingSession))
+                        .when(extendedAttributeService)
+                        .mergeAndValidateRevokeAttributes(any(), any());
+
+                // when
+                boolean connectedWhileTheAuthorityAnswers = isSessionConnectedWhileTheAuthorityAnswers(revokingSession,
+                        () -> {
+                            clientOperationService
+                                    .revokeCertificate(v3.authority().getSecuredParentUuid(),
+                                            v3.raProfile().getSecuredUuid(), revoked.getUuid().toString(),
+                                            createRevocationRequest());
+                            return null;
+                        });
+
+                // then
+                assertThat(connectedWhileTheAuthorityAnswers).isFalse();
+            } finally {
+                authorityWithInterface.stop();
+            }
+        }
+
+        @Test
+        void commitsTheRevokeAttributeDefinitionsBeforeQueuingTheRevoke() throws Exception {
+            // given
+            var definitionTheAuthorityReports = "revokeComment";
+            stubRevokeAttributeDefinition(definitionTheAuthorityReports);
+            List<Integer> definitionsCommittedWhenQueued = new ArrayList<>();
+            doAnswer(invocation -> {
+                definitionsCommittedWhenQueued.add(countCommittedDefinitions(definitionTheAuthorityReports));
+                return null;
+            }).when(actionProducer).produceMessage(any());
+
+            // when
+            clientOperationService
+                    .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                            certificate.getUuid().toString(), createRevocationRequest());
+
+            // then
+            assertThat(definitionsCommittedWhenQueued).containsExactly(1);
+        }
+
+        @Test
+        void leavesTheRequestsUnsavedChangesUnwritten_whenRevokingUnderOpenInView() throws Exception {
+            // given
+            var changeTheRequestNeverSaved = "renamed by the request";
+            EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
+            TransactionSynchronizationManager
+                    .bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+
+            // when
+            try {
+                requestEntityManager
+                        .find(X509CertificateEntity.class, certificate.getUuid())
+                        .setCommonName(changeTheRequestNeverSaved);
+                clientOperationService
+                        .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                                raProfile.getSecuredUuid(), certificate.getUuid().toString(),
+                                createRevocationRequest());
+            } finally {
+                TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+                requestEntityManager.close();
+            }
+
+            // then
+            Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+            assertThat(stored.getCommonName()).isNotEqualTo(changeTheRequestNeverSaved);
+        }
+
+        @Test
+        void revokesOnAnEntityManagerOfItsOwn_whenRevokingUnderOpenInView() throws Exception {
+            // given
+            EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
+            AtomicReference<EntityManager> revokingEntityManager = new AtomicReference<>();
+            doAnswer(invocation -> {
+                var bound = (EntityManagerHolder) TransactionSynchronizationManager.getResource(entityManagerFactory);
+                revokingEntityManager.set(bound.getEntityManager());
+                return invocation.callRealMethod();
+            }).when(extendedAttributeService).mergeAndValidateRevokeAttributes(any(), any());
+            TransactionSynchronizationManager
+                    .bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+
+            // when
+            try {
+                clientOperationService
+                        .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                                raProfile.getSecuredUuid(), certificate.getUuid().toString(),
+                                createRevocationRequest());
+            } finally {
+                TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+                requestEntityManager.close();
+            }
+
+            // then
+            assertThat(revokingEntityManager.get()).isNotNull().isNotSameAs(requestEntityManager);
+        }
+
+        @Test
+        void commitsTheCallersTransaction_whenTheRevokeIsRefused() {
+            // given
+            var withPendingOperation = CertificateState.PENDING_REVOKE;
+            certificate.setState(withPendingOperation);
+            certificateRepository.save(certificate);
+            List<Exception> refusals = new ArrayList<>();
+
+            // when
+            ThrowingCallable callerTransaction = () -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> refusals.addAll(revokeIgnoringRefusal()));
+
+            // then
+            assertThatNoException().isThrownBy(callerTransaction);
+            assertThat(refusals).singleElement().isInstanceOf(ValidationException.class);
+            verify(actionProducer, never()).produceMessage(any());
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static Stream<Arguments> connectorsOfAnAuthorityWithAConnectorInterface() {
+            return Stream
+                    .of(Arguments.of(named("connector with function groups", true)),
+                            Arguments.of(named("connector registered through its interface only", false)));
+        }
+
+        private void stubRevokeAttributeDefinition(String name) {
+            mockServer
+                    .stubFor(WireMock
+                            .get(WireMock
+                                    .urlPathMatching(
+                                            "/v2/authorityProvider/authorities/[^/]+/certificates/revoke/attributes"))
+                            .willReturn(WireMock.okJson("""
+                                    [
+                                      {
+                                        "uuid": "%s",
+                                        "name": "%s",
+                                        "type": "data",
+                                        "contentType": "string",
+                                        "version": 2,
+                                        "properties": {"label": "Comment", "required": false, "readOnly": false,
+                                                       "visible": true, "list": false, "multiSelect": false}
+                                      }
+                                    ]
+                                    """.formatted(UUID.randomUUID(), name))));
+        }
+
+        /** Counts the definitions of that name another connection can read, which are only the committed ones. */
+        private int countCommittedDefinitions(String name) throws Exception {
+            try (ExecutorService reader = Executors.newSingleThreadExecutor()) {
+                return reader
+                        .submit(() -> attributeDefinitionRepository
+                                .findAllByTypeAndConnectorUuidAndName(AttributeType.DATA, connector.getUuid(), name)
+                                .size())
+                        .get(10, TimeUnit.SECONDS);
+            }
+        }
+
+        /** Revokes the certificate and returns the refusal, if any, so a caller's transaction can go on to commit. */
+        private List<Exception> revokeIgnoringRefusal() {
+            try {
+                clientOperationService
+                        .revokeCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                                raProfile.getSecuredUuid(), certificate.getUuid().toString(),
+                                createRevocationRequest());
+                return List.of();
+            } catch (Exception refusal) {
+                return List.of(refusal);
+            }
+        }
+
+        private static ClientCertificateRevocationDto createRevocationRequest() {
+            ClientCertificateRevocationDto request = new ClientCertificateRevocationDto();
+            request.setAttributes(List.of());
+            return request;
+        }
+    }
+
+    // ── RevokeAttributeEndpoints ──────────────────────────────────────────────
+
+    @Nested
+    class RevokeAttributeEndpoints {
+
+        @Test
+        void holdsNoConnection_whenAnAuthorityWithAConnectorInterfaceListsTheRevokeAttributes() throws Exception {
+            // given
+            WireMockServer authorityWithInterface = new WireMockServer(
+                    LoopbackWireMock.options().extensions(responseGate));
+            authorityWithInterface.start();
+            try {
+                V3ConnectorStubs.stubAttributesAndValidate(authorityWithInterface);
+                var v3 = AuthorityFixtures
+                        .v3Authority(new AuthorityFixtures.Repos(connectorRepository, functionGroupRepository,
+                                connector2FunctionGroupRepository, authorityInstanceReferenceRepository,
+                                raProfileRepository, connectorInterfaceRepository), authorityWithInterface);
+                AtomicReference<SessionImplementor> listingSession = new AtomicReference<>();
+                doAnswer(recordingTheBoundSessionIn(listingSession))
+                        .when(extendedAttributeService)
+                        .listRevokeCertificateAttributes(any());
+
+                // when
+                boolean connectedWhileTheAuthorityAnswers = isSessionConnectedWhileTheAuthorityAnswers(listingSession,
+                        () -> clientOperationService
+                                .listRevokeCertificateAttributes(v3.authority().getSecuredParentUuid(),
+                                        v3.raProfile().getSecuredUuid()));
+
+                // then
+                assertThat(connectedWhileTheAuthorityAnswers).isFalse();
+            } finally {
+                authorityWithInterface.stop();
+            }
+        }
+
+        @Test
+        void holdsNoConnection_whenTheAuthorityValidatesTheRevokeAttributes() throws Exception {
+            // given
+            mockServer
+                    .stubFor(WireMock
+                            .post(WireMock
+                                    .urlPathMatching(
+                                            "/v2/authorityProvider/authorities/[^/]+/certificates/revoke/attributes/validate"))
+                            .willReturn(WireMock.okJson("true")));
+            AtomicReference<SessionImplementor> validatingSession = new AtomicReference<>();
+            doAnswer(recordingTheBoundSessionIn(validatingSession))
+                    .when(extendedAttributeService)
+                    .validateRevokeCertificateAttributes(any(), any());
+
+            // when
+            boolean connectedWhileTheAuthorityAnswers = isSessionConnectedWhileTheAuthorityAnswers(validatingSession,
+                    () -> {
+                        clientOperationService
+                                .validateRevokeCertificateAttributes(authorityInstanceReference.getSecuredParentUuid(),
+                                        raProfile.getSecuredUuid(), List.of());
+                        return null;
+                    });
+
+            // then
+            assertThat(connectedWhileTheAuthorityAnswers).isFalse();
+        }
+    }
+
     // ── SubmissionFailure ─────────────────────────────────────────────────────
 
     @Nested
@@ -5858,8 +6361,6 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         private SecuredParentUUID authorityUuid;
         private SecuredUUID raProfileUuid;
         private String registrationUuid;
-        @Autowired
-        private EntityManagerFactory entityManagerFactory;
 
         @BeforeEach
         void registerACertificate() throws Exception {
@@ -7962,6 +8463,85 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** Records the session of the EntityManager bound when the call starts, then lets the real method run. */
+    private Answer<Object> recordingTheBoundSessionIn(AtomicReference<SessionImplementor> session) {
+        return invocation -> {
+            var bound = (EntityManagerHolder) TransactionSynchronizationManager.getResource(entityManagerFactory);
+            session.set(bound.getEntityManager().unwrap(SessionImplementor.class));
+            return invocation.callRealMethod();
+        };
+    }
+
+    /** Whether the captured session holds a pooled connection while the authority's answer is held back. */
+    private boolean isSessionConnectedWhileTheAuthorityAnswers(AtomicReference<SessionImplementor> session,
+            Callable<?> call) throws Exception {
+        CountDownLatch release = responseGate.hold();
+        try (ExecutorService caller = new DelegatingSecurityContextExecutorService(
+                Executors.newSingleThreadExecutor())) {
+            Future<?> answered = caller.submit(call);
+            boolean connected;
+            try {
+                responseGate.awaitHeld();
+                connected = session.get().getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected();
+            } finally {
+                release.countDown();
+            }
+            answered.get(10, TimeUnit.SECONDS);
+            return connected;
+        }
+    }
+
+    /**
+     * Runs one revoke action and, while the authority's answer is held back, revokes the certificate as a concurrent
+     * action that finished first would.
+     */
+    private void revokeWhileAConcurrentActionRevokesFirst() throws Exception {
+        ClientCertificateRevocationDto request = new ClientCertificateRevocationDto();
+        request.setAttributes(List.of());
+        revokeWhileAConcurrentActionRevokesFirst(request);
+    }
+
+    private void revokeWhileAConcurrentActionRevokesFirst(ClientCertificateRevocationDto request) throws Exception {
+        revokeWhileAConcurrentActionFinishesFirst(request,
+                revokedConcurrently -> revokedConcurrently.setState(CertificateState.REVOKED));
+    }
+
+    /**
+     * Runs one revoke action and, while the authority's answer is held back, leaves the certificate awaiting revocation
+     * as a concurrent action whose authority answered 202 first would.
+     */
+    private void revokeWhileAConcurrentActionIsAcceptedFirst(ClientCertificateRevocationDto request,
+            boolean concurrentActionDestroysTheKey) throws Exception {
+        revokeWhileAConcurrentActionFinishesFirst(request, acceptedConcurrently -> {
+            acceptedConcurrently.setState(CertificateState.PENDING_REVOKE);
+            acceptedConcurrently.setPendingRevokeDestroyKey(concurrentActionDestroysTheKey);
+        });
+    }
+
+    private void revokeWhileAConcurrentActionFinishesFirst(ClientCertificateRevocationDto request,
+            Consumer<Certificate> concurrentAction) throws Exception {
+        String revokePath = "/v2/authorityProvider/authorities/[^/]+/certificates/revoke";
+        CountDownLatch release = responseGate.hold();
+        try (ExecutorService revoker = new DelegatingSecurityContextExecutorService(
+                Executors.newSingleThreadExecutor())) {
+            Future<?> revoke = revoker.submit(() -> {
+                clientOperationInternalService.revokeCertificateAction(certificate.getUuid(), request, true);
+                return null;
+            });
+            await()
+                    .atMost(5, TimeUnit.SECONDS)
+                    .until(() -> mockServer
+                            .countRequestsMatching(
+                                    WireMock.postRequestedFor(WireMock.urlPathMatching(revokePath)).build())
+                            .getCount() == 1);
+            Certificate concurrentlyChanged = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+            concurrentAction.accept(concurrentlyChanged);
+            certificateRepository.save(concurrentlyChanged);
+            release.countDown();
+            revoke.get(10, TimeUnit.SECONDS);
+        }
+    }
 
     private static Stream<Arguments> protocolEnrollments() {
         return Stream
