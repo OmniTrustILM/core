@@ -16,9 +16,15 @@ class AdvisoryLocksTest {
     private EntityManager entityManager;
 
     @Test
-    void lockingNoKeysRunsNoStatement() {
-        new AdvisoryLocks(entityManager).lockAll(List.of());
+    void runsNoStatement_whenThereAreNoKeysToLock() {
+        // given
+        var advisoryLocks = new AdvisoryLocks(entityManager);
+        List<String> noKeys = List.of();
 
+        // when
+        advisoryLocks.lockAll(noKeys);
+
+        // then
         verifyNoInteractions(entityManager);
     }
 }
