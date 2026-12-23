@@ -844,7 +844,6 @@ public class CryptographicKeyWriter {
      * @param keyUuid UUID of the key the request uses
      * @throws ValidationException if an item of the key is deactivated or destroyed
      */
-    @Transactional
     public void lockKeyForCertificateRequest(UUID keyUuid) {
         if (cryptographicKeyRepository.findForShareByUuid(keyUuid).isEmpty()) {
             return;

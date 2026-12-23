@@ -1,4 +1,4 @@
-package com.otilm.core.cluster;
+package com.otilm.core.service.store;
 
 import jakarta.persistence.EntityManager;
 import java.util.List;
@@ -10,14 +10,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
-class ClusterOperationSynchronizerTest {
+class AdvisoryLocksTest {
 
     @Mock
     private EntityManager entityManager;
 
     @Test
     void lockingNoKeysRunsNoStatement() {
-        new ClusterOperationSynchronizer(entityManager).lockAll(List.of());
+        new AdvisoryLocks(entityManager).lockAll(List.of());
 
         verifyNoInteractions(entityManager);
     }

@@ -6,7 +6,6 @@ import com.otilm.core.architecture.service.writer.ServiceInTheWriterPackage;
 import com.otilm.core.service.store.Store;
 import com.otilm.core.service.writer.Writer;
 import com.tngtech.archunit.base.DescribedPredicate;
-import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaAnnotation;
 import com.tngtech.archunit.core.domain.JavaCall;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -77,7 +76,7 @@ public class TransactionalBoundaryArchTest {
     };
 
     // ---- Rule A: no repository writes from NOT_SUPPORTED methods ----
-    // Outside a transaction a @Modifying call fails and the save of a detached entity is lost, so a writer writes.
+    // Outside a transaction each save or delete commits on its own and later changes to the entity are lost.
 
     @ArchTest
     static final ArchRule no_repository_writes_from_not_supported_methods = methods()
@@ -283,6 +282,21 @@ public class TransactionalBoundaryArchTest {
     }
 
     @Test
+    void reportsOneViolation_whenAWriterRefersToTheSameBeanTwice() {
+        // given
+        JavaClasses imported = new ClassFileImporter()
+                .importClasses(WriterReferringToAServiceTwice.class, AService.class);
+
+        // when
+        EvaluationResult result = WRITER_DEPENDENCIES.evaluate(imported);
+
+        // then
+        assertThat(result.getFailureReport().getDetails())
+                .containsExactly(
+                        WriterReferringToAServiceTwice.class.getName() + " depends on " + AService.class.getName());
+    }
+
+    @Test
     void acceptsTheWriter_whenItDependsOnStoresRepositoriesAndPureHelpers() {
         // given
         JavaClasses imported = new ClassFileImporter()
@@ -478,6 +492,15 @@ public class TransactionalBoundaryArchTest {
     }
 
     @Writer
+    abstract static class WriterReferringToAServiceTwice {
+        AService service;
+
+        WriterReferringToAServiceTwice(AService service) {
+            this.service = service;
+        }
+    }
+
+    @Writer
     abstract static class WriterOnAServiceApi {
         AServiceApi service;
     }
@@ -640,16 +663,21 @@ public class TransactionalBoundaryArchTest {
         };
     }
 
+    /** Each bean is one violation, so a freeze changes only when a dependency appears or goes. */
     private static ArchCondition<JavaClass> dependOnNoBeanExcept(DescribedPredicate<JavaClass> allowed) {
         return new ArchCondition<>("depend on no Spring bean other than " + allowed.getDescription()) {
             @Override
             public void check(JavaClass javaClass, ConditionEvents events) {
-                for (Dependency dependency : javaClass.getDirectDependenciesFromSelf()) {
-                    JavaClass target = dependency.getTargetClass().getBaseComponentType();
-                    if (isBean(target) && !allowed.test(target) && !javaClass.isAssignableTo(target.getName())) {
-                        events.add(SimpleConditionEvent.violated(dependency, dependency.getDescription()));
-                    }
-                }
+                javaClass
+                        .getDirectDependenciesFromSelf()
+                        .stream()
+                        .map(dependency -> dependency.getTargetClass().getBaseComponentType())
+                        .distinct()
+                        .filter(target -> isBean(target) && !allowed.test(target)
+                                && !javaClass.isAssignableTo(target.getName()))
+                        .forEach(target -> events
+                                .add(SimpleConditionEvent
+                                        .violated(javaClass, javaClass.getName() + " depends on " + target.getName())));
             }
         };
     }

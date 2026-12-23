@@ -1,7 +1,6 @@
 package com.otilm.core.cluster;
 
 import jakarta.persistence.EntityManager;
-import java.util.Collection;
 import org.springframework.stereotype.Component;
 
 /**
@@ -101,19 +100,5 @@ public class ClusterOperationSynchronizer {
      */
     public void lock(String key) {
         AdvisoryLockStatements.lock(entityManager, key);
-    }
-
-    /**
-     * Acquires the cluster-wide locks for all {@code keys} in one statement, blocking until every one is available.
-     * <p>
-     * Keyed exactly as {@link #lock(String)}, so the two address the same locks. The locks are taken in ascending order
-     * of the hashed key, the lock id itself: the sort sits in a subquery, which the planner cannot flatten, and the
-     * lock call runs over its rows. Two callers locking overlapping key sets therefore acquire the shared locks in the
-     * same order and cannot deadlock on each other, even when two keys hash alike.
-     * <p>
-     * Must be called inside a transaction, for the reason {@link #tryLock(Operation)} gives.
-     */
-    public void lockAll(Collection<String> keys) {
-        AdvisoryLockStatements.lockAll(entityManager, keys);
     }
 }
