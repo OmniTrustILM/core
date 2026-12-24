@@ -214,8 +214,8 @@ public class ExceptionHandlingAdvice {
     }
 
     /**
-     * A platform enum is accepted by its code (see {@code IPlatformEnumConverterFactory}), any other enum by its
-     * constant name.
+     * Core's controller editors and {@code WebAppConfig.addFormatters} bind a platform enum by its code; any other enum
+     * binds by its constant name.
      */
     private static String wireValueOf(Object enumConstant) {
         return enumConstant instanceof IPlatformEnum platformEnum
