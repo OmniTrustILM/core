@@ -4,7 +4,6 @@ import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -35,7 +34,7 @@ class RaProfileAuthorityBindingMigrationITest extends BaseMigrationTest {
     private PlatformTransactionManager transactionManager;
 
     @Test
-    void preservesTheLegacyBoundaryAndRecordsOnlyAuthorityChanges_whenSessionTimeZoneDiffers() throws IOException {
+    void preservesTheLegacyBoundaryAndRecordsOnlyAuthorityChanges_whenSessionTimeZoneDiffers() throws Exception {
         // given
         var originalAuthority = authorities.save(new AuthorityInstanceReference());
         var alternateAuthority = authorities.save(new AuthorityInstanceReference());

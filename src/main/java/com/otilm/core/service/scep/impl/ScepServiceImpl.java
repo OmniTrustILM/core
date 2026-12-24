@@ -40,6 +40,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.entity.RegistrationState;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.scep.ScepProfile;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
@@ -103,6 +104,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.pkcs.Attribute;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
@@ -718,6 +720,9 @@ public class ScepServiceImpl implements ScepExternalService {
             String csrFingerprint = CertificateUtil.getThumbprint(csr);
             CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(scepProfile.getUuid());
             protocol.setManualApprovalRequired(!issuesWithoutApproval());
+            protocol
+                    .setRegistrationChallengeRequired(
+                            registrationMode() && !supportsKeyTransport(request.getSignerCertificate()));
             UUID raProfileUuid = raProfile.getUuid();
             UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
             OffsetDateTime authorityBoundSince = raProfile.getAuthorityBoundSince();
@@ -769,6 +774,9 @@ public class ScepServiceImpl implements ScepExternalService {
         String predecessorUuid = predecessor.getUuid().toString();
         String encodedCsr = Base64.getEncoder().encodeToString(csr);
         String authorizationSecret = registrationMode() ? request.getChallengePassword() : null;
+        Consumer<UUID> beforeDispatch = protocol.isRegistrationChallengeRequired()
+                ? this::requireRenewalDeliveryAuthorization
+                : null;
         if (sameKey) {
             recordAuditOperation(Operation.RENEW);
             ClientCertificateRenewRequestDto renewal = new ClientCertificateRenewRequestDto();
@@ -776,14 +784,24 @@ public class ScepServiceImpl implements ScepExternalService {
             renewal.setFormat(CertificateRequestFormat.PKCS10);
             renewal.setAuthorizationSecret(authorizationSecret);
             clientOperationService
-                    .renewCertificate(authorityUuid, profileUuid, predecessorUuid, renewal, protocol, null);
+                    .renewCertificate(authorityUuid, profileUuid, predecessorUuid, renewal, protocol, beforeDispatch);
         } else {
             recordAuditOperation(Operation.REKEY);
             ClientCertificateRekeyRequestDto rekey = new ClientCertificateRekeyRequestDto();
             rekey.setRequest(encodedCsr);
             rekey.setFormat(CertificateRequestFormat.PKCS10);
             rekey.setAuthorizationSecret(authorizationSecret);
-            clientOperationService.rekeyCertificate(authorityUuid, profileUuid, predecessorUuid, rekey, protocol, null);
+            clientOperationService
+                    .rekeyCertificate(authorityUuid, profileUuid, predecessorUuid, rekey, protocol, beforeDispatch);
+        }
+    }
+
+    private void requireRenewalDeliveryAuthorization(UUID successorUuid) {
+        if (registrationAuthorizationRepository
+                .findByCertificateUuid(successorUuid)
+                .filter(authorization -> authorization.getState() == RegistrationState.ACTIVE)
+                .isEmpty()) {
+            throw new ValidationException("The SCEP renewal has no active registration challenge for delivery.");
         }
     }
 
@@ -1169,15 +1187,16 @@ public class ScepServiceImpl implements ScepExternalService {
      */
     void verifyResponseEnvelopable(ScepRequest scepRequest) throws ScepException {
         X509Certificate signerCertificate = scepRequest.getSignerCertificate();
-        if (signerCertificate == null) {
-            return;
-        }
-        boolean keyTransportCapable = "RSA".equalsIgnoreCase(signerCertificate.getPublicKey().getAlgorithm());
-        if (!keyTransportCapable && resolveEnvelopePassword(scepRequest) == null) {
+        if (signerCertificate != null && !supportsKeyTransport(signerCertificate)
+                && resolveEnvelopePassword(scepRequest) == null) {
             throw new ScepException(
                     "A challenge password must be configured on the SCEP profile, or the enrolment must complete a certificate registration, to issue certificates to non-RSA client keys",
                     FailInfo.BAD_ALG);
         }
+    }
+
+    private static boolean supportsKeyTransport(X509Certificate certificate) {
+        return "RSA".equalsIgnoreCase(certificate.getPublicKey().getAlgorithm());
     }
 
     private byte[] resolveRecipientKeyInfo(ScepRequest scepRequest) {

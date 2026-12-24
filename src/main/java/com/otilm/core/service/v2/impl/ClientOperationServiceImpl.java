@@ -3141,11 +3141,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         // Self-service gate: a certificate with a live registration authorization renews only against its
         // challenge; a wrong or missing secret is denied before any successor exists. A verified challenge
-        // lets the authorization follow the successor (copied below). A certificate with no authorization
-        // row, or a CLOSED one, renews without challenge verification.
-        boolean challengeAuthorized = registrationChallengeGate
-                .verify(oldCertificate.getUuid(), request != null ? request.getAuthorizationSecret() : null,
-                        CertificateEvent.RENEW);
+        // lets the authorization follow the successor (copied below). Protocols that need the challenge to
+        // deliver the successor also require an active authorization.
+        boolean challengeAuthorized = verifySuccessorRegistrationChallenge(oldCertificate.getUuid(),
+                request != null ? request.getAuthorizationSecret() : null, CertificateEvent.RENEW, protocolInfo);
 
         // Validate the connector's renew-operation attributes against the schema before any successor exists —
         // always, so a required renew attribute is enforced even when the client sends none — mirroring
@@ -3178,6 +3177,15 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                 Issuance.renewalOf(oldCertificate.getUuid(), protocolInfo), request.getAttributes(),
                 challengeAuthorized, beforeDispatch, request);
         return response;
+    }
+
+    private boolean verifySuccessorRegistrationChallenge(UUID predecessorUuid, String secret, CertificateEvent event,
+            CertificateProtocolInfo protocolInfo) {
+        if (protocolInfo != null && protocolInfo.isRegistrationChallengeRequired()) {
+            registrationChallengeGate.require(predecessorUuid, secret, event);
+            return true;
+        }
+        return registrationChallengeGate.verify(predecessorUuid, secret, event);
     }
 
     /**
@@ -3418,9 +3426,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         // Self-service gate, symmetric with renew: a certificate with a live registration authorization rekeys
         // only against its challenge, and a verified challenge lets the authorization follow the successor.
-        boolean challengeAuthorized = registrationChallengeGate
-                .verify(oldCertificate.getUuid(), request != null ? request.getAuthorizationSecret() : null,
-                        CertificateEvent.REKEY);
+        boolean challengeAuthorized = verifySuccessorRegistrationChallenge(oldCertificate.getUuid(),
+                request != null ? request.getAuthorizationSecret() : null, CertificateEvent.REKEY, protocolInfo);
 
         // Rekey is a renew at the authority — no separate connector operation — so its values validate against
         // the renew schema, before any successor exists, mirroring revokeCertificate.

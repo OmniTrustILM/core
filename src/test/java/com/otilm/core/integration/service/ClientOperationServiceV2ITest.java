@@ -2056,7 +2056,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
         }
 
         @Test
-        void copiesInventoryWithoutConnectorOrOperationAttributes() throws Exception {
+        void omitsAttributesFromCopiedInventory_whenTheSourceHasConnectorAndOperationAttributes() throws Exception {
             // given
             UUID sourceUuid = certificate.getUuid();
             seedConnectorAttributes(sourceUuid);

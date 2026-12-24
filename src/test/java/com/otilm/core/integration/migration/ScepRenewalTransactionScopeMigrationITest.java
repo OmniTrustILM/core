@@ -19,7 +19,7 @@ class ScepRenewalTransactionScopeMigrationITest extends BaseSpringBootTest {
     private JdbcTemplate jdbc;
 
     @Test
-    void preservesExistingBindingsAndAllowsAnotherSigner_whenTheConstraintIsMigrated() throws IOException {
+    void scopesBindingsBySigner_whenExistingTransactionsAreMigrated() throws Exception {
         // given
         jdbc.execute("""
                 CREATE TEMP TABLE scep_transaction (

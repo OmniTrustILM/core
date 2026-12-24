@@ -17,6 +17,9 @@ public class CertificateProtocolInfo {
     /** A SCEP replacement needs a holding Core approval policy before issuance. */
     private boolean manualApprovalRequired;
 
+    /** A SCEP replacement needs a verified registration challenge for subsequent delivery. */
+    private boolean registrationChallengeRequired;
+
     /**
      * Run inside the transaction that stores the certificate, once its row exists, with the certificate's UUID; a throw
      * rolls the store back. Null when the protocol needs no such step.

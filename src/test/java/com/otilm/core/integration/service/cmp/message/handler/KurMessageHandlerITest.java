@@ -307,7 +307,7 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
         assertThat(response.getBody().getType()).isEqualTo(PKIBody.TYPE_KEY_UPDATE_REP);
         assertThat(response.getHeader().getTransactionID()).isEqualTo(new DEROctetString(trxId.getBytes()));
         assertThat(response.getBody().getContent()).isInstanceOf(CertRepMessage.class);
-        var responseBody = (CertRepMessage) response.getBody().getContent();
+        CertRepMessage responseBody = (CertRepMessage) response.getBody().getContent();
         CMPCertificate responseCert = responseBody.getResponse()[0]
                 .getCertifiedKeyPair()
                 .getCertOrEncCert()

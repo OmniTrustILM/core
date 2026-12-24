@@ -248,7 +248,7 @@ public final class ScepMessageTestData {
             byte[] request, X509Certificate signer, PrivateKey key) throws Exception {
         X509CertificateHolder signerHolder = new JcaX509CertificateHolder(signer);
         return signedMessage(keyTransportEnvelopedRequest(request, recipient), messageType, TRANSACTION_ID,
-                "SHA256withRSA", key, signerHolder, List.of(signerHolder)).getEncoded();
+                signingAlgorithm(key), key, signerHolder, List.of(signerHolder)).getEncoded();
     }
 
     private static CMSProcessableByteArray keyTransportEnvelopedRequest(byte[] csrBytes,
@@ -292,10 +292,14 @@ public final class ScepMessageTestData {
                                     .toArray(GeneralName[]::new)));
             builder.addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest, extensionsGenerator.generate());
         }
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA")
+        ContentSigner signer = new JcaContentSignerBuilder(signingAlgorithm(signingKey))
                 .setProvider(BouncyCastleProvider.PROVIDER_NAME)
                 .build(signingKey);
         return builder.build(signer).getEncoded();
+    }
+
+    private static String signingAlgorithm(PrivateKey key) {
+        return "EC".equalsIgnoreCase(key.getAlgorithm()) ? "SHA256withECDSA" : "SHA256withRSA";
     }
 
     /**

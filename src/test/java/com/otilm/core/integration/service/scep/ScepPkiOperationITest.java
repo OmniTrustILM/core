@@ -367,7 +367,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
 
     @ParameterizedTest
     @EnumSource(value = MessageType.class, names = {"RENEWAL_REQ", "PKCS_REQ"})
-    void renewsAfterTheSameRaProfileIsEdited(MessageType wireType) throws Exception {
+    void renews_whenTheSameRaProfileIsEdited(MessageType wireType) throws Exception {
         // given
         RenewalClient client = seedRenewalClient();
         UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
@@ -389,7 +389,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     }
 
     @Test
-    void rollsBackWhenTheAuthorityIsReboundAfterRenewalAuthentication() throws Exception {
+    void rollsBack_whenTheAuthorityIsReboundAfterRenewalAuthentication() throws Exception {
         // given
         WireMockResponseGate gate = new WireMockResponseGate();
         RenewalClient client = seedRenewalClient(gate);
