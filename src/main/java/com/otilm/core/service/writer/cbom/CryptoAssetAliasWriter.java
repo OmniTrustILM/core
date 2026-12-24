@@ -6,11 +6,10 @@ import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.cbom.CryptoAsset;
 import com.otilm.core.dao.repository.cbom.CryptoAssetAliasRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Short transactional writes against {@code crypto_asset_alias} -- the repair path for an accidental duplicate.
@@ -27,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
  * an identity the evidence refuted. Chains are refused too: an alias whose absorbed key is another alias's canonical
  * key, or whose canonical key is itself absorbed, has no single reversal.
  */
-@Service
+@Writer
 public class CryptoAssetAliasWriter {
 
     /**
@@ -72,7 +71,6 @@ public class CryptoAssetAliasWriter {
      * @throws ValidationException if either side was split by a safety rule, if the canonical asset does not exist, if
      * the decision is self-referential, or if it would form a chain
      */
-    @Transactional
     public void record(String absorbedKey, String canonicalKey, String reason, String decidedBy) {
         requireDistinct(absorbedKey, canonicalKey);
         clusterOperationSynchronizer.lock(ALIAS_DECISION_LOCK);
@@ -96,7 +94,6 @@ public class CryptoAssetAliasWriter {
      *
      * @return 1 if an alias was removed, 0 if there was none
      */
-    @Transactional
     public int remove(String absorbedKey) {
         clusterOperationSynchronizer.lock(ALIAS_DECISION_LOCK);
         return aliasRepository.deleteByAbsorbedKey(absorbedKey);

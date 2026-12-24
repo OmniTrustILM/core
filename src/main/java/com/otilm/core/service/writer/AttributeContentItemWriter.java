@@ -1,6 +1,7 @@
 package com.otilm.core.service.writer;
 
 import com.otilm.api.model.common.attribute.common.AttributeContent;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.dao.entity.AttributeContentItem;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
@@ -15,14 +16,12 @@ import java.util.StringJoiner;
 import java.util.UUID;
 import org.hibernate.query.NativeQuery;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Reads and writes of attribute content items that the entity mapping cannot express. Methods use the default
  * propagation and join the attribute engine's transaction.
  */
-@Service
+@Writer
 public class AttributeContentItemWriter {
 
     private static final String INSERT_IF_ABSENT = """
@@ -60,8 +59,7 @@ public class AttributeContentItemWriter {
      *
      * @return whether this call stored the value
      */
-    @Transactional
-    public boolean insertIfAbsent(UUID definitionUuid, AttributeContent content) {
+    public boolean insertIfAbsent(UUID definitionUuid, @Sensitive AttributeContent content) {
         NativeQuery<?> insert = entityManager.createNativeQuery(INSERT_IF_ABSENT).unwrap(NativeQuery.class);
         return insert
                 .addSynchronizedEntityClass(AttributeContentItem.class)
@@ -77,8 +75,7 @@ public class AttributeContentItemWriter {
      * which an encrypted row does not carry. Declares its table as {@link #insertIfAbsent} does, so it flushes no
      * unrelated write.
      */
-    @Transactional
-    public AttributeContentItem findPlaintext(UUID definitionUuid, AttributeContent content) {
+    public AttributeContentItem findPlaintext(UUID definitionUuid, @Sensitive AttributeContent content) {
         NativeQuery<?> query = entityManager
                 .createNativeQuery(FIND_PLAINTEXT, AttributeContentItem.class)
                 .unwrap(NativeQuery.class);
@@ -90,13 +87,11 @@ public class AttributeContentItemWriter {
     }
 
     /** Stores the plaintext of an encrypted row in its place. */
-    @Transactional
-    public void storePlaintext(UUID itemUuid, AttributeContent plaintext) {
+    public void storePlaintext(UUID itemUuid, @Sensitive AttributeContent plaintext) {
         contentItemRepository.storePlaintext(itemUuid, AttributeContentJson.render(plaintext));
     }
 
     /** Replaces an encrypted row's placeholder, keeping its ciphertext; a row decrypted meanwhile is left alone. */
-    @Transactional
     public void replaceEncryptedPlaceholder(UUID itemUuid, AttributeContent placeholder) {
         contentItemRepository.replaceEncryptedPlaceholder(itemUuid, AttributeContentJson.render(placeholder));
     }
@@ -108,8 +103,7 @@ public class AttributeContentItemWriter {
      *
      * @return the number of rows rewritten
      */
-    @Transactional
-    public int rewritePlaintext(Map<UUID, AttributeContent> valuesByRow) {
+    public int rewritePlaintext(@Sensitive Map<UUID, AttributeContent> valuesByRow) {
         if (valuesByRow.isEmpty()) {
             return 0;
         }
@@ -128,14 +122,12 @@ public class AttributeContentItemWriter {
      * Folds one content item into another of the same definition: its mappings move to the other, and it is deleted. An
      * object that held both now holds the other twice, until {@link #dropRepeatedMappings} runs for it.
      */
-    @Transactional
     public void foldInto(UUID duplicateUuid, UUID keepUuid) {
         contentMappingRepository.moveMappings(duplicateUuid, keepUuid);
         contentItemRepository.deleteItem(duplicateUuid);
     }
 
     /** Drops mappings of a content item that repeat another of its mappings for the same object, keeping one. */
-    @Transactional
     public void dropRepeatedMappings(UUID itemUuid) {
         contentMappingRepository.deleteRepeatedMappings(itemUuid);
     }

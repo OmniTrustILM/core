@@ -138,9 +138,9 @@ The aggregate keeps the column its detail rows were access-controlled by, and **
 
 Align the live half's window to the aggregate's bucket boundary, not to the exact cutoff. Against an exact cutoff a row inside the first bucket but before the cutoff counts for nothing while live and for one once deleted — deleting it *raises* the figure. Floored on both sides the two are exactly equivalent, and deletion becomes invisible. Say on the API field that the window opens on a bucket boundary.
 
-## Transactional boundaries live on services, not repositories
+## Transactional boundaries: orchestrators, writers and stores
 
-Repositories in `com.otilm.core.dao.repository.*` must not carry `@Transactional`. Every guarded write uses a bean-pair: an **orchestrator** (no class-level `@Transactional`; HTTP-bearing methods carry `@OutsideTransaction`, so no lock or connection is held across external calls) and a **writer** bean (suffix `Writer`) whose short `@Transactional`(REQUIRED) methods each execute one `@Modifying @Query`. Two beans is mandatory — Spring proxy self-invocation silently skips advice. Writers use REQUIRED so they compose: joining an ambient tx if present, starting one otherwise. `@Modifying @Query` bypasses JPA dirty-checking; set audit columns (`c.updated = CURRENT_TIMESTAMP`) in the SQL.
+Repositories in `com.otilm.core.dao.repository.*` must not carry `@Transactional`. A guarded write spans three roles. An **orchestrator** holds no class-level `@Transactional`; it makes every external call outside a transaction, carrying `@OutsideTransaction` when it calls out between short transactions. A **writer** (`@Writer`) runs one atomic unit per method, by default joining the caller's transaction or opening its own. A **store** (`@Store`) holds a persistence step several writers share and runs only inside a writer's transaction (`MANDATORY`). Orchestrator and writer are separate beans because Spring proxy self-invocation silently skips advice. `TransactionalBoundaryArchTest` enforces the roles. `@Modifying @Query` bypasses JPA dirty-checking, so set audit columns (`c.updated = CURRENT_TIMESTAMP`) in the SQL.
 
 ## Race conditions on multi-actor endpoints
 
