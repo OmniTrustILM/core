@@ -103,6 +103,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import org.aopalliance.intercept.MethodInterceptor;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.ASN1Primitive;
@@ -127,6 +128,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.aop.framework.Advised;
+import org.springframework.aop.support.NameMatchMethodPointcutAdvisor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.filter.annotation.TypeExcludeFilters;
 import org.springframework.context.annotation.Import;
@@ -134,7 +137,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -154,7 +156,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -229,7 +230,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     private EventProducer eventProducer;
     @Autowired
     private PlatformTransactionManager transactionManager;
-    @MockitoSpyBean
+    @Autowired
     private ApprovalInternalService approvalService;
     @Autowired
     private CertificateRelationRepository certificateRelations;
@@ -698,20 +699,31 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         TransactionTemplate policyEdit = new TransactionTemplate(transactionManager);
         policyEdit.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         AtomicReference<ApprovalStatusEnum> automaticApprovalStatus = new AtomicReference<>();
-        doAnswer(invocation -> {
-            ApprovalProfileVersion selected = invocation.getArgument(0);
+        MethodInterceptor editPolicyAfterSelection = invocation -> {
+            if (!successor.equals(invocation.getArguments()[3])) {
+                return invocation.proceed();
+            }
+            ApprovalProfileVersion selected = (ApprovalProfileVersion) invocation.getArguments()[0];
             policyEdit.executeWithoutResult(status -> assertThat(jdbcTemplate.update("""
                     UPDATE approval_step SET required_approvals = 0 WHERE approval_profile_version_uuid = ?
                     """, selected.getUuid())).isOne());
-            Approval automaticApproval = (Approval) invocation.callRealMethod();
+            Approval automaticApproval = (Approval) invocation.proceed();
             automaticApprovalStatus.set(automaticApproval.getStatus());
             return automaticApproval;
-        })
-                .when(approvalService)
-                .createApproval(any(), eq(Resource.CERTIFICATE), eq(ResourceAction.RENEW), eq(successor), any(), any());
+        };
+        var advisor = new NameMatchMethodPointcutAdvisor(editPolicyAfterSelection);
+        advisor.setMappedName("createApproval");
+        Advised approvalProxy = (Advised) approvalService;
 
         // when
-        ThrowingCallable requestApproval = () -> actionsListener.processMessage(action);
+        ThrowingCallable requestApproval = () -> {
+            approvalProxy.addAdvisor(advisor);
+            try {
+                actionsListener.processMessage(action);
+            } finally {
+                approvalProxy.removeAdvisor(advisor);
+            }
+        };
 
         // then
         assertThatThrownBy(requestApproval)
