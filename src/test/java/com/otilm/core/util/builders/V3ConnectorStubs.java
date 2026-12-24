@@ -189,7 +189,16 @@ public final class V3ConnectorStubs {
      * value is refused as invalid. It takes precedence over the empty schemas of {@link #stubAttributesAndValidate}.
      */
     public static void stubRenewSchemaRequiringAnAttribute(WireMockServer wm) {
-        wm.stubFor(post(urlEqualTo(RENEW_ATTRIBUTES_PATH)).atPriority(1).willReturn(WireMock.okJson("""
+        stubSchemaRequiringAnAttribute(wm, RENEW_ATTRIBUTES_PATH);
+    }
+
+    /** Makes only the issue operation require an attribute. */
+    public static void stubIssueSchemaRequiringAnAttribute(WireMockServer wm) {
+        stubSchemaRequiringAnAttribute(wm, ISSUE_PATH + "/attributes");
+    }
+
+    private static void stubSchemaRequiringAnAttribute(WireMockServer wm, String path) {
+        wm.stubFor(post(urlEqualTo(path)).atPriority(1).willReturn(WireMock.okJson("""
                 [ {
                   "uuid": "6c0e0b7a-3a1d-4f55-9d0e-2b8f1c4a5e01",
                   "name": "validityOverride",

@@ -13,4 +13,7 @@ public interface CustomCertificateRepository {
      * overwritten, as a request-wide EntityManager may have read the certificate before another transaction changed it.
      */
     Optional<Certificate> findAndLockFreshByUuid(UUID uuid);
+
+    /** Refreshes the row under a shared lock, refusing to wait for a conflicting writer. */
+    Optional<Certificate> findAndShareFreshByUuidNoWait(UUID uuid);
 }

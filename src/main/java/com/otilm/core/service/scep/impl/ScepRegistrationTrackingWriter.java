@@ -39,9 +39,23 @@ public class ScepRegistrationTrackingWriter {
         scepTransactionRepository.save(scepTransaction);
     }
 
+    /**
+     * Records the renewal in the transaction storing the successor. A concurrent claimant rolls back its own submission
+     * and can answer from the winner's mapping instead.
+     */
+    public void bindRenewal(String transactionId, UUID certificateUuid, UUID scepProfileUuid, UUID raProfileUuid,
+            UUID authorityUuid, String signerFingerprint, String requestFingerprint) {
+        if (scepTransactionRepository
+                .bindRenewal(UUID.randomUUID(), scepProfileUuid, transactionId, certificateUuid, raProfileUuid,
+                        authorityUuid, signerFingerprint, requestFingerprint) == 0) {
+            throw new IllegalStateException("SCEP transaction was already claimed");
+        }
+    }
+
     /** Drops a mapping staged for a completion that was then rejected before anything was published. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void discardPollMapping(String transactionId, UUID scepProfileUuid) {
-        scepTransactionRepository.deleteByTransactionIdAndScepProfileUuid(transactionId, scepProfileUuid);
+        scepTransactionRepository
+                .deleteByTransactionIdAndScepProfileUuidAndRenewalIsNull(transactionId, scepProfileUuid);
     }
 }

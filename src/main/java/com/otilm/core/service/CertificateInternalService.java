@@ -17,6 +17,7 @@ import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.api.model.core.v2.ClientCertificateRequestDto;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.config.cache.CacheConfig;
@@ -361,7 +362,7 @@ public interface CertificateInternalService extends ResourceExtensionService {
      * @param keyUuid UUID of the key used to sign the CSR
      * @param altKeyUuid UUID of the alternative key used to sign the hybrid CSR
      * @param raProfileUuid UUID of the RA profile to be used to issue certificate
-     * @param predecessorCertificateUuid UUID of the predecessor certificate specified in case of renew/rekey operation
+     * @param predecessorCertificateUuid UUID of a certificate to relate to the new request, if supplied
      * @param certificateType the type whose handler reads the request and supplies the entities, or null for X.509
      * return Certificate detail DTO
      */
@@ -371,6 +372,18 @@ public interface CertificateInternalService extends ResourceExtensionService {
             UUID raProfileUuid, UUID predecessorCertificateUuid, CertificateProtocolInfo protocolInfo,
             CertificateType certificateType) throws NoSuchAlgorithmException, ConnectorException, AttributeException,
             CertificateRequestException, NotFoundException;
+
+    /** The verified predecessor of a renew or rekey and the authority the operation requested. */
+    record SuccessorSource(UUID predecessorUuid, UUID authorityUuid) {
+    }
+
+    /**
+     * Stores a renew or rekey request together with its relation, inherited inventory metadata and protocol attribution
+     * in the caller's submission transaction.
+     */
+    CertificateDetail submitSuccessorRequest(String csr, ClientCertificateRequestDto request, SuccessorSource source,
+            CertificateProtocolInfo protocolInfo, CertificateType certificateType) throws NoSuchAlgorithmException,
+            ConnectorException, AttributeException, CertificateRequestException, NotFoundException;
 
     /**
      * Function to change the Certificate Entity from CSR to Certificate

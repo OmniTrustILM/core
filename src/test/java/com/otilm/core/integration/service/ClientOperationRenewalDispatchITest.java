@@ -34,6 +34,7 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.builders.V3ConnectorStubs;
 import com.otilm.core.util.mockbeans.ProducerMocks;
+import com.otilm.core.util.seeders.CertificateInventorySeeder;
 import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.security.KeyPair;
 import java.security.cert.X509Certificate;
@@ -91,6 +92,9 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
     private EstRouteSeeder routes;
 
     @Autowired
+    private CertificateInventorySeeder inventory;
+
+    @Autowired
     private CertificateRepository certificateRepository;
 
     @Autowired
@@ -109,7 +113,6 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
     private WireMockServer connector;
     private RaProfile raProfile;
     private EstProfile estProfile;
-    private Group profileGroup;
     private KeyPair sourceKeys;
     private X509Certificate sourceCertificate;
 
@@ -119,7 +122,7 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
         connector = LoopbackWireMock.start();
         V3ConnectorStubs.stubAttributesAndValidate(connector);
         raProfile = routes.seedRaProfileOnV3Authority(connector, RA_PROFILE_NAME);
-        profileGroup = saveGroup(PROFILE_GROUP_NAME);
+        Group profileGroup = saveGroup(PROFILE_GROUP_NAME);
         estProfile = routes
                 .seedEstProfileAssociatingCertificates(EST_PROFILE_NAME, raProfile, PROFILE_OWNER_UUID,
                         profileGroup.getUuid());
@@ -144,6 +147,7 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
         void attributesSuccessorToEst_whenRenewedThroughEst() throws Exception {
             // given
             Certificate source = routes.seedIssuedCertificate(sourceCertificate, raProfile);
+            var sourceMetadata = inventory.seedMetadata(source);
             var throughEst = CertificateProtocolInfo.est(estProfile.getUuid());
 
             // when
@@ -157,13 +161,14 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
                 assertThat(attribution.getProtocol()).isEqualTo(CertificateProtocol.EST);
                 assertThat(attribution.getProtocolProfileUuid()).isEqualTo(estProfile.getUuid());
             });
-            assertThat(readOwner(successorUuid)).isEqualTo(PROFILE_OWNER_UUID);
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(sourceMetadata);
         }
 
         @Test
         void attributesSuccessorToEst_whenRekeyedThroughEst() throws Exception {
             // given
             Certificate source = routes.seedIssuedCertificate(sourceCertificate, raProfile);
+            var sourceMetadata = inventory.readMetadata(source.getUuid());
             var throughEst = CertificateProtocolInfo.est(estProfile.getUuid());
 
             // when
@@ -177,13 +182,14 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
                 assertThat(attribution.getProtocol()).isEqualTo(CertificateProtocol.EST);
                 assertThat(attribution.getProtocolProfileUuid()).isEqualTo(estProfile.getUuid());
             });
-            assertThat(readOwner(successorUuid)).isEqualTo(PROFILE_OWNER_UUID);
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(sourceMetadata);
         }
 
         @Test
         void keepsSourceAttribution_whenRenewedWithoutProtocol() throws Exception {
             // given
             Certificate attributedSource = routes.seedIssuedCertificate(sourceCertificate, raProfile, estProfile);
+            var sourceMetadata = inventory.readMetadata(attributedSource.getUuid());
 
             // when
             ClientCertificateDataResponseDto response = clientOperationService
@@ -191,21 +197,21 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
                             buildRenewalRequest());
 
             // then
-            Certificate successor = findWithAssociations(UUID.fromString(response.getUuid()));
-            assertThat(findAttribution(successor.getUuid()))
+            UUID successorUuid = UUID.fromString(response.getUuid());
+            assertThat(findAttribution(successorUuid))
                     .get()
                     .extracting(CertificateProtocolAssociation::getProtocol,
                             CertificateProtocolAssociation::getProtocolProfileUuid,
                             CertificateProtocolAssociation::getAdditionalProtocolUuid)
                     .containsExactly(CertificateProtocol.EST, estProfile.getUuid(), null);
-            assertThat(successor.getOwner().getOwnerUuid()).isNotEqualTo(PROFILE_OWNER_UUID);
-            assertThat(successor.getGroups()).extracting(Group::getUuid).doesNotContain(profileGroup.getUuid());
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(sourceMetadata);
         }
 
         @Test
         void keepsSourceAttribution_whenRekeyedWithoutProtocol() throws Exception {
             // given
             Certificate attributedSource = routes.seedIssuedCertificate(sourceCertificate, raProfile, estProfile);
+            var sourceMetadata = inventory.readMetadata(attributedSource.getUuid());
 
             // when
             ClientCertificateDataResponseDto response = clientOperationService
@@ -213,15 +219,14 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
                             buildRekeyRequest());
 
             // then
-            Certificate successor = findWithAssociations(UUID.fromString(response.getUuid()));
-            assertThat(findAttribution(successor.getUuid()))
+            UUID successorUuid = UUID.fromString(response.getUuid());
+            assertThat(findAttribution(successorUuid))
                     .get()
                     .extracting(CertificateProtocolAssociation::getProtocol,
                             CertificateProtocolAssociation::getProtocolProfileUuid,
                             CertificateProtocolAssociation::getAdditionalProtocolUuid)
                     .containsExactly(CertificateProtocol.EST, estProfile.getUuid(), null);
-            assertThat(successor.getOwner().getOwnerUuid()).isNotEqualTo(PROFILE_OWNER_UUID);
-            assertThat(successor.getGroups()).extracting(Group::getUuid).doesNotContain(profileGroup.getUuid());
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(sourceMetadata);
         }
 
         @Test
@@ -271,14 +276,6 @@ class ClientOperationRenewalDispatchITest extends BaseSpringBootTest {
 
         private Optional<CertificateProtocolAssociation> findAttribution(UUID certificateUuid) {
             return protocolAssociationRepository.findByCertificateUuid(certificateUuid);
-        }
-
-        private Certificate findWithAssociations(UUID certificateUuid) {
-            return certificateRepository.findWithAssociationsByUuid(certificateUuid).orElseThrow();
-        }
-
-        private UUID readOwner(UUID certificateUuid) {
-            return findWithAssociations(certificateUuid).getOwner().getOwnerUuid();
         }
     }
 

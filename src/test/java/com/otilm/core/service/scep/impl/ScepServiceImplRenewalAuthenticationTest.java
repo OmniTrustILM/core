@@ -7,11 +7,13 @@ import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.logging.enums.Operation;
 import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.api.model.core.scep.FailInfo;
+import com.otilm.api.model.core.scep.MessageType;
 import com.otilm.core.aop.AuditOperationOverride;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.scep.ScepProfile;
+import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.scep.message.ScepRequest;
 import java.io.IOException;
@@ -22,6 +24,7 @@ import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.Security;
 import java.security.cert.X509Certificate;
+import java.time.OffsetDateTime;
 import java.util.Date;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -55,10 +58,12 @@ import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -73,6 +78,8 @@ class ScepServiceImplRenewalAuthenticationTest {
 
     private static final String SUBJECT_DN = "CN=renewal-client";
     private static final UUID RA_PROFILE_UUID = UUID.randomUUID();
+    private static final String RA_PROFILE_NAME = "renewal-profile";
+    private static final OffsetDateTime PROFILE_UPDATED_AT = OffsetDateTime.parse("2026-10-01T00:00:00Z");
 
     static {
         Security.addProvider(new BouncyCastleProvider());
@@ -80,6 +87,8 @@ class ScepServiceImplRenewalAuthenticationTest {
 
     private ScepServiceImpl service;
     private ScepProfile profile;
+    private RaProfile raProfile;
+    private CertificateEventHistoryInternalService certificateHistory;
     private CertificateInternalService certificateService;
     private KeyPair clientKeyPair;
     private X509Certificate clientCertificate;
@@ -90,8 +99,14 @@ class ScepServiceImplRenewalAuthenticationTest {
         profile = mock(ScepProfile.class);
         certificateService = mock(CertificateInternalService.class);
 
-        RaProfile raProfile = new RaProfile();
+        raProfile = new RaProfile();
         raProfile.setUuid(RA_PROFILE_UUID);
+        raProfile.setName(RA_PROFILE_NAME);
+        raProfile.setAuthorityInstanceReferenceUuid(UUID.randomUUID());
+        raProfile.setUpdated(PROFILE_UPDATED_AT);
+        certificateHistory = mock(CertificateEventHistoryInternalService.class);
+        service.setCertificateEventHistoryService(certificateHistory);
+        when(certificateHistory.hasCompletedIssuance(any(), eq(RA_PROFILE_NAME))).thenReturn(true);
 
         ReflectionTestUtils.setField(service, "scepProfile", profile);
         ReflectionTestUtils.setField(service, "raProfile", raProfile);
@@ -113,7 +128,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         ScepRequest request = mock(ScepRequest.class);
         when(request.getSignerCertificate()).thenReturn(null);
 
-        assertFalse(service.authenticateRenewal(request));
+        assertNull(service.authenticateRenewal(request));
     }
 
     @Test
@@ -121,15 +136,53 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenThrow(new NotFoundException(Certificate.class, "fingerprint"));
 
-        assertFalse(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
     }
 
     @Test
-    void resolvedCertificateWithVerifiedSignature_isAnAuthenticatedRenewal() throws Exception {
+    void explicitRenewalWithoutInventorySignerIsRejected() throws Exception {
         when(certificateService.getCertificateEntityByFingerprint(any()))
-                .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
+                .thenThrow(new NotFoundException(Certificate.class, "fingerprint"));
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
+        when(request.getMessageType()).thenReturn(MessageType.RENEWAL_REQ);
 
-        assertTrue(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        ScepException thrown = assertThrows(ScepException.class, () -> service.authenticateRenewal(request));
+
+        assertEquals(FailInfo.BAD_REQUEST, thrown.getFailInfo());
+    }
+
+    @Test
+    void assignedRaProfileAloneDoesNotAuthenticateAnImportedSigner() throws Exception {
+        Certificate imported = inventoryCertificate(RA_PROFILE_UUID);
+        when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(imported);
+        when(certificateHistory.hasCompletedIssuance(imported.getUuid(), RA_PROFILE_NAME)).thenReturn(false);
+
+        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"PKCS_REQ", "RENEWAL_REQ"})
+    void resolvesTheCertificateWithMatchingIssuanceHistory(MessageType messageType) throws Exception {
+        Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
+        when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
+        when(request.getMessageType()).thenReturn(messageType);
+
+        assertSame(issued, service.authenticateRenewal(request));
+    }
+
+    @Test
+    void rejectsExplicitRenewalAfterRaProfileMovesToAnotherAuthority() throws Exception {
+        Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
+        when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
+        raProfile.setAuthorityInstanceReferenceUuid(UUID.randomUUID());
+        raProfile.setUpdated(issued.getCreated().plusSeconds(1));
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
+        when(request.getMessageType()).thenReturn(MessageType.RENEWAL_REQ);
+
+        ScepException thrown = assertThrows(ScepException.class, () -> service.authenticateRenewal(request));
+
+        assertEquals(FailInfo.BAD_REQUEST, thrown.getFailInfo());
     }
 
     @Test
@@ -171,7 +224,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(UUID.randomUUID()));
 
-        assertFalse(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
     }
 
     /**
@@ -208,7 +261,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
 
-        assertTrue(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        assertNotNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
     }
 
     /**
@@ -221,7 +274,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         uncheckedCertificate.setValidationStatus(null);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(uncheckedCertificate);
 
-        assertTrue(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        assertNotNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
     }
 
     /**
@@ -235,7 +288,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         unvalidated.setValidationStatus(CertificateValidationStatus.FAILED);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(unvalidated);
 
-        assertFalse(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
     }
 
     @Test
@@ -262,7 +315,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         unassociated.setRaProfileUuid(null);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(unassociated);
 
-        assertFalse(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
     }
 
     /**
@@ -304,7 +357,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
 
-        assertFalse(service.authenticateRenewal(renewalRequestWithSans(dnsSan("extra.example.com"))));
+        assertNull(service.authenticateRenewal(renewalRequestWithSans(dnsSan("extra.example.com"))));
     }
 
     @Test
@@ -313,7 +366,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
 
-        assertTrue(service.authenticateRenewal(renewalRequestWithSans(dnsSan("held.example.com"))));
+        assertNotNull(service.authenticateRenewal(renewalRequestWithSans(dnsSan("held.example.com"))));
     }
 
     /**
@@ -326,7 +379,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
 
-        assertTrue(service.authenticateRenewal(renewalRequestWithSans(ipSan("192.168.0.1"))));
+        assertNotNull(service.authenticateRenewal(renewalRequestWithSans(ipSan("192.168.0.1"))));
     }
 
     @Test
@@ -335,7 +388,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
 
-        assertFalse(service.authenticateRenewal(renewalRequestWithSans(ipSan("10.0.0.9"))));
+        assertNull(service.authenticateRenewal(renewalRequestWithSans(ipSan("10.0.0.9"))));
     }
 
     /** An unverifiable signature is a rejection, not a crash, and reports the integrity failure. */
@@ -383,7 +436,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(request.getPkcs10Request()).thenReturn(unreadable);
         when(request.verifySignature(any(PublicKey.class))).thenReturn(true);
 
-        assertFalse(service.authenticateRenewal(request));
+        assertNull(service.authenticateRenewal(request));
     }
 
     @Test
@@ -498,6 +551,7 @@ class ScepServiceImplRenewalAuthenticationTest {
                 .withValidationStatus(CertificateValidationStatus.VALID)
                 .withRaProfileUuid(raProfileUuid)
                 .build();
+        certificate.setCreated(PROFILE_UPDATED_AT.plusMinutes(1));
         // 10 days left of a 40-day validity: inside the profile's 30-day renewal threshold.
         certificate.setNotBefore(new Date(System.currentTimeMillis() - 30L * 24 * 3600 * 1000));
         certificate.setNotAfter(new Date(System.currentTimeMillis() + 10L * 24 * 3600 * 1000));

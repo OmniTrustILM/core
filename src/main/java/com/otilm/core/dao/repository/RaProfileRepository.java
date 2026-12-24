@@ -2,6 +2,7 @@ package com.otilm.core.dao.repository;
 
 import com.otilm.core.dao.entity.RaProfile;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -9,6 +10,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -24,6 +26,16 @@ public interface RaProfileRepository extends SecurityFilterRepository<RaProfile,
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM RaProfile r WHERE r.uuid = :uuid")
     Optional<RaProfile> findWithLockByUuid(@Param("uuid") UUID uuid);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "0"))
+    @Query("""
+            SELECT r FROM RaProfile r
+            WHERE r.uuid = :uuid AND r.authorityInstanceReferenceUuid = :authorityUuid
+                AND (r.enabled = TRUE OR r.enabled IS NULL)
+            """)
+    Optional<RaProfile> findEnabledUnderAuthorityForShareNoWait(@Param("uuid") UUID uuid,
+            @Param("authorityUuid") UUID authorityUuid);
 
     /**
      * The RA Profiles with the EST Profile activated, each under a row lock, taken in one order. A row whose lock had

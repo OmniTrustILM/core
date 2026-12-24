@@ -297,7 +297,7 @@ class ScepServiceImplRegistrationModeTest {
         when(request.getTransactionId()).thenReturn("tx-3");
         ScepTransaction transaction = new ScepTransaction();
         transaction.setCertificateUuid(CANDIDATE_UUID);
-        when(scepTransactionRepository.findByTransactionIdAndScepProfile("tx-3", profile))
+        when(scepTransactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-3", profile))
                 .thenReturn(Optional.of(transaction));
         CertificateRegistrationAuthorization authorization = new CertificateRegistrationAuthorization();
         when(registrationAuthorizationRepository.findByCertificateUuid(CANDIDATE_UUID))
@@ -313,7 +313,7 @@ class ScepServiceImplRegistrationModeTest {
     void envelopePasswordIsNullForUnknownPollTransaction() {
         ScepRequest request = mock(ScepRequest.class);
         when(request.getTransactionId()).thenReturn("tx-unknown");
-        when(scepTransactionRepository.findByTransactionIdAndScepProfile("tx-unknown", profile))
+        when(scepTransactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-unknown", profile))
                 .thenReturn(Optional.empty());
 
         Assertions.assertNull(ReflectionTestUtils.invokeMethod(service, "resolveEnvelopePassword", request));

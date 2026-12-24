@@ -32,7 +32,6 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateException;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,18 +72,24 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
         }
 
         if (!hasApproval) {
-            final Optional<List<ApprovalProfileRelation>> approvalProfileRelationOptional = approvalProfileRelationRepository
-                    .findByResourceUuidAndResource(actionMessage.getApprovalProfileResourceUuid(),
-                            actionMessage.getApprovalProfileResource());
-            if (approvalProfileRelationOptional.isPresent() && !approvalProfileRelationOptional.get().isEmpty()) {
+            boolean manualApprovalRequired = actionMessage.isManualApprovalRequired();
+            List<ApprovalProfileRelation> approvalProfiles = manualApprovalRequired
+                    ? List.of()
+                    : approvalProfileRelationRepository
+                            .findByResourceUuidAndResource(actionMessage.getApprovalProfileResourceUuid(),
+                                    actionMessage.getApprovalProfileResource())
+                            .orElseGet(List::of);
+            if (manualApprovalRequired || !approvalProfiles.isEmpty()) {
                 try {
-                    final ApprovalProfileRelation approvalProfileRelation = approvalProfileRelationOptional
-                            .get()
-                            .get(0);
-                    final ApprovalProfileVersion approvalProfileVersion = approvalProfileRelation
-                            .getApprovalProfile()
-                            .getTheLatestApprovalProfileVersion();
-                    requestApproval(approvalProfileVersion, actionMessage);
+                    if (manualApprovalRequired) {
+                        clientOperationService.requestRequiredApproval(actionMessage);
+                    } else {
+                        ApprovalProfileVersion approvalProfileVersion = approvalProfiles
+                                .getFirst()
+                                .getApprovalProfile()
+                                .getTheLatestApprovalProfileVersion();
+                        requestApproval(approvalProfileVersion, actionMessage);
+                    }
                 } catch (Exception e) {
                     String errorMessage = String
                             .format("Cannot create new approval to approve %s %s action!",

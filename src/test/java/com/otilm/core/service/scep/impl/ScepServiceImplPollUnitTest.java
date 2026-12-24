@@ -86,10 +86,12 @@ class ScepServiceImplPollUnitTest {
         ScepRequest request = Mockito.mock(ScepRequest.class);
         Mockito.when(request.getTransactionId()).thenReturn(knownTransactionId);
         Mockito
-                .when(transactionRepository.existsByTransactionIdAndScepProfile(knownTransactionId, profile))
+                .when(transactionRepository
+                        .existsByTransactionIdAndScepProfileAndRenewalIsNull(knownTransactionId, profile))
                 .thenReturn(true);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile(knownTransactionId, profile))
+                .when(transactionRepository
+                        .findByTransactionIdAndScepProfileAndRenewalIsNull(knownTransactionId, profile))
                 .thenReturn(Optional.of(transactionWithCert(certificateInState(CertificateState.PENDING_ISSUE))));
 
         // when
@@ -109,7 +111,8 @@ class ScepServiceImplPollUnitTest {
         ScepRequest request = Mockito.mock(ScepRequest.class);
         Mockito.when(request.getTransactionId()).thenReturn(transactionOfNoRegistration);
         Mockito
-                .when(transactionRepository.existsByTransactionIdAndScepProfile(transactionOfNoRegistration, profile))
+                .when(transactionRepository
+                        .existsByTransactionIdAndScepProfileAndRenewalIsNull(transactionOfNoRegistration, profile))
                 .thenReturn(true);
         Certificate matchedRegistration = aCertificate().build();
 
@@ -203,7 +206,7 @@ class ScepServiceImplPollUnitTest {
         Certificate cert = certificateInState(CertificateState.PENDING_ISSUE);
         ScepTransaction trx = transactionWithCert(cert);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-1", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-1", profile))
                 .thenReturn(Optional.of(trx));
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
@@ -219,7 +222,7 @@ class ScepServiceImplPollUnitTest {
         Certificate cert = certificateInState(CertificateState.PENDING_APPROVAL);
         ScepTransaction trx = transactionWithCert(cert);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-2", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-2", profile))
                 .thenReturn(Optional.of(trx));
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
@@ -233,7 +236,7 @@ class ScepServiceImplPollUnitTest {
         Certificate cert = certificateInState(CertificateState.REJECTED);
         ScepTransaction trx = transactionWithCert(cert);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-3", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-3", profile))
                 .thenReturn(Optional.of(trx));
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
@@ -248,7 +251,7 @@ class ScepServiceImplPollUnitTest {
         Certificate cert = certificateInState(CertificateState.FAILED);
         ScepTransaction trx = transactionWithCert(cert);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-4", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-4", profile))
                 .thenReturn(Optional.of(trx));
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
@@ -265,7 +268,7 @@ class ScepServiceImplPollUnitTest {
         // The originating request may still be in the queue; the client should keep polling.
         ScepRequest scepRequest = mockScepRequest("tx-5");
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-5", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-5", profile))
                 .thenReturn(Optional.empty());
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
@@ -283,7 +286,7 @@ class ScepServiceImplPollUnitTest {
         Certificate cert = certificateInState(CertificateState.PENDING_ISSUE);
         ScepTransaction trx = transactionWithCert(cert);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-6", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-6", profile))
                 .thenReturn(Optional.of(trx));
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
@@ -299,7 +302,7 @@ class ScepServiceImplPollUnitTest {
         Certificate cert = certificateInState(CertificateState.REJECTED);
         ScepTransaction trx = transactionWithCert(cert);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-7", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-7", profile))
                 .thenReturn(Optional.of(trx));
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
@@ -315,7 +318,7 @@ class ScepServiceImplPollUnitTest {
         Certificate cert = certificateInState(CertificateState.FAILED);
         ScepTransaction trx = transactionWithCert(cert);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-8", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-8", profile))
                 .thenReturn(Optional.of(trx));
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
@@ -334,7 +337,7 @@ class ScepServiceImplPollUnitTest {
     void pollCertificate_swallowsExceptions_returningPendingToKeepClientPolling() {
         ScepRequest scepRequest = mockScepRequest("tx-9");
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-9", profile))
+                .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-9", profile))
                 .thenThrow(new RuntimeException("simulated repository failure"));
 
         ScepResponse response = (ScepResponse) ReflectionTestUtils
