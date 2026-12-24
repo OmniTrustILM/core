@@ -71,40 +71,8 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
             return;
         }
 
-        if (!hasApproval) {
-            boolean manualApprovalRequired = actionMessage.isManualApprovalRequired();
-            List<ApprovalProfileRelation> approvalProfiles = manualApprovalRequired
-                    ? List.of()
-                    : approvalProfileRelationRepository
-                            .findByResourceUuidAndResource(actionMessage.getApprovalProfileResourceUuid(),
-                                    actionMessage.getApprovalProfileResource())
-                            .orElseGet(List::of);
-            if (manualApprovalRequired || !approvalProfiles.isEmpty()) {
-                try {
-                    if (manualApprovalRequired) {
-                        clientOperationService.requestRequiredApproval(actionMessage);
-                    } else {
-                        ApprovalProfileVersion approvalProfileVersion = approvalProfiles
-                                .getFirst()
-                                .getApprovalProfile()
-                                .getTheLatestApprovalProfileVersion();
-                        requestApproval(approvalProfileVersion, actionMessage);
-                    }
-                } catch (Exception e) {
-                    String errorMessage = String
-                            .format("Cannot create new approval to approve %s %s action!",
-                                    actionMessage.getResource().getLabel(),
-                                    actionMessage.getResourceAction().getCode());
-                    logger.error("{}: {}", errorMessage, e.getMessage());
-                    notificationProducer
-                            .produceInternalNotificationMessage(actionMessage.getResource(),
-                                    actionMessage.getResourceUuid(),
-                                    NotificationRecipient.buildUserNotificationRecipient(actionMessage.getUserUuid()),
-                                    errorMessage, e.getMessage());
-                    throw actionFailure(FailedStep.REQUESTING_APPROVAL, actionMessage, e.getMessage());
-                }
-                return;
-            }
+        if (!hasApproval && requestApprovalIfConfigured(actionMessage)) {
+            return;
         }
 
         try {
@@ -122,6 +90,41 @@ public class ActionsListener implements MessageProcessor<ActionMessage> {
             FailedStep failedStep = !hasApproval || isApproved ? FailedStep.PROCESSING : FailedStep.REJECTING;
             throw actionFailure(failedStep, actionMessage, e.getMessage());
         }
+    }
+
+    private boolean requestApprovalIfConfigured(ActionMessage actionMessage) throws MessageHandlingException {
+        boolean manualApprovalRequired = actionMessage.isManualApprovalRequired();
+        List<ApprovalProfileRelation> approvalProfiles = manualApprovalRequired
+                ? List.of()
+                : approvalProfileRelationRepository
+                        .findByResourceUuidAndResource(actionMessage.getApprovalProfileResourceUuid(),
+                                actionMessage.getApprovalProfileResource())
+                        .orElseGet(List::of);
+        if (!manualApprovalRequired && approvalProfiles.isEmpty()) {
+            return false;
+        }
+        try {
+            if (manualApprovalRequired) {
+                clientOperationService.requestRequiredApproval(actionMessage);
+            } else {
+                ApprovalProfileVersion approvalProfileVersion = approvalProfiles
+                        .getFirst()
+                        .getApprovalProfile()
+                        .getTheLatestApprovalProfileVersion();
+                requestApproval(approvalProfileVersion, actionMessage);
+            }
+        } catch (Exception e) {
+            String errorMessage = String
+                    .format("Cannot create new approval to approve %s %s action!",
+                            actionMessage.getResource().getLabel(), actionMessage.getResourceAction().getCode());
+            logger.error("{}: {}", errorMessage, e.getMessage());
+            notificationProducer
+                    .produceInternalNotificationMessage(actionMessage.getResource(), actionMessage.getResourceUuid(),
+                            NotificationRecipient.buildUserNotificationRecipient(actionMessage.getUserUuid()),
+                            errorMessage, e.getMessage());
+            throw actionFailure(FailedStep.REQUESTING_APPROVAL, actionMessage, e.getMessage());
+        }
+        return true;
     }
 
     /**

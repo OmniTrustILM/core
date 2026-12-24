@@ -39,13 +39,12 @@ public interface ScepTransactionRepository extends SecurityFilterRepository<Scep
             INSERT INTO {h-schema}scep_transaction
                 (uuid, scep_profile_uuid, transaction_id, certificate_uuid, renewal, renewal_ra_profile_uuid,
                  renewal_authority_uuid, renewal_signer_fingerprint, renewal_request_fingerprint)
-            VALUES (:uuid, :scepProfileUuid, :transactionId, :certificateUuid, TRUE, :raProfileUuid,
+            VALUES (gen_random_uuid(), :scepProfileUuid, :transactionId, :certificateUuid, TRUE, :raProfileUuid,
                 :authorityUuid, :signerFingerprint, :requestFingerprint)
             ON CONFLICT (scep_profile_uuid, transaction_id, renewal_signer_fingerprint) DO NOTHING
             """, nativeQuery = true)
-    int bindRenewal(@Param("uuid") UUID uuid, @Param("scepProfileUuid") UUID scepProfileUuid,
-            @Param("transactionId") String transactionId, @Param("certificateUuid") UUID certificateUuid,
-            @Param("raProfileUuid") UUID raProfileUuid, @Param("authorityUuid") UUID authorityUuid,
-            @Param("signerFingerprint") String signerFingerprint,
+    int bindRenewal(@Param("scepProfileUuid") UUID scepProfileUuid, @Param("transactionId") String transactionId,
+            @Param("certificateUuid") UUID certificateUuid, @Param("raProfileUuid") UUID raProfileUuid,
+            @Param("authorityUuid") UUID authorityUuid, @Param("signerFingerprint") String signerFingerprint,
             @Param("requestFingerprint") String requestFingerprint);
 }

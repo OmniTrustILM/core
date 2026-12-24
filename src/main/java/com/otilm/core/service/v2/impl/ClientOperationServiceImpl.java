@@ -219,6 +219,7 @@ import static com.otilm.core.certificate.request.NonCompliantCertificateRequestE
 @Transactional(rollbackFor = Exception.class)
 public class ClientOperationServiceImpl implements ClientOperationExternalService, ClientOperationInternalService {
     private static final String RA_PROFILE_UUID = "raProfileUuid";
+    private static final String REKEY_OPERATION_NAME = "rekey";
     private static final String REQUIRED_APPROVAL_UNAVAILABLE = "The RA profile has no approval policy that holds this request for manual approval.";
     private static final Logger logger = LoggerFactory.getLogger(ClientOperationServiceImpl.class);
 
@@ -663,6 +664,15 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (raProfile != null && !scepSuccessor) {
             extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueAttributes());
         }
+        CertificateDetail certificate = storePreparedCertificate(request, protocolInfo, certificateType,
+                successorSource, certificateRequest, createCustomAttributes);
+        return new SubmittedRequest(certificate, prepared.requestAttributeWarnings());
+    }
+
+    private CertificateDetail storePreparedCertificate(ClientCertificateRequestDto request,
+            CertificateProtocolInfo protocolInfo, CertificateType certificateType, SuccessorSource successorSource,
+            String certificateRequest, boolean createCustomAttributes) throws ConnectorException,
+            NoSuchAlgorithmException, AttributeException, CertificateRequestException, NotFoundException {
         // Loaded before the transaction: the filter may ask the policy service, which must not be awaited while the
         // request holds its key lock.
         SecurityResourceFilter customAttributesFilter = createCustomAttributes
@@ -707,7 +717,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             }
             throw e;
         }
-        return new SubmittedRequest(certificate, prepared.requestAttributeWarnings());
+        return certificate;
     }
 
     /**
@@ -972,7 +982,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
 
         private static Issuance rekeyOf(UUID predecessorUuid, CertificateProtocolInfo protocolInfo) {
-            return new Issuance(ResourceAction.REKEY, CertificateEvent.REKEY, "rekey", predecessorUuid,
+            return new Issuance(ResourceAction.REKEY, CertificateEvent.REKEY, REKEY_OPERATION_NAME, predecessorUuid,
                     requiresManualApproval(protocolInfo));
         }
 
@@ -3511,7 +3521,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!isApproved) {
             certificateService.checkRenewPermissions();
         }
-        if (!claimSuccessor(certificateUuid, CertificateEvent.REKEY, "rekey")) {
+        if (!claimSuccessor(certificateUuid, CertificateEvent.REKEY, REKEY_OPERATION_NAME)) {
             return;
         }
         Certificate certificate = certificateRepository
@@ -3597,7 +3607,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
 
         if (request.isReplaceInLocations()) {
-            replaceInLocations(oldCertificate, certificate, "rekey");
+            replaceInLocations(oldCertificate, certificate, REKEY_OPERATION_NAME);
         } else {
             pushRenewedToLocations(certificate);
         }

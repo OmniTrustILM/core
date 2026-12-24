@@ -46,8 +46,8 @@ public class ScepRegistrationTrackingWriter {
     public void bindRenewal(String transactionId, UUID certificateUuid, UUID scepProfileUuid, UUID raProfileUuid,
             UUID authorityUuid, String signerFingerprint, String requestFingerprint) {
         if (scepTransactionRepository
-                .bindRenewal(UUID.randomUUID(), scepProfileUuid, transactionId, certificateUuid, raProfileUuid,
-                        authorityUuid, signerFingerprint, requestFingerprint) == 0) {
+                .bindRenewal(scepProfileUuid, transactionId, certificateUuid, raProfileUuid, authorityUuid,
+                        signerFingerprint, requestFingerprint) == 0) {
             throw new IllegalStateException("SCEP transaction was already claimed");
         }
     }
