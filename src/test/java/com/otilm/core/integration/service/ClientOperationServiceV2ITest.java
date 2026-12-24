@@ -2085,7 +2085,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             objectAssociations.removeObjectAssociations(Resource.CERTIFICATE, sourceUuid);
 
             // then
-            var strippedSource = inventory.readMetadata(sourceUuid);
+            InventoryMetadata strippedSource = inventory.readMetadata(sourceUuid);
             assertThat(strippedSource.ownerUuid()).isNull();
             assertThat(strippedSource.groups()).isEmpty();
             assertThat(strippedSource.attributes()).isEmpty();

@@ -641,14 +641,14 @@ public class ScepServiceImpl implements ScepExternalService {
             }
             return existingTransactionResponse(scepRequest);
         }
-        if (scepTransactionRepository
-                .existsByTransactionIdAndScepProfileAndRenewalIsTrue(scepRequest.getTransactionId(), scepProfile)) {
-            return buildFailedResponse(renewalBindingFailure(), scepRequest.getTransactionId());
-        }
         if (scepRequest.getMessageType().equals(MessageType.PKCS_REQ)) {
             return enrollmentResponse(scepRequest, intuneClient, matchedRegistration);
         }
         if (scepRequest.getMessageType().equals(MessageType.CERT_POLL)) {
+            if (scepTransactionRepository
+                    .existsByTransactionIdAndScepProfileAndRenewalIsTrue(scepRequest.getTransactionId(), scepProfile)) {
+                return buildFailedResponse(renewalBindingFailure(), scepRequest.getTransactionId());
+            }
             return pollCertificate(scepRequest, intuneClient);
         }
         return buildFailedResponse(new ScepException("Unsupported Operation. The requested operation is not supported",
