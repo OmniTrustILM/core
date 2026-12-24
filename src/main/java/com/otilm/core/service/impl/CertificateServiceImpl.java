@@ -3043,12 +3043,10 @@ public class CertificateServiceImpl
         protocolAssociation.setProtocol(protocolInfo.getProtocol());
         protocolAssociation.setProtocolProfileUuid(protocolInfo.getProtocolProfileUuid());
         protocolAssociation.setAdditionalProtocolUuid(protocolInfo.getAdditionalProtocolUuid());
-        UUID scepRenewalAuthorityUuid = protocolInfo.getProtocol() == CertificateProtocol.SCEP
-                ? successorAuthorityUuid
-                : null;
-        protocolAssociation.setScepRenewalAuthorityUuid(scepRenewalAuthorityUuid);
-        protocolAssociation
-                .setScepRenewalRaProfileUuid(scepRenewalAuthorityUuid != null ? certificate.getRaProfileUuid() : null);
+        if (successorAuthorityUuid != null && protocolInfo.getProtocol() == CertificateProtocol.SCEP) {
+            protocolAssociation.setScepRenewalAuthorityUuid(successorAuthorityUuid);
+            protocolAssociation.setScepRenewalRaProfileUuid(certificate.getRaProfileUuid());
+        }
         certificateProtocolAssociationRepository.save(protocolAssociation);
         certificate.setProtocolAssociation(protocolAssociation);
     }

@@ -53,6 +53,7 @@ import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
 import com.otilm.core.messaging.jms.listeners.ActionsListener;
 import com.otilm.core.messaging.jms.producers.ActionProducer;
 import com.otilm.core.messaging.model.ActionMessage;
+import com.otilm.core.model.auth.CertificateProtocolInfo;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
@@ -365,6 +366,31 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         assertThat(protocolAssociations.findByCertificateUuid(successor)).get().satisfies(attribution -> {
             assertThat(attribution.getProtocol()).isEqualTo(CertificateProtocol.SCEP);
             assertThat(attribution.getProtocolProfileUuid()).isEqualTo(scepProfile.getUuid());
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = CertificateProtocol.class, names = {"SCEP", "CMP"})
+    void preservesTheRenewalRoute_whenAttributingTheSuccessorAgain(CertificateProtocol protocol) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        assertRenewalStatus(request, PkiStatus.PENDING);
+        UUID successor = trackedSuccessor(client);
+        CertificateProtocolInfo attribution = protocol == CertificateProtocol.SCEP
+                ? CertificateProtocolInfo.Scep(scepProfile.getUuid())
+                : CertificateProtocolInfo.Cmp(null);
+
+        // when
+        certificateService.applyProtocolAssociations(successor, attribution);
+
+        // then
+        assertThat(protocolAssociations.findByCertificateUuid(successor)).get().satisfies(association -> {
+            assertThat(association.getProtocol()).isEqualTo(protocol);
+            assertThat(association.getScepRenewalRaProfileUuid()).isEqualTo(raProfile.getUuid());
+            assertThat(association.getScepRenewalAuthorityUuid())
+                    .isEqualTo(raProfile.getAuthorityInstanceReferenceUuid());
         });
     }
 
