@@ -3257,6 +3257,35 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
     }
 
+    private AuthorityInstanceReference renewalAuthority(Certificate successor, RaProfile raProfile)
+            throws CertificateOperationException {
+        // Both adapters use this same authority association on the successor's RA profile.
+        AuthorityInstanceReference authority = raProfile.getAuthorityInstanceReference();
+        CertificateProtocolAssociation association = certificateProtocolAssociationRepository
+                .findByCertificateUuid(successor.getUuid())
+                .orElse(null);
+        if (association == null) {
+            return authority;
+        }
+        UUID boundRaProfile = association.getScepRenewalRaProfileUuid();
+        UUID boundAuthority = association.getScepRenewalAuthorityUuid();
+        if (boundRaProfile == null && boundAuthority == null) {
+            return authority;
+        }
+        // Submission rechecked the authorized binding while storing the successor. A later rebind, even back to
+        // the same authority, starts a binding newer than the stored successor.
+        if (!raProfile.getUuid().equals(boundRaProfile) || authority == null
+                || !authority.getUuid().equals(boundAuthority) || successor.getCreated() == null
+                || raProfileRepository
+                        .findAuthorityBinding(boundRaProfile, boundAuthority)
+                        .map(RaProfileRepository.AuthorityBindingView::effectiveBoundSince)
+                        .filter(boundSince -> boundSince.isBefore(successor.getCreated()))
+                        .isEmpty()) {
+            throw new CertificateOperationException("The SCEP renewal authority binding changed before submission.");
+        }
+        return authority;
+    }
+
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void renewCertificateAction(final UUID certificateUuid, ClientCertificateRenewRequestDto request,
@@ -3288,7 +3317,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         additionalInformation.put(NEW_CERTIFICATE_UUID_DETAIL, certificate.getUuid());
         boolean connectorAccepted = false;
         try {
-            AuthorityProviderAdapter adapter = adapterFactory.forAuthority(raProfile.getAuthorityInstanceReference());
+            AuthorityProviderAdapter adapter = adapterFactory.forAuthority(renewalAuthority(certificate, raProfile));
             AdapterOperationResult renewResult = adapter.renew(oldCertificate, certificate, request);
             connectorAccepted = true;
 
@@ -3552,7 +3581,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         additionalInformation.put(NEW_CERTIFICATE_UUID_DETAIL, certificate.getUuid());
         boolean connectorAccepted = false;
         try {
-            AuthorityProviderAdapter adapter = adapterFactory.forAuthority(raProfile.getAuthorityInstanceReference());
+            AuthorityProviderAdapter adapter = adapterFactory.forAuthority(renewalAuthority(certificate, raProfile));
             // Rekey reaches the connector as a renew. An uploaded CSR is the operator's own statement of identity,
             // so it has to travel with the call; a CSR regenerated from the predecessor carries none.
             ClientCertificateRenewRequestDto renewEquivalent = ClientCertificateRenewRequestDto

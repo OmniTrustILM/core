@@ -3,6 +3,7 @@ package com.otilm.core.integration.service.scep;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.extension.Extension;
+import com.otilm.api.exception.MessageHandlingException;
 import com.otilm.api.model.client.approval.ApprovalStatusEnum;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
@@ -114,6 +115,7 @@ import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -134,6 +136,7 @@ import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec.signingPrivateKey;
 import static com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec.verifyingPublicKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -496,6 +499,81 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
                 .extracting(Certificate::getState)
                 .isEqualTo(CertificateState.PENDING_ISSUE);
         renewalAuthority.verify(1, WireMock.postRequestedFor(WireMock.urlEqualTo(V3ConnectorStubs.RENEW_PATH)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "RENEW, false, false",
+            "RENEW, true, false",
+            "REKEY, false, false",
+            "REKEY, true, false",
+            "RENEW, false, true",
+            "REKEY, true, true"})
+    void rejectsApprovedScepReplacement_whenTheAuthorityBindingChanged(ResourceAction operation, boolean movesBack,
+            boolean profileDeleted) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        requireManualApproval();
+        approvals.requireApproval(raProfile, APPROVER_UUID);
+        KeyPair requestKey = operation == ResourceAction.RENEW ? client.keyPair() : rsaKeyPair();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(requestKey, null));
+        assertRenewalStatus(request, PkiStatus.PENDING);
+        ActionMessage action = publishedAction();
+        assertThat(action.getResourceAction()).isEqualTo(operation);
+        actionsListener.processMessage(action);
+        UUID successor = trackedSuccessor(client);
+        var approval = approvalRepository
+                .findByResourceAndObjectUuidAndStatus(Resource.CERTIFICATE, successor, ApprovalStatusEnum.PENDING);
+        assertThat(approval).isNotNull();
+        WireMockServer alternate = LoopbackWireMock.start();
+        WireMockServer auth = AuthServiceWireMockStubs.startImpersonating(action.getUserUuid(), "scep-test-user");
+        try {
+            UUID originalAuthority = raProfile.getAuthorityInstanceReferenceUuid();
+            UUID alternateAuthority = routes
+                    .seedRaProfileOnV3Authority(alternate, "replacement-ra")
+                    .getAuthorityInstanceReferenceUuid();
+            V3ConnectorStubs.stubV3RenewAsync(renewalAuthority);
+            V3ConnectorStubs.stubV3RenewAsync(alternate);
+            OffsetDateTime movedAt = certificateRepository
+                    .findByUuid(successor)
+                    .orElseThrow()
+                    .getCreated()
+                    .plusSeconds(1);
+            storeAuthorityBinding(alternateAuthority, movedAt);
+            if (movesBack) {
+                storeAuthorityBinding(originalAuthority, movedAt.plusSeconds(1));
+            }
+            if (profileDeleted) {
+                // The production SCEP profile FK removes these mappings on deletion.
+                scepTransactionRepository
+                        .deleteAllInBatch(scepTransactionRepository
+                                .findAllByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile));
+                scepProfileRepository.delete(scepProfile);
+            }
+            approvals.approveAs(APPROVER_UUID, approval.getUuid());
+            ArgumentCaptor<ActionMessage> messages = ArgumentCaptor.forClass(ActionMessage.class);
+            verify(actionProducer, times(2)).produceMessage(messages.capture());
+            ActionMessage decision = onTheWire(messages.getAllValues().getLast());
+
+            // when / then
+            assertThatThrownBy(() -> actionsListener.processMessage(decision))
+                    .isInstanceOf(MessageHandlingException.class)
+                    .hasMessageContaining("authority binding changed");
+            assertThat(certificateRepository.findByUuid(successor))
+                    .get()
+                    .extracting(Certificate::getState, Certificate::getPendingIssueClaimedAt)
+                    .containsExactly(CertificateState.FAILED, null);
+            assertThat(certificateRepository.findByUuid(client.predecessor().getUuid()))
+                    .get()
+                    .extracting(Certificate::getState)
+                    .isEqualTo(CertificateState.ISSUED);
+            assertNoAuthorityIssueOrRenew();
+            alternate.verify(0, WireMock.postRequestedFor(WireMock.urlEqualTo(V3ConnectorStubs.RENEW_PATH)));
+        } finally {
+            auth.stop();
+            alternate.stop();
+        }
     }
 
     @ParameterizedTest

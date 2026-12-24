@@ -65,6 +65,7 @@ import com.otilm.api.model.core.certificate.FingerprintDto;
 import com.otilm.api.model.core.certificate.group.GroupDto;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.compliance.v2.ComplianceCheckResultDto;
+import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.location.LocationDto;
 import com.otilm.api.model.core.scheduler.PaginationRequestDto;
@@ -2946,7 +2947,7 @@ public class CertificateServiceImpl
         attributeEngine
                 .copyObjectCustomAttributeContent(Resource.CERTIFICATE, predecessor.getUuid(), successor.getUuid());
         if (protocolInfo != null) {
-            recordProtocolAssociation(protocolInfo, successor);
+            recordProtocolAssociation(protocolInfo, successor, source.authorityUuid());
         }
     }
 
@@ -3005,7 +3006,7 @@ public class CertificateServiceImpl
 
     private void setProtocolAssociations(CertificateProtocolInfo protocolInfo, Certificate certificate)
             throws NotFoundException, AttributeException {
-        recordProtocolAssociation(protocolInfo, certificate);
+        recordProtocolAssociation(protocolInfo, certificate, null);
         UUID protocolProfileUuid = protocolInfo.getProtocolProfileUuid();
         ProtocolCertificateAssociations certificateAssociation = switch (protocolInfo.getProtocol()) {
             case ACME -> protocolCertificateAssociationsRepository.findByAcmeProfileUuid(protocolProfileUuid);
@@ -3031,7 +3032,8 @@ public class CertificateServiceImpl
         }
     }
 
-    private void recordProtocolAssociation(CertificateProtocolInfo protocolInfo, Certificate certificate) {
+    private void recordProtocolAssociation(CertificateProtocolInfo protocolInfo, Certificate certificate,
+            UUID successorAuthorityUuid) {
         // A certificate keeps one association: completing a registration again after a refused approval, through any
         // protocol, re-attributes it.
         CertificateProtocolAssociation protocolAssociation = certificateProtocolAssociationRepository
@@ -3041,6 +3043,12 @@ public class CertificateServiceImpl
         protocolAssociation.setProtocol(protocolInfo.getProtocol());
         protocolAssociation.setProtocolProfileUuid(protocolInfo.getProtocolProfileUuid());
         protocolAssociation.setAdditionalProtocolUuid(protocolInfo.getAdditionalProtocolUuid());
+        UUID scepRenewalAuthorityUuid = protocolInfo.getProtocol() == CertificateProtocol.SCEP
+                ? successorAuthorityUuid
+                : null;
+        protocolAssociation.setScepRenewalAuthorityUuid(scepRenewalAuthorityUuid);
+        protocolAssociation
+                .setScepRenewalRaProfileUuid(scepRenewalAuthorityUuid != null ? certificate.getRaProfileUuid() : null);
         certificateProtocolAssociationRepository.save(protocolAssociation);
         certificate.setProtocolAssociation(protocolAssociation);
     }

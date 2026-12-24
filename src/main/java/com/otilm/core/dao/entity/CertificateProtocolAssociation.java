@@ -60,6 +60,12 @@ public class CertificateProtocolAssociation extends UniquelyIdentified implement
     @Column(name = "additional_protocol_uuid")
     private UUID additionalProtocolUuid;
 
+    @Column(name = "scep_renewal_ra_profile_uuid")
+    private UUID scepRenewalRaProfileUuid;
+
+    @Column(name = "scep_renewal_authority_uuid")
+    private UUID scepRenewalAuthorityUuid;
+
     @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinFormula("CASE WHEN protocol = 'ACME' AND EXISTS (SELECT 1 FROM {h-schema}acme_profile p"
