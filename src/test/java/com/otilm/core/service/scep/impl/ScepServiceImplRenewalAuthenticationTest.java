@@ -58,9 +58,6 @@ import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -94,7 +91,7 @@ class ScepServiceImplRenewalAuthenticationTest {
     private X509Certificate clientCertificate;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void configureRenewalServiceAndSigner() throws Exception {
         service = new ScepServiceImpl();
         profile = mock(ScepProfile.class);
         certificateService = mock(CertificateInternalService.class);
@@ -124,55 +121,83 @@ class ScepServiceImplRenewalAuthenticationTest {
     }
 
     @Test
-    void noSignerCertificate_isNotARenewal() throws Exception {
+    void returnsNoPredecessor_whenRequestHasNoSignerCertificate() throws Exception {
+        // given
         ScepRequest request = mock(ScepRequest.class);
         when(request.getSignerCertificate()).thenReturn(null);
 
-        assertNull(service.authenticateRenewal(request));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     @Test
-    void signerCertificateNotInInventory_isNotARenewal() throws Exception {
+    void returnsNoPredecessor_whenSignerIsMissingFromInventory() throws Exception {
+        // given
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenThrow(new NotFoundException(Certificate.class, "fingerprint"));
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
 
-        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     @Test
-    void explicitRenewalWithoutInventorySignerIsRejected() throws Exception {
+    void rejectsExplicitRenewal_whenSignerIsMissingFromInventory() throws Exception {
+        // given
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenThrow(new NotFoundException(Certificate.class, "fingerprint"));
         ScepRequest request = renewalRequest(SUBJECT_DN, true);
         when(request.getMessageType()).thenReturn(MessageType.RENEWAL_REQ);
 
-        ScepException thrown = assertThrows(ScepException.class, () -> service.authenticateRenewal(request));
+        // when
+        ThrowingCallable authenticate = () -> service.authenticateRenewal(request);
 
-        assertEquals(FailInfo.BAD_REQUEST, thrown.getFailInfo());
+        // then
+        assertThatThrownBy(authenticate)
+                .isInstanceOfSatisfying(ScepException.class,
+                        thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST));
     }
 
     @Test
-    void assignedRaProfileAloneDoesNotAuthenticateAnImportedSigner() throws Exception {
+    void returnsNoPredecessor_whenImportedSignerWasNotIssuedThroughTheRaProfile() throws Exception {
+        // given
         Certificate imported = inventoryCertificate(RA_PROFILE_UUID);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(imported);
         when(certificateHistory.hasCompletedIssuance(imported.getUuid(), RA_PROFILE_NAME)).thenReturn(false);
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
 
-        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     @ParameterizedTest
     @EnumSource(value = MessageType.class, names = {"PKCS_REQ", "RENEWAL_REQ"})
-    void resolvesTheCertificateWithMatchingIssuanceHistory(MessageType messageType) throws Exception {
+    void returnsPredecessor_whenSignerHasMatchingIssuanceHistory(MessageType messageType) throws Exception {
+        // given
         Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
         ScepRequest request = renewalRequest(SUBJECT_DN, true);
         when(request.getMessageType()).thenReturn(messageType);
 
-        assertSame(issued, service.authenticateRenewal(request));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isSameAs(issued);
     }
 
     @Test
-    void rejectsExplicitRenewalAfterRaProfileMovesToAnotherAuthority() throws Exception {
+    void rejectsExplicitRenewal_whenTheRaProfileMovedToAnotherAuthority() throws Exception {
+        // given
         Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
         raProfile.setAuthorityInstanceReferenceUuid(UUID.randomUUID());
@@ -180,9 +205,13 @@ class ScepServiceImplRenewalAuthenticationTest {
         ScepRequest request = renewalRequest(SUBJECT_DN, true);
         when(request.getMessageType()).thenReturn(MessageType.RENEWAL_REQ);
 
-        ScepException thrown = assertThrows(ScepException.class, () -> service.authenticateRenewal(request));
+        // when
+        ThrowingCallable authenticate = () -> service.authenticateRenewal(request);
 
-        assertEquals(FailInfo.BAD_REQUEST, thrown.getFailInfo());
+        // then
+        assertThatThrownBy(authenticate)
+                .isInstanceOfSatisfying(ScepException.class,
+                        thrown -> assertThat(thrown.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST));
     }
 
     @Test
@@ -220,11 +249,17 @@ class ScepServiceImplRenewalAuthenticationTest {
      * without the shared secret: renewal policy still applies, but the challenge password waiver is withheld.
      */
     @Test
-    void certificateOfAnotherRaProfile_doesNotEarnTheWaiver() throws Exception {
+    void returnsNoPredecessor_whenSignerBelongsToAnotherRaProfile() throws Exception {
+        // given
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(UUID.randomUUID()));
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
 
-        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     /**
@@ -256,12 +291,18 @@ class ScepServiceImplRenewalAuthenticationTest {
     }
 
     @Test
-    void healthyCertificate_isAnAuthenticatedRenewal_withDefaultRenewalThreshold() throws Exception {
+    void returnsPredecessor_whenSignerIsHealthyAndThresholdIsDefault() throws Exception {
+        // given
         when(profile.getRenewalThreshold()).thenReturn(null);
-        when(certificateService.getCertificateEntityByFingerprint(any()))
-                .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
+        Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
+        when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
 
-        assertNotNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isSameAs(issued);
     }
 
     /**
@@ -269,12 +310,18 @@ class ScepServiceImplRenewalAuthenticationTest {
      * renewable-state gate lets a null status through, so the timeframe policy must not dereference it.
      */
     @Test
-    void certificateWithoutValidationStatus_isAnAuthenticatedRenewal() throws Exception {
+    void returnsPredecessor_whenSignerHasNoValidationStatus() throws Exception {
+        // given
         Certificate uncheckedCertificate = inventoryCertificate(RA_PROFILE_UUID);
         uncheckedCertificate.setValidationStatus(null);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(uncheckedCertificate);
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
 
-        assertNotNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isSameAs(uncheckedCertificate);
     }
 
     /**
@@ -283,12 +330,18 @@ class ScepServiceImplRenewalAuthenticationTest {
      * secret is required instead of waived.
      */
     @Test
-    void certificateWithInconclusiveValidation_doesNotEarnTheWaiver() throws Exception {
+    void returnsNoPredecessor_whenSignerValidationIsInconclusive() throws Exception {
+        // given
         Certificate unvalidated = inventoryCertificate(RA_PROFILE_UUID);
         unvalidated.setValidationStatus(CertificateValidationStatus.FAILED);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(unvalidated);
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
 
-        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     @Test
@@ -310,12 +363,18 @@ class ScepServiceImplRenewalAuthenticationTest {
     }
 
     @Test
-    void certificateWithoutRaProfile_doesNotEarnTheWaiver() throws Exception {
+    void returnsNoPredecessor_whenSignerHasNoRaProfile() throws Exception {
+        // given
         Certificate unassociated = inventoryCertificate(RA_PROFILE_UUID);
         unassociated.setRaProfileUuid(null);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(unassociated);
+        ScepRequest request = renewalRequest(SUBJECT_DN, true);
 
-        assertNull(service.authenticateRenewal(renewalRequest(SUBJECT_DN, true)));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     /**
@@ -353,20 +412,51 @@ class ScepServiceImplRenewalAuthenticationTest {
      * withholds the waiver, so the shared secret is required instead.
      */
     @Test
-    void requestAskingForAdditionalSans_doesNotEarnTheWaiver() throws Exception {
+    void returnsNoPredecessor_whenRequestAddsASan() throws Exception {
+        // given
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
+        ScepRequest request = renewalRequestWithSans(dnsSan("extra.example.com"));
 
-        assertNull(service.authenticateRenewal(renewalRequestWithSans(dnsSan("extra.example.com"))));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     @Test
-    void requestAskingForHeldSans_isAnAuthenticatedRenewal() throws Exception {
-        clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, dnsSan("held.example.com"));
-        when(certificateService.getCertificateEntityByFingerprint(any()))
-                .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
+    void returnsPredecessor_whenRequestMatchesTheHeldDnsSan() throws Exception {
+        // given
+        GeneralNames heldSan = dnsSan("held.example.com");
+        clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, heldSan);
+        Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
+        when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
+        ScepRequest request = renewalRequestWithSans(heldSan);
 
-        assertNotNull(service.authenticateRenewal(renewalRequestWithSans(dnsSan("held.example.com"))));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isSameAs(issued);
+    }
+
+    @Test
+    void returnsPredecessor_whenRequestAsksForAStrictSubsetOfHeldSans() throws Exception {
+        // given
+        var requestedName = new GeneralName(GeneralName.dNSName, "held.example.com");
+        var omittedName = new GeneralName(GeneralName.dNSName, "omitted.example.com");
+        GeneralNames heldSans = new GeneralNames(new GeneralName[]{requestedName, omittedName});
+        clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, heldSans);
+        Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
+        when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
+        ScepRequest request = renewalRequestWithSans(new GeneralNames(requestedName));
+
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isSameAs(issued);
     }
 
     /**
@@ -374,21 +464,34 @@ class ScepServiceImplRenewalAuthenticationTest {
      * devices renewing on an address they already hold — and a renewal carries no challenge password to fall back on.
      */
     @Test
-    void requestAskingForHeldIpAddressSan_isAnAuthenticatedRenewal() throws Exception {
-        clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, ipSan("192.168.0.1"));
-        when(certificateService.getCertificateEntityByFingerprint(any()))
-                .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
+    void returnsPredecessor_whenRequestMatchesTheHeldIpAddressSan() throws Exception {
+        // given
+        GeneralNames heldSan = ipSan("192.168.0.1");
+        clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, heldSan);
+        Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
+        when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
+        ScepRequest request = renewalRequestWithSans(heldSan);
 
-        assertNotNull(service.authenticateRenewal(renewalRequestWithSans(ipSan("192.168.0.1"))));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isSameAs(issued);
     }
 
     @Test
-    void requestAskingForAnUnheldIpAddressSan_doesNotEarnTheWaiver() throws Exception {
+    void returnsNoPredecessor_whenRequestAsksForAnUnheldIpAddressSan() throws Exception {
+        // given
         clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, ipSan("192.168.0.1"));
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
+        ScepRequest request = renewalRequestWithSans(ipSan("10.0.0.9"));
 
-        assertNull(service.authenticateRenewal(renewalRequestWithSans(ipSan("10.0.0.9"))));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     /** An unverifiable signature is a rejection, not a crash, and reports the integrity failure. */
@@ -425,7 +528,8 @@ class ScepServiceImplRenewalAuthenticationTest {
 
     /** Names that cannot be read withhold the waiver rather than being assumed harmless. */
     @Test
-    void unreadableCertificationRequest_doesNotEarnTheWaiver() throws Exception {
+    void returnsNoPredecessor_whenCertificationRequestIsUnreadable() throws Exception {
+        // given
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
         JcaPKCS10CertificationRequest unreadable = mock(JcaPKCS10CertificationRequest.class);
@@ -436,7 +540,11 @@ class ScepServiceImplRenewalAuthenticationTest {
         when(request.getPkcs10Request()).thenReturn(unreadable);
         when(request.verifySignature(any(PublicKey.class))).thenReturn(true);
 
-        assertNull(service.authenticateRenewal(request));
+        // when
+        Certificate predecessor = service.authenticateRenewal(request);
+
+        // then
+        assertThat(predecessor).isNull();
     }
 
     @Test

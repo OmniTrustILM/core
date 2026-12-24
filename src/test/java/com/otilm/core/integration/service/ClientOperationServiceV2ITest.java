@@ -1023,25 +1023,30 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testRenewCertificate_validationFail_differentRaProfile() {
-        RaProfile raProfile2 = new RaProfile();
-        raProfile2.setName("testraprofile2");
-        raProfile2.setAuthorityInstanceReference(authorityInstanceReference);
-        raProfile2.setAuthorityInstanceReferenceUuid(authorityInstanceReference.getUuid());
-        raProfile2.setEnabled(true);
-        raProfileRepository.save(raProfile2);
+    void rejectsRenewal_whenTheCertificateBelongsToAnotherRaProfile() {
+        // given
+        RaProfile otherRaProfile = new RaProfile();
+        otherRaProfile.setName("testraprofile2");
+        otherRaProfile.setAuthorityInstanceReference(authorityInstanceReference);
+        otherRaProfile.setAuthorityInstanceReferenceUuid(authorityInstanceReference.getUuid());
+        otherRaProfile.setEnabled(true);
+        raProfileRepository.save(otherRaProfile);
+        SecuredParentUUID authorityUuid = SecuredParentUUID
+                .fromUUID(otherRaProfile.getAuthorityInstanceReferenceUuid());
+        SecuredUUID otherRaProfileUuid = otherRaProfile.getSecuredUuid();
+        String certificateUuid = certificate.getUuid().toString();
 
-        SecuredParentUUID authorityUuid = SecuredParentUUID.fromUUID(raProfile2.getAuthorityInstanceReferenceUuid());
-        SecuredUUID raProfileSecuredUuid = raProfile2.getSecuredUuid();
-        String certUuidString = certificate.getUuid().toString();
-        Assertions
-                .assertThrows(ValidationException.class, () -> clientOperationService
-                        .renewCertificate(authorityUuid, raProfileSecuredUuid, certUuidString, null));
+        // when
+        ThrowingCallable renew = () -> clientOperationService
+                .renewCertificate(authorityUuid, otherRaProfileUuid, certificateUuid, null);
+
+        // then
+        assertThatThrownBy(renew).isInstanceOf(ValidationException.class);
         assertThat(certificateRepository.count()).isEqualTo(1);
         assertThat(certificateRelationRepository.count()).isZero();
         verify(actionProducer, never()).produceMessage(any());
 
-        raProfileRepository.delete(raProfile2);
+        raProfileRepository.delete(otherRaProfile);
     }
 
     @ParameterizedTest(name = "{0}")
