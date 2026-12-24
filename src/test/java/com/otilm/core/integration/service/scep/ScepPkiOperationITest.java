@@ -19,11 +19,13 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.enums.CertificateProtocol;
+import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.scep.FailInfo;
 import com.otilm.api.model.core.scep.MessageType;
 import com.otilm.api.model.core.scep.PkiStatus;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.X509CertificateTypeHandler;
+import com.otilm.core.dao.entity.Approval;
 import com.otilm.core.dao.entity.ApprovalProfileVersion;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
@@ -52,10 +54,12 @@ import com.otilm.core.dao.repository.scep.ScepProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
 import com.otilm.core.messaging.jms.listeners.ActionsListener;
 import com.otilm.core.messaging.jms.producers.ActionProducer;
+import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.messaging.model.ActionMessage;
 import com.otilm.core.model.auth.CertificateProtocolInfo;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.serialization.ObjectMapperFactory;
+import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.RaProfileExternalService;
@@ -97,6 +101,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
@@ -129,6 +134,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -144,6 +153,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -214,6 +225,12 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
 
     @Autowired
     private ActionProducer actionProducer;
+    @Autowired
+    private EventProducer eventProducer;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+    @MockitoSpyBean
+    private ApprovalInternalService approvalService;
     @Autowired
     private CertificateRelationRepository certificateRelations;
     @Autowired
@@ -664,6 +681,51 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
                 .isEqualTo(CertificateState.REJECTED);
         assertThat(approvalRepository.count()).isZero();
         assertRenewalStatus(afterPolicyRemoval, PkiStatus.FAILURE);
+        assertNoAuthorityIssueOrRenew();
+    }
+
+    @Test
+    void rollsBackAutomaticApproval_whenTheSelectedPolicyStopsHoldingManualRenewal() throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        requireManualApproval();
+        approvals.requireApproval(raProfile, APPROVER_UUID);
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        assertRenewalStatus(request, PkiStatus.PENDING);
+        ActionMessage action = publishedAction();
+        UUID successor = trackedSuccessor(client);
+        TransactionTemplate policyEdit = new TransactionTemplate(transactionManager);
+        policyEdit.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        AtomicReference<ApprovalStatusEnum> automaticApprovalStatus = new AtomicReference<>();
+        doAnswer(invocation -> {
+            ApprovalProfileVersion selected = invocation.getArgument(0);
+            policyEdit.executeWithoutResult(status -> assertThat(jdbcTemplate.update("""
+                    UPDATE approval_step SET required_approvals = 0 WHERE approval_profile_version_uuid = ?
+                    """, selected.getUuid())).isOne());
+            Approval automaticApproval = (Approval) invocation.callRealMethod();
+            automaticApprovalStatus.set(automaticApproval.getStatus());
+            return automaticApproval;
+        })
+                .when(approvalService)
+                .createApproval(any(), eq(Resource.CERTIFICATE), eq(ResourceAction.RENEW), eq(successor), any(), any());
+
+        // when
+        ThrowingCallable requestApproval = () -> actionsListener.processMessage(action);
+
+        // then
+        assertThatThrownBy(requestApproval)
+                .isInstanceOf(MessageHandlingException.class)
+                .hasMessageContaining("no approval policy that holds this request for manual approval");
+        assertThat(automaticApprovalStatus).hasValue(ApprovalStatusEnum.APPROVED);
+        assertThat(approvalRepository.count()).isZero();
+        assertThat(certificateRepository.findByUuid(successor))
+                .get()
+                .extracting(Certificate::getState)
+                .isEqualTo(CertificateState.REQUESTED);
+        verify(actionProducer).produceMessage(any());
+        verify(eventProducer, never())
+                .produceMessage(argThat(message -> message.getEvent() == ResourceEvent.APPROVAL_CLOSED));
         assertNoAuthorityIssueOrRenew();
     }
 
