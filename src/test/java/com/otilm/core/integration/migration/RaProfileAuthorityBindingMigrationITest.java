@@ -6,6 +6,7 @@ import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.Month;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RaProfileAuthorityBindingMigrationITest extends BaseMigrationTest {
 
     private static final String MIGRATION = "db/migration/V202612241030__ra_profile_authority_binding.sql";
-    private static final LocalDateTime LEGACY_EDIT = LocalDateTime.of(2026, 8, 24, 11, 12, 13);
+    private static final LocalDateTime LEGACY_EDIT = LocalDateTime.of(2026, Month.AUGUST, 24, 11, 12, 13);
 
     @Autowired
     private AuthorityInstanceReferenceRepository authorities;
