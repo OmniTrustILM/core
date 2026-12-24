@@ -573,7 +573,7 @@ public class ScepServiceImpl implements ScepExternalService {
 
     private ScepResponse authenticatedResponse(ScepRequest request, IntuneScepServiceClient intuneClient)
             throws ScepException {
-        ScepTransaction renewal = getRenewalTransaction(request.getTransactionId());
+        ScepTransaction renewal = getRenewalTransaction(request.getTransactionId(), renewalSignerFingerprint(request));
         if (renewal != null) {
             if (isEnrollment(request)) {
                 recordAuditOperation(Operation.SCEP_TRANSACTION_CHECK);
@@ -639,6 +639,10 @@ public class ScepServiceImpl implements ScepExternalService {
             }
             return existingTransactionResponse(scepRequest);
         }
+        if (scepTransactionRepository
+                .existsByTransactionIdAndScepProfileAndRenewalIsTrue(scepRequest.getTransactionId(), scepProfile)) {
+            return buildFailedResponse(renewalBindingFailure(), scepRequest.getTransactionId());
+        }
         if (scepRequest.getMessageType().equals(MessageType.PKCS_REQ)) {
             return enrollmentResponse(scepRequest, intuneClient, matchedRegistration);
         }
@@ -701,8 +705,7 @@ public class ScepServiceImpl implements ScepExternalService {
     private ScepResponse submitRenewal(ScepRequest request, IntuneScepServiceClient intuneClient,
             Certificate predecessor) throws ScepException {
         String transactionId = request.getTransactionId();
-        if (transactionId == null || transactionId.isBlank() || scepTransactionRepository
-                .existsByTransactionIdAndScepProfileAndRenewalIsNull(transactionId, scepProfile)) {
+        if (transactionId == null || transactionId.isBlank()) {
             throw renewalBindingFailure();
         }
         verifyResponseEnvelopable(request);
@@ -735,7 +738,7 @@ public class ScepServiceImpl implements ScepExternalService {
             });
             queueRenewal(request, predecessor, protocol, csr);
         } catch (Exception e) {
-            ScepTransaction bound = getRenewalTransaction(transactionId);
+            ScepTransaction bound = getRenewalTransaction(transactionId, predecessor.getFingerprint());
             if (bound != null) {
                 // A competing request won the binding, or Core may already have published this successor's action.
                 // Inspect the durable outcome under the same authorization as a repeat or poll.
@@ -749,7 +752,7 @@ public class ScepServiceImpl implements ScepExternalService {
                     : FailInfo.BAD_REQUEST;
             throw new ScepException("Unable to submit certificate renewal", failInfo);
         }
-        return answerRenewal(request, intuneClient, getRenewalTransaction(transactionId));
+        return answerRenewal(request, intuneClient, getRenewalTransaction(transactionId, predecessor.getFingerprint()));
     }
 
     private void queueRenewal(ScepRequest request, Certificate predecessor, CertificateProtocolInfo protocol,
@@ -1257,10 +1260,19 @@ public class ScepServiceImpl implements ScepExternalService {
                 .orElse(null);
     }
 
-    private ScepTransaction getRenewalTransaction(String transactionId) {
+    private ScepTransaction getRenewalTransaction(String transactionId, String signerFingerprint) {
         return scepTransactionRepository
-                .findByTransactionIdAndScepProfileAndRenewalIsTrue(transactionId, scepProfile)
+                .findByTransactionIdAndScepProfileAndRenewalSignerFingerprintAndRenewalIsTrue(transactionId,
+                        scepProfile, signerFingerprint)
                 .orElse(null);
+    }
+
+    private static String renewalSignerFingerprint(ScepRequest request) throws ScepException {
+        try {
+            return CertificateUtil.getThumbprint(request.getSignerCertificate());
+        } catch (CertificateEncodingException | NoSuchAlgorithmException e) {
+            throw renewalBindingFailure();
+        }
     }
 
     /**

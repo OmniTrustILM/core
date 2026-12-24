@@ -301,7 +301,8 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
                         && pa.getProtocol() == CertificateProtocol.SCEP)
                 .findFirst();
         assertTrue(association.isPresent(), "the completion is attributed to SCEP");
-        assertTrue(scepTransactionRepository.findByTransactionId(ScepMessageTestData.TRANSACTION_ID).isPresent(),
+        assertTrue(scepTransactionRepository
+                .existsByTransactionIdAndScepProfileAndRenewalIsNull(ScepMessageTestData.TRANSACTION_ID, scepProfile),
                 "the poll transaction is stored");
         verify(actionProducer).produceMessage(Mockito.argThat(m -> m.getResourceAction() == ResourceAction.ISSUE));
     }
@@ -344,9 +345,9 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
         assertEquals(boundRequest,
                 certificateRepository.findByUuid(placeholder.getUuid()).orElseThrow().getCertificateRequestUuid(),
                 "the first enrolment's CSR must not be replaced by the different-key replay");
-        assertTrue(
-                scepTransactionRepository.findByTransactionIdAndScepProfile(replayTransactionId, scepProfile).isEmpty(),
-                "the rejected replay's staged poll mapping is discarded");
+        assertTrue(scepTransactionRepository
+                .findAllByTransactionIdAndScepProfile(replayTransactionId, scepProfile)
+                .isEmpty(), "the rejected replay's staged poll mapping is discarded");
     }
 
     @Test
@@ -361,8 +362,9 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
 
         postPkiOperation(enrolment(SUBJECT_DN, List.of("device-1.example"), CHALLENGE));
 
-        assertTrue(scepTransactionRepository.findByTransactionId(ScepMessageTestData.TRANSACTION_ID).isEmpty(),
-                "a completion that fails before the ISSUE is enqueued leaves no poll mapping");
+        assertTrue(scepTransactionRepository
+                .findAllByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile)
+                .isEmpty(), "a completion that fails before the ISSUE is enqueued leaves no poll mapping");
     }
 
     @Test
@@ -403,13 +405,13 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
 
         assertEquals(certUnderThisProfile,
                 scepTransactionRepository
-                        .findByTransactionIdAndScepProfile(sharedTransactionId, scepProfile)
+                        .findByTransactionIdAndScepProfileAndRenewalIsNull(sharedTransactionId, scepProfile)
                         .orElseThrow()
                         .getCertificateUuid(),
                 "the fetch must return this profile's transaction, not the colliding one");
         assertEquals(certUnderOtherProfile,
                 scepTransactionRepository
-                        .findByTransactionIdAndScepProfile(sharedTransactionId, otherProfile)
+                        .findByTransactionIdAndScepProfileAndRenewalIsNull(sharedTransactionId, otherProfile)
                         .orElseThrow()
                         .getCertificateUuid());
     }
@@ -455,7 +457,8 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
         Certificate untouched = certificateRepository.findByUuid(placeholder.getUuid()).orElseThrow();
         assertThat(untouched.getState()).isEqualTo(CertificateState.REGISTERED);
         assertThat(untouched.getCertificateRequestUuid()).isNull();
-        assertThat(scepTransactionRepository.findByTransactionId(ScepMessageTestData.TRANSACTION_ID)).isEmpty();
+        assertThat(scepTransactionRepository
+                .findAllByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile)).isEmpty();
     }
 
     @Test
@@ -608,7 +611,8 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
             assertScepFormatted(accepted);
             assertEquals(String.valueOf(PkiStatus.PENDING.getValue()), attribute(accepted, ScepConstants.id_pkiStatus));
             var tracked = scepTransactionRepository
-                    .findByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile)
+                    .findByTransactionIdAndScepProfileAndRenewalSignerFingerprintAndRenewalIsTrue(
+                            ScepMessageTestData.TRANSACTION_ID, scepProfile, CertificateUtil.getThumbprint(signer))
                     .orElseThrow();
             assertThat(authorizationRepository.findByCertificateUuid(tracked.getCertificateUuid()))
                     .get()
@@ -650,7 +654,8 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
             assertEquals(String.valueOf(PkiStatus.PENDING.getValue()), attribute(pending, ScepConstants.id_pkiStatus));
             String transactionId = ScepMessageTestData.TRANSACTION_ID;
             var bound = scepTransactionRepository
-                    .findByTransactionIdAndScepProfile(transactionId, scepProfile)
+                    .findByTransactionIdAndScepProfileAndRenewalSignerFingerprintAndRenewalIsTrue(transactionId,
+                            scepProfile, CertificateUtil.getThumbprint(signer))
                     .orElseThrow();
             var initialIntune = intune.constructed().getFirst();
             var events = Mockito.inOrder(initialIntune, actionProducer);

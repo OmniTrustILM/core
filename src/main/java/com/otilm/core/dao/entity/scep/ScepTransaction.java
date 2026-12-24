@@ -24,7 +24,7 @@ import org.hibernate.proxy.HibernateProxy;
 @RequiredArgsConstructor
 @Entity
 @Table(name = "scep_transaction", uniqueConstraints = @UniqueConstraint(name = "scep_renewal_transaction_scope_key",
-        columnNames = {"scep_profile_uuid", "transaction_id", "renewal"}))
+        columnNames = {"scep_profile_uuid", "transaction_id", "renewal_signer_fingerprint"}))
 public class ScepTransaction extends UniquelyIdentified {
 
     @Column(name = "transaction_id")
