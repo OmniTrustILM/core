@@ -3,15 +3,22 @@ package com.otilm.core.architecture;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.architecture.service.writer.ServiceInTheWriterPackage;
+import com.otilm.core.dao.entity.Audited;
+import com.otilm.core.dao.entity.ComplianceSubject;
+import com.otilm.core.dao.entity.Secret;
+import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.service.store.Store;
 import com.otilm.core.service.writer.Writer;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaAnnotation;
-import com.tngtech.archunit.core.domain.JavaCall;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaCodeUnitAccess;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
+import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.domain.JavaParameter;
+import com.tngtech.archunit.core.domain.JavaType;
 import com.tngtech.archunit.core.domain.properties.HasAnnotations;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -25,12 +32,20 @@ import com.tngtech.archunit.lang.SimpleConditionEvent;
 import com.tngtech.archunit.library.dependencies.SliceAssignment;
 import com.tngtech.archunit.library.dependencies.SliceIdentifier;
 import com.tngtech.archunit.library.freeze.FreezingArchRule;
+import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.MappedSuperclass;
 import java.lang.annotation.Annotation;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -40,14 +55,22 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
+import org.springframework.data.jpa.domain.DeleteSpecification;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.stereotype.Component;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.belongToAnyOf;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
@@ -58,8 +81,8 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 /**
- * Checks that every class keeps to its transactional role, one lettered rule per section below. A frozen rule fails
- * only on violations missing from its store in {@code archunit_store}.
+ * Checks that every class keeps to its transactional role, one lettered rule per section below. A frozen rule passes
+ * only while its store in {@code archunit_store} lists exactly the violations in the code.
  */
 @AnalyzeClasses(packages = "com.otilm.core", importOptions = ImportOption.DoNotIncludeTests.class)
 public class TransactionalBoundaryArchTest {
@@ -129,7 +152,7 @@ public class TransactionalBoundaryArchTest {
             .should(new ArchCondition<JavaMethod>("only be called from a @Writer or a @Store") {
                 @Override
                 public void check(JavaMethod method, ConditionEvents events) {
-                    for (JavaCall<?> call : method.getCallsOfSelf()) {
+                    for (JavaCodeUnitAccess<?> call : method.getAccessesToSelf()) {
                         JavaClass caller = call.getOriginOwner();
                         if (caller.isAnnotatedWith(Writer.class) || caller.isAnnotatedWith(Store.class)) {
                             continue;
@@ -180,10 +203,18 @@ public class TransactionalBoundaryArchTest {
         }
     };
 
+    private static final DescribedPredicate<JavaClass> ORCHESTRATOR = new DescribedPredicate<>(
+            "are neither a @Writer nor a @Store") {
+        @Override
+        public boolean test(JavaClass javaClass) {
+            return enclosing(javaClass, role -> role.isAnnotatedWith(Writer.class) || STORE.test(role)).isEmpty();
+        }
+    };
+
     private static final SliceAssignment ONE_SLICE_PER_STORE = new SliceAssignment() {
         @Override
         public SliceIdentifier getIdentifierOf(JavaClass javaClass) {
-            return enclosingStoreOf(javaClass)
+            return enclosing(javaClass, STORE)
                     .map(store -> SliceIdentifier.of(store.getName()))
                     .orElse(SliceIdentifier.ignore());
         }
@@ -250,6 +281,94 @@ public class TransactionalBoundaryArchTest {
     @ArchTest
     static final ArchRule writer_package_components_are_writers = FreezingArchRule.freeze(WRITER_PACKAGE_ROLES);
 
+    // ---- Rule G: only a writer starts a write transaction ----
+
+    static final ArchRule WRITE_TRANSACTIONS = classes()
+            .that(ORCHESTRATOR)
+            .and()
+            .areNotAnnotations()
+            .should(haveNone("@Transactional that is neither readOnly nor NOT_SUPPORTED",
+                    TransactionalBoundaryArchTest::writeTransactionsOf));
+
+    @ArchTest
+    static final ArchRule only_writers_and_stores_carry_a_write_transaction = FreezingArchRule
+            .freeze(WRITE_TRANSACTIONS);
+
+    private static final List<Class<?>> TRANSACTION_API = List
+            .of(PlatformTransactionManager.class, TransactionOperations.class, TransactionHandler.class);
+
+    /** Writers are judged too: their transaction comes from {@code @Writer}. */
+    static final ArchRule HAND_OPENED_TRANSACTIONS = classes()
+            .that()
+            .doNotBelongToAnyOf(TransactionHandler.class)
+            .should(haveNone("dependency on an API that opens a transaction by hand",
+                    TransactionalBoundaryArchTest::transactionApiUsesOf));
+
+    @ArchTest
+    static final ArchRule no_class_opens_a_transaction_by_hand = FreezingArchRule.freeze(HAND_OPENED_TRANSACTIONS);
+
+    // ---- Rule H: only writers and stores write through a repository or an EntityManager ----
+    // Calls to @Modifying methods belong to Rule C.
+
+    private static final Pattern REPOSITORY_WRITE = Pattern.compile("(save|update|delete|remove|flush).*");
+
+    private static final Set<String> ENTITY_MANAGER_WRITES = Set.of("persist", "merge", "remove", "flush");
+
+    static final ArchRule WRITES = classes()
+            .that(ORCHESTRATOR)
+            .and()
+            .resideOutsideOfPackage("..dao.repository..")
+            .should(haveNone("write through a repository or an EntityManager",
+                    TransactionalBoundaryArchTest::writesOf));
+
+    @ArchTest
+    static final ArchRule only_writers_and_stores_write = FreezingArchRule.freeze(WRITES);
+
+    // ---- Rule I: values cross the writer boundary ----
+
+    private static final String ENTITY_PACKAGE = Secret.class.getPackageName();
+
+    private static final DescribedPredicate<JavaClass> ENTITY = new DescribedPredicate<>("an entity") {
+        @Override
+        public boolean test(JavaClass javaClass) {
+            return javaClass.isAnnotatedWith(Entity.class) || javaClass.isAnnotatedWith(MappedSuperclass.class)
+                    || isEntityInterface(javaClass);
+        }
+    };
+
+    static final ArchRule WRITER_SIGNATURES = classes()
+            .that()
+            .areAnnotatedWith(Writer.class)
+            .should(haveNone("entity in the signature of a public method",
+                    TransactionalBoundaryArchTest::entitiesInSignaturesOf));
+
+    @ArchTest
+    static final ArchRule writers_take_and_return_values = FreezingArchRule.freeze(WRITER_SIGNATURES);
+
+    // ---- Rule J: a transactional listener also runs when its event is published outside a transaction ----
+    // Spring drops the event otherwise.
+
+    static final ArchRule LISTENER_FALLBACK = classes()
+            .should(haveNone("@TransactionalEventListener without fallbackExecution = true",
+                    TransactionalBoundaryArchTest::listenersWithoutFallbackOf));
+
+    @ArchTest
+    static final ArchRule transactional_listeners_run_without_a_transaction = FreezingArchRule
+            .freeze(LISTENER_FALLBACK);
+
+    // ---- Rule K: only writers and stores change an entity ----
+    // Hibernate writes a changed managed entity at the next flush. Rule H cannot see that write.
+
+    private static final Pattern SETTER = Pattern.compile("set[A-Z].*");
+
+    static final ArchRule ENTITY_CHANGES = classes()
+            .that(ORCHESTRATOR)
+            .and(DescribedPredicate.not(ENTITY))
+            .should(haveNone("call to an entity setter", TransactionalBoundaryArchTest::entitySettersCalledBy));
+
+    @ArchTest
+    static final ArchRule only_writers_and_stores_call_entity_setters = FreezingArchRule.freeze(ENTITY_CHANGES);
+
     // ---- Rule A and Rule D see the propagation Spring applies ----
 
     @ParameterizedTest
@@ -265,7 +384,7 @@ public class TransactionalBoundaryArchTest {
         assertThat(notSupported).isTrue();
     }
 
-    // ---- Rules C to F judge each role by its annotation ----
+    // ---- Rules C to K, each checked on small fixtures ----
 
     @ParameterizedTest
     @MethodSource("forbiddenDependencies")
@@ -401,20 +520,17 @@ public class TransactionalBoundaryArchTest {
         assertThat(result.hasViolation()).isFalse();
     }
 
-    @Test
-    void reportsTheCall_whenAServiceCallsAModifyingMethod() {
+    @ParameterizedTest
+    @ValueSource(classes = {ServiceCallingAModifyingMethod.class, ServiceReferringToAModifyingMethod.class})
+    void reportsTheCall_whenAServiceCallsAModifyingMethod(Class<?> service) {
         // given
-        JavaClasses imported = new ClassFileImporter()
-                .importClasses(ServiceCallingAModifyingMethod.class, AModifyingRepository.class);
+        JavaClasses imported = new ClassFileImporter().importClasses(service, AModifyingRepository.class);
 
         // when
         EvaluationResult result = MODIFYING_CALLERS.evaluate(imported);
 
         // then
-        assertThat(result.getFailureReport().getDetails())
-                .singleElement()
-                .asString()
-                .contains(ServiceCallingAModifyingMethod.class.getName());
+        assertThat(result.getFailureReport().getDetails()).singleElement().asString().contains(service.getName());
     }
 
     @Test
@@ -451,6 +567,34 @@ public class TransactionalBoundaryArchTest {
 
         // then
         assertThat(result.hasViolation()).isFalse();
+    }
+
+    @ParameterizedTest
+    @MethodSource("violations")
+    void reportsEachViolationOnce_whenAClassBreaksTheRule(ArchRule rule, Class<?> fixture, List<String> expected) {
+        // given
+        JavaClasses imported = importWithNestedClasses(fixture);
+
+        // when
+        EvaluationResult result = rule.evaluate(imported);
+
+        // then
+        assertThat(result.getFailureReport().getDetails())
+                .containsExactlyInAnyOrderElementsOf(
+                        expected.stream().map(violation -> fixture.getName() + violation).toList());
+    }
+
+    @ParameterizedTest
+    @MethodSource("allowedClasses")
+    void acceptsTheClass_whenItKeepsTheRule(ArchRule rule, Class<?> fixture) {
+        // given
+        JavaClasses imported = importWithNestedClasses(fixture);
+
+        // when
+        EvaluationResult result = rule.allowEmptyShould(true).evaluate(imported);
+
+        // then
+        assertThat(result.getFailureReport().getDetails()).isEmpty();
     }
 
     // ── Role fixtures ─────────────────────────────────────────────────────────
@@ -623,6 +767,175 @@ public class TransactionalBoundaryArchTest {
         }
     }
 
+    @Service
+    @Transactional
+    abstract static class ServiceWithWriteTransactions {
+
+        @Transactional(readOnly = true)
+        public void read() {
+            // only its annotations are read
+        }
+
+        @Transactional(propagation = Propagation.SUPPORTS)
+        public void join() {
+            // only its annotations are read
+        }
+
+        @jakarta.transaction.Transactional
+        public void write() {
+            // only its annotations are read
+        }
+    }
+
+    @Service
+    @Transactional(readOnly = true)
+    abstract static class ServiceWithoutWriteTransactions {
+
+        @OutsideTransaction
+        public void callOut() {
+            // only its annotations are read
+        }
+
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        public void suspend() {
+            // only its annotations are read
+        }
+
+        @Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
+        public void join() {
+            // only its annotations are read
+        }
+    }
+
+    @Writer
+    abstract static class WriterOpeningTransactionsByHand {
+        TransactionTemplate template;
+        PlatformTransactionManager manager;
+        TransactionHandler handler;
+
+        void useTheTemplateAgain() {
+            template.executeWithoutResult(status -> handler.runInNewTransaction(() -> manager.commit(status)));
+        }
+    }
+
+    interface AWrittenRepository extends JpaRepository<Secret, UUID>, JpaSpecificationExecutor<Secret> {
+
+        void removeByName(String name);
+    }
+
+    @Service
+    abstract static class ServiceWriting {
+        AWrittenRepository repository;
+        AModifyingRepository modifying;
+        EntityManager entityManager;
+
+        void write(Secret secret) {
+            repository.findAll();
+            repository.save(secret);
+            repository.save(secret);
+            repository.deleteAll();
+            repository.deleteAll(List.of(secret));
+            repository.update((root, update, builder) -> null);
+            Function<DeleteSpecification<Secret>, Long> bulkDelete = repository::delete;
+            repository.removeByName("a name");
+            modifying.purge();
+            Optional.of(secret).ifPresent(entityManager::persist);
+            entityManager.merge(secret);
+            entityManager.remove(secret);
+            entityManager.createQuery("DELETE FROM Secret").executeUpdate();
+        }
+
+        Runnable flushLater() {
+            return new Runnable() {
+                @Override
+                public void run() {
+                    entityManager.flush();
+                }
+            };
+        }
+    }
+
+    @Writer
+    abstract static class WriterWriting {
+        AWrittenRepository repository;
+
+        Runnable flushLater() {
+            return new Runnable() {
+                @Override
+                public void run() {
+                    repository.flush();
+                }
+            };
+        }
+    }
+
+    @Service
+    abstract static class ServiceReferringToAModifyingMethod {
+        AModifyingRepository repository;
+
+        IntSupplier purge() {
+            return repository::purge;
+        }
+    }
+
+    @Writer
+    abstract static class WriterPassingEntities {
+
+        public abstract Secret create(List<Secret> secrets);
+
+        public abstract void update(Secret[] secrets, UUID uuid);
+
+        public abstract void audit(Audited mappedSuperclass);
+
+        public abstract void check(ComplianceSubject entityInterface);
+
+        abstract void internalStep(Secret secret);
+    }
+
+    @Writer
+    abstract static class WriterPassingValues {
+
+        public abstract Optional<UUID> create(List<String> names);
+    }
+
+    abstract static class ListenerWithoutFallback {
+
+        @TransactionalEventListener
+        abstract void on(String event);
+    }
+
+    abstract static class ListenerWithFallback {
+
+        @TransactionalEventListener(fallbackExecution = true)
+        abstract void on(String event);
+    }
+
+    @Service
+    abstract static class ServiceChangingAnEntity {
+
+        void rename(Secret secret) {
+            secret.setName("a name");
+            secret.setName("another name");
+        }
+
+        void changeThroughASupertype(Audited mappedSuperclass, ComplianceSubject entityInterface) {
+            mappedSuperclass.setCreated(null);
+            entityInterface.setComplianceResult(null);
+        }
+
+        Consumer<String> describe(Secret secret) {
+            return secret::setDescription;
+        }
+    }
+
+    @Writer
+    abstract static class WriterChangingAnEntity {
+
+        void rename(Secret secret) {
+            secret.setName("a name");
+        }
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static Stream<Arguments> forbiddenDependencies() {
@@ -648,6 +961,69 @@ public class TransactionalBoundaryArchTest {
                                 List.of(ServiceOnAStore.class, AStore.class), AStore.class));
     }
 
+    private static JavaClasses importWithNestedClasses(Class<?> fixture) {
+        return new ClassFileImporter()
+                .importPackagesOf(fixture)
+                .that(belongToAnyOf(fixture, AModifyingRepository.class));
+    }
+
+    private static Stream<Arguments> violations() {
+        return Stream
+                .of(arguments(named("write transactions on a service", WRITE_TRANSACTIONS),
+                        ServiceWithWriteTransactions.class,
+                        List
+                                .of(" carries a write @Transactional", ".join carries a write @Transactional",
+                                        ".write carries a write @Transactional")),
+                        arguments(named("transactions a writer opens by hand", HAND_OPENED_TRANSACTIONS),
+                                WriterOpeningTransactionsByHand.class,
+                                List
+                                        .of(" uses TransactionTemplate", " uses PlatformTransactionManager",
+                                                " uses TransactionHandler")),
+                        arguments(named("writes from a service", WRITES), ServiceWriting.class,
+                                List
+                                        .of(" writes through AWrittenRepository.save(Object)",
+                                                " writes through AWrittenRepository.deleteAll()",
+                                                " writes through AWrittenRepository.deleteAll(Iterable)",
+                                                " writes through AWrittenRepository.update(UpdateSpecification)",
+                                                " writes through JpaSpecificationExecutor.delete(DeleteSpecification)",
+                                                " writes through AWrittenRepository.removeByName(String)",
+                                                " writes through EntityManager.persist(Object)",
+                                                " writes through EntityManager.merge(Object)",
+                                                " writes through EntityManager.remove(Object)",
+                                                " writes through EntityManager.flush()",
+                                                " writes through Query.executeUpdate()")),
+                        arguments(named("entities crossing a writer's boundary", WRITER_SIGNATURES),
+                                WriterPassingEntities.class,
+                                List
+                                        .of(".create takes Secret", ".create returns Secret", ".update takes Secret",
+                                                ".audit takes Audited", ".check takes ComplianceSubject")),
+                        arguments(named("a listener without a fallback", LISTENER_FALLBACK),
+                                ListenerWithoutFallback.class,
+                                List.of(".on drops its event when no transaction is active")),
+                        arguments(named("entity setters called from a service", ENTITY_CHANGES),
+                                ServiceChangingAnEntity.class,
+                                List
+                                        .of(" calls Secret.setName", " calls Secret.setDescription",
+                                                " calls Audited.setCreated",
+                                                " calls ComplianceSubject.setComplianceResult")));
+    }
+
+    private static Stream<Arguments> allowedClasses() {
+        return Stream
+                .of(arguments(named("a service that reads or calls out", WRITE_TRANSACTIONS),
+                        ServiceWithoutWriteTransactions.class),
+                        arguments(named("a writer's own transaction", WRITE_TRANSACTIONS), AWriter.class),
+                        arguments(named("the role annotation itself", WRITE_TRANSACTIONS), Writer.class),
+                        arguments(named("the transaction handler", HAND_OPENED_TRANSACTIONS), TransactionHandler.class),
+                        arguments(named("a write from a class inside a writer", WRITES), WriterWriting.class),
+                        arguments(named("values crossing a writer's boundary", WRITER_SIGNATURES),
+                                WriterPassingValues.class),
+                        arguments(named("a listener with a fallback", LISTENER_FALLBACK), ListenerWithFallback.class),
+                        arguments(named("an entity setter called from a writer", ENTITY_CHANGES),
+                                WriterChangingAnEntity.class),
+                        arguments(named("a setter an entity calls on itself", ENTITY_CHANGES), Secret.class));
+    }
+
     private static ArchCondition<JavaMethod> haveEffectivePropagation(Propagation expected) {
         return new ArchCondition<>("be effectively @Transactional(" + expected + ")") {
             @Override
@@ -661,6 +1037,134 @@ public class TransactionalBoundaryArchTest {
                 }
             }
         };
+    }
+
+    /** Repeats count once, so a freeze changes only when a class starts or stops doing something. */
+    private static ArchCondition<JavaClass> haveNone(String description,
+            Function<JavaClass, Stream<String>> violations) {
+        return new ArchCondition<>("have no " + description) {
+            @Override
+            public void check(JavaClass javaClass, ConditionEvents events) {
+                violations
+                        .apply(javaClass)
+                        .distinct()
+                        .forEach(violation -> events.add(SimpleConditionEvent.violated(javaClass, violation)));
+            }
+        };
+    }
+
+    private static Stream<String> writeTransactionsOf(JavaClass javaClass) {
+        Stream<String> onTheClass = carriesWriteTransaction(javaClass)
+                ? Stream.of(javaClass.getName())
+                : Stream.empty();
+        Stream<String> onMethods = javaClass
+                .getMethods()
+                .stream()
+                .filter(TransactionalBoundaryArchTest::carriesWriteTransaction)
+                .map(TransactionalBoundaryArchTest::nameOf);
+        return Stream.concat(onTheClass, onMethods).map(place -> place + " carries a write @Transactional");
+    }
+
+    private static Stream<String> transactionApiUsesOf(JavaClass javaClass) {
+        return javaClass
+                .getDirectDependenciesFromSelf()
+                .stream()
+                .map(dependency -> dependency.getTargetClass().getBaseComponentType())
+                .filter(target -> TRANSACTION_API.stream().anyMatch(target::isAssignableTo))
+                .map(api -> namedClassOf(javaClass).getName() + " uses " + api.getSimpleName());
+    }
+
+    private static Stream<String> writesOf(JavaClass javaClass) {
+        return javaClass
+                .getCodeUnitAccessesFromSelf()
+                .stream()
+                .filter(TransactionalBoundaryArchTest::isWrite)
+                .map(access -> namedClassOf(javaClass).getName() + " writes through " + signatureOf(access));
+    }
+
+    private static Stream<String> entitiesInSignaturesOf(JavaClass writer) {
+        return writer
+                .getMethods()
+                .stream()
+                .filter(method -> method.getModifiers().contains(JavaModifier.PUBLIC))
+                .flatMap(method -> Stream
+                        .concat(method
+                                .getParameters()
+                                .stream()
+                                .map(JavaParameter::getType)
+                                .flatMap(TransactionalBoundaryArchTest::entitiesIn)
+                                .map(entity -> nameOf(method) + " takes " + entity.getSimpleName()),
+                                entitiesIn(method.getReturnType())
+                                        .map(entity -> nameOf(method) + " returns " + entity.getSimpleName())));
+    }
+
+    private static Stream<String> listenersWithoutFallbackOf(JavaClass javaClass) {
+        return javaClass
+                .getMethods()
+                .stream()
+                .filter(method -> method.isAnnotatedWith(TransactionalEventListener.class))
+                .filter(method -> !method.getAnnotationOfType(TransactionalEventListener.class).fallbackExecution())
+                .map(method -> nameOf(method) + " drops its event when no transaction is active");
+    }
+
+    private static Stream<String> entitySettersCalledBy(JavaClass javaClass) {
+        return javaClass
+                .getCodeUnitAccessesFromSelf()
+                .stream()
+                .filter(access -> ENTITY.test(access.getTargetOwner()) && SETTER.matcher(access.getName()).matches())
+                .map(access -> namedClassOf(javaClass).getName() + " calls " + targetOf(access));
+    }
+
+    private static boolean carriesWriteTransaction(HasAnnotations<?> element) {
+        boolean readOnly = transactionalOf(element, Transactional.class).map(Transactional::readOnly).orElse(false);
+        return !readOnly
+                && propagationOf(element).filter(propagation -> propagation != Propagation.NOT_SUPPORTED).isPresent();
+    }
+
+    private static boolean isWrite(JavaCodeUnitAccess<?> access) {
+        JavaClass owner = access.getTargetOwner();
+        String name = access.getName();
+        if (owner.isAssignableTo(Repository.class) || owner.isAssignableTo(JpaSpecificationExecutor.class)) {
+            return REPOSITORY_WRITE.matcher(name).matches() && !isModifying(access);
+        }
+        return owner.isAssignableTo(EntityManager.class) && ENTITY_MANAGER_WRITES.contains(name)
+                || owner.isAssignableTo(jakarta.persistence.Query.class) && name.equals("executeUpdate");
+    }
+
+    private static boolean isModifying(JavaCodeUnitAccess<?> access) {
+        return access.getTarget().resolveMember().filter(member -> member.isAnnotatedWith(Modifying.class)).isPresent();
+    }
+
+    private static boolean isEntityInterface(JavaClass javaClass) {
+        return javaClass.isInterface() && javaClass.getPackageName().startsWith(ENTITY_PACKAGE);
+    }
+
+    private static Stream<JavaClass> entitiesIn(JavaType type) {
+        return type.getAllInvolvedRawTypes().stream().map(JavaClass::getBaseComponentType).filter(ENTITY);
+    }
+
+    /** The compiler numbers anonymous classes, so each one goes by the class around it. */
+    private static JavaClass namedClassOf(JavaClass javaClass) {
+        return enclosing(javaClass, candidate -> !candidate.isAnonymousClass() && !candidate.isLocalClass())
+                .orElse(javaClass);
+    }
+
+    private static String nameOf(JavaMethod method) {
+        return method.getOwner().getName() + "." + method.getName();
+    }
+
+    /** The parameter types tell {@code deleteAll(entities)} from {@code deleteAll()}, which empties the table. */
+    private static String signatureOf(JavaCodeUnitAccess<?> access) {
+        return access
+                .getTarget()
+                .getRawParameterTypes()
+                .stream()
+                .map(JavaClass::getSimpleName)
+                .collect(Collectors.joining(", ", targetOf(access) + "(", ")"));
+    }
+
+    private static String targetOf(JavaCodeUnitAccess<?> access) {
+        return access.getTargetOwner().getSimpleName() + "." + access.getName();
     }
 
     /** Each bean is one violation, so a freeze changes only when a dependency appears or goes. */
@@ -692,10 +1196,10 @@ public class TransactionalBoundaryArchTest {
                 || isBeanMethodResult(javaClass) || FRAMEWORK_BEANS.stream().anyMatch(javaClass::isAssignableTo);
     }
 
-    /** The class itself when it is a store, or the store it is nested in. */
-    private static Optional<JavaClass> enclosingStoreOf(JavaClass javaClass) {
+    /** The class itself when it matches, or the nearest class around it that does. */
+    private static Optional<JavaClass> enclosing(JavaClass javaClass, Predicate<JavaClass> wanted) {
         Optional<JavaClass> candidate = Optional.of(javaClass);
-        while (candidate.isPresent() && !STORE.test(candidate.get())) {
+        while (candidate.isPresent() && !wanted.test(candidate.get())) {
             candidate = candidate.get().getEnclosingClass();
         }
         return candidate;
