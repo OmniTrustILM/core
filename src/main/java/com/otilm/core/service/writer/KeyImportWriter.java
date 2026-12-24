@@ -29,14 +29,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Records the import attempts. Each write is a transaction of its own, made before or after a connector call and never
  * across one, so the record always shows how far the import got.
  */
-@Service
+@Writer
 public class KeyImportWriter {
 
     private final KeyImportRepository keyImportRepository;

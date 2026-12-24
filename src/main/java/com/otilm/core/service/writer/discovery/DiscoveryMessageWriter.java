@@ -4,13 +4,12 @@ import com.otilm.api.model.core.discovery.DiscoveryMessageSeverity;
 import com.otilm.core.dao.repository.DiscoveryMessageRepository;
 import com.otilm.core.model.discovery.DiscoveryMessageCode;
 import com.otilm.core.model.discovery.DiscoveryMessageDraft;
+import com.otilm.core.service.writer.Writer;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The one way anything writes to a run's message log, and the one place its bounds are enforced.
@@ -40,7 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code occurrences} counts at least once, not exactly once. A redelivered tick aggregates onto the row it already
  * wrote rather than adding a second one, but it does add to that row's count.
  */
-@Service
+@Writer
 public class DiscoveryMessageWriter {
 
     private static final Logger logger = LoggerFactory.getLogger(DiscoveryMessageWriter.class);
@@ -88,18 +87,15 @@ public class DiscoveryMessageWriter {
     }
 
     /** Records one occurrence of a problem Core produced itself. */
-    @Transactional
     public void append(UUID discoveryUuid, DiscoveryMessageSeverity severity, DiscoveryMessageCode code,
             String message) {
         recordMessage(discoveryUuid, new DiscoveryMessageDraft(severity, code, message, 1));
     }
 
-    @Transactional
     public void append(UUID discoveryUuid, DiscoveryMessageDraft draft) {
         recordMessage(discoveryUuid, draft);
     }
 
-    @Transactional
     public void appendAll(UUID discoveryUuid, List<DiscoveryMessageDraft> drafts) {
         if (drafts.isEmpty()) {
             // The clean path for both hot callers, which would otherwise open and commit a transaction per batch
@@ -113,7 +109,6 @@ public class DiscoveryMessageWriter {
      * Records how a run ended, exempt from every bound. A run's ending is the one message an operator is guaranteed to
      * look for, so it must land even on the run that filled its log ten thousand messages ago.
      */
-    @Transactional
     public void appendRunEnded(UUID discoveryUuid, DiscoveryMessageSeverity severity, String reason) {
         write(discoveryUuid, severity, DiscoveryMessageCode.RUN_ENDED.code(), shorten(reason, maxMessageLength), 1);
     }
@@ -122,14 +117,12 @@ public class DiscoveryMessageWriter {
      * Records how many targets the connector could not read, exempt from every bound like {@link #appendRunEnded},
      * since it is what explains a run ending WARNING. The caller files it once per run, so it cannot grow the log.
      */
-    @Transactional
     public void appendTargetsFailed(UUID discoveryUuid, String message, long failed) {
         write(discoveryUuid, DiscoveryMessageSeverity.WARNING, DiscoveryMessageCode.TARGETS_FAILED.code(),
                 shorten(message, maxMessageLength), failed);
     }
 
     /** Records the once-per-run coverage warning even when the log is full, since it affects the run's final status. */
-    @Transactional
     public void appendCoverageIncomplete(UUID discoveryUuid) {
         String message = "The Discovery Provider could not confirm complete coverage.";
         write(discoveryUuid, DiscoveryMessageSeverity.WARNING, DiscoveryMessageCode.COVERAGE_INCOMPLETE.code(),

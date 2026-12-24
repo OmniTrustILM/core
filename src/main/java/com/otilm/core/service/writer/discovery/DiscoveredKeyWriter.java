@@ -7,6 +7,7 @@ import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.DiscoveryItemRepository;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.CertificateKeyWriter;
+import com.otilm.core.service.writer.Writer;
 import com.otilm.core.util.KeySizeUtil;
 import java.security.PublicKey;
 import java.time.OffsetDateTime;
@@ -14,8 +15,6 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Files a discovered public key in the inventory and stamps the staged row that produced it.
@@ -25,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
  * other keys with it, and a stamp survives whatever the caller does next. Writer methods join the caller's transaction
  * because their @Modifying calls need an ambient one.
  */
-@Service
+@Writer
 public class DiscoveredKeyWriter {
 
     private final CryptographicKeyItemRepository keyItemRepository;
@@ -48,7 +47,6 @@ public class DiscoveredKeyWriter {
      *
      * @return the key item the public key is filed as, or empty when the item was no longer pending
      */
-    @Transactional
     public Optional<UUID> importKey(DiscoveryItem item, PublicKey publicKey, String fingerprint) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         if (itemRepository.claimPending(item.getUuid(), now) == 0) {
@@ -75,7 +73,6 @@ public class DiscoveredKeyWriter {
                 .orElseThrow(() -> new IllegalStateException("A public key just filed could not be read back"));
     }
 
-    @Transactional
     public void markFailed(UUID itemUuid, String reason) {
         itemRepository.markFailed(itemUuid, reason, OffsetDateTime.now(ZoneOffset.UTC));
     }
@@ -86,7 +83,6 @@ public class DiscoveredKeyWriter {
      *
      * @return how many rows were stamped
      */
-    @Transactional
     public int markUnreachedKeys(UUID discoveryUuid, String reason) {
         return itemRepository
                 .markPendingNotImported(discoveryUuid, Resource.CRYPTOGRAPHIC_KEY.name(), reason,

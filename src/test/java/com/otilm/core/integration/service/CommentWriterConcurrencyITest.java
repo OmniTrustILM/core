@@ -4,9 +4,9 @@ import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.dao.entity.Comment;
-import com.otilm.core.dao.entity.Group;
+import com.otilm.core.dao.entity.ComplianceProfile;
 import com.otilm.core.dao.repository.CommentRepository;
-import com.otilm.core.dao.repository.GroupRepository;
+import com.otilm.core.dao.repository.ComplianceProfileRepository;
 import com.otilm.core.service.writer.CommentWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.time.Duration;
@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +43,7 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
     private CommentRepository commentRepository;
 
     @Autowired
-    private GroupRepository groupRepository;
+    private ComplianceProfileRepository complianceProfileRepository;
 
     @Autowired
     private PlatformTransactionManager transactionManager;
@@ -65,13 +66,28 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
     }
 
     @Test
-    void purgeRunningConcurrentlyWithCreateStillRemovesTheRacingComment() throws Exception {
-        Group group = newGroup();
+    void rejectsTheComment_whenItsHostIsMissing() {
+        // given
+        UUID missingHostUuid = UUID.randomUUID();
+
+        // when
+        ThrowingCallable createOnMissingHost = () -> commentWriter.create(newComment(missingHostUuid));
+
+        // then
+        assertThatThrownBy(createOnMissingHost).isInstanceOf(NotFoundException.class);
+        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.COMPLIANCE_PROFILE, missingHostUuid))
+                .isFalse();
+    }
+
+    @Test
+    void removesTheRacingComment_whenThePurgeWaitsForItsCreate() throws Exception {
+        // given
+        ComplianceProfile host = newHost();
         CountDownLatch created = new CountDownLatch(1);
         CountDownLatch mayCommitCreate = new CountDownLatch(1);
 
         Future<Comment> creator = executor.submit(() -> transactionTemplate.execute(status -> {
-            Comment saved = create(newComment(group.getUuid()));
+            Comment saved = create(newComment(host.getUuid()));
             created.countDown();
             await(mayCommitCreate);
             return saved;
@@ -79,24 +95,28 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
 
         assertThat(created.await(10, TimeUnit.SECONDS)).isTrue();
 
+        // when
         Future<Integer> purger = executor.submit(() -> transactionTemplate.execute(status -> {
-            int purged = commentWriter.deleteAllForObject(Resource.GROUP, group.getUuid());
-            groupRepository.delete(group);
+            int purged = commentWriter.deleteAllForObject(Resource.COMPLIANCE_PROFILE, host.getUuid());
+            complianceProfileRepository.delete(host);
             return purged;
         }));
 
         awaitAdvisoryLockWaiter();
         mayCommitCreate.countDown();
 
+        // then
         assertThat(creator.get(10, TimeUnit.SECONDS)).isNotNull();
         assertThat(purger.get(10, TimeUnit.SECONDS)).isEqualTo(1);
-        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.GROUP, group.getUuid())).isFalse();
+        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.COMPLIANCE_PROFILE, host.getUuid()))
+                .isFalse();
     }
 
     @Test
-    void bulkPurgeRunningConcurrentlyWithCreateStillRemovesTheRacingComment() throws Exception {
-        Group settled = newGroup();
-        Group raced = newGroup();
+    void removesBothComments_whenABulkPurgeWaitsForACreate() throws Exception {
+        // given
+        ComplianceProfile settled = newHost();
+        ComplianceProfile raced = newHost();
         commentRepository.saveAndFlush(newComment(settled.getUuid()));
         CountDownLatch created = new CountDownLatch(1);
         CountDownLatch mayCommitCreate = new CountDownLatch(1);
@@ -110,19 +130,24 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
 
         assertThat(created.await(10, TimeUnit.SECONDS)).isTrue();
 
+        // when
         Future<Integer> purger = executor.submit(() -> transactionTemplate.execute(status -> {
-            int purged = commentWriter.deleteAllForObjects(Resource.GROUP, List.of(raced.getUuid(), settled.getUuid()));
-            groupRepository.deleteAll(List.of(settled, raced));
+            int purged = commentWriter
+                    .deleteAllForObjects(Resource.COMPLIANCE_PROFILE, List.of(raced.getUuid(), settled.getUuid()));
+            complianceProfileRepository.deleteAll(List.of(settled, raced));
             return purged;
         }));
 
         awaitAdvisoryLockWaiter();
         mayCommitCreate.countDown();
 
+        // then
         assertThat(creator.get(10, TimeUnit.SECONDS)).isNotNull();
         assertThat(purger.get(10, TimeUnit.SECONDS)).isEqualTo(2);
-        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.GROUP, settled.getUuid())).isFalse();
-        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.GROUP, raced.getUuid())).isFalse();
+        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.COMPLIANCE_PROFILE, settled.getUuid()))
+                .isFalse();
+        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.COMPLIANCE_PROFILE, raced.getUuid()))
+                .isFalse();
     }
 
     /**
@@ -131,9 +156,10 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
      * other waits for.
      */
     @Test
-    void overlappingBulkPurgesInOppositeOrderDoNotDeadlock() throws Exception {
-        Group first = newGroup();
-        Group second = newGroup();
+    void finishesBothPurges_whenTheyNameTheHostsInOppositeOrder() throws Exception {
+        // given
+        ComplianceProfile first = newHost();
+        ComplianceProfile second = newHost();
         CountDownLatch created = new CountDownLatch(1);
         CountDownLatch mayCommitCreate = new CountDownLatch(1);
 
@@ -146,32 +172,38 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
 
         assertThat(created.await(10, TimeUnit.SECONDS)).isTrue();
 
+        // when
         Future<Integer> forward = executor
                 .submit(() -> transactionTemplate
                         .execute(status -> commentWriter
-                                .deleteAllForObjects(Resource.GROUP, List.of(first.getUuid(), second.getUuid()))));
+                                .deleteAllForObjects(Resource.COMPLIANCE_PROFILE,
+                                        List.of(first.getUuid(), second.getUuid()))));
         awaitLockWaiters("advisory", 1);
         Future<Integer> backward = executor
                 .submit(() -> transactionTemplate
                         .execute(status -> commentWriter
-                                .deleteAllForObjects(Resource.GROUP, List.of(second.getUuid(), first.getUuid()))));
+                                .deleteAllForObjects(Resource.COMPLIANCE_PROFILE,
+                                        List.of(second.getUuid(), first.getUuid()))));
         awaitLockWaiters("advisory", 2);
         mayCommitCreate.countDown();
 
+        // then
         assertThat(creator.get(10, TimeUnit.SECONDS)).isNotNull();
         assertThat(forward.get(10, TimeUnit.SECONDS) + backward.get(10, TimeUnit.SECONDS)).isEqualTo(1);
-        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.GROUP, first.getUuid())).isFalse();
+        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.COMPLIANCE_PROFILE, first.getUuid()))
+                .isFalse();
     }
 
     @Test
-    void createBlockedByAnInFlightHostPurgeRollsBackOnceTheHostIsGone() throws Exception {
-        Group group = newGroup();
+    void rejectsTheComment_whenItsHostPurgeCommitsFirst() throws Exception {
+        // given
+        ComplianceProfile host = newHost();
         CountDownLatch purged = new CountDownLatch(1);
         CountDownLatch mayCommitPurge = new CountDownLatch(1);
 
         Future<Integer> purger = executor.submit(() -> transactionTemplate.execute(status -> {
-            int removed = commentWriter.deleteAllForObject(Resource.GROUP, group.getUuid());
-            groupRepository.delete(group);
+            int removed = commentWriter.deleteAllForObject(Resource.COMPLIANCE_PROFILE, host.getUuid());
+            complianceProfileRepository.delete(host);
             purged.countDown();
             await(mayCommitPurge);
             return removed;
@@ -179,28 +211,33 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
 
         assertThat(purged.await(10, TimeUnit.SECONDS)).isTrue();
 
+        // when
         Future<Comment> creator = executor
-                .submit(() -> transactionTemplate.execute(status -> create(newComment(group.getUuid()))));
+                .submit(() -> transactionTemplate.execute(status -> create(newComment(host.getUuid()))));
 
         awaitAdvisoryLockWaiter();
         mayCommitPurge.countDown();
+        ThrowingCallable awaitCreate = () -> creator.get(10, TimeUnit.SECONDS);
 
+        // then
         assertThat(purger.get(10, TimeUnit.SECONDS)).isZero();
-        assertThatThrownBy(() -> creator.get(10, TimeUnit.SECONDS)).hasRootCauseInstanceOf(NotFoundException.class);
-        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.GROUP, group.getUuid())).isFalse();
-        assertThat(groupRepository.findByName(group.getName())).isEmpty();
+        assertThatThrownBy(awaitCreate).hasRootCauseInstanceOf(NotFoundException.class);
+        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.COMPLIANCE_PROFILE, host.getUuid()))
+                .isFalse();
+        assertThat(complianceProfileRepository.findById(host.getUuid())).isEmpty();
     }
 
     @Test
-    void soleAuthorDeletionWaitingOnTheRowLockIsRejectedOnceAnotherUsersReplyCommits() throws Exception {
-        Group group = newGroup();
-        Comment root = commentRepository.saveAndFlush(newComment(group.getUuid()));
+    void rejectsTheSoleAuthorDeletion_whenAnotherUsersReplyCommitsFirst() throws Exception {
+        // given
+        ComplianceProfile host = newHost();
+        Comment root = commentRepository.saveAndFlush(newComment(host.getUuid()));
         CountDownLatch replied = new CountDownLatch(1);
         CountDownLatch mayCommitReply = new CountDownLatch(1);
 
         // Once flushed, the reply's insert holds a key-share lock on the root until it commits
         Future<Comment> replier = executor.submit(() -> transactionTemplate.execute(status -> {
-            Comment reply = newComment(group.getUuid());
+            Comment reply = newComment(host.getUuid());
             reply.setParentUuid(root.getUuid());
             Comment saved = create(reply);
             commentRepository.flush();
@@ -211,6 +248,7 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
 
         assertThat(replied.await(10, TimeUnit.SECONDS)).isTrue();
 
+        // when
         Future<Object> deleter = executor.submit(() -> transactionTemplate.execute(status -> {
             deleteRootAsSoleAuthor(root);
             return null;
@@ -218,18 +256,21 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
 
         awaitLockWaiter("transactionid");
         mayCommitReply.countDown();
+        ThrowingCallable awaitDeletion = () -> deleter.get(10, TimeUnit.SECONDS);
 
+        // then
         assertThat(replier.get(10, TimeUnit.SECONDS)).isNotNull();
-        assertThatThrownBy(() -> deleter.get(10, TimeUnit.SECONDS)).hasRootCauseInstanceOf(ValidationException.class);
+        assertThatThrownBy(awaitDeletion).hasRootCauseInstanceOf(ValidationException.class);
         assertThat(commentRepository.findById(root.getUuid())).isPresent();
         assertThat(commentRepository.existsByParentUuidAndAuthorUuidNot(root.getUuid(), root.getAuthorUuid())).isTrue();
     }
 
     @Test
-    void aReplyBeingDeletedByAnotherRequestIsNotReportedAsCascaded() throws Exception {
-        Group group = newGroup();
-        Comment root = commentRepository.saveAndFlush(newComment(group.getUuid()));
-        Comment reply = newComment(group.getUuid());
+    void omitsTheReplyFromTheCascade_whenAnotherRequestDeletesItFirst() throws Exception {
+        // given
+        ComplianceProfile host = newHost();
+        Comment root = commentRepository.saveAndFlush(newComment(host.getUuid()));
+        Comment reply = newComment(host.getUuid());
         reply.setParentUuid(root.getUuid());
         UUID replyUuid = commentRepository.saveAndFlush(reply).getUuid();
         CountDownLatch replyDeleted = new CountDownLatch(1);
@@ -245,6 +286,7 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
 
         assertThat(replyDeleted.await(10, TimeUnit.SECONDS)).isTrue();
 
+        // when
         Future<List<Comment>> rootDeleter = executor.submit(() -> transactionTemplate.execute(status -> {
             try {
                 return commentWriter.deleteRoot(root.getUuid(), null);
@@ -256,20 +298,24 @@ class CommentWriterConcurrencyITest extends BaseSpringBootTest {
         awaitLockWaiter("transactionid");
         mayCommitReplyDeletion.countDown();
 
+        // then
         assertThat(replyDeleter.get(10, TimeUnit.SECONDS)).isEqualTo(1);
         assertThat(rootDeleter.get(10, TimeUnit.SECONDS)).isEmpty();
-        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.GROUP, group.getUuid())).isFalse();
+        assertThat(commentRepository.existsByResourceAndObjectUuid(Resource.COMPLIANCE_PROFILE, host.getUuid()))
+                .isFalse();
     }
 
-    private Group newGroup() {
-        Group group = new Group();
-        group.setName("tst-group-" + UUID.randomUUID());
-        return groupRepository.saveAndFlush(group);
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private ComplianceProfile newHost() {
+        ComplianceProfile host = new ComplianceProfile();
+        host.setName("tst-host-" + UUID.randomUUID());
+        return complianceProfileRepository.saveAndFlush(host);
     }
 
-    private Comment newComment(UUID objectUuid) {
+    private static Comment newComment(UUID objectUuid) {
         Comment comment = new Comment();
-        comment.setResource(Resource.GROUP);
+        comment.setResource(Resource.COMPLIANCE_PROFILE);
         comment.setObjectUuid(objectUuid);
         comment.setAuthorUuid(UUID.randomUUID());
         comment.setAuthorUsername("tst-user");

@@ -225,7 +225,7 @@ public class ResourceObjectAssociationServiceImpl implements ResourceObjectAssoc
     }
 
     private void removeGroups(Resource resource, List<UUID> objectUuids) {
-        Long associationsDeleted = groupAssociationRepository.deleteByResourceAndObjectUuidIn(resource, objectUuids);
+        int associationsDeleted = groupAssociationRepository.deleteByResourceAndObjectUuidIn(resource, objectUuids);
         logger.debug("Removed {} groups from {} with UUIDs {}", associationsDeleted, resource.getLabel(), objectUuids);
     }
 

@@ -5,12 +5,11 @@ import com.otilm.core.dao.entity.ScheduledJob;
 import com.otilm.core.dao.entity.ScheduledJobHistory;
 import com.otilm.core.dao.repository.ScheduledJobHistoryRepository;
 import com.otilm.core.model.ScheduledTaskResult;
+import com.otilm.core.service.writer.Writer;
 import java.util.Date;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Short transactional writes to {@code scheduled_job_history}, so a job's bookkeeping never shares a transaction with
@@ -29,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
  * vanished row apart: the three finalizers all name the row {@link #recordStarted} committed moments earlier on the
  * same thread, so a missing row means the same thing to each of them.
  */
-@Service
+@Writer
 public class ScheduledJobHistoryWriter {
 
     private static final Logger logger = LoggerFactory.getLogger(ScheduledJobHistoryWriter.class);
@@ -41,7 +40,6 @@ public class ScheduledJobHistoryWriter {
     }
 
     /** The run has started; the row is visible to every other transaction the moment this returns. */
-    @Transactional
     public ScheduledJobHistory recordStarted(ScheduledJob job) {
         return repository.save(newRow(job, SchedulerJobExecutionStatus.STARTED, null));
     }
@@ -50,7 +48,6 @@ public class ScheduledJobHistoryWriter {
      * A run that could not start because its task class is unknown: one FAILED row, no STARTED before it, already ended
      * -- a terminal row without an end time would read as a run still in flight.
      */
-    @Transactional
     public ScheduledJobHistory recordUnknownTask(ScheduledJob job, String message) {
         ScheduledJobHistory row = newRow(job, SchedulerJobExecutionStatus.FAILED, message);
         row.setJobEndTime(row.getJobExecution());
@@ -62,7 +59,6 @@ public class ScheduledJobHistoryWriter {
      *
      * @return false when another finisher had already closed the run, whose outcome then stands
      */
-    @Transactional
     public boolean recordFinished(UUID historyUuid, ScheduledTaskResult result) {
         return close(historyUuid, result);
     }
@@ -72,7 +68,6 @@ public class ScheduledJobHistoryWriter {
      *
      * @param operatorSafeMessage text the caller shaped; it reaches the scheduler API, so never a raw exception message
      */
-    @Transactional
     public void recordFailed(UUID historyUuid, String operatorSafeMessage) {
         close(historyUuid, new ScheduledTaskResult(SchedulerJobExecutionStatus.FAILED, operatorSafeMessage));
     }
@@ -81,7 +76,6 @@ public class ScheduledJobHistoryWriter {
      * The task declined the run ({@code ScheduledJobSkippedException}): the row goes; what remains of the run is what
      * {@code ScheduledJobWriter} recorded on the job, so this is called only once that has committed.
      */
-    @Transactional
     public void removeSkipped(UUID historyUuid) {
         if (repository.removeRun(historyUuid) == 0) {
             throw vanished(historyUuid);

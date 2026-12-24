@@ -1,10 +1,9 @@
 package com.otilm.core.service.writer.cbom;
 
 import com.otilm.core.dao.repository.cbom.CbomIngestFindingRepository;
+import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writes one CBOM's ingest report.
@@ -14,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
  * of its own, separate from the asset writes: a document refused before any asset is written still owes the operator a
  * reason, and a report enrolled in a failing asset transaction would roll back with it.
  */
-@Service
+@Writer
 public class CbomIngestFindingWriter {
 
     private final CbomIngestFindingRepository findingRepository;
@@ -23,12 +22,10 @@ public class CbomIngestFindingWriter {
         this.findingRepository = findingRepository;
     }
 
-    @Transactional
     public int clear(UUID cbomUuid) {
         return findingRepository.deleteForCbom(cbomUuid);
     }
 
-    @Transactional
     public void record(UUID cbomUuid, String kind, String componentName, String detail, int occurrences,
             OffsetDateTime recordedAt) {
         findingRepository
