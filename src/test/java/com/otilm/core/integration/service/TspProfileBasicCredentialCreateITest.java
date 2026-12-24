@@ -5,18 +5,15 @@ import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.approvalprofile.ApprovalProfileRequestDto;
 import com.otilm.api.model.client.approvalprofile.ApprovalStepRequestDto;
-import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialCreateRequestDto;
 import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
-import com.otilm.api.model.common.attribute.common.properties.DataAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.auth.UserDetailDto;
-import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.secret.SecretState;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.dao.entity.ApprovalProfile;
@@ -78,6 +75,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
+import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -497,12 +496,8 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     }
 
     private Connector connectVaultConnector(String url) {
-        var connector = new Connector();
-        connector.setName("vault");
-        connector.setUrl(url);
-        connector.setVersion(ConnectorVersion.V2);
-        connector.setStatus(ConnectorStatus.CONNECTED);
-        connectorRepository.save(connector);
+        Connector connector = connectorRepository
+                .save(aConnector().withName("vault").withUrl(url).withGeneratedUuid().build());
         VaultInstance vaultInstance = vaultInstanceRepository
                 .findById(vaultProfile.getVaultInstanceUuid())
                 .orElseThrow();
@@ -525,15 +520,8 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     }
 
     private static DataAttributeV3 requiredDataAttribute(String name) {
-        var properties = new DataAttributeProperties();
-        properties.setLabel(name);
-        properties.setRequired(true);
-        var attribute = new DataAttributeV3();
-        attribute.setUuid(UUID.randomUUID().toString());
-        attribute.setName(name);
-        attribute.setType(AttributeType.DATA);
-        attribute.setContentType(AttributeContentType.STRING);
-        attribute.setProperties(properties);
+        DataAttributeV3 attribute = aDataAttribute().withName(name).build();
+        attribute.getProperties().setRequired(true);
         return attribute;
     }
 }
