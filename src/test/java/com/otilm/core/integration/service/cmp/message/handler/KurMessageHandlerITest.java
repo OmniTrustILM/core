@@ -88,6 +88,7 @@ import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -345,9 +346,10 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
                 .makeV3Certificate(serial, currentKeys, subject, currentKeys, subject);
         byte[] currentEncoding = current.getEncoded();
         CertificateContent content = certificateContentRepository
-                .save(CmpEntityUtil
-                        .createCertContent(CertificateUtil.getThumbprint(currentEncoding),
-                                Base64.getEncoder().encodeToString(currentEncoding)));
+                .save(aCertificateContent()
+                        .withFingerprint(CertificateUtil.getThumbprint(currentEncoding))
+                        .withContent(Base64.getEncoder().encodeToString(currentEncoding))
+                        .build());
         Certificate predecessor = certificateRepository.findByUuid(issuedCertificate.getUuid()).orElseThrow();
         predecessor.setCertificateContent(content);
         certificateRepository.save(predecessor);

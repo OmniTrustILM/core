@@ -49,7 +49,7 @@ class ScepRenewalTransactionScopeMigrationITest extends BaseSpringBootTest {
     }
 
     @Test
-    void carriesForwardTheRouteForExistingScepRenewals() throws Exception {
+    void carriesForwardTheRoute_whenExistingScepRenewalsAreMigrated() throws Exception {
         // given
         jdbc.execute("""
                 CREATE TEMP TABLE certificate_protocol_association (

@@ -98,6 +98,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.asn1.ASN1String;
@@ -582,8 +583,11 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
             verify(actionProducer, times(2)).produceMessage(messages.capture());
             ActionMessage decision = onTheWire(messages.getAllValues().getLast());
 
-            // when / then
-            assertThatThrownBy(() -> actionsListener.processMessage(decision))
+            // when
+            ThrowingCallable dispatch = () -> actionsListener.processMessage(decision);
+
+            // then
+            assertThatThrownBy(dispatch)
                     .isInstanceOf(MessageHandlingException.class)
                     .hasMessageContaining("authority binding changed");
             assertThat(certificateRepository.findByUuid(successor))

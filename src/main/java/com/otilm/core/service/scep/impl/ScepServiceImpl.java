@@ -773,7 +773,7 @@ public class ScepServiceImpl implements ScepExternalService {
         var profileUuid = raProfile.getSecuredUuid();
         String predecessorUuid = predecessor.getUuid().toString();
         String encodedCsr = Base64.getEncoder().encodeToString(csr);
-        String authorizationSecret = registrationMode() ? request.getChallengePassword() : null;
+        String authorizationSecret = request.getChallengePassword();
         Consumer<UUID> beforeDispatch = protocol.isRegistrationChallengeRequired()
                 ? this::requireRenewalDeliveryAuthorization
                 : null;

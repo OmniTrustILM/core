@@ -283,6 +283,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static com.otilm.core.util.seeders.CertificateInventorySeeder.PROTECTED_ATTRIBUTE;
 import static com.otilm.core.util.seeders.CertificateInventorySeeder.VISIBLE_ATTRIBUTE;
@@ -2293,7 +2294,7 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
             return ClientCertificateRenewRequestDto.builder().request(generatePkcs10(currentKeys, SUBJECT_DN)).build();
         }
 
-        private ClientCertificateRekeyRequestDto buildRekey() throws Exception {
+        private static ClientCertificateRekeyRequestDto buildRekey() throws Exception {
             KeyPair newKeys = CertificateGeneratorHelper.generateKeyPair(KeyAlgorithm.RSA, null);
             return ClientCertificateRekeyRequestDto.builder().request(generatePkcs10(newKeys, SUBJECT_DN)).build();
         }
@@ -2343,14 +2344,10 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
                                     .connector(connector.getUuid())
                                     .build());
 
-            DataAttributeV3 operationAttribute = new DataAttributeV3();
-            operationAttribute.setUuid(UUID.randomUUID().toString());
-            operationAttribute.setName("inventoryOperationData");
-            operationAttribute.setType(AttributeType.DATA);
-            operationAttribute.setContentType(AttributeContentType.STRING);
-            DataAttributeProperties operationProperties = new DataAttributeProperties();
-            operationProperties.setLabel("Renew operation data");
-            operationAttribute.setProperties(operationProperties);
+            DataAttributeV3 operationAttribute = aDataAttribute()
+                    .withName("inventoryOperationData")
+                    .withLabel("Renew operation data")
+                    .build();
             attributeEngine
                     .updateDataAttributeDefinitions(connector.getUuid(), AttributeOperation.CERTIFICATE_RENEW,
                             List.of(operationAttribute));
