@@ -176,7 +176,7 @@ class ScepServiceImplRenewalAuthenticationTest {
         Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
         raProfile.setAuthorityInstanceReferenceUuid(UUID.randomUUID());
-        raProfile.setUpdated(issued.getCreated().plusSeconds(1));
+        ReflectionTestUtils.setField(raProfile, "authorityBoundSince", issued.getCreated().plusSeconds(1));
         ScepRequest request = renewalRequest(SUBJECT_DN, true);
         when(request.getMessageType()).thenReturn(MessageType.RENEWAL_REQ);
 

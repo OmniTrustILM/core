@@ -32,10 +32,12 @@ import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 import java.io.Serializable;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -77,6 +79,10 @@ public class RaProfile extends UniquelyIdentifiedAndAudited
 
     @Column(name = "authority_instance_ref_uuid")
     private UUID authorityInstanceReferenceUuid;
+
+    @Setter(AccessLevel.NONE)
+    @Column(name = "authority_bound_since", insertable = false, updatable = false, columnDefinition = "timestamp")
+    private OffsetDateTime authorityBoundSince;
 
     @Column(name = "enabled")
     private Boolean enabled;
@@ -323,6 +329,11 @@ public class RaProfile extends UniquelyIdentifiedAndAudited
     @Override
     public NameAndUuidDto mapToAccessControlObjects() {
         return new NameAndUuidDto(uuid.toString(), name);
+    }
+
+    /** Falls back to the last edit when the start of the authority binding is unknown. */
+    public OffsetDateTime getAuthorityBoundSince() {
+        return authorityBoundSince != null ? authorityBoundSince : getUpdated();
     }
 
     public void setAuthorityInstanceReference(AuthorityInstanceReference authorityInstanceReference) {

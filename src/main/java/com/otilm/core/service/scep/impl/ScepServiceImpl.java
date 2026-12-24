@@ -90,6 +90,7 @@ import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.spec.InvalidKeySpecException;
 import java.text.SimpleDateFormat;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -714,13 +715,24 @@ public class ScepServiceImpl implements ScepExternalService {
             String csrFingerprint = CertificateUtil.getThumbprint(csr);
             CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(scepProfile.getUuid());
             protocol.setManualApprovalRequired(!issuesWithoutApproval());
+            UUID raProfileUuid = raProfile.getUuid();
+            UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
+            OffsetDateTime authorityBoundSince = raProfile.getAuthorityBoundSince();
             // The mapping commits with the successor, before Core publishes its action. A competing transaction
             // cannot store a second successor, and a compliance refusal can still be polled.
-            protocol
-                    .setOnStored(successorUuid -> scepRegistrationTrackingWriter
-                            .bindRenewal(transactionId, successorUuid, scepProfile.getUuid(), raProfile.getUuid(),
-                                    raProfile.getAuthorityInstanceReferenceUuid(), predecessor.getFingerprint(),
-                                    csrFingerprint));
+            protocol.setOnStored(successorUuid -> {
+                // Core already holds the RA profile lock. A move away and back can leave the same authority UUID.
+                if (raProfileRepository
+                        .findAuthorityBinding(raProfileUuid, authorityUuid)
+                        .map(RaProfileRepository.AuthorityBindingView::effectiveBoundSince)
+                        .filter(authorityBoundSince::isEqual)
+                        .isEmpty()) {
+                    throw new ValidationException("The SCEP renewal authority binding changed during submission.");
+                }
+                scepRegistrationTrackingWriter
+                        .bindRenewal(transactionId, successorUuid, scepProfile.getUuid(), raProfileUuid, authorityUuid,
+                                predecessor.getFingerprint(), csrFingerprint);
+            });
             queueRenewal(request, predecessor, protocol, csr);
         } catch (Exception e) {
             ScepTransaction bound = getRenewalTransaction(transactionId);
@@ -1521,9 +1533,10 @@ public class ScepServiceImpl implements ScepExternalService {
     private boolean wasIssuedForRoute(Certificate certificate) {
         // The completion history identifies the RA profile by name. Its current authority must already have been
         // bound before this certificate was created, because the history does not identify the issuing authority.
+        OffsetDateTime authorityBoundSince = raProfile.getAuthorityBoundSince();
         return raProfile.getUuid().equals(certificate.getRaProfileUuid())
-                && raProfile.getAuthorityInstanceReferenceUuid() != null && raProfile.getUpdated() != null
-                && certificate.getCreated() != null && raProfile.getUpdated().isBefore(certificate.getCreated())
+                && raProfile.getAuthorityInstanceReferenceUuid() != null && authorityBoundSince != null
+                && certificate.getCreated() != null && authorityBoundSince.isBefore(certificate.getCreated())
                 && certificateEventHistoryService.hasCompletedIssuance(certificate.getUuid(), raProfile.getName());
     }
 

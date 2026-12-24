@@ -2,6 +2,7 @@ package com.otilm.core.integration.service.scep;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.extension.Extension;
 import com.otilm.api.model.client.approval.ApprovalStatusEnum;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
@@ -69,6 +70,7 @@ import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.PkiFixtures.Ca;
 import com.otilm.core.util.PkiFixtures.RevocationSources;
 import com.otilm.core.util.SqlCapture;
+import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.V3ConnectorStubs;
 import com.otilm.core.util.mockbeans.ProducerMocks;
 import com.otilm.core.util.seeders.ApprovalProfileSeeder;
@@ -82,6 +84,8 @@ import java.security.PrivateKey;
 import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Date;
@@ -118,6 +122,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.filter.annotation.TypeExcludeFilters;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -171,6 +176,8 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     private ScepProfileRepository scepProfileRepository;
     @Autowired
     private RaProfileRepository raProfileRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
     @Autowired
     private CertificateRepository certificateRepository;
     @Autowired
@@ -350,6 +357,67 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
             assertThat(attribution.getProtocol()).isEqualTo(CertificateProtocol.SCEP);
             assertThat(attribution.getProtocolProfileUuid()).isEqualTo(scepProfile.getUuid());
         });
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"RENEWAL_REQ", "PKCS_REQ"})
+    void renewsAfterTheSameRaProfileIsEdited(MessageType wireType) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
+        storeAuthorityBinding(authorityUuid, raProfile.getUpdated());
+        raProfile.setDescription("Edited after the original request");
+        RaProfile edited = raProfileRepository.saveAndFlush(raProfile);
+        assertThat(edited.getUpdated()).isAfter(client.predecessor().getCreated());
+        assertThat(raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow().getAuthorityBoundSince())
+                .isBefore(client.predecessor().getCreated());
+        byte[] request = renewalMessage(client, wireType, ScepMessageTestData.renewalCsr(client.keyPair(), null));
+
+        // when
+        assertRenewalStatus(request, PkiStatus.PENDING);
+
+        // then
+        ActionMessage action = publishedAction();
+        assertThat(action.getResourceAction()).isEqualTo(ResourceAction.RENEW);
+        assertThat(action.getResourceUuid()).isEqualTo(trackedSuccessor());
+    }
+
+    @Test
+    void rollsBackWhenTheAuthorityIsReboundAfterRenewalAuthentication() throws Exception {
+        // given
+        WireMockResponseGate gate = new WireMockResponseGate();
+        RenewalClient client = seedRenewalClient(gate);
+        UUID originalAuthority = raProfile.getAuthorityInstanceReferenceUuid();
+        storeAuthorityBinding(originalAuthority, raProfile.getUpdated());
+        UUID alternateAuthority = authorityInstanceReferenceRepository.save(new AuthorityInstanceReference()).getUuid();
+        OffsetDateTime rebound = client.predecessor().getCreated().plusSeconds(1);
+        long certificates = certificateRepository.count();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+
+        // when
+        CountDownLatch release = gate.hold("/v3/authorityProvider/certificates/renew/attributes");
+        ResponseEntity<Object> response;
+        try (var threads = Executors.newSingleThreadExecutor()) {
+            var renewal = threads.submit(renewalRequestOnAnotherThread(new CountDownLatch(0), request));
+            try {
+                gate.awaitHeld();
+                storeAuthorityBinding(alternateAuthority, rebound);
+                storeAuthorityBinding(originalAuthority, rebound.plusSeconds(1));
+            } finally {
+                release.countDown();
+            }
+            response = renewal.get(30, TimeUnit.SECONDS);
+        }
+
+        // then
+        assertThat(gate.timedOut()).isFalse();
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+        assertThat(certificateRepository.count()).isEqualTo(certificates);
+        assertThat(scepTransactionRepository.findByTransactionId(ScepMessageTestData.TRANSACTION_ID)).isEmpty();
+        verify(actionProducer, never()).produceMessage(any());
     }
 
     @ParameterizedTest
@@ -712,8 +780,16 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
                         .map(action -> Arguments.of(wireType, action)));
     }
 
-    private RenewalClient seedRenewalClient() throws Exception {
-        renewalAuthority = LoopbackWireMock.start();
+    private void storeAuthorityBinding(UUID authorityUuid, OffsetDateTime binding) {
+        // Hibernate generates the audit columns with time zones. Keep the same instant in the plain binding column.
+        jdbcTemplate
+                .update("UPDATE ra_profile SET authority_instance_ref_uuid = ?, authority_bound_since = ? WHERE uuid = ?",
+                        authorityUuid, binding.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime(),
+                        raProfile.getUuid());
+    }
+
+    private RenewalClient seedRenewalClient(Extension... extensions) throws Exception {
+        renewalAuthority = LoopbackWireMock.start(extensions);
         V3ConnectorStubs.stubAttributesAndValidate(renewalAuthority);
         raProfile = routes.seedRaProfileOnV3Authority(renewalAuthority, "scep-renew-ra");
         scepProfile.setRaProfile(raProfile);

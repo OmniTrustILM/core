@@ -3,6 +3,7 @@ package com.otilm.core.dao.repository;
 import com.otilm.core.dao.entity.RaProfile;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,6 +36,25 @@ public interface RaProfileRepository extends SecurityFilterRepository<RaProfile,
                 AND (r.enabled = TRUE OR r.enabled IS NULL)
             """)
     Optional<RaProfile> findEnabledUnderAuthorityForShareNoWait(@Param("uuid") UUID uuid,
+            @Param("authorityUuid") UUID authorityUuid);
+
+    interface AuthorityBindingView {
+        OffsetDateTime getAuthorityBoundSince();
+
+        OffsetDateTime getUpdated();
+
+        default OffsetDateTime effectiveBoundSince() {
+            OffsetDateTime boundSince = getAuthorityBoundSince();
+            return boundSince != null ? boundSince : getUpdated();
+        }
+    }
+
+    /** Reads the current authority binding without using an RA profile already managed by the caller. */
+    @Query("""
+            SELECT r.authorityBoundSince AS authorityBoundSince, r.updated AS updated FROM RaProfile r
+            WHERE r.uuid = :uuid AND r.authorityInstanceReferenceUuid = :authorityUuid
+            """)
+    Optional<AuthorityBindingView> findAuthorityBinding(@Param("uuid") UUID uuid,
             @Param("authorityUuid") UUID authorityUuid);
 
     /**
