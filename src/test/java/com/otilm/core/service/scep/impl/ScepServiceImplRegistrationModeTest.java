@@ -203,19 +203,24 @@ class ScepServiceImplRegistrationModeTest {
     }
 
     @Test
-    void completionReturnsPendingAndStoresTransaction() throws Exception {
+    void returnsPending_whenRegistrationCompletionQueuesIssuance() throws Exception {
+        // given
+        String transactionId = "tx-1";
         Certificate matched = registeredCertificate("CN=device-1", null);
         ScepRequest request = scepRequest("CN=device-1", CHALLENGE);
-        when(request.getTransactionId()).thenReturn("tx-1");
+        when(request.getTransactionId()).thenReturn(transactionId);
 
+        // when
         ScepResponse response = ReflectionTestUtils
                 .invokeMethod(service, "completeRegistration", request, matched, null);
 
-        Assertions.assertEquals(PkiStatus.PENDING, response.getPkiStatus());
+        // then
+        assertThat(response.getPkiStatus()).isEqualTo(PkiStatus.PENDING);
         verify(clientOperationExternalService)
                 .issueExistingCertificate(any(), any(), eq(matched.getUuid().toString()),
                         Mockito.argThat(dto -> CHALLENGE.equals(dto.getAuthorizationSecret())));
-        verify(scepRegistrationTrackingWriter).recordPollMapping(eq("tx-1"), eq(matched.getUuid()), any(), eq(null));
+        verify(scepRegistrationTrackingWriter)
+                .recordPollMapping(eq(transactionId), eq(matched.getUuid()), any(), eq(null));
         verify(certificateService).applyProtocolAssociations(eq(matched.getUuid()), any());
     }
 
@@ -243,33 +248,46 @@ class ScepServiceImplRegistrationModeTest {
     }
 
     @Test
-    void completionDenialMapsToGenericMessage() throws Exception {
+    void returnsGenericRefusal_whenRegistrationChallengeIsInvalid() throws Exception {
+        // given
         Certificate matched = registeredCertificate("CN=device-1", null);
         ScepRequest request = scepRequest("CN=device-1", "wrong-challenge");
         when(clientOperationExternalService.issueExistingCertificate(any(), any(), anyString(), any()))
                 .thenThrow(new ValidationException("The certificate registration challenge is invalid."));
 
-        ScepException ex = scepRejection(
-                () -> ReflectionTestUtils.invokeMethod(service, "completeRegistration", request, matched, null));
+        // when
+        ThrowingCallable complete = () -> ReflectionTestUtils
+                .invokeMethod(service, "completeRegistration", request, matched, null);
 
-        Assertions.assertEquals(REGISTRATION_REJECTION, ex.getMessage());
-        Assertions.assertEquals(FailInfo.BAD_MESSAGE_CHECK, ex.getFailInfo());
+        // then
+        assertThatThrownBy(complete)
+                .isInstanceOf(UndeclaredThrowableException.class)
+                .cause()
+                .isInstanceOfSatisfying(ScepException.class, refusal -> {
+                    assertThat(refusal.getFailInfo()).isEqualTo(FailInfo.BAD_MESSAGE_CHECK);
+                    assertThat(refusal).hasMessageContaining(REGISTRATION_REJECTION);
+                });
     }
 
     @Test
-    void associationFailureDoesNotFailTheCompletedEnrolment() throws Exception {
+    void returnsPending_whenProtocolAssociationFailsAfterCompletion() throws Exception {
+        // given
+        String transactionId = "tx-2";
         Certificate matched = registeredCertificate("CN=device-1", null);
         ScepRequest request = scepRequest("CN=device-1", CHALLENGE);
-        when(request.getTransactionId()).thenReturn("tx-2");
+        when(request.getTransactionId()).thenReturn(transactionId);
         doThrow(new RuntimeException("association failed"))
                 .when(certificateService)
                 .applyProtocolAssociations(any(), any());
 
+        // when
         ScepResponse response = ReflectionTestUtils
                 .invokeMethod(service, "completeRegistration", request, matched, null);
 
-        Assertions.assertEquals(PkiStatus.PENDING, response.getPkiStatus());
-        verify(scepRegistrationTrackingWriter).recordPollMapping(eq("tx-2"), eq(matched.getUuid()), any(), eq(null));
+        // then
+        assertThat(response.getPkiStatus()).isEqualTo(PkiStatus.PENDING);
+        verify(scepRegistrationTrackingWriter)
+                .recordPollMapping(eq(transactionId), eq(matched.getUuid()), any(), eq(null));
     }
 
     @Test

@@ -345,7 +345,7 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
 
         ScepMessageTestData
                 .assertCertRep((byte[]) postPkiOperation(request).getBody(), transactionId, PkiStatus.PENDING);
-        ScepTransaction transaction = legacyTransaction();
+        ScepTransaction transaction = loadLegacyTransaction();
         if (historical) {
             transaction.setDeliveryChallengeSource(null);
             transaction.setLegacySignerKeyFingerprint(null);
@@ -387,12 +387,61 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
             ScepMessageTestData
                     .assertCertRep((byte[]) postPkiOperation(otherPoll).getBody(), transactionId, PkiStatus.FAILURE);
         }
-        assertThat(legacyTransaction().getCertificateUuid()).isEqualTo(placeholder.getUuid());
+        assertThat(loadLegacyTransaction().getCertificateUuid()).isEqualTo(placeholder.getUuid());
         assertThat(transaction.getDeliveryChallengeCiphertext()).isNull();
         verify(actionProducer)
                 .produceMessage(Mockito
                         .argThat(action -> action.getResourceAction() == ResourceAction.ISSUE
                                 && action.getResourceUuid().equals(placeholder.getUuid())));
+    }
+
+    @Test
+    void refusesEcRegistrationPoll_whenTheSignatureDoesNotMatchTheBoundSigner() throws Exception {
+        // given
+        String transactionId = ScepMessageTestData.TRANSACTION_ID;
+        String subject = ScepMessageTestData.SUBJECT_DN;
+        Certificate placeholder = registeredPlaceholder(subject, null, CHALLENGE);
+        var issuer = PkiFixtures.rootCa("SCEP registration issuer");
+        KeyPair keys = KeyPairGenerator.getInstance("EC").generateKeyPair();
+        X509Certificate signer = PkiFixtures
+                .clientCertificateFor(issuer, keys, Instant.now().minus(1, ChronoUnit.DAYS),
+                        Instant.now().plus(10, ChronoUnit.DAYS), subject);
+        X509Certificate recipient = caCertificateX509();
+        byte[] request = ScepMessageTestData
+                .keyTransportEnvelopedMessageSignedBy(MessageType.PKCS_REQ, recipient,
+                        ScepMessageTestData.renewalCsr(keys, CHALLENGE), signer, keys.getPrivate());
+        ScepMessageTestData
+                .assertCertRep((byte[]) postPkiOperation(request).getBody(), transactionId, PkiStatus.PENDING);
+        ScepTransaction originalMapping = loadLegacyTransaction();
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfile = scepProfileRepository.save(scepProfile);
+        X509Certificate issued = completeRenewal(placeholder.getUuid(), issuer, keys);
+        byte[] pollPayload = ScepMessageTestData.certPollPayload(signer);
+        var unrelatedKey = KeyPairGenerator.getInstance("EC").generateKeyPair().getPrivate();
+        byte[] forgedPoll = ScepMessageTestData
+                .keyTransportEnvelopedMessageSignedBy(MessageType.CERT_POLL, recipient, pollPayload, signer,
+                        unrelatedKey);
+        byte[] originalPoll = ScepMessageTestData
+                .keyTransportEnvelopedMessageSignedBy(MessageType.CERT_POLL, recipient, pollPayload, signer,
+                        keys.getPrivate());
+
+        // when
+        ResponseEntity<Object> response = postPkiOperation(forgedPoll);
+
+        // then
+        assertScepFormatted(response);
+        ScepMessageTestData.assertCertRep((byte[]) response.getBody(), transactionId, PkiStatus.FAILURE);
+        assertThat(attribute(response, ScepConstants.id_failInfo))
+                .isEqualTo(String.valueOf(FailInfo.BAD_MESSAGE_CHECK.getValue()));
+        assertThat(attribute(response, ScepConstants.id_scep_failInfoText)).containsIgnoringCase("signature");
+        ScepTransaction stored = loadLegacyTransaction();
+        assertThat(stored.getUuid()).isEqualTo(originalMapping.getUuid());
+        assertThat(stored.getCertificateUuid()).isEqualTo(placeholder.getUuid());
+        assertThat(stored.getLegacySignerKeyFingerprint())
+                .isEqualTo(CertificateUtil.getThumbprint(keys.getPublic().getEncoded()));
+        assertThat(stored.getDeliveryChallengeSource()).isEqualTo(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
+        assertThat(stored.getDeliveryChallengeCiphertext()).isNull();
+        assertEcPollDelivers(originalPoll, issued, CHALLENGE);
     }
 
     @ParameterizedTest
@@ -421,8 +470,8 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
                     .assertCertRep((byte[]) postPkiOperation(request).getBody(), ScepMessageTestData.TRANSACTION_ID,
                             PkiStatus.PENDING);
             ScepTransaction transaction = renewal
-                    ? renewalTransaction(CertificateUtil.getThumbprint(signer))
-                    : legacyTransaction();
+                    ? loadRenewalTransaction(CertificateUtil.getThumbprint(signer))
+                    : loadLegacyTransaction();
 
             scepProfile.setChallengeSource(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
             scepProfile.setChallengePassword(null);
@@ -898,7 +947,7 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
             CMSEnvelopedData envelope = new CMSEnvelopedData((byte[]) signed.getSignedContent().getContent());
             RecipientInformation keyRecipient = envelope.getRecipientInfos().getRecipients().iterator().next();
             assertThat(keyRecipient).isInstanceOf(KeyTransRecipientInformation.class);
-            ScepTransaction transaction = renewalTransaction(fingerprint);
+            ScepTransaction transaction = loadRenewalTransaction(fingerprint);
             assertThat(transaction.getDeliveryChallengeSource()).isNull();
             assertThat(transaction.getDeliveryChallengeCiphertext()).isNull();
             byte[] decrypted = keyRecipient
@@ -1087,7 +1136,7 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
             assertScepFormatted(submission);
             assertThat(attribute(submission, ScepConstants.id_pkiStatus))
                     .isEqualTo(String.valueOf(PkiStatus.PENDING.getValue()));
-            ScepTransaction transaction = renewalTransaction(signerFingerprint);
+            ScepTransaction transaction = loadRenewalTransaction(signerFingerprint);
             UUID successor = transaction.getCertificateUuid();
             assertThat(authorizationRepository.findByCertificateUuid(successor))
                     .get()
@@ -1118,7 +1167,7 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
             assertThat(transaction.getDeliveryChallengeSource())
                     .isEqualTo(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
             assertThat(transaction.getDeliveryChallengeCiphertext()).isNull();
-            assertThat(renewalTransaction(signerFingerprint).getCertificateUuid()).isEqualTo(successor);
+            assertThat(loadRenewalTransaction(signerFingerprint).getCertificateUuid()).isEqualTo(successor);
         } finally {
             authority.stop();
         }
@@ -1310,13 +1359,13 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
         return oldEnrollment;
     }
 
-    private ScepTransaction legacyTransaction() {
+    private ScepTransaction loadLegacyTransaction() {
         return scepTransactionRepository
                 .findByTransactionIdAndScepProfileAndRenewalIsNull(ScepMessageTestData.TRANSACTION_ID, scepProfile)
                 .orElseThrow();
     }
 
-    private ScepTransaction renewalTransaction(String signerFingerprint) {
+    private ScepTransaction loadRenewalTransaction(String signerFingerprint) {
         return scepTransactionRepository
                 .findByTransactionIdAndScepProfileAndRenewalSignerFingerprintAndRenewalIsTrue(
                         ScepMessageTestData.TRANSACTION_ID, scepProfile, signerFingerprint)

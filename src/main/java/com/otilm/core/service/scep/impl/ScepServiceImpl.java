@@ -71,6 +71,7 @@ import com.otilm.core.service.registration.RegistrationChallengeGate;
 import com.otilm.core.service.registration.RegistrationChallengeStore;
 import com.otilm.core.service.registration.RegistrationIdentityMatcher;
 import com.otilm.core.service.scep.ScepExternalService;
+import com.otilm.core.service.scep.impl.ScepRegistrationTrackingWriter.RenewalBinding;
 import com.otilm.core.service.scep.message.ScepRequest;
 import com.otilm.core.service.scep.message.ScepResponse;
 import com.otilm.core.service.v2.ClientOperationExternalService;
@@ -107,6 +108,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.bouncycastle.asn1.ASN1IA5String;
@@ -731,8 +733,10 @@ public class ScepServiceImpl implements ScepExternalService {
             // Reject before issuing when the response could never be delivered, so the platform
             // does not commit a certificate the client can never retrieve (RFC 8894 §3.2.2).
             String envelopePassword = verifyResponseEnvelopable(scepRequest);
-            String signerKeyFingerprint = null;
-            if (envelopePassword != null) {
+            String signerKeyFingerprint;
+            if (envelopePassword == null) {
+                signerKeyFingerprint = null;
+            } else {
                 if (scepRequest.getTransactionId() == null || scepRequest.getTransactionId().isBlank()) {
                     throw new ScepException("A transaction ID is required", FailInfo.BAD_REQUEST);
                 }
@@ -749,16 +753,18 @@ public class ScepServiceImpl implements ScepExternalService {
                 return completeRegistration(scepRequest, matchedRegistration, signerKeyFingerprint);
             }
             CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(scepProfile.getUuid());
-            ScepTransaction transaction = signerKeyFingerprint == null
-                    ? null
-                    : newLegacyTransaction(scepRequest.getTransactionId());
-            if (transaction != null) {
-                transaction.setLegacySignerKeyFingerprint(signerKeyFingerprint);
-                captureDeliveryChallenge(transaction, envelopePassword);
-                protocol.setOnStored(certificateUuid -> storeLegacyTransaction(transaction, certificateUuid));
+            AtomicReference<UUID> storedTransactionUuid = signerKeyFingerprint == null ? null : new AtomicReference<>();
+            if (storedTransactionUuid != null) {
+                String ciphertext = encryptDeliveryChallenge(envelopePassword);
+                protocol
+                        .setOnStored(certificateUuid -> storedTransactionUuid
+                                .set(scepRegistrationTrackingWriter
+                                        .recordSharedPasswordPollMapping(scepRequest.getTransactionId(),
+                                                certificateUuid, scepProfile.getUuid(), signerKeyFingerprint,
+                                                ciphertext)));
             }
             if (issuesWithoutApproval()) {
-                ScepResponse response = issueCertificate(scepRequest, intuneClient, protocol, transaction);
+                ScepResponse response = issueCertificate(scepRequest, intuneClient, protocol, storedTransactionUuid);
                 if (response.getPkiStatus() == PkiStatus.SUCCESS) {
                     response.setChallengePassword(envelopePassword);
                 }
@@ -798,19 +804,13 @@ public class ScepServiceImpl implements ScepExternalService {
             String csrFingerprint = CertificateUtil.getThumbprint(csr);
             CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(scepProfile.getUuid());
             protocol.setManualApprovalRequired(!issuesWithoutApproval());
-            ScepTransaction transaction = new ScepTransaction();
-            transaction.setTransactionId(transactionId);
-            transaction.setScepProfileUuid(scepProfile.getUuid());
-            captureDeliveryChallenge(transaction, envelopePassword);
-            protocol
-                    .setRegistrationChallengeRequired(transaction
-                            .getDeliveryChallengeSource() == ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
+            ProtocolChallengeSource source = deliveryChallengeSource(envelopePassword);
+            String ciphertext = source == ProtocolChallengeSource.PROTOCOL_DEFAULT
+                    ? encryptDeliveryChallenge(envelopePassword)
+                    : null;
+            protocol.setRegistrationChallengeRequired(source == ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
             UUID raProfileUuid = raProfile.getUuid();
             UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
-            transaction.setRenewalRaProfileUuid(raProfileUuid);
-            transaction.setRenewalAuthorityUuid(authorityUuid);
-            transaction.setRenewalSignerFingerprint(predecessor.getFingerprint());
-            transaction.setRenewalRequestFingerprint(csrFingerprint);
             UUID authorityRevision = raProfile.getAuthorityBindingRevision();
             protocol.setScepRenewalAuthorityRevision(authorityRevision);
             // The mapping commits with the successor, before Core publishes its action. A competing transaction
@@ -820,8 +820,9 @@ public class ScepServiceImpl implements ScepExternalService {
                 if (!raProfileRepository.hasAuthorityBinding(raProfileUuid, authorityUuid, authorityRevision)) {
                     throw new ValidationException("The SCEP renewal authority binding changed during submission.");
                 }
-                transaction.setCertificateUuid(successorUuid);
-                scepRegistrationTrackingWriter.bindRenewal(transaction);
+                RenewalBinding binding = new RenewalBinding(transactionId, successorUuid, scepProfile.getUuid(),
+                        raProfileUuid, authorityUuid, predecessor.getFingerprint(), csrFingerprint);
+                scepRegistrationTrackingWriter.bindRenewal(binding, source, ciphertext);
             });
             queueRenewal(request, predecessor, protocol, csr);
         } catch (Exception e) {
@@ -1013,7 +1014,7 @@ public class ScepServiceImpl implements ScepExternalService {
     }
 
     private ScepResponse issueCertificate(ScepRequest scepRequest, IntuneScepServiceClient intuneClient,
-            CertificateProtocolInfo protocol, ScepTransaction transaction) throws ScepException {
+            CertificateProtocolInfo protocol, AtomicReference<UUID> storedTransactionUuid) throws ScepException {
         if (scepProfile.isIntuneEnabled()) {
             validateIntuneRequest(intuneClient, scepRequest);
         }
@@ -1041,13 +1042,14 @@ public class ScepServiceImpl implements ScepExternalService {
         } catch (InvalidKeyException e) {
             throw new ScepException("Unable to issue certificate. Invalid key", e, FailInfo.BAD_REQUEST);
         } catch (RuntimeException e) {
-            if (transaction == null || transaction.getUuid() == null) {
+            UUID transactionUuid = storedTransactionUuid == null ? null : storedTransactionUuid.get();
+            if (transactionUuid == null) {
                 throw e;
             }
             // If the action picks up the certificate, Core treats the publish as successful.
-            scepTransactionRepository.deleteById(transaction.getUuid());
+            scepRegistrationTrackingWriter.discardUnpublishedEnrollment(transactionUuid);
             logger
-                    .warn("Unable to queue SCEP enrollment for transactionId={} ({})", transaction.getTransactionId(),
+                    .warn("Unable to queue SCEP enrollment for transactionId={} ({})", scepRequest.getTransactionId(),
                             e.getClass().getSimpleName());
             throw new ScepException("Unable to issue certificate", e, FailInfo.BAD_REQUEST);
         }
@@ -1161,34 +1163,25 @@ public class ScepServiceImpl implements ScepExternalService {
     private void storeUntrackedEnrollment(String transactionId, String certificateUuid,
             CertificateProtocolInfo protocol) {
         if (protocol.getOnStored() == null) {
-            storeLegacyTransaction(newLegacyTransaction(transactionId), UUID.fromString(certificateUuid));
+            ScepTransaction transaction = new ScepTransaction();
+            transaction.setTransactionId(transactionId);
+            transaction.setCertificateUuid(UUID.fromString(certificateUuid));
+            transaction.setScepProfile(scepProfile);
+            scepTransactionRepository.save(transaction);
         }
     }
 
-    private ScepTransaction newLegacyTransaction(String transactionId) {
-        ScepTransaction transaction = new ScepTransaction();
-        transaction.setTransactionId(transactionId);
-        transaction.setScepProfileUuid(scepProfile.getUuid());
-        return transaction;
-    }
-
-    private void storeLegacyTransaction(ScepTransaction transaction, UUID certificateUuid) {
-        transaction.setCertificateUuid(certificateUuid);
-        scepTransactionRepository.save(transaction);
-    }
-
-    private void captureDeliveryChallenge(ScepTransaction transaction, String envelopePassword) {
+    private ProtocolChallengeSource deliveryChallengeSource(String envelopePassword) {
         if (envelopePassword == null) {
-            return;
+            return null;
         }
-        if (registrationMode()) {
-            transaction.setDeliveryChallengeSource(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
-        } else {
-            transaction.setDeliveryChallengeSource(ProtocolChallengeSource.PROTOCOL_DEFAULT);
-            transaction
-                    .setDeliveryChallengeCiphertext(
-                            SecretsUtil.encryptAndEncodeSecretString(envelopePassword, SecretEncodingVersion.V1));
-        }
+        return registrationMode()
+                ? ProtocolChallengeSource.CERTIFICATE_REGISTRATION
+                : ProtocolChallengeSource.PROTOCOL_DEFAULT;
+    }
+
+    private static String encryptDeliveryChallenge(String password) {
+        return SecretsUtil.encryptAndEncodeSecretString(password, SecretEncodingVersion.V1);
     }
 
     private ScepResponse pollCertificate(ScepRequest request, IntuneScepServiceClient intuneClient)

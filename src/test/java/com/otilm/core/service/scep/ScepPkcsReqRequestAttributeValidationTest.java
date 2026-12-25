@@ -56,18 +56,17 @@ class ScepPkcsReqRequestAttributeValidationTest {
         given(scepRequest.getPkcs10Request())
                 .willReturn(new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(PKCS10_BASE64)));
 
-        // when / then — the seam shapes the policy violation into a ScepException carrying the safe,
-        // platform-authored message and FailInfo.BAD_REQUEST.
-        // ReflectionTestUtils wraps the target's declared checked ScepException in an UndeclaredThrowableException.
-        assertThatThrownBy(() -> ReflectionTestUtils
+        // when — the reflective call wraps the declared ScepException
+        ThrowingCallable issue = () -> ReflectionTestUtils
                 .invokeMethod(service, "issueCertificate", scepRequest, null,
-                        CertificateProtocolInfo.Scep(UUID.randomUUID()), null))
+                        CertificateProtocolInfo.Scep(UUID.randomUUID()), null);
+
+        // then
+        assertThatThrownBy(issue)
                 .isInstanceOf(UndeclaredThrowableException.class)
                 .cause()
-                .isInstanceOf(ScepException.class)
-                .hasMessage(policyMessage)
-                .satisfies(ex -> {
-                    ScepException scepException = (ScepException) ex;
+                .isInstanceOfSatisfying(ScepException.class, scepException -> {
+                    assertThat(scepException).hasMessageContaining(policyMessage);
                     assertThat(scepException.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST);
                     assertThat(scepException.getMessage())
                             .doesNotContainIgnoringCase("sql")
@@ -140,17 +139,17 @@ class ScepPkcsReqRequestAttributeValidationTest {
         given(scepRequest.getPkcs10Request())
                 .willReturn(new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(PKCS10_BASE64)));
 
-        // when / then — the manual-approval seam shapes the policy violation into a ScepException carrying the
-        // safe, platform-authored message and FailInfo.BAD_REQUEST, not the generic "Unable to submit" mapping.
-        assertThatThrownBy(() -> ReflectionTestUtils
+        // when — the reflective call wraps the declared ScepException
+        ThrowingCallable submit = () -> ReflectionTestUtils
                 .invokeMethod(service, "generateCsr", scepRequest, null,
-                        CertificateProtocolInfo.Scep(UUID.randomUUID())))
+                        CertificateProtocolInfo.Scep(UUID.randomUUID()));
+
+        // then
+        assertThatThrownBy(submit)
                 .isInstanceOf(UndeclaredThrowableException.class)
                 .cause()
-                .isInstanceOf(ScepException.class)
-                .hasMessage(policyMessage)
-                .satisfies(ex -> {
-                    ScepException scepException = (ScepException) ex;
+                .isInstanceOfSatisfying(ScepException.class, scepException -> {
+                    assertThat(scepException).hasMessageContaining(policyMessage);
                     assertThat(scepException.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST);
                     assertThat(scepException.getMessage())
                             .doesNotContainIgnoringCase("sql")

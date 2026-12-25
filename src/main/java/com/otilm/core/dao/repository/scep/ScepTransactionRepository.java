@@ -1,5 +1,6 @@
 package com.otilm.core.dao.repository.scep;
 
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.dao.entity.scep.ScepProfile;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.SecurityFilterRepository;
@@ -50,5 +51,5 @@ public interface ScepTransactionRepository extends SecurityFilterRepository<Scep
             @Param("authorityUuid") UUID authorityUuid, @Param("signerFingerprint") String signerFingerprint,
             @Param("requestFingerprint") String requestFingerprint,
             @Param("deliveryChallengeSource") String deliveryChallengeSource,
-            @Param("deliveryChallengeCiphertext") String deliveryChallengeCiphertext);
+            @Param("deliveryChallengeCiphertext") @Sensitive String deliveryChallengeCiphertext);
 }

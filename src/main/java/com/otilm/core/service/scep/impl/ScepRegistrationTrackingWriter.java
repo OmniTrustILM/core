@@ -35,31 +35,51 @@ public class ScepRegistrationTrackingWriter {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordPollMapping(String transactionId, UUID certificateUuid, UUID scepProfileUuid,
             String signerKeyFingerprint) {
+        ProtocolChallengeSource source = signerKeyFingerprint == null
+                ? null
+                : ProtocolChallengeSource.CERTIFICATE_REGISTRATION;
+        saveEnrollment(transactionId, certificateUuid, scepProfileUuid, signerKeyFingerprint, source, null);
+    }
+
+    /** Stores the shared-password mapping in the transaction storing the enrollment. */
+    public UUID recordSharedPasswordPollMapping(String transactionId, UUID certificateUuid, UUID scepProfileUuid,
+            String signerKeyFingerprint, @Sensitive String ciphertext) {
+        return saveEnrollment(transactionId, certificateUuid, scepProfileUuid, signerKeyFingerprint,
+                ProtocolChallengeSource.PROTOCOL_DEFAULT, ciphertext);
+    }
+
+    private UUID saveEnrollment(String transactionId, UUID certificateUuid, UUID scepProfileUuid,
+            String signerKeyFingerprint, ProtocolChallengeSource source, String ciphertext) {
         ScepTransaction scepTransaction = new ScepTransaction();
         scepTransaction.setTransactionId(transactionId);
         scepTransaction.setCertificateUuid(certificateUuid);
         scepTransaction.setScepProfileUuid(scepProfileUuid);
-        if (signerKeyFingerprint != null) {
-            scepTransaction.setLegacySignerKeyFingerprint(signerKeyFingerprint);
-            scepTransaction.setDeliveryChallengeSource(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
-        }
-        scepTransactionRepository.save(scepTransaction);
+        scepTransaction.setLegacySignerKeyFingerprint(signerKeyFingerprint);
+        scepTransaction.setDeliveryChallengeSource(source);
+        scepTransaction.setDeliveryChallengeCiphertext(ciphertext);
+        return scepTransactionRepository.save(scepTransaction).getUuid();
     }
 
     /**
      * Records the renewal in the transaction storing the successor. A concurrent claimant rolls back its own submission
      * and can answer from the winner's mapping instead.
      */
-    public void bindRenewal(@Sensitive ScepTransaction transaction) {
-        ProtocolChallengeSource source = transaction.getDeliveryChallengeSource();
+    public void bindRenewal(RenewalBinding binding, ProtocolChallengeSource source, @Sensitive String ciphertext) {
         if (scepTransactionRepository
-                .bindRenewal(transaction.getScepProfileUuid(), transaction.getTransactionId(),
-                        transaction.getCertificateUuid(), transaction.getRenewalRaProfileUuid(),
-                        transaction.getRenewalAuthorityUuid(), transaction.getRenewalSignerFingerprint(),
-                        transaction.getRenewalRequestFingerprint(), source == null ? null : source.name(),
-                        transaction.getDeliveryChallengeCiphertext()) == 0) {
+                .bindRenewal(binding.scepProfileUuid(), binding.transactionId(), binding.certificateUuid(),
+                        binding.raProfileUuid(), binding.authorityUuid(), binding.signerFingerprint(),
+                        binding.requestFingerprint(), source == null ? null : source.name(), ciphertext) == 0) {
             throw new IllegalStateException("SCEP transaction was already claimed");
         }
+    }
+
+    public record RenewalBinding(String transactionId, UUID certificateUuid, UUID scepProfileUuid, UUID raProfileUuid,
+            UUID authorityUuid, String signerFingerprint, String requestFingerprint) {
+    }
+
+    /** Drops only the enrollment mapping created by the failed submission. */
+    public void discardUnpublishedEnrollment(UUID transactionUuid) {
+        scepTransactionRepository.deleteById(transactionUuid);
     }
 
     /** Drops a mapping staged for a completion that was then rejected before anything was published. */
