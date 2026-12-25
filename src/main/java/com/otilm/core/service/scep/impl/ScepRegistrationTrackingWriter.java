@@ -4,6 +4,7 @@ import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
+import com.otilm.core.dao.repository.scep.ScepTransactionRepository.RenewalBinding;
 import com.otilm.core.service.writer.Writer;
 import java.util.UUID;
 import org.springframework.transaction.annotation.Propagation;
@@ -65,16 +66,9 @@ public class ScepRegistrationTrackingWriter {
      * and can answer from the winner's mapping instead.
      */
     public void bindRenewal(RenewalBinding binding, ProtocolChallengeSource source, @Sensitive String ciphertext) {
-        if (scepTransactionRepository
-                .bindRenewal(binding.scepProfileUuid(), binding.transactionId(), binding.certificateUuid(),
-                        binding.raProfileUuid(), binding.authorityUuid(), binding.signerFingerprint(),
-                        binding.requestFingerprint(), source == null ? null : source.name(), ciphertext) == 0) {
+        if (scepTransactionRepository.bindRenewal(binding, source == null ? null : source.name(), ciphertext) == 0) {
             throw new IllegalStateException("SCEP transaction was already claimed");
         }
-    }
-
-    public record RenewalBinding(String transactionId, UUID certificateUuid, UUID scepProfileUuid, UUID raProfileUuid,
-            UUID authorityUuid, String signerFingerprint, String requestFingerprint) {
     }
 
     /** Drops only the enrollment mapping created by the failed submission. */

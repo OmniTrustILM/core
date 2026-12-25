@@ -276,10 +276,10 @@ public final class ScepMessageTestData {
         CMSSignedData signed = new CMSSignedData(reply);
         assertThat(signed.getSignerInfos().getSigners()).hasSize(1);
         AttributeTable attributes = signed.getSignerInfos().getSigners().iterator().next().getSignedAttributes();
-        assertThat(printableAttribute(attributes, ScepConstants.id_messageType))
+        assertThat(readPrintableAttribute(attributes, ScepConstants.id_messageType))
                 .isEqualTo(Integer.toString(MessageType.CERT_REP.getValue()));
-        assertThat(printableAttribute(attributes, ScepConstants.id_transactionId)).isEqualTo(transactionId);
-        assertThat(printableAttribute(attributes, ScepConstants.id_pkiStatus))
+        assertThat(readPrintableAttribute(attributes, ScepConstants.id_transactionId)).isEqualTo(transactionId);
+        assertThat(readPrintableAttribute(attributes, ScepConstants.id_pkiStatus))
                 .isEqualTo(Integer.toString(status.getValue()));
         Attribute recipientNonce = attributes.get(new ASN1ObjectIdentifier(ScepConstants.id_recipientNonce));
         assertThat(ASN1OctetString.getInstance(recipientNonce.getAttrValues().getObjectAt(0)).getOctets())
@@ -289,7 +289,7 @@ public final class ScepMessageTestData {
         }
     }
 
-    private static String printableAttribute(AttributeTable attributes, String oid) {
+    private static String readPrintableAttribute(AttributeTable attributes, String oid) {
         return ((ASN1String) attributes.get(new ASN1ObjectIdentifier(oid)).getAttrValues().getObjectAt(0)).getString();
     }
 

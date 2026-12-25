@@ -55,11 +55,11 @@ class ScepPkcsReqRequestAttributeValidationTest {
         ScepRequest scepRequest = mock(ScepRequest.class);
         given(scepRequest.getPkcs10Request())
                 .willReturn(new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(PKCS10_BASE64)));
+        CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(UUID.randomUUID());
 
         // when — the reflective call wraps the declared ScepException
         ThrowingCallable issue = () -> ReflectionTestUtils
-                .invokeMethod(service, "issueCertificate", scepRequest, null,
-                        CertificateProtocolInfo.Scep(UUID.randomUUID()), null);
+                .invokeMethod(service, "issueCertificate", scepRequest, null, protocol, null);
 
         // then
         assertThatThrownBy(issue)
@@ -138,11 +138,11 @@ class ScepPkcsReqRequestAttributeValidationTest {
         ScepRequest scepRequest = mock(ScepRequest.class);
         given(scepRequest.getPkcs10Request())
                 .willReturn(new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(PKCS10_BASE64)));
+        CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(UUID.randomUUID());
 
         // when — the reflective call wraps the declared ScepException
         ThrowingCallable submit = () -> ReflectionTestUtils
-                .invokeMethod(service, "generateCsr", scepRequest, null,
-                        CertificateProtocolInfo.Scep(UUID.randomUUID()));
+                .invokeMethod(service, "generateCsr", scepRequest, null, protocol);
 
         // then
         assertThatThrownBy(submit)

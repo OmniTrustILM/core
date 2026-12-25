@@ -265,7 +265,7 @@ class ScepServiceImplRegistrationModeTest {
                 .cause()
                 .isInstanceOfSatisfying(ScepException.class, refusal -> {
                     assertThat(refusal.getFailInfo()).isEqualTo(FailInfo.BAD_MESSAGE_CHECK);
-                    assertThat(refusal).hasMessageContaining(REGISTRATION_REJECTION);
+                    assertThat(refusal).hasMessage(REGISTRATION_REJECTION);
                 });
     }
 
