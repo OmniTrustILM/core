@@ -111,6 +111,7 @@ import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.asn1.ASN1String;
 import org.bouncycastle.asn1.DERSequence;
 import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.cms.CMSSignedData;
@@ -182,6 +183,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
 
     private static final String SCEP_PROFILE_NAME = "pkiOperationProfile";
     private static final String CA_DN = "CN=Test SCEP CA";
+    private static final String HELD_RENEWAL_DNS_NAME = "Device.lab.example";
     private static final UUID APPROVER_UUID = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 
     static {
@@ -441,6 +443,57 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
             assertThat(association.getScepRenewalAuthorityRevision())
                     .isEqualTo(raProfile.getAuthorityBindingRevision());
         });
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"RENEWAL_REQ", "PKCS_REQ"})
+    void renews_whenTheRequestedDnsSanDiffersOnlyInCase(MessageType wireType) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient(
+                new GeneralName[]{new GeneralName(GeneralName.dNSName, HELD_RENEWAL_DNS_NAME)});
+        long certificates = certificateRepository.count();
+        String caseOnlyDnsName = "device.lab.example";
+        byte[] csr = ScepMessageTestData.renewalCsr(client.keyPair(), null, caseOnlyDnsName);
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(renewalMessage(client, wireType, csr));
+
+        // then
+        assertRenewalStatus(response, PkiStatus.PENDING);
+        UUID successor = trackedSuccessor(client);
+        assertThat(certificateRepository.count()).isEqualTo(certificates + 1);
+        assertThat(certificateRelations
+                .findFirstByIdSuccessorCertificateUuidAndRelationTypeOrderByCreatedAtAsc(successor,
+                        CertificateRelationType.PENDING))
+                .get()
+                .extracting(relation -> relation.getId().getPredecessorCertificateUuid())
+                .isEqualTo(client.predecessor().getUuid());
+        ActionMessage action = publishedAction();
+        assertThat(action.getResourceAction()).isEqualTo(ResourceAction.RENEW);
+        assertThat(action.getResourceUuid()).isEqualTo(successor);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"RENEWAL_REQ, BAD_REQUEST", "PKCS_REQ, BAD_MESSAGE_CHECK"})
+    void refusesRenewal_whenARequestedDnsSanIsNotHeld(MessageType wireType, FailInfo failInfo) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient(
+                new GeneralName[]{new GeneralName(GeneralName.dNSName, HELD_RENEWAL_DNS_NAME)});
+        long certificates = certificateRepository.count();
+        String caseOnlyDnsName = "device.lab.example";
+        String unheldDnsName = "other.lab.example";
+        byte[] csr = ScepMessageTestData.renewalCsr(client.keyPair(), null, caseOnlyDnsName, unheldDnsName);
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(renewalMessage(client, wireType, csr));
+
+        // then
+        assertRenewalStatus(response, PkiStatus.FAILURE);
+        assertThat(attribute(response, ScepConstants.id_failInfo)).isEqualTo(String.valueOf(failInfo.getValue()));
+        assertThat(certificateRepository.count()).isEqualTo(certificates);
+        assertThat(scepTransactionRepository
+                .findAllByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile)).isEmpty();
+        verify(actionProducer, never()).produceMessage(any());
     }
 
     @ParameterizedTest
@@ -1605,6 +1658,10 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     }
 
     private RenewalClient seedRenewalClient(Extension... extensions) throws Exception {
+        return seedRenewalClient(new GeneralName[0], extensions);
+    }
+
+    private RenewalClient seedRenewalClient(GeneralName[] alternativeNames, Extension... extensions) throws Exception {
         renewalAuthority = LoopbackWireMock.start(extensions);
         V3ConnectorStubs.stubAttributesAndValidate(renewalAuthority);
         raProfile = routes.seedRaProfileOnV3Authority(renewalAuthority, "scep-renew-ra");
@@ -1616,7 +1673,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         Instant now = Instant.now();
         X509Certificate signer = PkiFixtures
                 .clientCertificateFor(issuer, keys, now.minus(30, ChronoUnit.DAYS), now.plus(10, ChronoUnit.DAYS),
-                        ScepMessageTestData.SUBJECT_DN);
+                        ScepMessageTestData.SUBJECT_DN, alternativeNames);
         Certificate predecessor = storeCertificate(signer, null, raProfile);
         certificateHistory
                 .addEventHistory(predecessor.getUuid(), CertificateEvent.ISSUE, CertificateEventStatus.SUCCESS,

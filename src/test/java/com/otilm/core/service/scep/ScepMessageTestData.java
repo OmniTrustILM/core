@@ -224,9 +224,10 @@ public final class ScepMessageTestData {
         return signedMessage(keyTransportEnvelopedRequest(csrBytes, recipientCaCertificate), messageType).getEncoded();
     }
 
-    public static byte[] renewalCsr(KeyPair requestKey, String challengePassword) throws Exception {
+    public static byte[] renewalCsr(KeyPair requestKey, String challengePassword, String... dnsSans) throws Exception {
         Security.addProvider(new BouncyCastleProvider());
-        return generatedCsr(SUBJECT_DN, null, challengePassword, requestKey.getPublic(), requestKey.getPrivate());
+        return generatedCsr(SUBJECT_DN, List.of(dnsSans), challengePassword, requestKey.getPublic(),
+                requestKey.getPrivate());
     }
 
     /** Signs a password-enveloped renewal CSR or CertPoll issuer-and-subject with the given client certificate. */

@@ -105,6 +105,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import org.bouncycastle.asn1.ASN1IA5String;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.pkcs.Attribute;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
@@ -120,6 +121,7 @@ import org.bouncycastle.cms.CMSSignedDataGenerator;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.pkcs.PKCSException;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
+import org.bouncycastle.util.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1591,8 +1593,9 @@ public class ScepServiceImpl implements ScepExternalService {
 
     /**
      * Whether every subject alternative name the request asks for is already present in the certificate being renewed —
-     * which is the request's signer certificate, so no second parse of the inventory content is needed. Names that
-     * cannot be read withhold the waiver rather than guess.
+     * which is the request's signer certificate, so no second parse of the inventory content is needed. DNS names
+     * compare case-insensitively using ASCII case folding. Other name types use DER equality because their string
+     * renderings can differ (for example, IP address text and hex octets). Unreadable names withhold the waiver.
      */
     private boolean requestedNamesAreAlreadyHeld(ScepRequest scepRequest) {
         try {
@@ -1604,12 +1607,7 @@ public class ScepServiceImpl implements ScepExternalService {
         }
     }
 
-    /**
-     * The names carried by the certificate being renewed, as DER structures. The comparison is deliberately made on the
-     * encoded form rather than on the platform's string rendering of it: the renderings disagree for an iPAddress —
-     * decoded text on the certificate side, a hex octet string on the request side — which would withhold the waiver
-     * from a device renewing on an address it already holds.
-     */
+    /** The names carried by the certificate being renewed, represented for the renewal comparison. */
     private static Set<GeneralName> subjectAlternativeNames(X509Certificate certificate) {
         byte[] extension = certificate.getExtensionValue(Extension.subjectAlternativeName.getId());
         if (extension == null) {
@@ -1618,7 +1616,7 @@ public class ScepServiceImpl implements ScepExternalService {
         return namesOf(GeneralNames.getInstance(ASN1OctetString.getInstance(extension).getOctets()));
     }
 
-    /** The names the request asks for, read from its extensionRequest attribute as DER structures. */
+    /** The names the request asks for, read from its extensionRequest attribute. */
     private static Set<GeneralName> subjectAlternativeNames(JcaPKCS10CertificationRequest pkcs10Request) {
         for (Attribute attribute : pkcs10Request.getAttributes(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest)) {
             if (attribute.getAttrValues().size() == 0) {
@@ -1635,7 +1633,16 @@ public class ScepServiceImpl implements ScepExternalService {
     }
 
     private static Set<GeneralName> namesOf(GeneralNames names) {
-        return new HashSet<>(Arrays.asList(names.getNames()));
+        Set<GeneralName> comparisonNames = new HashSet<>();
+        for (GeneralName name : names.getNames()) {
+            if (name.getTagNo() == GeneralName.dNSName) {
+                String dnsName = ASN1IA5String.getInstance(name.getName()).getString();
+                comparisonNames.add(new GeneralName(GeneralName.dNSName, Strings.toLowerCase(dnsName)));
+            } else {
+                comparisonNames.add(name);
+            }
+        }
+        return comparisonNames;
     }
 
     /**
