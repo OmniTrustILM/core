@@ -13,28 +13,22 @@ import com.otilm.api.model.connector.secrets.content.SecretContent;
 import com.otilm.api.model.connector.secrets.content.SecretKeySecretContent;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import java.nio.charset.StandardCharsets;
-import java.security.InvalidKeyException;
+import java.security.GeneralSecurityException;
 import java.security.NoSuchAlgorithmException;
-import java.security.NoSuchProviderException;
 import java.security.SecureRandom;
-import java.security.spec.InvalidKeySpecException;
 import java.util.Base64;
-import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
-import javax.crypto.IllegalBlockSizeException;
-import javax.crypto.NoSuchPaddingException;
+import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
 public class SecretsUtil {
-
-    private static final Logger logger = LoggerFactory.getLogger(SecretsUtil.class);
 
     private static String encryptionKey;
 
@@ -45,92 +39,166 @@ public class SecretsUtil {
         SecretsUtil.encryptionKey = key;
     }
 
-    private static final String algorithm = "PBEWithSHA256And256BitAES-CBC-BC";
-    private static final int iterations = 1000;
+    private static final String SEPARATOR = "|";
+    private static final String SEPARATOR_PATTERN = "\\|";
+
+    private static final String KEY_DERIVATION_ALGORITHM = "PBKDF2WithHmacSHA256";
+    private static final String CIPHER_TRANSFORMATION = "AES/GCM/NoPadding";
+    private static final int KEY_LENGTH_BITS = 256;
+    private static final int GCM_TAG_LENGTH_BITS = 128;
+    private static final int GCM_NONCE_LENGTH_BYTES = 12;
+    private static final int SALT_LENGTH_BYTES = 16;
+    private static final int ITERATIONS = 1000;
+
+    private static final String LEGACY_V1_ALGORITHM = "PBEWithSHA256And256BitAES-CBC-BC";
+    private static final int LEGACY_V1_SALT_LENGTH_BYTES = 32;
+
+    // Earlier releases cannot read v2, so writes stay on v1 until no replica runs one; a rolling update mixes them.
+    private static final SecretEncodingVersion WRITE_VERSION = SecretEncodingVersion.V1;
 
     private static final ObjectMapper objectMapper = ObjectMapperFactory.secretThumbprint();
 
     /**
-     * Encrypts and encodes the given secret using the PBEWithSHA256And256BitAES-CBC-BC algorithm.
+     * Encrypts the secret under the platform encryption key, in the encoding version this release writes.
      *
-     * @param secret the secret to encrypt and encode
-     * @param secretVersion the version of the encoding
-     * @return the encrypted and encoded secret
+     * @param secret the secret to encrypt, or {@code null}
+     * @return the encoded ciphertext, or {@code null} when {@code secret} is {@code null}
      */
-    public static String encryptAndEncodeSecretString(String secret, SecretEncodingVersion secretVersion) {
+    public static String encryptAndEncodeSecretString(String secret) {
+        return encryptAndEncodeSecretString(secret, WRITE_VERSION);
+    }
+
+    static String encryptAndEncodeSecretString(String secret, SecretEncodingVersion version) {
         if (secret == null) {
             return null;
         }
-
-        byte[] salt = generateRandomSalt();
-
-        PBEKeySpec keySpec = new PBEKeySpec(encryptionKey.toCharArray(), salt, iterations);
-        byte[] encryptedSecret;
-
-        try {
-            Cipher c = Cipher.getInstance(algorithm, BouncyCastleProvider.PROVIDER_NAME);
-            SecretKeyFactory fact = SecretKeyFactory.getInstance(algorithm, BouncyCastleProvider.PROVIDER_NAME);
-            c.init(Cipher.ENCRYPT_MODE, fact.generateSecret(keySpec));
-            encryptedSecret = c.doFinal(secret.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchPaddingException e) {
-            throw new IllegalStateException("Padding for " + algorithm + " not found.", e);
-        } catch (IllegalBlockSizeException e) {
-            throw new IllegalStateException("Illegal block size for " + algorithm, e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("Algorithm " + algorithm + " not found", e);
-        } catch (InvalidKeySpecException e) {
-            throw new IllegalStateException("Invalid specification for " + algorithm, e);
-        } catch (BadPaddingException e) {
-            throw new IllegalStateException("Bad padding for " + algorithm, e);
-        } catch (NoSuchProviderException e) {
-            throw new IllegalStateException("BouncyCastle provider not found", e);
-        } catch (InvalidKeyException e) {
-            throw new IllegalStateException("Invalid key provided for " + algorithm, e);
-        }
-
-        if (secretVersion == SecretEncodingVersion.V1) {
-            return encodeSecretStringV1(encryptedSecret, salt, iterations);
-        } else {
-            throw new IllegalArgumentException("Secret version not supported");
-        }
-
+        return switch (version) {
+            case V1 -> encryptLegacyV1(secret);
+            case V2 -> encryptV2(secret);
+        };
     }
 
-    public static String decodeAndDecryptSecretString(String secret, SecretEncodingVersion secretVersion) {
-        byte[] salt;
-        int iterations;
-        byte[] encryptedSecret;
-        if (secretVersion == SecretEncodingVersion.V1) {
-            salt = decodeSaltFromSecretStringV1(secret);
-            iterations = getIterationsFromSecretStringV1(secret);
-            encryptedSecret = decodeEncryptedSecretFromSecretStringV1(secret);
-        } else {
-            throw new IllegalArgumentException("Secret version not supported");
-        }
-
-        PBEKeySpec keySpec = new PBEKeySpec(encryptionKey.toCharArray(), salt, iterations);
-
+    /**
+     * Encodes {@code v2|base64(nonce)|base64(ciphertext)|base64(salt)|iterations}: AES-256-GCM under a key derived from
+     * the platform encryption key with PBKDF2-HMAC-SHA256.
+     */
+    private static String encryptV2(String secret) {
+        byte[] salt = randomBytes(SALT_LENGTH_BYTES);
+        byte[] nonce = randomBytes(GCM_NONCE_LENGTH_BYTES);
+        byte[] ciphertext;
         try {
-            Cipher c = Cipher.getInstance(algorithm, BouncyCastleProvider.PROVIDER_NAME);
-            SecretKeyFactory fact = SecretKeyFactory.getInstance(algorithm, BouncyCastleProvider.PROVIDER_NAME);
-            c.init(Cipher.DECRYPT_MODE, fact.generateSecret(keySpec));
-            byte[] decryptedSecret = c.doFinal(encryptedSecret);
-            return new String(decryptedSecret);
-        } catch (NoSuchPaddingException e) {
-            throw new IllegalStateException("Padding for " + algorithm + " not found.", e);
-        } catch (IllegalBlockSizeException e) {
-            throw new IllegalStateException("Illegal block size for " + algorithm, e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("Algorithm " + algorithm + " not found", e);
-        } catch (InvalidKeySpecException e) {
-            throw new IllegalStateException("Invalid specification for " + algorithm, e);
-        } catch (BadPaddingException e) {
-            throw new IllegalStateException("Bad padding for " + algorithm, e);
-        } catch (NoSuchProviderException e) {
-            throw new IllegalStateException("BouncyCastle provider not found", e);
-        } catch (InvalidKeyException e) {
-            throw new IllegalStateException("Invalid key provided for " + algorithm, e);
+            Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
+            cipher
+                    .init(Cipher.ENCRYPT_MODE, deriveAesKey(salt, ITERATIONS),
+                            new GCMParameterSpec(GCM_TAG_LENGTH_BITS, nonce));
+            ciphertext = cipher.doFinal(secret.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Secret encryption with " + CIPHER_TRANSFORMATION + " failed", e);
         }
+
+        Base64.Encoder encoder = Base64.getEncoder();
+        return String
+                .join(SEPARATOR, SecretEncodingVersion.V2.getVersion(), encoder.encodeToString(nonce),
+                        encoder.encodeToString(ciphertext), encoder.encodeToString(salt), Integer.toString(ITERATIONS));
+    }
+
+    /**
+     * Decrypts a secret produced by {@link #encryptAndEncodeSecretString(String)}, in the encoding version its prefix
+     * names.
+     *
+     * @param secret the encoded ciphertext
+     * @return the plaintext secret
+     * @throws IllegalArgumentException when the value is not an encoded secret of a supported version
+     * @throws IllegalStateException when decryption fails, including a ciphertext that fails authentication
+     */
+    public static String decodeAndDecryptSecretString(String secret) {
+        String[] parts = secret.split(SEPARATOR_PATTERN, -1);
+        if (parts.length == 5 && parts[0].equals(SecretEncodingVersion.V2.getVersion())) {
+            return decryptV2(parts);
+        }
+        if (parts.length == 4 && parts[0].equals(SecretEncodingVersion.V1.getVersion())) {
+            return decryptLegacyV1(parts);
+        }
+        throw new IllegalArgumentException("Secret string is not in the correct format");
+    }
+
+    private static String decryptV2(String[] parts) {
+        Base64.Decoder decoder = Base64.getDecoder();
+        byte[] nonce = decoder.decode(parts[1]);
+        byte[] ciphertext = decoder.decode(parts[2]);
+        byte[] salt = decoder.decode(parts[3]);
+        int iterations = Integer.parseInt(parts[4]);
+        try {
+            Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
+            cipher
+                    .init(Cipher.DECRYPT_MODE, deriveAesKey(salt, iterations),
+                            new GCMParameterSpec(GCM_TAG_LENGTH_BITS, nonce));
+            return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Secret decryption with " + CIPHER_TRANSFORMATION + " failed", e);
+        }
+    }
+
+    private static String encryptLegacyV1(String secret) {
+        byte[] salt = randomBytes(LEGACY_V1_SALT_LENGTH_BYTES);
+        byte[] ciphertext;
+        try {
+            ciphertext = legacyV1Cipher(Cipher.ENCRYPT_MODE, salt, ITERATIONS)
+                    .doFinal(secret.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Secret encryption with " + LEGACY_V1_ALGORITHM + " failed", e);
+        }
+
+        Base64.Encoder encoder = Base64.getEncoder();
+        return String
+                .join(SEPARATOR, SecretEncodingVersion.V1.getVersion(), encoder.encodeToString(ciphertext),
+                        encoder.encodeToString(salt), Integer.toString(ITERATIONS));
+    }
+
+    private static String decryptLegacyV1(String[] parts) {
+        Base64.Decoder decoder = Base64.getDecoder();
+        byte[] ciphertext = decoder.decode(parts[1]);
+        byte[] salt = decoder.decode(parts[2]);
+        int iterations = Integer.parseInt(parts[3]);
+        try {
+            return new String(legacyV1Cipher(Cipher.DECRYPT_MODE, salt, iterations).doFinal(ciphertext),
+                    StandardCharsets.UTF_8);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Secret decryption with " + LEGACY_V1_ALGORITHM + " failed", e);
+        }
+    }
+
+    // CBC stays on purpose: v1 is the format of every stored secret and the write format until WRITE_VERSION moves.
+    private static Cipher legacyV1Cipher(int mode, byte[] salt, int iterations) throws GeneralSecurityException {
+        PBEKeySpec keySpec = new PBEKeySpec(encryptionKey.toCharArray(), salt, iterations);
+        try {
+            Cipher cipher = Cipher.getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME); // NOSONAR
+            SecretKeyFactory factory = SecretKeyFactory
+                    .getInstance(LEGACY_V1_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
+            cipher.init(mode, factory.generateSecret(keySpec));
+            return cipher;
+        } finally {
+            keySpec.clearPassword();
+        }
+    }
+
+    private static SecretKey deriveAesKey(byte[] salt, int iterations) throws GeneralSecurityException {
+        PBEKeySpec keySpec = new PBEKeySpec(encryptionKey.toCharArray(), salt, iterations, KEY_LENGTH_BITS);
+        try {
+            byte[] keyBytes = SecretKeyFactory
+                    .getInstance(KEY_DERIVATION_ALGORITHM)
+                    .generateSecret(keySpec)
+                    .getEncoded();
+            return new SecretKeySpec(keyBytes, "AES");
+        } finally {
+            keySpec.clearPassword();
+        }
+    }
+
+    private static byte[] randomBytes(int length) {
+        byte[] bytes = new byte[length];
+        random.nextBytes(bytes);
+        return bytes;
     }
 
     public static String calculateSecretContentFingerprint(SecretContent secretContent)
@@ -180,80 +248,6 @@ public class SecretsUtil {
             default ->
                 throw new IllegalArgumentException("Unsupported secret content type: " + secretContent.getType());
         }
-    }
-
-    /**
-     * Encodes the encrypted secret value into a string.
-     *
-     * <p>
-     * {@code v1|base64(encryptedSecret)|base64(salt)|count}
-     *
-     * @param encryptedSecret encrypted secret value to be encoded
-     * @param salt used salt
-     * @param count number of iterations
-     * @return encoded string
-     */
-    private static String encodeSecretStringV1(byte[] encryptedSecret, byte[] salt, int count) {
-        StringBuilder encoded = new StringBuilder();
-        encoded.append(SecretEncodingVersion.V1.getVersion());
-        encoded.append("|");
-        encoded.append(Base64.getEncoder().encodeToString(encryptedSecret));
-        encoded.append("|");
-        encoded.append(Base64.getEncoder().encodeToString(salt));
-        encoded.append("|");
-        encoded.append(count);
-
-        if (logger.isTraceEnabled()) {
-            logger.trace("Encoded data: " + encoded);
-        }
-
-        return encoded.toString();
-    }
-
-    private static byte[] decodeSaltFromSecretStringV1(String secret) {
-        if (isSecretStringV1(secret)) {
-            String[] parts = secret.split("\\|");
-            return Base64.getDecoder().decode(parts[2]);
-        } else {
-            throw new IllegalArgumentException("Secret string is not in the correct format");
-        }
-    }
-
-    private static int getIterationsFromSecretStringV1(String secret) {
-        if (isSecretStringV1(secret)) {
-            String[] parts = secret.split("\\|");
-            return Integer.parseInt(parts[3]);
-        } else {
-            throw new IllegalArgumentException("Secret string is not in the correct format");
-        }
-    }
-
-    private static byte[] decodeEncryptedSecretFromSecretStringV1(String secret) {
-        if (isSecretStringV1(secret)) {
-            String[] parts = secret.split("\\|");
-            return Base64.getDecoder().decode(parts[1]);
-        } else {
-            throw new IllegalArgumentException("Secret string is not in the correct format");
-        }
-    }
-
-    private static boolean isSecretStringV1(String secret) {
-        String[] parts = secret.split("\\|");
-        if (parts.length != 4) {
-            return false;
-        }
-        return parts[0].equals("v1");
-    }
-
-    /**
-     * Generate random salt for encryption
-     *
-     * @return salt
-     */
-    private static byte[] generateRandomSalt() {
-        byte[] bytes = new byte[32];
-        random.nextBytes(bytes);
-        return bytes;
     }
 
 }

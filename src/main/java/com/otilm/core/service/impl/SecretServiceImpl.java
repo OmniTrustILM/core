@@ -98,7 +98,6 @@ import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.RequestValidatorHelper;
 import com.otilm.core.util.SearchHelper;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -426,8 +425,7 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
             actionData = SecretActionData
                     .builder()
                     .encryptedContent(SecretsUtil
-                            .encryptAndEncodeSecretString(MAPPER.writeValueAsString(secretRequest.getSecret()),
-                                    SecretEncodingVersion.V1))
+                            .encryptAndEncodeSecretString(MAPPER.writeValueAsString(secretRequest.getSecret())))
                     .name(secretRequest.getName())
                     .attributes(secretRequest.getAttributes())
                     .build();
@@ -522,8 +520,7 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                             .builder()
                             .attributes(secretRequest.getAttributes())
                             .encryptedContent(SecretsUtil
-                                    .encryptAndEncodeSecretString(MAPPER.writeValueAsString(secretRequest.getSecret()),
-                                            SecretEncodingVersion.V1))
+                                    .encryptAndEncodeSecretString(MAPPER.writeValueAsString(secretRequest.getSecret())))
                             .originalState(secret.getState())
                             .build();
                 } catch (JsonProcessingException e) {
@@ -1194,9 +1191,8 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                 secretRequestDto.setName(secretActionData.name());
                 secretRequestDto
                         .setSecret(MAPPER
-                                .readValue(SecretsUtil
-                                        .decodeAndDecryptSecretString(secretActionData.encryptedContent(),
-                                                SecretEncodingVersion.V1),
+                                .readValue(
+                                        SecretsUtil.decodeAndDecryptSecretString(secretActionData.encryptedContent()),
                                         SecretContent.class));
                 secretRequestDto.setAttributes(secretActionData.attributes());
                 createSecretAction(actionMessage.getResourceUuid(), secretRequestDto, isApproved);
@@ -1205,9 +1201,8 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                 SecretUpdateRequestDto secretUpdateRequestDto = new SecretUpdateRequestDto();
                 secretUpdateRequestDto
                         .setSecret(MAPPER
-                                .readValue(SecretsUtil
-                                        .decodeAndDecryptSecretString(secretActionData.encryptedContent(),
-                                                SecretEncodingVersion.V1),
+                                .readValue(
+                                        SecretsUtil.decodeAndDecryptSecretString(secretActionData.encryptedContent()),
                                         SecretContent.class));
                 secretUpdateRequestDto.setAttributes(secretActionData.attributes());
                 updateSecretAction(actionMessage.getResourceUuid(), secretUpdateRequestDto, isApproved,
