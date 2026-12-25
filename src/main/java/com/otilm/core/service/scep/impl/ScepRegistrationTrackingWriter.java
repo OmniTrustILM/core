@@ -71,9 +71,9 @@ public class ScepRegistrationTrackingWriter {
         }
     }
 
-    /** Drops only the enrollment mapping created by the failed submission. */
-    public void discardUnpublishedEnrollment(UUID transactionUuid) {
-        scepTransactionRepository.deleteById(transactionUuid);
+    /** Preserves the mapping unless Core recorded a terminal issuance failure. */
+    public void discardFailedEnrollmentMapping(UUID transactionUuid) {
+        scepTransactionRepository.deleteFailedEnrollmentMapping(transactionUuid);
     }
 
     /** Drops a mapping staged for a completion that was then rejected before anything was published. */

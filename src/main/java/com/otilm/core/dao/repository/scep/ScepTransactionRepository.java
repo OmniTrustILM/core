@@ -30,6 +30,19 @@ public interface ScepTransactionRepository extends SecurityFilterRepository<Scep
 
     void deleteByTransactionIdAndScepProfileUuidAndRenewalIsNull(String transactionId, UUID scepProfileUuid);
 
+    /** Locks the certificate row used by the ISSUE action's claim before deleting its failed enrollment mapping. */
+    @Modifying
+    @Query(value = """
+            DELETE FROM {h-schema}scep_transaction AS mapping
+            WHERE mapping.uuid = :transactionUuid AND mapping.renewal IS NULL
+              AND EXISTS (
+                SELECT 1 FROM {h-schema}certificate AS bound
+                WHERE bound.uuid = mapping.certificate_uuid AND bound.state = 'FAILED'
+                FOR UPDATE
+              )
+            """, nativeQuery = true)
+    void deleteFailedEnrollmentMapping(@Param("transactionUuid") UUID transactionUuid);
+
     /**
      * Binds a renewal to its successor in the submission transaction. Flush first for the successor foreign key. The
      * unique constraint arbitrates concurrent submissions by the same signer. Other signers and legacy enrolments can

@@ -1508,6 +1508,85 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         verify(actionProducer, times(2)).produceMessage(any());
     }
 
+    @Test
+    void retainsEcEnrollment_whenFailureToQueueCouldNotBeRecorded() throws Exception {
+        // given
+        configureEcEnrollmentProfile(false);
+        String transactionId = ScepMessageTestData.TRANSACTION_ID;
+        String password = ScepMessageTestData.CHALLENGE_PASSWORD;
+        KeyPair keys = KeyPairGenerator.getInstance("EC").generateKeyPair();
+        X509Certificate signer = selfSignedEcCertificate(keys);
+        X509Certificate issued = PkiFixtures
+                .clientCertificateFor(PkiFixtures.rootCa("SCEP enrollment issuer"), keys,
+                        Instant.now().minus(1, ChronoUnit.DAYS), Instant.now().plus(30, ChronoUnit.DAYS),
+                        ScepMessageTestData.SUBJECT_DN);
+        V3ConnectorStubs.stubV3IssueSync(renewalAuthority, Base64.getEncoder().encodeToString(issued.getEncoded()));
+        long before = certificateRepository.count();
+        byte[] request = ecEnrollmentRequest(keys, signer, password, transactionId);
+        byte[] poll = ScepMessageTestData
+                .passwordEnvelopedMessageSignedBy(MessageType.CERT_POLL, ScepMessageTestData.certPollPayload(signer),
+                        signer, keys.getPrivate(), password, transactionId);
+
+        AtomicReference<UUID> publishedCertificate = new AtomicReference<>();
+        doAnswer(invocation -> {
+            ActionMessage action = invocation.getArgument(0);
+            publishedCertificate.set(action.getResourceUuid());
+            throw new IllegalStateException("broker acknowledgement lost");
+        }).when(actionProducer).produceMessage(any());
+        MethodInterceptor failFailureRecording = invocation -> {
+            if (invocation.getArguments()[0].equals(publishedCertificate.get())) {
+                throw new IllegalStateException("certificate lock unavailable during failure recording");
+            }
+            return invocation.proceed();
+        };
+        var advisor = new NameMatchMethodPointcutAdvisor(failFailureRecording);
+        advisor.setMappedName("findAndLockFreshByUuid");
+        Advised repositoryProxy = (Advised) certificateRepository;
+
+        // when
+        ResponseEntity<Object> submission;
+        repositoryProxy.addAdvisor(advisor);
+        try {
+            submission = postRenewalRequest(request);
+        } finally {
+            repositoryProxy.removeAdvisor(advisor);
+        }
+
+        // then
+        assertRenewalStatus(submission, PkiStatus.FAILURE);
+        ActionMessage action = publishedAction();
+        UUID certificateUuid = action.getResourceUuid();
+        assertThat(certificateRepository.findByUuid(certificateUuid))
+                .get()
+                .extracting(Certificate::getState)
+                .isEqualTo(CertificateState.REQUESTED);
+        ScepTransaction transaction = loadEnrollmentTransaction();
+        assertThat(transaction.getCertificateUuid()).isEqualTo(certificateUuid);
+        assertStoredDefaultChallenge(transaction);
+
+        // given
+        WireMockServer auth = AuthServiceWireMockStubs.startImpersonating(action.getUserUuid(), "scep-test-user");
+
+        // when
+        ResponseEntity<Object> retry;
+        try {
+            retry = postRenewalRequest(request);
+            actionsListener.processMessage(action);
+        } finally {
+            auth.stop();
+        }
+        ResponseEntity<Object> delivery = postRenewalRequest(poll);
+
+        // then
+        assertRenewalStatus(retry, PkiStatus.PENDING);
+        assertRenewalStatus(delivery, PkiStatus.SUCCESS);
+        assertThat(ScepMessageTestData.passwordEnvelopedReplyCertificates((byte[]) delivery.getBody(), password))
+                .containsExactly(new JcaX509CertificateHolder(issued));
+        assertThat(loadEnrollmentTransaction().getUuid()).isEqualTo(transaction.getUuid());
+        assertThat(certificateRepository.count()).isEqualTo(before + 1);
+        verify(actionProducer).produceMessage(any());
+    }
+
     @ParameterizedTest
     @CsvSource({"RENEWAL_REQ, rotated-profile-password", "PKCS_REQ,"})
     void deliversEcRekeyToTheOriginalSigner_whenTheSharedPasswordChanges(MessageType wireType,

@@ -1064,8 +1064,8 @@ public class ScepServiceImpl implements ScepExternalService {
             if (transactionUuid == null) {
                 throw e;
             }
-            // If the action picks up the certificate, Core treats the publish as successful.
-            scepRegistrationTrackingWriter.discardUnpublishedEnrollment(transactionUuid);
+            // The publish may have reached the broker even if Core could not record the failure.
+            scepRegistrationTrackingWriter.discardFailedEnrollmentMapping(transactionUuid);
             logger
                     .warn("Unable to queue SCEP enrollment for transactionId={} ({})", scepRequest.getTransactionId(),
                             e.getClass().getSimpleName());
