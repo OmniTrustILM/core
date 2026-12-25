@@ -1,3 +1,4 @@
+com.otilm.core.service.scep.impl.ScepRegistrationTrackingWriter.discardFailedEnrollmentMapping(java.util.UUID) has propagation REQUIRES_NEW where its role requires REQUIRED
 com.otilm.core.service.scep.impl.ScepRegistrationTrackingWriter.discardPollMapping(java.lang.String, java.util.UUID) has propagation REQUIRES_NEW where its role requires REQUIRED
 com.otilm.core.service.scep.impl.ScepRegistrationTrackingWriter.recordPollMapping(java.lang.String, java.util.UUID, java.util.UUID, java.lang.String) has propagation REQUIRES_NEW where its role requires REQUIRED
 com.otilm.core.service.writer.CertificatePendingIssueClaimWriter.clear(java.util.UUID) has propagation REQUIRES_NEW where its role requires REQUIRED

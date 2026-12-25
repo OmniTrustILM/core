@@ -1065,7 +1065,13 @@ public class ScepServiceImpl implements ScepExternalService {
                 throw e;
             }
             // The publish may have reached the broker even if Core could not record the failure.
-            scepRegistrationTrackingWriter.discardFailedEnrollmentMapping(transactionUuid);
+            try {
+                scepRegistrationTrackingWriter.discardFailedEnrollmentMapping(transactionUuid);
+            } catch (RuntimeException cleanupFailure) {
+                logger
+                        .warn("Unable to discard failed SCEP enrollment mapping {} ({})", transactionUuid,
+                                cleanupFailure.getClass().getSimpleName());
+            }
             logger
                     .warn("Unable to queue SCEP enrollment for transactionId={} ({})", scepRequest.getTransactionId(),
                             e.getClass().getSimpleName());

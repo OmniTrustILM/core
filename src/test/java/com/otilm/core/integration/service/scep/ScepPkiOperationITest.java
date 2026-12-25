@@ -1509,6 +1509,48 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     }
 
     @Test
+    void returnsScepFailure_whenFailedEnrollmentMappingCleanupThrows() throws Exception {
+        // given
+        configureEcEnrollmentProfile(false);
+        String transactionId = ScepMessageTestData.TRANSACTION_ID;
+        KeyPair keys = KeyPairGenerator.getInstance("EC").generateKeyPair();
+        byte[] request = ecEnrollmentRequest(keys, selfSignedEcCertificate(keys),
+                ScepMessageTestData.CHALLENGE_PASSWORD, transactionId);
+        doThrow(new IllegalStateException("broker unavailable")).when(actionProducer).produceMessage(any());
+        AtomicReference<UUID> cleanupAttempt = new AtomicReference<>();
+        MethodInterceptor failCleanup = invocation -> {
+            cleanupAttempt.set((UUID) invocation.getArguments()[0]);
+            jdbcTemplate.execute("SELECT 1 / 0");
+            return invocation.proceed();
+        };
+        var advisor = new NameMatchMethodPointcutAdvisor(failCleanup);
+        advisor.setMappedName("deleteFailedEnrollmentMapping");
+        Advised repositoryProxy = (Advised) scepTransactionRepository;
+
+        // when
+        ResponseEntity<Object> submission;
+        repositoryProxy.addAdvisor(0, advisor);
+        try {
+            submission = postRenewalRequest(request);
+        } finally {
+            repositoryProxy.removeAdvisor(advisor);
+        }
+
+        // then
+        assertScepFormatted(submission);
+        ScepMessageTestData.assertCertRep((byte[]) submission.getBody(), transactionId, PkiStatus.FAILURE);
+        assertThat(attribute(submission, ScepConstants.id_failInfo))
+                .isEqualTo(String.valueOf(FailInfo.BAD_REQUEST.getValue()));
+        assertThat(attribute(submission, ScepConstants.id_scep_failInfoText)).isEqualTo("Unable to issue certificate");
+        ScepTransaction retained = loadEnrollmentTransaction();
+        assertThat(cleanupAttempt).hasValue(retained.getUuid());
+        assertThat(certificateRepository.findByUuid(retained.getCertificateUuid()))
+                .get()
+                .extracting(Certificate::getState)
+                .isEqualTo(CertificateState.FAILED);
+    }
+
+    @Test
     void retainsEcEnrollment_whenFailureToQueueCouldNotBeRecorded() throws Exception {
         // given
         configureEcEnrollmentProfile(false);

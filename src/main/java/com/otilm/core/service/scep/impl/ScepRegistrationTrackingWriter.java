@@ -71,7 +71,8 @@ public class ScepRegistrationTrackingWriter {
         }
     }
 
-    /** Preserves the mapping unless Core recorded a terminal issuance failure. */
+    /** Removes the mapping only after a terminal issuance failure, independently of the PKI operation transaction. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void discardFailedEnrollmentMapping(UUID transactionUuid) {
         scepTransactionRepository.deleteFailedEnrollmentMapping(transactionUuid);
     }
