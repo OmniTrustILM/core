@@ -68,6 +68,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.belongToAnyOf;
@@ -310,7 +311,7 @@ public class TransactionalBoundaryArchTest {
     // ---- Rule H: only writers and stores write through a repository or an EntityManager ----
     // Calls to @Modifying methods belong to Rule C.
 
-    private static final Pattern REPOSITORY_WRITE = Pattern.compile("(save|update|delete|remove|flush).*");
+    private static final Pattern REPOSITORY_WRITE = Pattern.compile("(save|update|bulkUpdate|delete|remove|flush).*");
 
     private static final Set<String> ENTITY_MANAGER_WRITES = Set.of("persist", "merge", "remove", "flush");
 
@@ -821,6 +822,8 @@ public class TransactionalBoundaryArchTest {
     interface AWrittenRepository extends JpaRepository<Secret, UUID>, JpaSpecificationExecutor<Secret> {
 
         void removeByName(String name);
+
+        void bulkUpdateNames(String name);
     }
 
     @Service
@@ -836,8 +839,9 @@ public class TransactionalBoundaryArchTest {
             repository.deleteAll();
             repository.deleteAll(List.of(secret));
             repository.update((root, update, builder) -> null);
-            Function<DeleteSpecification<Secret>, Long> bulkDelete = repository::delete;
+            Optional.<DeleteSpecification<Secret>>of((root, delete, builder) -> null).ifPresent(repository::delete);
             repository.removeByName("a name");
+            repository.bulkUpdateNames("a name");
             modifying.purge();
             Optional.of(secret).ifPresent(entityManager::persist);
             entityManager.merge(secret);
@@ -845,10 +849,10 @@ public class TransactionalBoundaryArchTest {
             entityManager.createQuery("DELETE FROM Secret").executeUpdate();
         }
 
-        Runnable flushLater() {
-            return new Runnable() {
+        TransactionSynchronization flushBeforeCommit() {
+            return new TransactionSynchronization() {
                 @Override
-                public void run() {
+                public void beforeCommit(boolean readOnly) {
                     entityManager.flush();
                 }
             };
@@ -859,10 +863,10 @@ public class TransactionalBoundaryArchTest {
     abstract static class WriterWriting {
         AWrittenRepository repository;
 
-        Runnable flushLater() {
-            return new Runnable() {
+        TransactionSynchronization flushBeforeCommit() {
+            return new TransactionSynchronization() {
                 @Override
-                public void run() {
+                public void beforeCommit(boolean readOnly) {
                     repository.flush();
                 }
             };
@@ -890,6 +894,15 @@ public class TransactionalBoundaryArchTest {
         public abstract void check(ComplianceSubject entityInterface);
 
         abstract void internalStep(Secret secret);
+    }
+
+    interface ASecretSource {
+
+        Secret load(UUID uuid);
+    }
+
+    @Writer
+    abstract static class WriterInheritingAnEntityMethod implements ASecretSource {
     }
 
     @Writer
@@ -987,6 +1000,7 @@ public class TransactionalBoundaryArchTest {
                                                 " writes through AWrittenRepository.update(UpdateSpecification)",
                                                 " writes through JpaSpecificationExecutor.delete(DeleteSpecification)",
                                                 " writes through AWrittenRepository.removeByName(String)",
+                                                " writes through AWrittenRepository.bulkUpdateNames(String)",
                                                 " writes through EntityManager.persist(Object)",
                                                 " writes through EntityManager.merge(Object)",
                                                 " writes through EntityManager.remove(Object)",
@@ -997,6 +1011,8 @@ public class TransactionalBoundaryArchTest {
                                 List
                                         .of(".create takes Secret", ".create returns Secret", ".update takes Secret",
                                                 ".audit takes Audited", ".check takes ComplianceSubject")),
+                        arguments(named("an entity in a method a writer inherits", WRITER_SIGNATURES),
+                                WriterInheritingAnEntityMethod.class, List.of(".load returns Secret")),
                         arguments(named("a listener without a fallback", LISTENER_FALLBACK),
                                 ListenerWithoutFallback.class,
                                 List.of(".on drops its event when no transaction is active")),
@@ -1084,7 +1100,7 @@ public class TransactionalBoundaryArchTest {
 
     private static Stream<String> entitiesInSignaturesOf(JavaClass writer) {
         return writer
-                .getMethods()
+                .getAllMethods()
                 .stream()
                 .filter(method -> method.getModifiers().contains(JavaModifier.PUBLIC))
                 .flatMap(method -> Stream
@@ -1093,9 +1109,9 @@ public class TransactionalBoundaryArchTest {
                                 .stream()
                                 .map(JavaParameter::getType)
                                 .flatMap(TransactionalBoundaryArchTest::entitiesIn)
-                                .map(entity -> nameOf(method) + " takes " + entity.getSimpleName()),
+                                .map(entity -> nameOf(writer, method) + " takes " + entity.getSimpleName()),
                                 entitiesIn(method.getReturnType())
-                                        .map(entity -> nameOf(method) + " returns " + entity.getSimpleName())));
+                                        .map(entity -> nameOf(writer, method) + " returns " + entity.getSimpleName())));
     }
 
     private static Stream<String> listenersWithoutFallbackOf(JavaClass javaClass) {
@@ -1150,7 +1166,11 @@ public class TransactionalBoundaryArchTest {
     }
 
     private static String nameOf(JavaMethod method) {
-        return method.getOwner().getName() + "." + method.getName();
+        return nameOf(method.getOwner(), method);
+    }
+
+    private static String nameOf(JavaClass bean, JavaMethod method) {
+        return bean.getName() + "." + method.getName();
     }
 
     /** The parameter types tell {@code deleteAll(entities)} from {@code deleteAll()}, which empties the table. */
