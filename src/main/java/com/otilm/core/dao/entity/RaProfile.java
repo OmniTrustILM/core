@@ -33,6 +33,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 import java.io.Serializable;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -346,7 +347,7 @@ public class RaProfile extends UniquelyIdentifiedAndAudited
             authorityInstanceReference = null;
             authorityInstanceReferenceUuid = authorityUuid;
             authorityBindingRevision = UUID.randomUUID();
-            authorityBoundSince = authorityUuid == null ? null : OffsetDateTime.now();
+            authorityBoundSince = authorityUuid == null ? null : OffsetDateTime.now(ZoneOffset.UTC);
         }
     }
 
