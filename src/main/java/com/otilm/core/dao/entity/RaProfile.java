@@ -81,7 +81,11 @@ public class RaProfile extends UniquelyIdentifiedAndAudited
     private UUID authorityInstanceReferenceUuid;
 
     @Setter(AccessLevel.NONE)
-    @Column(name = "authority_bound_since", insertable = false, updatable = false, columnDefinition = "timestamp")
+    @Column(name = "authority_binding_revision")
+    private UUID authorityBindingRevision;
+
+    @Setter(AccessLevel.NONE)
+    @Column(name = "authority_bound_since", columnDefinition = "timestamp")
     private OffsetDateTime authorityBoundSince;
 
     @Column(name = "enabled")
@@ -331,17 +335,18 @@ public class RaProfile extends UniquelyIdentifiedAndAudited
         return new NameAndUuidDto(uuid.toString(), name);
     }
 
-    /** Falls back to the last edit when the start of the authority binding is unknown. */
-    public OffsetDateTime getAuthorityBoundSince() {
-        return authorityBoundSince != null ? authorityBoundSince : getUpdated();
+    public void setAuthorityInstanceReference(AuthorityInstanceReference authorityInstanceReference) {
+        setAuthorityInstanceReferenceUuid(
+                authorityInstanceReference == null ? null : authorityInstanceReference.getUuid());
+        this.authorityInstanceReference = authorityInstanceReference;
     }
 
-    public void setAuthorityInstanceReference(AuthorityInstanceReference authorityInstanceReference) {
-        this.authorityInstanceReference = authorityInstanceReference;
-        if (authorityInstanceReference != null) {
-            this.authorityInstanceReferenceUuid = authorityInstanceReference.getUuid();
-        } else {
-            this.authorityInstanceReferenceUuid = null;
+    public void setAuthorityInstanceReferenceUuid(UUID authorityUuid) {
+        if (!Objects.equals(authorityInstanceReferenceUuid, authorityUuid)) {
+            authorityInstanceReference = null;
+            authorityInstanceReferenceUuid = authorityUuid;
+            authorityBindingRevision = UUID.randomUUID();
+            authorityBoundSince = authorityUuid == null ? null : OffsetDateTime.now();
         }
     }
 

@@ -13,7 +13,6 @@ com/otilm/core/integration/migration/DiscoveryResourcesRequiredMigrationITest.ja
 com/otilm/core/integration/migration/EstProfileMigrationITest.java
 com/otilm/core/integration/migration/LogRecordsRefactorITest.java
 com/otilm/core/integration/migration/NotificationSettingsToEventSettingsITest.java
-com/otilm/core/integration/migration/RaProfileAuthorityBindingMigrationITest.java
 com/otilm/core/integration/migration/RepairDateAttributeContentMigrationITest.java
 com/otilm/core/integration/migration/ScheduledJobUniqueNameMigrationITest.java
 com/otilm/core/integration/migration/ScepRenewalTransactionScopeMigrationITest.java

@@ -66,6 +66,9 @@ public class CertificateProtocolAssociation extends UniquelyIdentified implement
     @Column(name = "scep_renewal_authority_uuid")
     private UUID scepRenewalAuthorityUuid;
 
+    @Column(name = "scep_renewal_authority_revision")
+    private UUID scepRenewalAuthorityRevision;
+
     @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinFormula("CASE WHEN protocol = 'ACME' AND EXISTS (SELECT 1 FROM {h-schema}acme_profile p"
@@ -96,6 +99,11 @@ public class CertificateProtocolAssociation extends UniquelyIdentified implement
             foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
     @SQLRestriction("protocol = 'ACME'")
     private AcmeAccount acmeAccount;
+
+    public boolean hasScepRenewalRoute() {
+        return scepRenewalRaProfileUuid != null || scepRenewalAuthorityUuid != null
+                || scepRenewalAuthorityRevision != null;
+    }
 
     public void setCertificate(Certificate certificate) {
         this.certificate = certificate;

@@ -219,6 +219,7 @@ import static com.otilm.core.certificate.request.NonCompliantCertificateRequestE
 @Transactional(rollbackFor = Exception.class)
 public class ClientOperationServiceImpl implements ClientOperationExternalService, ClientOperationInternalService {
     private static final String RA_PROFILE_UUID = "raProfileUuid";
+    private static final String RENEW_OPERATION_NAME = "renew";
     private static final String REKEY_OPERATION_NAME = "rekey";
     private static final String REQUIRED_APPROVAL_UNAVAILABLE = "The RA profile has no approval policy that holds this request for manual approval.";
     private static final Logger logger = LoggerFactory.getLogger(ClientOperationServiceImpl.class);
@@ -2265,7 +2266,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private void replaceRenewedInLocations(Certificate oldCertificate, Certificate certificate)
             throws CertificateOperationException {
         try {
-            replaceInLocations(oldCertificate, certificate, "renew");
+            replaceInLocations(oldCertificate, certificate, RENEW_OPERATION_NAME);
         } catch (CertificateOperationException e) {
             locationReplacementFailureRecorder
                     .recordFailure(oldCertificate.getUuid(), certificate.getUuid(), e.getMessage());
@@ -3264,23 +3265,16 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         CertificateProtocolAssociation association = certificateProtocolAssociationRepository
                 .findByCertificateUuid(successor.getUuid())
                 .orElse(null);
-        if (association == null) {
+        if (association == null || !association.hasScepRenewalRoute()) {
             return authority;
         }
         UUID boundRaProfile = association.getScepRenewalRaProfileUuid();
         UUID boundAuthority = association.getScepRenewalAuthorityUuid();
-        if (boundRaProfile == null && boundAuthority == null) {
-            return authority;
-        }
-        // Submission rechecked the authorized binding while storing the successor. A later rebind, even back to
-        // the same authority, starts a binding newer than the stored successor.
         if (!raProfile.getUuid().equals(boundRaProfile) || authority == null
-                || !authority.getUuid().equals(boundAuthority) || successor.getCreated() == null
-                || raProfileRepository
-                        .findAuthorityBinding(boundRaProfile, boundAuthority)
-                        .map(RaProfileRepository.AuthorityBindingView::effectiveBoundSince)
-                        .filter(boundSince -> boundSince.isBefore(successor.getCreated()))
-                        .isEmpty()) {
+                || !authority.getUuid().equals(boundAuthority)
+                || !raProfileRepository
+                        .hasAuthorityBinding(boundRaProfile, boundAuthority,
+                                association.getScepRenewalAuthorityRevision())) {
             throw new CertificateOperationException("The SCEP renewal authority binding changed before submission.");
         }
         return authority;
@@ -3293,7 +3287,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!isApproved) {
             certificateService.checkRenewPermissions();
         }
-        if (!claimSuccessor(certificateUuid, CertificateEvent.RENEW, "renew")) {
+        if (!claimSuccessor(certificateUuid, CertificateEvent.RENEW, RENEW_OPERATION_NAME)) {
             return;
         }
         Certificate certificate = certificateRepository

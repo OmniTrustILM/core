@@ -3045,6 +3045,7 @@ public class CertificateServiceImpl
         protocolAssociation.setAdditionalProtocolUuid(protocolInfo.getAdditionalProtocolUuid());
         if (successorAuthorityUuid != null && protocolInfo.getProtocol() == CertificateProtocol.SCEP) {
             protocolAssociation.setScepRenewalAuthorityUuid(successorAuthorityUuid);
+            protocolAssociation.setScepRenewalAuthorityRevision(protocolInfo.getScepRenewalAuthorityRevision());
             protocolAssociation.setScepRenewalRaProfileUuid(certificate.getRaProfileUuid());
         }
         certificateProtocolAssociationRepository.save(protocolAssociation);

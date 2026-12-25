@@ -19,10 +19,12 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.enums.CertificateProtocol;
+import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.scep.FailInfo;
 import com.otilm.api.model.core.scep.MessageType;
 import com.otilm.api.model.core.scep.PkiStatus;
+import com.otilm.api.model.core.v2.ClientCertificateRequestDto;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.X509CertificateTypeHandler;
 import com.otilm.core.dao.entity.Approval;
@@ -90,8 +92,7 @@ import java.security.PrivateKey;
 import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Date;
@@ -388,6 +389,33 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         });
     }
 
+    @Test
+    void renews_whenCoreIssuedThePredecessorWithoutScepAttribution() throws Exception {
+        // given
+        RenewalClient fixture = seedRenewalClient();
+        KeyPair keys = rsaKeyPair();
+        byte[] csr = ScepMessageTestData.renewalCsr(keys, null);
+        var directRequest = new ClientCertificateRequestDto();
+        directRequest.setFormat(CertificateRequestFormat.PKCS10);
+        directRequest.setRequest(Base64.getEncoder().encodeToString(csr));
+        directRequest.setRaProfileUuid(raProfile.getUuid());
+        UUID predecessorUuid = UUID
+                .fromString(clientOperationServiceImpl.submitCertificateRequest(directRequest, null).getUuid());
+        Instant now = Instant.now();
+        X509Certificate signer = PkiFixtures
+                .clientCertificateFor(fixture.issuer(), keys, now.minus(30, ChronoUnit.DAYS),
+                        now.plus(10, ChronoUnit.DAYS), ScepMessageTestData.SUBJECT_DN);
+        Certificate predecessor = completeIssuance(predecessorUuid, signer);
+        var client = new RenewalClient(predecessor, signer, keys, fixture.issuer());
+        assertThat(protocolAssociations.findByCertificateUuid(predecessorUuid)).isEmpty();
+
+        // when
+        assertRenewalStatus(renewalMessage(client, MessageType.RENEWAL_REQ, csr), PkiStatus.PENDING);
+
+        // then
+        assertThat(publishedAction().getResourceUuid()).isEqualTo(trackedSuccessor(client));
+    }
+
     @ParameterizedTest
     @EnumSource(value = CertificateProtocol.class, names = {"SCEP", "CMP"})
     void preservesTheRenewalRoute_whenAttributingTheSuccessorAgain(CertificateProtocol protocol) throws Exception {
@@ -410,6 +438,8 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
             assertThat(association.getScepRenewalRaProfileUuid()).isEqualTo(raProfile.getUuid());
             assertThat(association.getScepRenewalAuthorityUuid())
                     .isEqualTo(raProfile.getAuthorityInstanceReferenceUuid());
+            assertThat(association.getScepRenewalAuthorityRevision())
+                    .isEqualTo(raProfile.getAuthorityBindingRevision());
         });
     }
 
@@ -418,13 +448,17 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     void renews_whenTheSameRaProfileIsEdited(MessageType wireType) throws Exception {
         // given
         RenewalClient client = seedRenewalClient();
-        UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
-        storeAuthorityBinding(authorityUuid, raProfile.getUpdated());
-        raProfile.setDescription("Edited after the original request");
-        RaProfile edited = raProfileRepository.saveAndFlush(raProfile);
+        // This is the initial legacy generation with the migration's saved audit cutoff.
+        jdbcTemplate
+                .update("UPDATE ra_profile SET authority_binding_revision = NULL, authority_bound_since = i_upd WHERE uuid = ?",
+                        raProfile.getUuid());
+        LocalDateTime boundSince = authorityBindingDate();
+        RaProfile editable = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
+        editable.setDescription("Edited after the original request");
+        RaProfile edited = raProfileRepository.saveAndFlush(editable);
         assertThat(edited.getUpdated()).isAfter(client.predecessor().getCreated());
-        assertThat(raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow().getAuthorityBoundSince())
-                .isBefore(client.predecessor().getCreated());
+        assertThat(edited.getAuthorityBindingRevision()).isNull();
+        assertThat(authorityBindingDate()).isEqualTo(boundSince);
         byte[] request = renewalMessage(client, wireType, ScepMessageTestData.renewalCsr(client.keyPair(), null));
 
         // when
@@ -442,9 +476,8 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         WireMockResponseGate gate = new WireMockResponseGate();
         RenewalClient client = seedRenewalClient(gate);
         UUID originalAuthority = raProfile.getAuthorityInstanceReferenceUuid();
-        storeAuthorityBinding(originalAuthority, raProfile.getUpdated());
         UUID alternateAuthority = authorityInstanceReferenceRepository.save(new AuthorityInstanceReference()).getUuid();
-        OffsetDateTime rebound = client.predecessor().getCreated().plusSeconds(1);
+        LocalDateTime boundSince = authorityBindingDate();
         long certificates = certificateRepository.count();
         byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
                 ScepMessageTestData.renewalCsr(client.keyPair(), null));
@@ -456,8 +489,9 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
             var renewal = threads.submit(renewalRequestOnAnotherThread(new CountDownLatch(0), request));
             try {
                 gate.awaitHeld();
-                storeAuthorityBinding(alternateAuthority, rebound);
-                storeAuthorityBinding(originalAuthority, rebound.plusSeconds(1));
+                rebindAuthority(alternateAuthority);
+                rebindAuthority(originalAuthority);
+                restoreAuthorityBindingDate(boundSince);
             } finally {
                 release.countDown();
             }
@@ -580,14 +614,12 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
                     .getAuthorityInstanceReferenceUuid();
             V3ConnectorStubs.stubV3RenewAsync(renewalAuthority);
             V3ConnectorStubs.stubV3RenewAsync(alternate);
-            OffsetDateTime movedAt = certificateRepository
-                    .findByUuid(successor)
-                    .orElseThrow()
-                    .getCreated()
-                    .plusSeconds(1);
-            storeAuthorityBinding(alternateAuthority, movedAt);
+            LocalDateTime boundSince = authorityBindingDate();
+            rebindAuthority(alternateAuthority);
             if (movesBack) {
-                storeAuthorityBinding(originalAuthority, movedAt.plusSeconds(1));
+                rebindAuthority(originalAuthority);
+                // The worker must reject a new revision even when the binding date has not advanced.
+                restoreAuthorityBindingDate(boundSince);
             }
             if (profileDeleted) {
                 // The production SCEP profile FK removes these mappings on deletion.
@@ -888,7 +920,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         X509Certificate issued = PkiFixtures
                 .clientCertificateFor(client.issuer(), client.keyPair(), Instant.now().minus(1, ChronoUnit.DAYS),
                         Instant.now().plus(30, ChronoUnit.DAYS), ScepMessageTestData.SUBJECT_DN);
-        issueRenewalSuccessor(successor, issued);
+        completeIssuance(successor, issued);
         scepProfile.setIncludeCaCertificate(false);
         scepProfileRepository.save(scepProfile);
 
@@ -980,10 +1012,17 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         assertThat(publishedAction().getResourceUuid()).isEqualTo(successor);
     }
 
-    @Test
-    void keepsSeparateResults_whenSuccessiveSameKeyRenewalsReuseTheTransactionId() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void keepsSeparateResults_whenSuccessiveSameKeyRenewalsReuseTheTransactionId(boolean legacyBinding)
+            throws Exception {
         // given
         RenewalClient enrolled = seedRenewalClient();
+        if (legacyBinding) {
+            jdbcTemplate
+                    .update("UPDATE ra_profile SET authority_binding_revision = NULL, authority_bound_since = NULL WHERE uuid = ?",
+                            raProfile.getUuid());
+        }
         scepProfile.setIncludeCaCertificate(false);
         scepProfileRepository.save(scepProfile);
         byte[] csr = ScepMessageTestData.renewalCsr(enrolled.keyPair(), null);
@@ -994,7 +1033,16 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         X509Certificate nextSigner = PkiFixtures
                 .clientCertificateFor(enrolled.issuer(), enrolled.keyPair(), now.minus(30, ChronoUnit.DAYS),
                         now.plus(10, ChronoUnit.DAYS), ScepMessageTestData.SUBJECT_DN);
-        Certificate issued = issueRenewalSuccessor(firstSuccessor, nextSigner);
+        Certificate issued = completeIssuance(firstSuccessor, nextSigner);
+        RaProfile editable = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
+        editable.setDescription("Edited after the successor was issued");
+        raProfileRepository.saveAndFlush(editable);
+        if (legacyBinding) {
+            assertThat(raProfileRepository
+                    .wasAuthorityBoundBeforeCertificate(raProfile.getUuid(),
+                            raProfile.getAuthorityInstanceReferenceUuid(), issued.getUuid()))
+                    .isFalse();
+        }
         RenewalClient renewed = new RenewalClient(issued, nextSigner, enrolled.keyPair(), enrolled.issuer());
         byte[] secondRequest = renewalMessage(renewed, MessageType.RENEWAL_REQ, csr);
         byte[] firstPoll = renewalMessage(enrolled, MessageType.CERT_POLL, renewalPollData(enrolled));
@@ -1528,11 +1576,23 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
                         .map(action -> Arguments.of(wireType, action)));
     }
 
-    private void storeAuthorityBinding(UUID authorityUuid, OffsetDateTime binding) {
-        // Hibernate generates the audit columns with time zones. Keep the same instant in the plain binding column.
+    private void rebindAuthority(UUID authorityUuid) {
+        var profile = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
+        profile
+                .setAuthorityInstanceReference(
+                        authorityInstanceReferenceRepository.findByUuid(authorityUuid).orElseThrow());
+        raProfileRepository.saveAndFlush(profile);
+    }
+
+    private LocalDateTime authorityBindingDate() {
+        return jdbcTemplate
+                .queryForObject("SELECT authority_bound_since FROM ra_profile WHERE uuid = ?", LocalDateTime.class,
+                        raProfile.getUuid());
+    }
+
+    private void restoreAuthorityBindingDate(LocalDateTime boundSince) {
         jdbcTemplate
-                .update("UPDATE ra_profile SET authority_instance_ref_uuid = ?, authority_bound_since = ? WHERE uuid = ?",
-                        authorityUuid, binding.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime(),
+                .update("UPDATE ra_profile SET authority_bound_since = ? WHERE uuid = ?", boundSince,
                         raProfile.getUuid());
     }
 
@@ -1602,7 +1662,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
                 .getCertificateUuid();
     }
 
-    private Certificate issueRenewalSuccessor(UUID successor, X509Certificate issued) throws Exception {
+    private Certificate completeIssuance(UUID successor, X509Certificate issued) throws Exception {
         Certificate requested = certificateRepository.findByUuid(successor).orElseThrow();
         requested.setState(CertificateState.PENDING_ISSUE);
         certificateRepository.save(requested);

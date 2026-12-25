@@ -91,7 +91,6 @@ import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.spec.InvalidKeySpecException;
 import java.text.SimpleDateFormat;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -100,6 +99,7 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
@@ -725,16 +725,13 @@ public class ScepServiceImpl implements ScepExternalService {
                             registrationMode() && !supportsKeyTransport(request.getSignerCertificate()));
             UUID raProfileUuid = raProfile.getUuid();
             UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
-            OffsetDateTime authorityBoundSince = raProfile.getAuthorityBoundSince();
+            UUID authorityRevision = raProfile.getAuthorityBindingRevision();
+            protocol.setScepRenewalAuthorityRevision(authorityRevision);
             // The mapping commits with the successor, before Core publishes its action. A competing transaction
             // cannot store a second successor, and a compliance refusal can still be polled.
             protocol.setOnStored(successorUuid -> {
                 // Core already holds the RA profile lock. A move away and back can leave the same authority UUID.
-                if (raProfileRepository
-                        .findAuthorityBinding(raProfileUuid, authorityUuid)
-                        .map(RaProfileRepository.AuthorityBindingView::effectiveBoundSince)
-                        .filter(authorityBoundSince::isEqual)
-                        .isEmpty()) {
+                if (!raProfileRepository.hasAuthorityBinding(raProfileUuid, authorityUuid, authorityRevision)) {
                     throw new ValidationException("The SCEP renewal authority binding changed during submission.");
                 }
                 scepRegistrationTrackingWriter
@@ -1562,13 +1559,24 @@ public class ScepServiceImpl implements ScepExternalService {
     }
 
     private boolean wasIssuedForRoute(Certificate certificate) {
-        // The completion history identifies the RA profile by name. Its current authority must already have been
-        // bound before this certificate was created, because the history does not identify the issuing authority.
-        OffsetDateTime authorityBoundSince = raProfile.getAuthorityBoundSince();
-        return raProfile.getUuid().equals(certificate.getRaProfileUuid())
-                && raProfile.getAuthorityInstanceReferenceUuid() != null && authorityBoundSince != null
-                && certificate.getCreated() != null && authorityBoundSince.isBefore(certificate.getCreated())
+        UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
+        return raProfile.getUuid().equals(certificate.getRaProfileUuid()) && authorityUuid != null
+                && hasAuthorityProvenance(certificate, authorityUuid)
                 && certificateEventHistoryService.hasCompletedIssuance(certificate.getUuid(), raProfile.getName());
+    }
+
+    private boolean hasAuthorityProvenance(Certificate certificate, UUID authorityUuid) {
+        var association = certificate.getProtocolAssociation();
+        if (association != null && association.hasScepRenewalRoute()) {
+            return raProfile.getUuid().equals(association.getScepRenewalRaProfileUuid())
+                    && authorityUuid.equals(association.getScepRenewalAuthorityUuid())
+                    && Objects
+                            .equals(raProfile.getAuthorityBindingRevision(),
+                                    association.getScepRenewalAuthorityRevision());
+        }
+        // Older issuance history names the RA profile. The binding must predate the inventory record.
+        return raProfileRepository
+                .wasAuthorityBoundBeforeCertificate(raProfile.getUuid(), authorityUuid, certificate.getUuid());
     }
 
     private Certificate unverifiedRenewal(ScepRequest request) throws ScepException {

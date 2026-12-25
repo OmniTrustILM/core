@@ -14,6 +14,9 @@ public class CertificateProtocolInfo {
     private UUID protocolProfileUuid;
     private UUID additionalProtocolUuid;
 
+    /** The RA authority revision verified by the SCEP successor request. Null for the initial legacy binding. */
+    private UUID scepRenewalAuthorityRevision;
+
     /** A SCEP replacement needs a holding Core approval policy before issuance. */
     private boolean manualApprovalRequired;
 

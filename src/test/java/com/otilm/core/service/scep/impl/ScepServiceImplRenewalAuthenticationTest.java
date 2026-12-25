@@ -13,6 +13,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.scep.ScepProfile;
+import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.scep.message.ScepRequest;
@@ -85,6 +86,7 @@ class ScepServiceImplRenewalAuthenticationTest {
     private ScepServiceImpl service;
     private ScepProfile profile;
     private RaProfile raProfile;
+    private RaProfileRepository raProfileRepository;
     private CertificateEventHistoryInternalService certificateHistory;
     private CertificateInternalService certificateService;
     private KeyPair clientKeyPair;
@@ -100,7 +102,10 @@ class ScepServiceImplRenewalAuthenticationTest {
         raProfile.setUuid(RA_PROFILE_UUID);
         raProfile.setName(RA_PROFILE_NAME);
         raProfile.setAuthorityInstanceReferenceUuid(UUID.randomUUID());
-        raProfile.setUpdated(PROFILE_UPDATED_AT);
+        raProfileRepository = mock(RaProfileRepository.class);
+        service.setRaProfileRepository(raProfileRepository);
+        when(raProfileRepository.wasAuthorityBoundBeforeCertificate(eq(RA_PROFILE_UUID), any(), any()))
+                .thenReturn(true);
         certificateHistory = mock(CertificateEventHistoryInternalService.class);
         service.setCertificateEventHistoryService(certificateHistory);
         when(certificateHistory.hasCompletedIssuance(any(), eq(RA_PROFILE_NAME))).thenReturn(true);
@@ -201,7 +206,10 @@ class ScepServiceImplRenewalAuthenticationTest {
         Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
         raProfile.setAuthorityInstanceReferenceUuid(UUID.randomUUID());
-        ReflectionTestUtils.setField(raProfile, "authorityBoundSince", issued.getCreated().plusSeconds(1));
+        when(raProfileRepository
+                .wasAuthorityBoundBeforeCertificate(RA_PROFILE_UUID, raProfile.getAuthorityInstanceReferenceUuid(),
+                        issued.getUuid()))
+                .thenReturn(false);
         ScepRequest request = renewalRequest(SUBJECT_DN, true);
         when(request.getMessageType()).thenReturn(MessageType.RENEWAL_REQ);
 

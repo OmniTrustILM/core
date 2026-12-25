@@ -3,7 +3,6 @@ package com.otilm.core.dao.repository;
 import com.otilm.core.dao.entity.RaProfile;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,24 +37,22 @@ public interface RaProfileRepository extends SecurityFilterRepository<RaProfile,
     Optional<RaProfile> findEnabledUnderAuthorityForShareNoWait(@Param("uuid") UUID uuid,
             @Param("authorityUuid") UUID authorityUuid);
 
-    interface AuthorityBindingView {
-        OffsetDateTime getAuthorityBoundSince();
-
-        OffsetDateTime getUpdated();
-
-        default OffsetDateTime effectiveBoundSince() {
-            OffsetDateTime boundSince = getAuthorityBoundSince();
-            return boundSince != null ? boundSince : getUpdated();
-        }
-    }
-
-    /** Reads the current authority binding without using an RA profile already managed by the caller. */
+    /** Matches the current row even if the caller already manages an older copy of the RA profile. */
     @Query("""
-            SELECT r.authorityBoundSince AS authorityBoundSince, r.updated AS updated FROM RaProfile r
+            SELECT COUNT(r) > 0 FROM RaProfile r
             WHERE r.uuid = :uuid AND r.authorityInstanceReferenceUuid = :authorityUuid
+                AND r.authorityBindingRevision IS NOT DISTINCT FROM :revision
             """)
-    Optional<AuthorityBindingView> findAuthorityBinding(@Param("uuid") UUID uuid,
-            @Param("authorityUuid") UUID authorityUuid);
+    boolean hasAuthorityBinding(UUID uuid, UUID authorityUuid, UUID revision);
+
+    /** Compares the binding date and inventory creation in the same legacy audit timestamp basis. */
+    @Query("""
+            SELECT COUNT(c) > 0 FROM Certificate c, RaProfile r
+            WHERE c.uuid = :certificateUuid AND r.uuid = c.raProfileUuid
+                AND r.uuid = :raProfileUuid AND r.authorityInstanceReferenceUuid = :authorityUuid
+                AND COALESCE(r.authorityBoundSince, r.updated) < c.created
+            """)
+    boolean wasAuthorityBoundBeforeCertificate(UUID raProfileUuid, UUID authorityUuid, UUID certificateUuid);
 
     /**
      * The RA Profiles with the EST Profile activated, each under a row lock, taken in one order. A row whose lock had
