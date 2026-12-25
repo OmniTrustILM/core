@@ -452,7 +452,8 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         RenewalClient client = seedRenewalClient(
                 new GeneralName[]{new GeneralName(GeneralName.dNSName, HELD_RENEWAL_DNS_NAME)});
         long certificates = certificateRepository.count();
-        byte[] csr = ScepMessageTestData.renewalCsr(client.keyPair(), null, "device.lab.example");
+        String caseOnlyDnsName = "device.lab.example";
+        byte[] csr = ScepMessageTestData.renewalCsr(client.keyPair(), null, caseOnlyDnsName);
 
         // when
         ResponseEntity<Object> response = postRenewalRequest(renewalMessage(client, wireType, csr));
@@ -479,7 +480,9 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         RenewalClient client = seedRenewalClient(
                 new GeneralName[]{new GeneralName(GeneralName.dNSName, HELD_RENEWAL_DNS_NAME)});
         long certificates = certificateRepository.count();
-        byte[] csr = ScepMessageTestData.renewalCsr(client.keyPair(), null, "device.lab.example", "other.lab.example");
+        String caseOnlyDnsName = "device.lab.example";
+        String unheldDnsName = "other.lab.example";
+        byte[] csr = ScepMessageTestData.renewalCsr(client.keyPair(), null, caseOnlyDnsName, unheldDnsName);
 
         // when
         ResponseEntity<Object> response = postRenewalRequest(renewalMessage(client, wireType, csr));
