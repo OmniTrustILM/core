@@ -3,6 +3,7 @@ package com.otilm.core.service.impl;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialCreateRequestDto;
 import com.otilm.api.model.core.auth.UserDetailDto;
+import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.dao.entity.VaultProfile;
 import com.otilm.core.dao.entity.signing.TspProfile;
 import com.otilm.core.dao.entity.signing.TspProfileBasicCredential;
@@ -45,6 +46,8 @@ class TspProfileBasicCredentialServiceImplCreateTest {
     private SecretInternalService secretInternalService;
     @Mock
     private UserManagementExternalService userManagementService;
+    @Mock
+    private CacheEvictor cacheEvictor;
     @InjectMocks
     private TspProfileBasicCredentialServiceImpl service;
 

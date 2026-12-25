@@ -180,7 +180,18 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     }
 
     @Test
-    void publishesTheCreateActionOnce_whenBothRowsAreCommitted() throws Exception {
+    void publishesTheCreateActionOnce() throws Exception {
+        // when
+        create(USERNAME);
+
+        // then
+        ActionMessage action = onlyPublishedAction();
+        assertThat(action.getResourceAction()).isEqualTo(ResourceAction.CREATE);
+        assertThat(action.getApprovalProfileResourceUuid()).isEqualTo(vaultProfile.getUuid());
+    }
+
+    @Test
+    void publishesTheCreateActionAfterTheCredentialIsCommitted() throws Exception {
         // given
         var credentialsSeenByTheConsumer = new AtomicReference<List<TspProfileBasicCredential>>();
         doAnswer(call -> {
@@ -193,9 +204,6 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         TspBasicCredentialDto created = create(USERNAME);
 
         // then
-        ActionMessage action = onlyPublishedAction();
-        assertThat(action.getResourceAction()).isEqualTo(ResourceAction.CREATE);
-        assertThat(action.getApprovalProfileResourceUuid()).isEqualTo(vaultProfile.getUuid());
         assertThat(credentialsSeenByTheConsumer.get())
                 .extracting(TspProfileBasicCredential::getUuid)
                 .containsExactly(created.getUuid());
