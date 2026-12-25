@@ -55,22 +55,15 @@ For logic deep in private methods or complex Spring contexts, extract a static t
 
 **Don't hold a database transaction or row lock across an HTTP call to an external system.** A slow or unresponsive external dependency will hold locks and connections for its entire response time, blocking every other operation on the same resources.
 
-The standard pattern when a method must do both local writes and an external call:
+The standard pattern when a method must do both local writes and an external call hands the writes to a `@Writer`:
 
 ```java
 @OutsideTransaction  // method runs without ambient tx or the request's EntityManager
 public ... someMethod(...) {
     // 1. Read state, validate, build the request — outside any tx
     // 2. Make the external call — outside any tx
-    // 3. Open an explicit transaction for the local writes
-    TransactionStatus tx = transactionManager.getTransaction(new DefaultTransactionDefinition());
-    try {
-        // local writes
-        transactionManager.commit(tx);
-    } catch (RuntimeException e) {
-        transactionManager.rollback(tx);
-        throw e;
-    }
+    // 3. One writer call; its transaction has committed when it returns
+    someWriter.recordOutcome(uuid, outcome);
     // 4. Slow follow-up calls (e.g. cleanup, notifications) outside the tx
 }
 ```
@@ -85,7 +78,7 @@ in place of plain `NOT_SUPPORTED`: it runs the method with `NOT_SUPPORTED` and, 
 sets that EntityManager aside, so those transactions run on EntityManagers of their own. Inside an active scope, such as
 another `NOT_SUPPORTED` method's, the scope's EntityManager stays bound.
 
-A read-only method that callers run inside their transaction carries `@Transactional(propagation = Propagation.SUPPORTS)` when its class is `NOT_SUPPORTED`, as `CryptographicKeyServiceImpl.findKeyByFingerprint` does: the class-level annotation would suspend the caller's transaction, which keeps its connection, and run the read on another. For the same reason, do not call a `NOT_SUPPORTED` method such as `issueCertificate` from inside a transaction: suspended, that transaction keeps its connection while the method takes others.
+A read-only method that callers run inside their transaction carries `@Transactional(propagation = Propagation.SUPPORTS, readOnly = true)` when its class is `NOT_SUPPORTED`: the class-level annotation would suspend the caller's transaction, which keeps its connection, and run the read on another. For the same reason, do not call a `NOT_SUPPORTED` method such as `issueCertificate` from inside a transaction: suspended, that transaction keeps its connection while the method takes others.
 
 ## State divergence on post-external-commitment failures
 
@@ -141,6 +134,14 @@ Align the live half's window to the aggregate's bucket boundary, not to the exac
 ## Transactional boundaries: orchestrators, writers and stores
 
 Repositories in `com.otilm.core.dao.repository.*` must not carry `@Transactional`. A guarded write spans three roles. An **orchestrator** holds no class-level `@Transactional`; it makes every external call outside a transaction, carrying `@OutsideTransaction` when it calls out between short transactions. A **writer** (`@Writer`) runs one atomic unit per method, by default joining the caller's transaction or opening its own. A **store** (`@Store`) holds a persistence step several writers share and runs only inside a writer's transaction (`MANDATORY`). Orchestrator and writer are separate beans because Spring proxy self-invocation silently skips advice. `TransactionalBoundaryArchTest` enforces the roles. `@Modifying @Query` bypasses JPA dirty-checking, so set audit columns (`c.updated = CURRENT_TIMESTAMP`) in the SQL.
+
+Violations that predate these rules are frozen in `src/test/resources/archunit_store`. After you remove one or add a rule, regenerate the stores and commit them:
+
+```bash
+mvn test -Dtest='*ArchTest' -Darchunit.freeze.store.default.allowStoreUpdate=true
+```
+
+A new violation of an existing rule still fails with that flag. After you reword a rule, rename its key in `stored.rules` by hand instead: the flag would freeze every violation of the reworded rule afresh.
 
 ## Race conditions on multi-actor endpoints
 
