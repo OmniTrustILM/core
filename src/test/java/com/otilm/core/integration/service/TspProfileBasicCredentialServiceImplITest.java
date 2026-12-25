@@ -1,35 +1,41 @@
 package com.otilm.core.integration.service;
 
 import com.otilm.api.exception.AlreadyExistException;
-import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorCommunicationException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialCreateRequestDto;
 import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialDto;
 import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialUpdateRequestDto;
+import com.otilm.api.model.connector.secrets.SecretType;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.auth.UserDetailDto;
-import com.otilm.api.model.core.secret.SecretDetailDto;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.dao.entity.VaultInstance;
 import com.otilm.core.dao.entity.VaultProfile;
 import com.otilm.core.dao.entity.signing.TspProfile;
 import com.otilm.core.dao.repository.VaultInstanceRepository;
 import com.otilm.core.dao.repository.VaultProfileRepository;
+import com.otilm.core.dao.repository.signing.TspProfileBasicCredentialRepository;
 import com.otilm.core.dao.repository.signing.TspProfileRepository;
 import com.otilm.core.reference.ObjectRef;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
+import com.otilm.core.service.PreparedSecret;
 import com.otilm.core.service.TspProfileBasicCredentialExternalService;
 import com.otilm.core.service.impl.SecretServiceImpl;
 import com.otilm.core.service.impl.UserManagementServiceImpl;
+import com.otilm.core.service.store.NewSecret;
 import com.otilm.core.util.BaseSpringBootTest;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
@@ -40,7 +46,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -57,6 +62,9 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
     private VaultProfileRepository vaultProfileRepository;
     @Autowired
     private VaultInstanceRepository vaultInstanceRepository;
+
+    @Autowired
+    private TspProfileBasicCredentialRepository credentialRepository;
 
     @MockitoBean
     private SecretServiceImpl secretService;
@@ -97,15 +105,16 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
         user.setUsername("mapped-user");
         when(userManagementService.getUser(anyString())).thenReturn(user);
 
-        when(secretService.createSecret(any(), any(), any())).thenReturn(secretDtoWithUuid(UUID.randomUUID()));
+        var newSecret = new NewSecret("tsp-basic", SecretType.BASIC_AUTH, "fingerprint", vaultProfile.getUuid(),
+                UUID.randomUUID(), "owner");
+        when(secretService.prepareOwnedSecret(any(), any(), any(), any()))
+                .thenReturn(new PreparedSecret(newSecret, "encrypted"));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static SecretDetailDto secretDtoWithUuid(UUID uuid) {
-        SecretDetailDto dto = new SecretDetailDto();
-        dto.setUuid(uuid.toString());
-        return dto;
+    private UUID secretUuidOf(TspBasicCredentialDto credential) {
+        return credentialRepository.findById(credential.getUuid()).orElseThrow().getSecretUuid();
     }
 
     private TspBasicCredentialCreateRequestDto createRequest(String username, String password) {
@@ -154,80 +163,12 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             assertThat(created.getMappedUser()).isNotNull();
             assertThat(created.getMappedUser().getUuid()).isEqualTo(mappedUserUuid.toString());
 
-            verify(secretService, times(1)).createSecret(any(), any(), any());
+            verify(secretService, times(1)).prepareOwnedSecret(any(), any(), any(), any());
 
             List<TspBasicCredentialDto> listed = service.list(parent);
             assertThat(listed).hasSize(1);
             assertThat(listed.getFirst().getUuid()).isEqualTo(created.getUuid());
             assertThat(listed.getFirst().getUsername()).isEqualTo("svc-account");
-        }
-
-        @Test
-        void cleansUpVaultSecret_whenDuplicateUsername() throws Exception {
-            // given
-            SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
-
-            UUID secretUuidA = UUID.randomUUID();
-            UUID secretUuidB = UUID.randomUUID();
-            when(secretService.createSecret(any(), any(), any()))
-                    .thenReturn(secretDtoWithUuid(secretUuidA))
-                    .thenReturn(secretDtoWithUuid(secretUuidB));
-
-            service.create(parent, createRequest("dup", "secret"));
-
-            // when / then — the duplicate is rejected
-            assertThatThrownBy(() -> service.create(parent, createRequest("dup", "secret2")))
-                    .isInstanceOf(AlreadyExistException.class);
-
-            // then — best-effort cleanup of the orphaned second vault secret
-            verify(secretService, times(1)).deleteSecret(secretUuidB, true);
-            assertThat(service.list(parent)).hasSize(1);
-        }
-
-        @Test
-        void reportsTheDuplicate_whenTheOrphanSecretIsAwaitingApproval() throws Exception {
-            // given
-            var parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
-            var duplicateUsername = "dup";
-            var orphanSecretUuid = UUID.randomUUID();
-            when(secretService.createSecret(any(), any(), any()))
-                    .thenReturn(secretDtoWithUuid(UUID.randomUUID()))
-                    .thenReturn(secretDtoWithUuid(orphanSecretUuid));
-            doThrow(new ValidationException("Secret is in state Pending approval and cannot be deleted"))
-                    .when(secretService)
-                    .deleteSecret(orphanSecretUuid, true);
-            service.create(parent, createRequest(duplicateUsername, "secret"));
-
-            // when / then
-            assertThatThrownBy(() -> service.create(parent, createRequest(duplicateUsername, "secret2")))
-                    .isInstanceOf(AlreadyExistException.class);
-        }
-
-        @Test
-        void surfacesConnectorUnavailable_whenVaultConnectorFails() throws Exception {
-            // given
-            SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
-            when(secretService.createSecret(any(), any(), any()))
-                    .thenThrow(new ConnectorCommunicationException("connection refused to 10.0.0.5:8200", null));
-
-            // when / then — transient connector failure surfaces as a connector exception (HTTP 503), not 422
-            assertThatThrownBy(() -> service.create(parent, createRequest("svc", "secret")))
-                    .isInstanceOf(ConnectorCommunicationException.class)
-                    .hasMessageNotContaining("10.0.0.5");
-            assertThat(service.list(parent)).isEmpty();
-        }
-
-        @Test
-        void surfacesAttributeException_whenVaultRejectsAttributes() throws Exception {
-            // given
-            SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
-            when(secretService.createSecret(any(), any(), any()))
-                    .thenThrow(new AttributeException("missing required attribute"));
-
-            // when / then — attribute problems propagate unchanged (HTTP 400)
-            assertThatThrownBy(() -> service.create(parent, createRequest("svc", "secret")))
-                    .isInstanceOf(AttributeException.class);
-            assertThat(service.list(parent)).isEmpty();
         }
 
         @Test
@@ -238,14 +179,15 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             systemUser.setUsername("acme");
             systemUser.setSystemUser(true);
             when(userManagementService.getUser(anyString())).thenReturn(systemUser);
-
-            // when / then
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
             var request = createRequest("svc", "secret");
-            assertThatThrownBy(() -> service.create(parent, request)).isInstanceOf(ValidationException.class);
+
+            // when
+            ThrowingCallable createForSystemUser = () -> service.create(parent, request);
 
             // then — guard runs before any vault secret is provisioned
-            verify(secretService, never()).createSecret(any(), any(), any());
+            assertThatThrownBy(createForSystemUser).isInstanceOf(ValidationException.class);
+            verify(secretService, never()).prepareOwnedSecret(any(), any(), any(), any());
         }
     }
 
@@ -259,8 +201,6 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             // given
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
 
-            UUID secretUuid = UUID.randomUUID();
-            when(secretService.createSecret(any(), any(), any())).thenReturn(secretDtoWithUuid(secretUuid));
             TspBasicCredentialDto created = service.create(parent, createRequest("svc", "secret"));
             SecuredUUID credentialUuid = SecuredUUID.fromUUID(created.getUuid());
 
@@ -268,7 +208,7 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             service.update(parent, credentialUuid, updateRequest("svc-renamed", "newsecret"));
 
             // then
-            verify(secretService, times(1)).updateSecret(eq(secretUuid), any());
+            verify(secretService, times(1)).updateSecret(eq(secretUuidOf(created)), any());
         }
 
         @Test
@@ -276,8 +216,6 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             // given
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
 
-            UUID secretUuid = UUID.randomUUID();
-            when(secretService.createSecret(any(), any(), any())).thenReturn(secretDtoWithUuid(secretUuid));
             TspBasicCredentialDto created = service.create(parent, createRequest("svc", "secret"));
             SecuredUUID credentialUuid = SecuredUUID.fromUUID(created.getUuid());
             Cache modelCache = cacheManager.getCache(CacheConfig.TSP_PROFILE_CACHE);
@@ -293,24 +231,23 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             assertThat(modelCache.get(profileWithVault.getName())).isNull();
         }
 
-        @Test
-        void rejectsUsernameChange_whenPasswordAbsent() throws Exception {
+        @ParameterizedTest
+        @NullSource
+        @ValueSource(strings = "  ")
+        void rejectsUsernameChange_whenPasswordAbsent(String absentPassword) throws Exception {
             // given
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
 
-            UUID secretUuid = UUID.randomUUID();
-            when(secretService.createSecret(any(), any(), any())).thenReturn(secretDtoWithUuid(secretUuid));
             TspBasicCredentialDto created = service.create(parent, createRequest("svc", "secret"));
             SecuredUUID credentialUuid = SecuredUUID.fromUUID(created.getUuid());
 
-            // when / then — a username change without a new password is rejected: the stored verification
+            // when
+            ThrowingCallable renameWithoutPassword = () -> service
+                    .update(parent, credentialUuid, updateRequest("svc-renamed", absentPassword));
+
+            // then — a username change without a new password is rejected: the stored verification
             // fingerprint encodes the username, so it can only be regenerated by rotating the secret.
-            TspBasicCredentialUpdateRequestDto nullPassword = updateRequest("svc-renamed", null);
-            TspBasicCredentialUpdateRequestDto blankPassword = updateRequest("svc-renamed", "  ");
-            assertThatThrownBy(() -> service.update(parent, credentialUuid, nullPassword))
-                    .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining("requires providing a new password");
-            assertThatThrownBy(() -> service.update(parent, credentialUuid, blankPassword))
+            assertThatThrownBy(renameWithoutPassword)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("requires providing a new password");
             verify(secretService, never()).updateSecret(any(), any());
@@ -321,8 +258,6 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             // given
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
 
-            UUID secretUuid = UUID.randomUUID();
-            when(secretService.createSecret(any(), any(), any())).thenReturn(secretDtoWithUuid(secretUuid));
             TspBasicCredentialDto created = service.create(parent, createRequest("svc", "secret"));
             SecuredUUID credentialUuid = SecuredUUID.fromUUID(created.getUuid());
 
@@ -339,33 +274,33 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
         void surfacesConnectorUnavailable_whenRotationFails() throws Exception {
             // given
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
-            UUID secretUuid = UUID.randomUUID();
-            when(secretService.createSecret(any(), any(), any())).thenReturn(secretDtoWithUuid(secretUuid));
             TspBasicCredentialDto created = service.create(parent, createRequest("svc", "secret"));
             SecuredUUID credentialUuid = SecuredUUID.fromUUID(created.getUuid());
-            when(secretService.updateSecret(eq(secretUuid), any()))
+            when(secretService.updateSecret(eq(secretUuidOf(created)), any()))
                     .thenThrow(new ConnectorCommunicationException("vault timeout", null));
 
-            // when / then — rotation against an unreachable vault surfaces as a connector exception (HTTP 503)
-            assertThatThrownBy(() -> service.update(parent, credentialUuid, updateRequest("svc", "newsecret")))
-                    .isInstanceOf(ConnectorCommunicationException.class);
+            // when
+            ThrowingCallable rotatePassword = () -> service
+                    .update(parent, credentialUuid, updateRequest("svc", "newsecret"));
+
+            // then — rotation against an unreachable vault surfaces as a connector exception (HTTP 503)
+            assertThatThrownBy(rotatePassword).isInstanceOf(ConnectorCommunicationException.class);
         }
 
         @Test
         void rejectsDuplicateUsernameBeforeRotatingVault() throws Exception {
             // given two credentials on the same profile
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
-            when(secretService.createSecret(any(), any(), any()))
-                    .thenReturn(secretDtoWithUuid(UUID.randomUUID()))
-                    .thenReturn(secretDtoWithUuid(UUID.randomUUID()));
             service.create(parent, createRequest("svc-a", "secret"));
             TspBasicCredentialDto credentialB = service.create(parent, createRequest("svc-b", "secret"));
             SecuredUUID credentialBUuid = SecuredUUID.fromUUID(credentialB.getUuid());
 
-            // when renaming B onto A's username while also rotating its password
-            // then the collision is rejected BEFORE the vault is touched, so vault and DB stay aligned
-            assertThatThrownBy(() -> service.update(parent, credentialBUuid, updateRequest("svc-a", "newsecret")))
-                    .isInstanceOf(AlreadyExistException.class);
+            // when — renaming B onto A's username while also rotating its password
+            ThrowingCallable renameToTakenUsername = () -> service
+                    .update(parent, credentialBUuid, updateRequest("svc-a", "newsecret"));
+
+            // then — the collision is rejected BEFORE the vault is touched, so vault and DB stay aligned
+            assertThatThrownBy(renameToTakenUsername).isInstanceOf(AlreadyExistException.class);
             verify(secretService, never()).updateSecret(any(), any());
         }
 
@@ -401,10 +336,9 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             // given
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
 
-            UUID secretUuid = UUID.randomUUID();
-            when(secretService.createSecret(any(), any(), any())).thenReturn(secretDtoWithUuid(secretUuid));
             TspBasicCredentialDto created = service.create(parent, createRequest("svc", "secret"));
             SecuredUUID credentialUuid = SecuredUUID.fromUUID(created.getUuid());
+            UUID secretUuid = secretUuidOf(created);
 
             // when
             service.delete(parent, credentialUuid);

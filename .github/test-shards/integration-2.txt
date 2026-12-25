@@ -102,6 +102,7 @@ com/otilm/core/integration/service/TokenInstanceServiceV2ITest.java
 com/otilm/core/integration/service/TokenKeyOnboardingServiceITest.java
 com/otilm/core/integration/service/TokenProfileImportableFilterITest.java
 com/otilm/core/integration/service/TrustedCertificateSelfHostedITest.java
+com/otilm/core/integration/service/TspProfileBasicCredentialCreateITest.java
 com/otilm/core/integration/service/TspProfileBasicCredentialServiceImplITest.java
 com/otilm/core/integration/service/TspProfileServiceImplITest.java
 com/otilm/core/integration/service/UserManagementServiceCacheEvictionITest.java

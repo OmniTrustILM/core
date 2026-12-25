@@ -6,6 +6,7 @@ import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.SecretOperationException;
 import com.otilm.api.model.client.dashboard.StatisticsDto;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.messaging.model.ActionMessage;
 import com.otilm.core.security.authz.SecurityFilter;
 import java.util.List;
@@ -18,6 +19,12 @@ public interface SecretInternalService extends ResourceExtensionService {
      * Batch lookup of the latest-version fingerprint for each given secret.
      */
     Map<UUID, String> getLatestFingerprintsByUuid(List<UUID> secretUuids);
+
+    /**
+     * Queues the CREATE action of a secret that is already committed. A failure is only logged, because the commit
+     * stands.
+     */
+    void publishOwnedSecretCreationBestEffort(UUID secretUuid, @Sensitive PreparedSecret preparedSecret);
 
     void approvalCreatedAction(UUID resourceUuid) throws NotFoundException;
 

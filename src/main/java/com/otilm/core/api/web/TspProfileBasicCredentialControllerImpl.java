@@ -52,8 +52,7 @@ public class TspProfileBasicCredentialControllerImpl implements TspProfileBasicC
     @AuditLogged(module = Module.SIGNING, resource = Resource.TSP_PROFILE_BASIC_CREDENTIAL,
             affiliatedResource = Resource.TSP_PROFILE, operation = Operation.CREATE)
     public TspBasicCredentialDto create(@LogResource(uuid = true, affiliated = true) UUID tspProfileUuid,
-            @Valid TspBasicCredentialCreateRequestDto request)
-            throws AlreadyExistException, AttributeException, ConnectorCommunicationException, NotFoundException {
+            @Valid TspBasicCredentialCreateRequestDto request) throws AlreadyExistException, NotFoundException {
         return service.create(SecuredParentUUID.fromUUID(tspProfileUuid), request);
     }
 
