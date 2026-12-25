@@ -177,6 +177,7 @@ public class ScepServiceImpl implements ScepExternalService {
     private RaProfile raProfile;
     private List<RequestAttribute> issueAttributes;
     private ScepProfile scepProfile;
+    private String pkiOperationProfilePassword;
     private RaProfileRepository raProfileRepository;
     private ScepProfileRepository scepProfileRepository;
     private ScepTransactionRepository scepTransactionRepository;
@@ -522,6 +523,8 @@ public class ScepServiceImpl implements ScepExternalService {
                 logger.error("Failed to build the SCEP failure response", failureResponseError);
                 return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
             }
+        } finally {
+            pkiOperationProfilePassword = null;
         }
     }
 
@@ -549,7 +552,7 @@ public class ScepServiceImpl implements ScepExternalService {
             recordAuditOperation(Operation.SCEP_CERTIFICATE_POLL);
         }
 
-        ScepTransaction authenticatedPoll;
+        AuthenticatedPasswordPoll authenticatedPoll;
         try {
             authenticatedPoll = decryptRequestData(scepRequest);
         } catch (ScepException | CMSException e) {
@@ -617,7 +620,7 @@ public class ScepServiceImpl implements ScepExternalService {
         return request.getMessageType() == MessageType.PKCS_REQ || request.getMessageType() == MessageType.RENEWAL_REQ;
     }
 
-    private ScepTransaction decryptRequestData(ScepRequest request) throws ScepException, CMSException {
+    private AuthenticatedPasswordPoll decryptRequestData(ScepRequest request) throws ScepException, CMSException {
         CryptographicKey key = scepProfile.getCaCertificate().getKey();
         CryptographicKeyItem item = cryptographicKeyService.getKeyItemFromKey(key, KeyType.PRIVATE_KEY);
         PlatformPrivateKey privateKey = getPlatformPrivateKey(item);
@@ -632,7 +635,11 @@ public class ScepServiceImpl implements ScepExternalService {
                 ? scepProfile.getChallengePassword()
                 : trackedEnvelopePassword(request, transaction);
         request.decryptData(privateKey, provider, item.getKeyAlgorithm(), password);
-        return transaction;
+        if (transaction == null) {
+            pkiOperationProfilePassword = password;
+            return null;
+        }
+        return new AuthenticatedPasswordPoll(transaction, password);
     }
 
     private ScepTransaction authenticatePasswordPoll(ScepRequest request) throws ScepException {
@@ -652,12 +659,23 @@ public class ScepServiceImpl implements ScepExternalService {
     }
 
     private ScepResponse answerAuthenticatedPoll(ScepRequest request, IntuneScepServiceClient intuneClient,
-            ScepTransaction transaction) throws ScepException {
+            AuthenticatedPasswordPoll poll) throws ScepException {
+        ScepTransaction transaction = poll.transaction;
         if (Boolean.TRUE.equals(transaction.getRenewal())) {
-            return answerBoundRenewal(request, intuneClient, transaction);
+            return answerBoundRenewal(request, intuneClient, transaction, poll.password);
         }
         recordAuditOperation(Operation.SCEP_TRANSACTION_CHECK);
-        return existingTransactionResponse(request, transaction);
+        return existingTransactionResponse(request, transaction, poll.password);
+    }
+
+    private static final class AuthenticatedPasswordPoll {
+        private final ScepTransaction transaction;
+        private final String password;
+
+        private AuthenticatedPasswordPoll(ScepTransaction transaction, String password) {
+            this.transaction = transaction;
+            this.password = password;
+        }
     }
 
     private PlatformPrivateKey getPlatformPrivateKey(CryptographicKeyItem item) throws ScepException {
@@ -682,7 +700,7 @@ public class ScepServiceImpl implements ScepExternalService {
                         scepRequest.getTransactionId());
             }
             requireLegacyBinding(scepRequest, transaction);
-            return existingTransactionResponse(scepRequest, transaction);
+            return existingTransactionResponse(scepRequest, transaction, null);
         }
         if (scepRequest.getMessageType().equals(MessageType.PKCS_REQ)) {
             return enrollmentResponse(scepRequest, intuneClient, matchedRegistration);
@@ -698,8 +716,8 @@ public class ScepServiceImpl implements ScepExternalService {
                 FailInfo.BAD_REQUEST), scepRequest.getTransactionId());
     }
 
-    private ScepResponse existingTransactionResponse(ScepRequest request, ScepTransaction transaction)
-            throws ScepException {
+    private ScepResponse existingTransactionResponse(ScepRequest request, ScepTransaction transaction,
+            String authenticatedPollPassword) throws ScepException {
         ScepResponse response;
         try {
             response = answerTrackedTransaction(transaction);
@@ -710,7 +728,7 @@ public class ScepServiceImpl implements ScepExternalService {
             return buildFailedResponse(new ScepException("Transaction certificate not found", FailInfo.BAD_REQUEST),
                     request.getTransactionId());
         }
-        setTrackedResponseChallenge(request, transaction, response);
+        setTrackedResponseChallenge(request, transaction, response, authenticatedPollPassword);
         return response;
     }
 
@@ -891,14 +909,14 @@ public class ScepServiceImpl implements ScepExternalService {
     private ScepResponse answerRenewal(ScepRequest request, IntuneScepServiceClient intuneClient, ScepTransaction bound)
             throws ScepException {
         requireRenewalBinding(request, bound);
-        return answerBoundRenewal(request, intuneClient, bound);
+        return answerBoundRenewal(request, intuneClient, bound, null);
     }
 
     private ScepResponse answerBoundRenewal(ScepRequest request, IntuneScepServiceClient intuneClient,
-            ScepTransaction bound) throws ScepException {
+            ScepTransaction bound, String authenticatedPollPassword) throws ScepException {
         try {
             ScepResponse response = answerTrackedTransaction(bound);
-            setTrackedResponseChallenge(request, bound, response);
+            setTrackedResponseChallenge(request, bound, response, authenticatedPollPassword);
             if (intuneClient != null && response.getPkiStatus() == PkiStatus.SUCCESS) {
                 Certificate issued = bound.getCertificate();
                 sendIntuneSuccessNotification(intuneClient, request,
@@ -1209,7 +1227,7 @@ public class ScepServiceImpl implements ScepExternalService {
         } catch (Exception e) {
             return retryPoll(request, e);
         }
-        setTrackedResponseChallenge(request, transaction, response);
+        setTrackedResponseChallenge(request, transaction, response, null);
         if (issued != null) {
             sendIntuneSuccessNotification(intuneClient, request, issued);
         }
@@ -1336,14 +1354,21 @@ public class ScepServiceImpl implements ScepExternalService {
     }
 
     private String resolveEnvelopePassword(ScepRequest request) {
-        String password = registrationMode() ? request.getChallengePassword() : scepProfile.getChallengePassword();
+        String password = registrationMode() ? request.getChallengePassword() : currentProfileChallengePassword();
         return password == null || password.isEmpty() ? null : password;
     }
 
-    private void setTrackedResponseChallenge(ScepRequest request, ScepTransaction transaction, ScepResponse response)
-            throws ScepException {
+    private String currentProfileChallengePassword() {
+        return pkiOperationProfilePassword == null ? scepProfile.getChallengePassword() : pkiOperationProfilePassword;
+    }
+
+    private void setTrackedResponseChallenge(ScepRequest request, ScepTransaction transaction, ScepResponse response,
+            String authenticatedPollPassword) throws ScepException {
         if (response.getPkiStatus() == PkiStatus.SUCCESS && !supportsKeyTransport(request.getSignerCertificate())) {
-            response.setChallengePassword(trackedEnvelopePassword(request, transaction));
+            response
+                    .setChallengePassword(authenticatedPollPassword == null
+                            ? trackedEnvelopePassword(request, transaction)
+                            : authenticatedPollPassword);
         }
     }
 
@@ -1610,7 +1635,7 @@ public class ScepServiceImpl implements ScepExternalService {
      */
     // package-private for unit tests
     void validateChallengePassword(String requestChallengePassword, boolean authenticatedRenewal) throws ScepException {
-        String profileChallengePassword = scepProfile.getChallengePassword();
+        String profileChallengePassword = currentProfileChallengePassword();
         if (profileChallengePassword == null || profileChallengePassword.isEmpty()) {
             return;
         }
