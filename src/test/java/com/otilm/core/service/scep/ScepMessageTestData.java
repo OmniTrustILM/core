@@ -224,6 +224,33 @@ public final class ScepMessageTestData {
         return signedMessage(keyTransportEnvelopedRequest(csrBytes, recipientCaCertificate), messageType).getEncoded();
     }
 
+    public static byte[] renewalCsr(KeyPair requestKey, String challengePassword) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        return generatedCsr(SUBJECT_DN, null, challengePassword, requestKey.getPublic(), requestKey.getPrivate());
+    }
+
+    /** Signs a password-enveloped renewal CSR or CertPoll issuer-and-subject with the given client certificate. */
+    public static byte[] passwordEnvelopedMessageSignedBy(MessageType messageType, byte[] request,
+            X509Certificate signer, PrivateKey key) throws Exception {
+        X509CertificateHolder signerHolder = new JcaX509CertificateHolder(signer);
+        return signedMessage(envelopedPkcs10Request(request), messageType, TRANSACTION_ID, "SHA256withRSA", key,
+                signerHolder, List.of(signerHolder)).getEncoded();
+    }
+
+    /** Signs a renewal with the inventory certificate and encrypts the CSR to the SCEP CA. */
+    public static byte[] keyTransportEnvelopedRenewal(X509Certificate recipient, byte[] request, X509Certificate signer,
+            PrivateKey key) throws Exception {
+        return keyTransportEnvelopedMessageSignedBy(MessageType.RENEWAL_REQ, recipient, request, signer, key);
+    }
+
+    /** Encrypts a payload to the SCEP CA and signs the wire message with the client certificate. */
+    public static byte[] keyTransportEnvelopedMessageSignedBy(MessageType messageType, X509Certificate recipient,
+            byte[] request, X509Certificate signer, PrivateKey key) throws Exception {
+        X509CertificateHolder signerHolder = new JcaX509CertificateHolder(signer);
+        return signedMessage(keyTransportEnvelopedRequest(request, recipient), messageType, TRANSACTION_ID,
+                signingAlgorithm(key), key, signerHolder, List.of(signerHolder)).getEncoded();
+    }
+
     private static CMSProcessableByteArray keyTransportEnvelopedRequest(byte[] csrBytes,
             X509Certificate recipientCaCertificate) throws Exception {
         Security.addProvider(new BouncyCastleProvider());
@@ -265,10 +292,14 @@ public final class ScepMessageTestData {
                                     .toArray(GeneralName[]::new)));
             builder.addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest, extensionsGenerator.generate());
         }
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA")
+        ContentSigner signer = new JcaContentSignerBuilder(signingAlgorithm(signingKey))
                 .setProvider(BouncyCastleProvider.PROVIDER_NAME)
                 .build(signingKey);
         return builder.build(signer).getEncoded();
+    }
+
+    private static String signingAlgorithm(PrivateKey key) {
+        return "EC".equalsIgnoreCase(key.getAlgorithm()) ? "SHA256withECDSA" : "SHA256withRSA";
     }
 
     /**

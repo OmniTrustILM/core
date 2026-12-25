@@ -12,15 +12,21 @@ import com.otilm.api.model.core.acme.AcmePreauthorizedIdentifierDto;
 import com.otilm.api.model.core.acme.Order;
 import com.otilm.api.model.core.acme.OrderStatus;
 import com.otilm.api.model.core.acme.Problem;
+import com.otilm.api.model.core.certificate.CertificateEvent;
 import com.otilm.api.model.core.certificate.CertificateRelationType;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.enums.CertificateProtocol;
+import com.otilm.api.model.core.logging.enums.AuthMethod;
 import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.dao.entity.CertificateEventHistory;
 import com.otilm.core.dao.entity.CertificateRegistrationAuthorization;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.CertificateRelationId;
+import com.otilm.core.dao.entity.Group;
+import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.RegistrationState;
 import com.otilm.core.dao.entity.acme.AcmeAccount;
@@ -28,6 +34,8 @@ import com.otilm.core.dao.entity.acme.AcmeOrder;
 import com.otilm.core.dao.entity.acme.AcmeProfile;
 import com.otilm.core.dao.repository.AcmeProfileRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
+import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
+import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
@@ -35,6 +43,8 @@ import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
+import com.otilm.core.dao.repository.GroupRepository;
+import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.acme.AcmeAccountRepository;
 import com.otilm.core.dao.repository.acme.AcmeNonceRepository;
@@ -44,6 +54,9 @@ import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.messaging.model.ActionMessage;
 import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.security.authn.PlatformAuthenticationToken;
+import com.otilm.core.security.authn.PlatformUserDetails;
+import com.otilm.core.security.authn.client.AuthenticationInfo;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.acme.AcmeExternalService;
 import com.otilm.core.service.acme.AcmeTestUtil;
@@ -51,10 +64,15 @@ import com.otilm.core.service.acme.AriCertId;
 import com.otilm.core.service.renewal.RenewalWindowWriter;
 import com.otilm.core.service.renewal.Window;
 import com.otilm.core.service.renewal.WindowWrite;
+import com.otilm.core.util.AuthHelper;
+import com.otilm.core.util.AuthServiceWireMockStubs;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.mockbeans.ProducerMocks;
+import com.otilm.core.util.seeders.CertificateInventorySeeder;
+import com.otilm.core.util.seeders.CertificateInventorySeeder.InventoryMetadata;
+import com.otilm.core.util.seeders.CertificateInventorySeeder.StoredAttributeValue;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.math.BigInteger;
@@ -70,6 +88,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -86,6 +105,8 @@ import org.bouncycastle.pkcs.PKCS10CertificationRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.filter.annotation.TypeExcludeFilters;
@@ -93,6 +114,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.orm.jpa.EntityManagerHolder;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -158,9 +181,20 @@ class AcmeReplacesITest extends BaseSpringBootTest {
     private ConnectorInterfaceRepository connectorInterfaceRepository;
     @Autowired
     private EntityManagerFactory entityManagerFactory;
+    @Autowired
+    private CertificateInventorySeeder inventory;
+    @Autowired
+    private CertificateProtocolAssociationRepository protocolAttributions;
+    @Autowired
+    private CertificateEventHistoryRepository eventHistory;
+    @Autowired
+    private ProtocolCertificateAssociationsRepository protocolDefaults;
+    @Autowired
+    private GroupRepository groups;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private WireMockServer connector;
+    private WireMockServer authService;
     private RaProfile raProfile;
     private AcmeProfile acmeProfile;
     private KeyPair issuerKeys;
@@ -192,6 +226,9 @@ class AcmeReplacesITest extends BaseSpringBootTest {
     @AfterEach
     void stopConnector() {
         connector.stop();
+        if (authService != null) {
+            authService.stop();
+        }
     }
 
     @Test
@@ -325,9 +362,12 @@ class AcmeReplacesITest extends BaseSpringBootTest {
         assertAlreadyReplaced(order);
     }
 
-    @Test
-    void renewsThePredecessor_whenTheCsrKeepsItsKey() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void renewsWithThePredecessorsMetadata_whenTheCsrKeepsItsKey(boolean hasMetadata) throws Exception {
         // given
+        InventoryMetadata expected = sourceMetadata(hasMetadata);
+        configureProfileDefaults();
         Order order = newOrder(ownerKeys, ownerAccountId, idOf(predecessor), DOMAIN).getBody();
 
         // when
@@ -336,11 +376,16 @@ class AcmeReplacesITest extends BaseSpringBootTest {
         // then
         assertThat(queuedAction()).isEqualTo(ResourceAction.RENEW);
         assertThat(relationType(successorUuid)).isEqualTo(CertificateRelationType.RENEWAL);
+        assertThat(inventory.readMetadata(successorUuid)).isEqualTo(expected);
+        assertAttributedToTheOrderingAccount(successorUuid);
     }
 
-    @Test
-    void rekeysThePredecessor_whenTheCsrBringsANewKey() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rekeysWithThePredecessorsMetadata_whenTheCsrBringsANewKey(boolean hasMetadata) throws Exception {
         // given
+        InventoryMetadata expected = sourceMetadata(hasMetadata);
+        configureProfileDefaults();
         Order order = newOrder(ownerKeys, ownerAccountId, idOf(predecessor), DOMAIN).getBody();
 
         // when
@@ -349,11 +394,15 @@ class AcmeReplacesITest extends BaseSpringBootTest {
         // then
         assertThat(queuedAction()).isEqualTo(ResourceAction.REKEY);
         assertThat(relationType(successorUuid)).isEqualTo(CertificateRelationType.REKEY);
+        assertThat(inventory.readMetadata(successorUuid)).isEqualTo(expected);
+        assertAttributedToTheOrderingAccount(successorUuid);
     }
 
     @Test
-    void issuesAndRelatesTheSuccessor_whenThePredecessorCannotBeRenewed() throws Exception {
+    void issuesWithProfileDefaults_whenThePredecessorCannotBeRenewed() throws Exception {
         // given
+        inventory.seedMetadata(predecessor);
+        InventoryMetadata expected = configureProfileDefaults();
         Order order = newOrder(ownerKeys, ownerAccountId, idOf(predecessor), DOMAIN).getBody();
         Certificate archived = certificateRepository.findByUuid(predecessor.getUuid()).orElseThrow();
         archived.setArchived(true);
@@ -365,6 +414,8 @@ class AcmeReplacesITest extends BaseSpringBootTest {
         // then
         assertThat(queuedAction()).isEqualTo(ResourceAction.ISSUE);
         assertThat(relationType(successorUuid)).isEqualTo(CertificateRelationType.RENEWAL);
+        assertThat(inventory.readMetadata(successorUuid)).isEqualTo(expected);
+        assertAttributedToTheOrderingAccount(successorUuid);
     }
 
     @Test
@@ -455,6 +506,43 @@ class AcmeReplacesITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private InventoryMetadata sourceMetadata(boolean hasMetadata) throws Exception {
+        return hasMetadata ? inventory.seedMetadata(predecessor) : inventory.readMetadata(predecessor.getUuid());
+    }
+
+    private InventoryMetadata configureProfileDefaults() throws Exception {
+        UUID defaultOwner = UUID.randomUUID();
+        String defaultUsername = "acme-default-owner";
+        authService = AuthServiceWireMockStubs.startImpersonating(defaultOwner, defaultUsername);
+        Group group = new Group();
+        group.setName("acme-default-group");
+        UUID defaultGroup = groups.save(group).getUuid();
+        String defaultAttribute = "acmeInventoryDefault";
+        String defaultValue = "ACME enrollment";
+        ProtocolCertificateAssociations defaults = new ProtocolCertificateAssociations();
+        defaults.setOwnerUuid(defaultOwner);
+        defaults.setGroupUuids(List.of(defaultGroup));
+        defaults.setCustomAttributes(List.of(inventory.registerCustomAttribute(defaultAttribute, defaultValue)));
+        acmeProfile.setCertificateAssociationsUuid(protocolDefaults.save(defaults).getUuid());
+        acmeProfile = acmeProfileRepository.save(acmeProfile);
+        return new InventoryMetadata(defaultOwner, defaultUsername, Set.of(defaultGroup), raProfile.getUuid(),
+                List.of(new StoredAttributeValue(defaultAttribute, defaultValue, null)));
+    }
+
+    private void assertAttributedToTheOrderingAccount(UUID successorUuid) {
+        UUID orderingAccountUuid = account(ownerAccountId).getUuid();
+        assertThat(protocolAttributions.findByCertificateUuid(successorUuid)).hasValueSatisfying(attribution -> {
+            assertThat(attribution.getProtocol()).isEqualTo(CertificateProtocol.ACME);
+            assertThat(attribution.getProtocolProfileUuid()).isEqualTo(acmeProfile.getUuid());
+            assertThat(attribution.getAdditionalProtocolUuid()).isEqualTo(orderingAccountUuid);
+        });
+        Certificate successor = certificateRepository.findByUuid(successorUuid).orElseThrow();
+        assertThat(eventHistory.findByCertificateOrderByCreatedDesc(successor))
+                .filteredOn(event -> event.getEvent() == CertificateEvent.REQUEST)
+                .extracting(CertificateEventHistory::getAuthor)
+                .containsExactly(AuthHelper.ACME_USERNAME);
+    }
 
     private static WireMockServer startAuthorityConnector() {
         WireMockServer server = LoopbackWireMock.start();
@@ -588,8 +676,8 @@ class AcmeReplacesITest extends BaseSpringBootTest {
     }
 
     /**
-     * Sends the finalize request as one HTTP request does, with the servlet request in context and an EntityManager
-     * bound to the thread, and returns the certificate the order requested.
+     * Sends a finalize request as the ACME protocol user, with the servlet request and its EntityManager on the thread,
+     * and returns the certificate the order requested.
      */
     private UUID finalize(Order order, KeyPair csrKeys) throws Exception {
         String orderId = storedOrder(order).getOrderId();
@@ -607,12 +695,19 @@ class AcmeReplacesITest extends BaseSpringBootTest {
         EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
         TransactionSynchronizationManager
                 .bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+        SecurityContext originalContext = SecurityContextHolder.getContext();
         try {
+            AuthenticationInfo authentication = new AuthenticationInfo(AuthMethod.USER_PROXY,
+                    UUID.randomUUID().toString(), AuthHelper.ACME_USERNAME, List.of());
+            SecurityContext protocolContext = SecurityContextHolder.createEmptyContext();
+            protocolContext.setAuthentication(new PlatformAuthenticationToken(new PlatformUserDetails(authentication)));
+            SecurityContextHolder.setContext(protocolContext);
             Order finalized = acmeService
                     .finalizeOrder(PROFILE_NAME, orderId, jws, new URI(finalizePath), false)
                     .getBody();
             assertThat(finalized.getStatus()).isEqualTo(OrderStatus.PROCESSING);
         } finally {
+            SecurityContextHolder.setContext(originalContext);
             TransactionSynchronizationManager.unbindResource(entityManagerFactory);
             requestEntityManager.close();
             RequestContextHolder.resetRequestAttributes();

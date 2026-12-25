@@ -21,6 +21,7 @@ import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -86,10 +87,12 @@ class ScepServiceImplPollUnitTest {
         ScepRequest request = Mockito.mock(ScepRequest.class);
         Mockito.when(request.getTransactionId()).thenReturn(knownTransactionId);
         Mockito
-                .when(transactionRepository.existsByTransactionIdAndScepProfile(knownTransactionId, profile))
+                .when(transactionRepository
+                        .existsByTransactionIdAndScepProfileAndRenewalIsNull(knownTransactionId, profile))
                 .thenReturn(true);
         Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile(knownTransactionId, profile))
+                .when(transactionRepository
+                        .findByTransactionIdAndScepProfileAndRenewalIsNull(knownTransactionId, profile))
                 .thenReturn(Optional.of(transactionWithCert(certificateInState(CertificateState.PENDING_ISSUE))));
 
         // when
@@ -109,7 +112,8 @@ class ScepServiceImplPollUnitTest {
         ScepRequest request = Mockito.mock(ScepRequest.class);
         Mockito.when(request.getTransactionId()).thenReturn(transactionOfNoRegistration);
         Mockito
-                .when(transactionRepository.existsByTransactionIdAndScepProfile(transactionOfNoRegistration, profile))
+                .when(transactionRepository
+                        .existsByTransactionIdAndScepProfileAndRenewalIsNull(transactionOfNoRegistration, profile))
                 .thenReturn(true);
         Certificate matchedRegistration = aCertificate().build();
 
@@ -194,158 +198,184 @@ class ScepServiceImplPollUnitTest {
         Mockito.verify(auditOperationOverride).set(Operation.SCEP_CERTIFICATE_POLL);
     }
 
-    // ==================== getExistingTransaction ====================
+    // ── GetExistingTransaction ───────────────────────────────────────────
 
-    @Test
-    void getExistingTransaction_returnsPending_whenCertificateInPendingIssue() {
-        // 202 Accepted from the connector keeps the certificate in PENDING_ISSUE; SCEP must
-        // map that to pkiPending so the client retries instead of getting a hard failure.
-        Certificate cert = certificateInState(CertificateState.PENDING_ISSUE);
-        ScepTransaction trx = transactionWithCert(cert);
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-1", profile))
-                .thenReturn(Optional.of(trx));
+    @Nested
+    class GetExistingTransaction {
 
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "getExistingTransaction", "tx-1");
+        @Test
+        void returnsPending_whenCertificateIsPendingIssue() {
+            // given
+            // 202 Accepted from the connector keeps the certificate in PENDING_ISSUE; SCEP must
+            // map that to pkiPending so the client retries instead of getting a hard failure.
+            Certificate cert = certificateInState(CertificateState.PENDING_ISSUE);
+            ScepTransaction trx = transactionWithCert(cert);
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-1", profile))
+                    .thenReturn(Optional.of(trx));
 
-        assertThat(response).isNotNull();
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
-        assertThat(certificateChain(response)).isNullOrEmpty();
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "getExistingTransaction", "tx-1");
+
+            // then
+            assertThat(response).isNotNull();
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
+            assertThat(certificateChain(response)).isNullOrEmpty();
+        }
+
+        @Test
+        void returnsPending_whenCertificateIsPendingApproval() {
+            // given
+            Certificate cert = certificateInState(CertificateState.PENDING_APPROVAL);
+            ScepTransaction trx = transactionWithCert(cert);
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-2", profile))
+                    .thenReturn(Optional.of(trx));
+
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "getExistingTransaction", "tx-2");
+
+            // then
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
+        }
+
+        @Test
+        void returnsFailureWithRejectedReason_whenCertificateIsRejected() {
+            // given
+            Certificate cert = certificateInState(CertificateState.REJECTED);
+            ScepTransaction trx = transactionWithCert(cert);
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-3", profile))
+                    .thenReturn(Optional.of(trx));
+
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "getExistingTransaction", "tx-3");
+
+            // then
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
+            assertThat(failInfoText(response)).contains("rejected");
+        }
+
+        @Test
+        void returnsFailureWithFailedReason_whenCertificateHasFailed() {
+            // given
+            Certificate cert = certificateInState(CertificateState.FAILED);
+            ScepTransaction trx = transactionWithCert(cert);
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-4", profile))
+                    .thenReturn(Optional.of(trx));
+
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "getExistingTransaction", "tx-4");
+
+            // then
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
+            assertThat(failInfoText(response)).contains("failed");
+        }
     }
 
-    @Test
-    void getExistingTransaction_returnsPending_whenCertificateInPendingApproval() {
-        Certificate cert = certificateInState(CertificateState.PENDING_APPROVAL);
-        ScepTransaction trx = transactionWithCert(cert);
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-2", profile))
-                .thenReturn(Optional.of(trx));
+    // ── PollCertificate ──────────────────────────────────────────────────
 
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "getExistingTransaction", "tx-2");
+    @Nested
+    class PollCertificate {
 
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
+        @Test
+        void returnsPending_whenTransactionIsUntracked() {
+            // given
+            // The originating request may still be in the queue; the client should keep polling.
+            ScepRequest scepRequest = mockScepRequest("tx-5");
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-5", profile))
+                    .thenReturn(Optional.empty());
+
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "pollCertificate", scepRequest, null);
+
+            // then
+            assertThat(response).isNotNull();
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
+            // prepareMessage was invoked — it copies request fields onto the response.
+            assertThat((String) ReflectionTestUtils.getField(response, "transactionId")).isEqualTo("tx-5");
+        }
+
+        @Test
+        void returnsPending_whenCertificateIsPendingIssue() {
+            // given
+            ScepRequest scepRequest = mockScepRequest("tx-6");
+            Certificate cert = certificateInState(CertificateState.PENDING_ISSUE);
+            ScepTransaction trx = transactionWithCert(cert);
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-6", profile))
+                    .thenReturn(Optional.of(trx));
+
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "pollCertificate", scepRequest, null);
+
+            // then
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
+            assertThat(certificateChain(response)).isNullOrEmpty();
+        }
+
+        @Test
+        void returnsFailureWithRejectedReason_whenCertificateIsRejected() {
+            // given
+            ScepRequest scepRequest = mockScepRequest("tx-7");
+            Certificate cert = certificateInState(CertificateState.REJECTED);
+            ScepTransaction trx = transactionWithCert(cert);
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-7", profile))
+                    .thenReturn(Optional.of(trx));
+
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "pollCertificate", scepRequest, null);
+
+            // then
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
+            assertThat(failInfoText(response)).contains("rejected");
+        }
+
+        @Test
+        void returnsFailureWithFailedReason_whenCertificateHasFailed() {
+            // given
+            ScepRequest scepRequest = mockScepRequest("tx-8");
+            Certificate cert = certificateInState(CertificateState.FAILED);
+            ScepTransaction trx = transactionWithCert(cert);
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-8", profile))
+                    .thenReturn(Optional.of(trx));
+
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "pollCertificate", scepRequest, null);
+
+            // then
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
+            assertThat(failInfoText(response)).contains("failed");
+        }
+
+        /**
+         * The catch-Exception block must not propagate and must not return a null-status response: it degrades to
+         * PENDING so the client keeps polling and response generation never NPEs on a missing pkiStatus. Forced here by
+         * making the repository throw on lookup.
+         */
+        @Test
+        void returnsPending_whenRepositoryLookupThrows() {
+            // given
+            ScepRequest scepRequest = mockScepRequest("tx-9");
+            Mockito
+                    .when(transactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull("tx-9", profile))
+                    .thenThrow(new RuntimeException("simulated repository failure"));
+
+            // when
+            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "pollCertificate", scepRequest, null);
+
+            // then
+            // No exception escapes, and the response carries a concrete PENDING status.
+            assertThat(response).isNotNull();
+            assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
+        }
     }
 
-    @Test
-    void getExistingTransaction_returnsRejected_withRejectedReason() {
-        Certificate cert = certificateInState(CertificateState.REJECTED);
-        ScepTransaction trx = transactionWithCert(cert);
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-3", profile))
-                .thenReturn(Optional.of(trx));
-
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "getExistingTransaction", "tx-3");
-
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
-        assertThat(failInfoText(response)).contains("rejected");
-    }
-
-    @Test
-    void getExistingTransaction_returnsFailed_withFailedReason() {
-        Certificate cert = certificateInState(CertificateState.FAILED);
-        ScepTransaction trx = transactionWithCert(cert);
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-4", profile))
-                .thenReturn(Optional.of(trx));
-
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "getExistingTransaction", "tx-4");
-
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
-        assertThat(failInfoText(response)).contains("failed");
-    }
-
-    // ==================== pollCertificate ====================
-
-    @Test
-    void pollCertificate_returnsPending_whenNoTrackedTransaction() {
-        // The originating request may still be in the queue; the client should keep polling.
-        ScepRequest scepRequest = mockScepRequest("tx-5");
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-5", profile))
-                .thenReturn(Optional.empty());
-
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "pollCertificate", scepRequest, null);
-
-        assertThat(response).isNotNull();
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
-        // prepareMessage was invoked — it copies request fields onto the response.
-        assertThat((String) ReflectionTestUtils.getField(response, "transactionId")).isEqualTo("tx-5");
-    }
-
-    @Test
-    void pollCertificate_returnsPending_whenCertificateInPendingIssue() {
-        ScepRequest scepRequest = mockScepRequest("tx-6");
-        Certificate cert = certificateInState(CertificateState.PENDING_ISSUE);
-        ScepTransaction trx = transactionWithCert(cert);
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-6", profile))
-                .thenReturn(Optional.of(trx));
-
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "pollCertificate", scepRequest, null);
-
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
-        assertThat(certificateChain(response)).isNullOrEmpty();
-    }
-
-    @Test
-    void pollCertificate_returnsRejected_whenCertificateRejected() {
-        ScepRequest scepRequest = mockScepRequest("tx-7");
-        Certificate cert = certificateInState(CertificateState.REJECTED);
-        ScepTransaction trx = transactionWithCert(cert);
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-7", profile))
-                .thenReturn(Optional.of(trx));
-
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "pollCertificate", scepRequest, null);
-
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
-        assertThat(failInfoText(response)).contains("rejected");
-    }
-
-    @Test
-    void pollCertificate_returnsFailed_whenCertificateFailed() {
-        ScepRequest scepRequest = mockScepRequest("tx-8");
-        Certificate cert = certificateInState(CertificateState.FAILED);
-        ScepTransaction trx = transactionWithCert(cert);
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-8", profile))
-                .thenReturn(Optional.of(trx));
-
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "pollCertificate", scepRequest, null);
-
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
-        assertThat(failInfoText(response)).contains("failed");
-    }
-
-    /**
-     * The catch-Exception block must not propagate and must not return a null-status response: it degrades to PENDING
-     * so the client keeps polling and response generation never NPEs on a missing pkiStatus. Forced here by making the
-     * repository throw on lookup.
-     */
-    @Test
-    void pollCertificate_swallowsExceptions_returningPendingToKeepClientPolling() {
-        ScepRequest scepRequest = mockScepRequest("tx-9");
-        Mockito
-                .when(transactionRepository.findByTransactionIdAndScepProfile("tx-9", profile))
-                .thenThrow(new RuntimeException("simulated repository failure"));
-
-        ScepResponse response = (ScepResponse) ReflectionTestUtils
-                .invokeMethod(service, "pollCertificate", scepRequest, null);
-
-        // No exception escapes, and the response carries a concrete PENDING status.
-        assertThat(response).isNotNull();
-        assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
-    }
-
-    // ==================== helpers ====================
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static Certificate certificateInState(CertificateState state) {
         return aCertificate()

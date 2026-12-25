@@ -292,31 +292,42 @@ class ScepServiceImplRegistrationModeTest {
     }
 
     @Test
-    void envelopePasswordOnPollIsRecoveredFromTheAuthorization() {
+    void returnsStoredEnvelopePassword_whenPollMatchesAnAuthorization() {
+        // given
+        var knownTransactionId = "tx-3";
+        var storedChallenge = "stored-challenge";
         ScepRequest request = mock(ScepRequest.class);
-        when(request.getTransactionId()).thenReturn("tx-3");
+        when(request.getTransactionId()).thenReturn(knownTransactionId);
         ScepTransaction transaction = new ScepTransaction();
         transaction.setCertificateUuid(CANDIDATE_UUID);
-        when(scepTransactionRepository.findByTransactionIdAndScepProfile("tx-3", profile))
+        when(scepTransactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull(knownTransactionId, profile))
                 .thenReturn(Optional.of(transaction));
         CertificateRegistrationAuthorization authorization = new CertificateRegistrationAuthorization();
         when(registrationAuthorizationRepository.findByCertificateUuid(CANDIDATE_UUID))
                 .thenReturn(Optional.of(authorization));
-        when(registrationChallengeStore.resolvePlaintext(authorization)).thenReturn("stored-challenge");
+        when(registrationChallengeStore.resolvePlaintext(authorization)).thenReturn(storedChallenge);
 
-        Assertions
-                .assertEquals("stored-challenge",
-                        ReflectionTestUtils.invokeMethod(service, "resolveEnvelopePassword", request));
+        // when
+        String envelopePassword = ReflectionTestUtils.invokeMethod(service, "resolveEnvelopePassword", request);
+
+        // then
+        assertThat(envelopePassword).isEqualTo(storedChallenge);
     }
 
     @Test
-    void envelopePasswordIsNullForUnknownPollTransaction() {
+    void returnsNoEnvelopePassword_whenPollTransactionIsUnknown() {
+        // given
+        var unknownTransactionId = "tx-unknown";
         ScepRequest request = mock(ScepRequest.class);
-        when(request.getTransactionId()).thenReturn("tx-unknown");
-        when(scepTransactionRepository.findByTransactionIdAndScepProfile("tx-unknown", profile))
+        when(request.getTransactionId()).thenReturn(unknownTransactionId);
+        when(scepTransactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull(unknownTransactionId, profile))
                 .thenReturn(Optional.empty());
 
-        Assertions.assertNull(ReflectionTestUtils.invokeMethod(service, "resolveEnvelopePassword", request));
+        // when
+        String envelopePassword = ReflectionTestUtils.invokeMethod(service, "resolveEnvelopePassword", request);
+
+        // then
+        assertThat(envelopePassword).isNull();
     }
 
     /**

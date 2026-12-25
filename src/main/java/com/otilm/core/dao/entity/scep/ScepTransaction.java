@@ -9,6 +9,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.Getter;
@@ -22,7 +23,8 @@ import org.hibernate.proxy.HibernateProxy;
 @ToString
 @RequiredArgsConstructor
 @Entity
-@Table(name = "scep_transaction")
+@Table(name = "scep_transaction", uniqueConstraints = @UniqueConstraint(name = "scep_renewal_transaction_scope_key",
+        columnNames = {"scep_profile_uuid", "transaction_id", "renewal_signer_fingerprint"}))
 public class ScepTransaction extends UniquelyIdentified {
 
     @Column(name = "transaction_id")
@@ -45,6 +47,22 @@ public class ScepTransaction extends UniquelyIdentified {
 
     @Column(name = "scep_profile_uuid")
     private UUID scepProfileUuid;
+
+    /** Null for legacy enrolments, so their pre-existing transaction IDs need no deduplication. */
+    @Column(name = "renewal")
+    private Boolean renewal;
+
+    @Column(name = "renewal_ra_profile_uuid")
+    private UUID renewalRaProfileUuid;
+
+    @Column(name = "renewal_authority_uuid")
+    private UUID renewalAuthorityUuid;
+
+    @Column(name = "renewal_signer_fingerprint")
+    private String renewalSignerFingerprint;
+
+    @Column(name = "renewal_request_fingerprint")
+    private String renewalRequestFingerprint;
 
     public void setCertificate(Certificate certificate) {
         this.certificate = certificate;

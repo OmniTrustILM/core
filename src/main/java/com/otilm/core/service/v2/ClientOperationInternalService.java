@@ -88,6 +88,9 @@ public interface ClientOperationInternalService {
     void requestApproval(ApprovalProfileVersion approvalProfileVersion, ActionMessage actionMessage)
             throws NotFoundException;
 
+    /** Requests a mandatory manual approval or rejects the successor if its RA policy no longer holds requests. */
+    void requestRequiredApproval(ActionMessage actionMessage) throws NotFoundException;
+
     /**
      * Whether an issue action not yet approved has nothing to issue: the certificate is gone, is neither a submitted
      * request nor a registration holding the request of a completion, or holds another request than the one the action

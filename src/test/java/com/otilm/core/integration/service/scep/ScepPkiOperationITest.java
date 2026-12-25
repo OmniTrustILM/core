@@ -2,20 +2,33 @@ package com.otilm.core.integration.service.scep;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.extension.Extension;
+import com.otilm.api.exception.MessageHandlingException;
+import com.otilm.api.model.client.approval.ApprovalStatusEnum;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyFormat;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
+import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.CertificateEvent;
+import com.otilm.api.model.core.certificate.CertificateEventStatus;
 import com.otilm.api.model.core.certificate.CertificateOperation;
+import com.otilm.api.model.core.certificate.CertificateRelationType;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
+import com.otilm.api.model.core.enums.CertificateProtocol;
+import com.otilm.api.model.core.enums.CertificateRequestFormat;
+import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.scep.FailInfo;
 import com.otilm.api.model.core.scep.MessageType;
 import com.otilm.api.model.core.scep.PkiStatus;
+import com.otilm.api.model.core.v2.ClientCertificateRequestDto;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.X509CertificateTypeHandler;
+import com.otilm.core.dao.entity.Approval;
+import com.otilm.core.dao.entity.ApprovalProfileVersion;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
@@ -27,21 +40,37 @@ import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.scep.ScepProfile;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
+import com.otilm.core.dao.repository.ApprovalProfileVersionRepository;
+import com.otilm.core.dao.repository.ApprovalRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
+import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
+import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
+import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
+import com.otilm.core.messaging.jms.listeners.ActionsListener;
+import com.otilm.core.messaging.jms.producers.ActionProducer;
+import com.otilm.core.messaging.jms.producers.EventProducer;
+import com.otilm.core.messaging.model.ActionMessage;
+import com.otilm.core.model.auth.CertificateProtocolInfo;
+import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.serialization.ObjectMapperFactory;
+import com.otilm.core.service.ApprovalInternalService;
+import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
+import com.otilm.core.service.RaProfileExternalService;
 import com.otilm.core.service.scep.ScepExternalService;
 import com.otilm.core.service.scep.ScepMessageTestData;
 import com.otilm.core.service.scep.impl.ScepServiceImpl;
 import com.otilm.core.service.scep.message.ScepConstants;
 import com.otilm.core.service.v2.impl.ClientOperationServiceImpl;
+import com.otilm.core.util.AuthServiceWireMockStubs;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
@@ -49,21 +78,38 @@ import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.PkiFixtures.Ca;
 import com.otilm.core.util.PkiFixtures.RevocationSources;
 import com.otilm.core.util.SqlCapture;
+import com.otilm.core.util.WireMockResponseGate;
+import com.otilm.core.util.builders.V3ConnectorStubs;
+import com.otilm.core.util.mockbeans.ProducerMocks;
+import com.otilm.core.util.seeders.ApprovalProfileSeeder;
+import com.otilm.core.util.seeders.CertificateInventorySeeder;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.Security;
 import java.security.cert.X509Certificate;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import org.aopalliance.intercept.MethodInterceptor;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.asn1.ASN1String;
+import org.bouncycastle.asn1.DERSequence;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
@@ -77,10 +123,26 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.springframework.aop.framework.Advised;
+import org.springframework.aop.support.NameMatchMethodPointcutAdvisor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.filter.annotation.TypeExcludeFilters;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import static com.otilm.core.util.KeyMetaFixtures.keyIdMeta;
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
@@ -88,10 +150,18 @@ import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec.signingPrivateKey;
 import static com.otilm.core.util.seeders.CryptographicKeySeeder.KeyItemSpec.verifyingPublicKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Named.named;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /**
  * End-to-end PKIOperation tests: a real signed CMS PKCSReq goes in, and the assertion is on what a SCEP client actually
@@ -106,10 +176,13 @@ import static org.junit.jupiter.api.Named.named;
  * about the authority.
  * </p>
  */
+@Import(ProducerMocks.class)
+@TypeExcludeFilters(ProducerMocks.MockedProducersTypeExcludeFilter.class)
 class ScepPkiOperationITest extends BaseSpringBootTest {
 
     private static final String SCEP_PROFILE_NAME = "pkiOperationProfile";
     private static final String CA_DN = "CN=Test SCEP CA";
+    private static final UUID APPROVER_UUID = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 
     static {
         Security.addProvider(new BouncyCastleProvider());
@@ -122,13 +195,19 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     @Autowired
     private RaProfileRepository raProfileRepository;
     @Autowired
+    private JdbcTemplate jdbcTemplate;
+    @Autowired
     private CertificateRepository certificateRepository;
     @Autowired
     private CertificateInternalService certificateService;
     @Autowired
+    private CertificateEventHistoryInternalService certificateHistory;
+    @Autowired
     private CertificateContentRepository certificateContentRepository;
     @Autowired
     private ConnectorRepository connectorRepository;
+    @Autowired
+    private ConnectorInterfaceRepository connectorInterfaces;
     @Autowired
     private AuthorityInstanceReferenceRepository authorityInstanceReferenceRepository;
     @Autowired
@@ -146,7 +225,36 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
     @Autowired
     private CertificateTypeHandlerRegistry typeHandlerRegistry;
 
+    @Autowired
+    private ActionProducer actionProducer;
+    @Autowired
+    private EventProducer eventProducer;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+    @Autowired
+    private ApprovalInternalService approvalService;
+    @Autowired
+    private CertificateRelationRepository certificateRelations;
+    @Autowired
+    private CertificateProtocolAssociationRepository protocolAssociations;
+    @Autowired
+    private CertificateInventorySeeder certificateInventory;
+    @Autowired
+    private EstRouteSeeder routes;
+
+    @Autowired
+    private ApprovalProfileSeeder approvals;
+    @Autowired
+    private ApprovalRepository approvalRepository;
+    @Autowired
+    private ApprovalProfileVersionRepository approvalProfileVersions;
+    @Autowired
+    private RaProfileExternalService raProfileService;
+    @Autowired
+    private ActionsListener actionsListener;
+
     private WireMockServer mockServer;
+    private WireMockServer renewalAuthority;
     private RaProfile raProfile;
     private ScepProfile scepProfile;
 
@@ -212,6 +320,9 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
 
     @AfterEach
     void tearDown() {
+        if (renewalAuthority != null) {
+            renewalAuthority.stop();
+        }
         mockServer.stop();
     }
 
@@ -233,6 +344,869 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         assertNotEquals(FailInfo.BAD_MESSAGE_CHECK.getValue(),
                 Integer.parseInt(attribute(response, ScepConstants.id_failInfo)),
                 "the renewal must get past the challenge password gate");
+    }
+
+    @ParameterizedTest
+    @MethodSource("renewalWireTypesAndOperations")
+    void submitsOneSuccessorWithInheritedInventory_whenTheRenewalIsRetried(MessageType wireType, ResourceAction action)
+            throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        var expected = certificateInventory.seedMetadata(client.predecessor());
+        KeyPair requestKey = action == ResourceAction.RENEW ? client.keyPair() : rsaKeyPair();
+        byte[] csr = ScepMessageTestData.renewalCsr(requestKey, null);
+        byte[] request = renewalMessage(client, wireType, csr);
+
+        doAnswer(invocation -> {
+            ActionMessage submitted = invocation.getArgument(0);
+            assertThat(trackedSuccessor(client)).isEqualTo(submitted.getResourceUuid());
+            return null;
+        }).when(actionProducer).produceMessage(any());
+
+        // when
+        ResponseEntity<Object> submission = postRenewalRequest(request);
+        ResponseEntity<Object> retry = postRenewalRequest(request);
+
+        // then
+        assertRenewalStatus(submission, PkiStatus.PENDING);
+        assertRenewalStatus(retry, PkiStatus.PENDING);
+        ArgumentCaptor<ActionMessage> message = ArgumentCaptor.forClass(ActionMessage.class);
+        verify(actionProducer).produceMessage(message.capture());
+        UUID successor = trackedSuccessor(client);
+        assertThat(message.getValue().getResourceAction()).isEqualTo(action);
+        assertThat(message.getValue().isManualApprovalRequired()).isFalse();
+        assertThat(message.getValue().getResourceUuid()).isEqualTo(successor);
+        assertThat(certificateRelations
+                .findFirstByIdSuccessorCertificateUuidAndRelationTypeOrderByCreatedAtAsc(successor,
+                        CertificateRelationType.PENDING))
+                .get()
+                .satisfies(relation -> assertThat(relation.getId().getPredecessorCertificateUuid())
+                        .isEqualTo(client.predecessor().getUuid()));
+        assertThat(certificateInventory.readMetadata(successor)).isEqualTo(expected);
+        assertThat(protocolAssociations.findByCertificateUuid(successor)).get().satisfies(attribution -> {
+            assertThat(attribution.getProtocol()).isEqualTo(CertificateProtocol.SCEP);
+            assertThat(attribution.getProtocolProfileUuid()).isEqualTo(scepProfile.getUuid());
+        });
+    }
+
+    @Test
+    void renews_whenCoreIssuedThePredecessorWithoutScepAttribution() throws Exception {
+        // given
+        RenewalClient fixture = seedRenewalClient();
+        KeyPair keys = rsaKeyPair();
+        byte[] csr = ScepMessageTestData.renewalCsr(keys, null);
+        var directRequest = new ClientCertificateRequestDto();
+        directRequest.setFormat(CertificateRequestFormat.PKCS10);
+        directRequest.setRequest(Base64.getEncoder().encodeToString(csr));
+        directRequest.setRaProfileUuid(raProfile.getUuid());
+        UUID predecessorUuid = UUID
+                .fromString(clientOperationServiceImpl.submitCertificateRequest(directRequest, null).getUuid());
+        Instant now = Instant.now();
+        X509Certificate signer = PkiFixtures
+                .clientCertificateFor(fixture.issuer(), keys, now.minus(30, ChronoUnit.DAYS),
+                        now.plus(10, ChronoUnit.DAYS), ScepMessageTestData.SUBJECT_DN);
+        Certificate predecessor = completeIssuance(predecessorUuid, signer);
+        var client = new RenewalClient(predecessor, signer, keys, fixture.issuer());
+        assertThat(protocolAssociations.findByCertificateUuid(predecessorUuid)).isEmpty();
+
+        // when
+        assertRenewalStatus(renewalMessage(client, MessageType.RENEWAL_REQ, csr), PkiStatus.PENDING);
+
+        // then
+        assertThat(publishedAction().getResourceUuid()).isEqualTo(trackedSuccessor(client));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = CertificateProtocol.class, names = {"SCEP", "CMP"})
+    void preservesTheRenewalRoute_whenAttributingTheSuccessorAgain(CertificateProtocol protocol) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        assertRenewalStatus(request, PkiStatus.PENDING);
+        UUID successor = trackedSuccessor(client);
+        CertificateProtocolInfo attribution = protocol == CertificateProtocol.SCEP
+                ? CertificateProtocolInfo.Scep(scepProfile.getUuid())
+                : CertificateProtocolInfo.Cmp(null);
+
+        // when
+        certificateService.applyProtocolAssociations(successor, attribution);
+
+        // then
+        assertThat(protocolAssociations.findByCertificateUuid(successor)).get().satisfies(association -> {
+            assertThat(association.getProtocol()).isEqualTo(protocol);
+            assertThat(association.getScepRenewalRaProfileUuid()).isEqualTo(raProfile.getUuid());
+            assertThat(association.getScepRenewalAuthorityUuid())
+                    .isEqualTo(raProfile.getAuthorityInstanceReferenceUuid());
+            assertThat(association.getScepRenewalAuthorityRevision())
+                    .isEqualTo(raProfile.getAuthorityBindingRevision());
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"RENEWAL_REQ", "PKCS_REQ"})
+    void renews_whenTheSameRaProfileIsEdited(MessageType wireType) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        // This is the initial legacy generation with the migration's saved audit cutoff.
+        jdbcTemplate
+                .update("UPDATE ra_profile SET authority_binding_revision = NULL, authority_bound_since = i_upd WHERE uuid = ?",
+                        raProfile.getUuid());
+        LocalDateTime boundSince = authorityBindingDate();
+        RaProfile editable = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
+        editable.setDescription("Edited after the original request");
+        RaProfile edited = raProfileRepository.saveAndFlush(editable);
+        assertThat(edited.getUpdated()).isAfter(client.predecessor().getCreated());
+        assertThat(edited.getAuthorityBindingRevision()).isNull();
+        assertThat(authorityBindingDate()).isEqualTo(boundSince);
+        byte[] request = renewalMessage(client, wireType, ScepMessageTestData.renewalCsr(client.keyPair(), null));
+
+        // when
+        assertRenewalStatus(request, PkiStatus.PENDING);
+
+        // then
+        ActionMessage action = publishedAction();
+        assertThat(action.getResourceAction()).isEqualTo(ResourceAction.RENEW);
+        assertThat(action.getResourceUuid()).isEqualTo(trackedSuccessor(client));
+    }
+
+    @Test
+    void rollsBack_whenTheAuthorityIsReboundAfterRenewalAuthentication() throws Exception {
+        // given
+        WireMockResponseGate gate = new WireMockResponseGate();
+        RenewalClient client = seedRenewalClient(gate);
+        UUID originalAuthority = raProfile.getAuthorityInstanceReferenceUuid();
+        UUID alternateAuthority = authorityInstanceReferenceRepository.save(new AuthorityInstanceReference()).getUuid();
+        LocalDateTime boundSince = authorityBindingDate();
+        long certificates = certificateRepository.count();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+
+        // when
+        CountDownLatch release = gate.hold("/v3/authorityProvider/certificates/renew/attributes");
+        ResponseEntity<Object> response;
+        try (var threads = Executors.newSingleThreadExecutor()) {
+            var renewal = threads.submit(renewalRequestOnAnotherThread(new CountDownLatch(0), request));
+            try {
+                gate.awaitHeld();
+                rebindAuthority(alternateAuthority);
+                rebindAuthority(originalAuthority);
+                restoreAuthorityBindingDate(boundSince);
+            } finally {
+                release.countDown();
+            }
+            response = renewal.get(30, TimeUnit.SECONDS);
+        }
+
+        // then
+        assertThat(gate.timedOut()).isFalse();
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+        assertThat(certificateRepository.count()).isEqualTo(certificates);
+        assertThat(scepTransactionRepository
+                .findAllByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile)).isEmpty();
+        verify(actionProducer, never()).produceMessage(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ResourceAction.class, names = {"RENEW", "REKEY"})
+    void holdsTheSuccessorInCoreApproval_whenTheProfileRequiresManualRenewalApproval(ResourceAction operation)
+            throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        requireManualApproval();
+        approvals.requireApproval(raProfile, APPROVER_UUID);
+        KeyPair requestKey = operation == ResourceAction.RENEW ? client.keyPair() : rsaKeyPair();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(requestKey, null));
+        byte[] poll = renewalMessage(client, MessageType.CERT_POLL, renewalPollData(client));
+
+        // when
+        ResponseEntity<Object> submission = postRenewalRequest(request);
+
+        // then
+        assertRenewalStatus(submission, PkiStatus.PENDING);
+        ActionMessage action = publishedAction();
+        assertThat(action.getResourceAction()).isEqualTo(operation);
+        assertThat(action.isManualApprovalRequired()).isTrue();
+
+        // when
+        actionsListener.processMessage(action);
+        actionsListener.processMessage(action);
+        ResponseEntity<Object> awaitingApproval = postRenewalRequest(poll);
+
+        // then
+        UUID successor = trackedSuccessor(client);
+        assertThat(certificateRepository.findByUuid(successor))
+                .get()
+                .extracting(Certificate::getState)
+                .isEqualTo(CertificateState.PENDING_APPROVAL);
+        var approval = approvalRepository
+                .findByResourceAndObjectUuidAndStatus(Resource.CERTIFICATE, successor, ApprovalStatusEnum.PENDING);
+        assertThat(approval).isNotNull();
+        assertThat(approval.getAction()).isEqualTo(operation);
+        assertThat(approvalRepository.count()).isEqualTo(1);
+        assertRenewalStatus(awaitingApproval, PkiStatus.PENDING);
+        assertNoAuthorityIssueOrRenew();
+
+        // given
+        V3ConnectorStubs.stubV3RenewAsync(renewalAuthority);
+
+        // when
+        approvals.approveAs(APPROVER_UUID, approval.getUuid());
+
+        // then
+        ArgumentCaptor<ActionMessage> messages = ArgumentCaptor.forClass(ActionMessage.class);
+        verify(actionProducer, times(2)).produceMessage(messages.capture());
+        ActionMessage decision = messages.getAllValues().getLast();
+        assertThat(decision.getApprovalUuid()).isEqualTo(approval.getUuid());
+
+        // given
+        WireMockServer auth = AuthServiceWireMockStubs.startImpersonating(action.getUserUuid(), "scep-test-user");
+
+        // when
+        try {
+            actionsListener.processMessage(onTheWire(decision));
+        } finally {
+            auth.stop();
+        }
+
+        // then
+        assertThat(certificateRepository.findByUuid(successor))
+                .get()
+                .extracting(Certificate::getState)
+                .isEqualTo(CertificateState.PENDING_ISSUE);
+        renewalAuthority.verify(1, WireMock.postRequestedFor(WireMock.urlEqualTo(V3ConnectorStubs.RENEW_PATH)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "RENEW, false, false",
+            "RENEW, true, false",
+            "REKEY, false, false",
+            "REKEY, true, false",
+            "RENEW, false, true",
+            "REKEY, true, true"})
+    void rejectsApprovedScepReplacement_whenTheAuthorityBindingChanged(ResourceAction operation, boolean movesBack,
+            boolean profileDeleted) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        requireManualApproval();
+        approvals.requireApproval(raProfile, APPROVER_UUID);
+        KeyPair requestKey = operation == ResourceAction.RENEW ? client.keyPair() : rsaKeyPair();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(requestKey, null));
+        assertRenewalStatus(request, PkiStatus.PENDING);
+        ActionMessage action = publishedAction();
+        assertThat(action.getResourceAction()).isEqualTo(operation);
+        actionsListener.processMessage(action);
+        UUID successor = trackedSuccessor(client);
+        var approval = approvalRepository
+                .findByResourceAndObjectUuidAndStatus(Resource.CERTIFICATE, successor, ApprovalStatusEnum.PENDING);
+        assertThat(approval).isNotNull();
+        WireMockServer alternate = LoopbackWireMock.start();
+        WireMockServer auth = AuthServiceWireMockStubs.startImpersonating(action.getUserUuid(), "scep-test-user");
+        try {
+            UUID originalAuthority = raProfile.getAuthorityInstanceReferenceUuid();
+            UUID alternateAuthority = routes
+                    .seedRaProfileOnV3Authority(alternate, "replacement-ra")
+                    .getAuthorityInstanceReferenceUuid();
+            V3ConnectorStubs.stubV3RenewAsync(renewalAuthority);
+            V3ConnectorStubs.stubV3RenewAsync(alternate);
+            LocalDateTime boundSince = authorityBindingDate();
+            rebindAuthority(alternateAuthority);
+            if (movesBack) {
+                rebindAuthority(originalAuthority);
+                // The worker must reject a new revision even when the binding date has not advanced.
+                restoreAuthorityBindingDate(boundSince);
+            }
+            if (profileDeleted) {
+                // The production SCEP profile FK removes these mappings on deletion.
+                scepTransactionRepository
+                        .deleteAllInBatch(scepTransactionRepository
+                                .findAllByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile));
+                scepProfileRepository.delete(scepProfile);
+            }
+            approvals.approveAs(APPROVER_UUID, approval.getUuid());
+            ArgumentCaptor<ActionMessage> messages = ArgumentCaptor.forClass(ActionMessage.class);
+            verify(actionProducer, times(2)).produceMessage(messages.capture());
+            ActionMessage decision = onTheWire(messages.getAllValues().getLast());
+
+            // when
+            ThrowingCallable dispatch = () -> actionsListener.processMessage(decision);
+
+            // then
+            assertThatThrownBy(dispatch)
+                    .isInstanceOf(MessageHandlingException.class)
+                    .hasMessageContaining("authority binding changed");
+            assertThat(certificateRepository.findByUuid(successor))
+                    .get()
+                    .extracting(Certificate::getState, Certificate::getPendingIssueClaimedAt)
+                    .containsExactly(CertificateState.FAILED, null);
+            assertThat(certificateRepository.findByUuid(client.predecessor().getUuid()))
+                    .get()
+                    .extracting(Certificate::getState)
+                    .isEqualTo(CertificateState.ISSUED);
+            assertNoAuthorityIssueOrRenew();
+            alternate.verify(0, WireMock.postRequestedFor(WireMock.urlEqualTo(V3ConnectorStubs.RENEW_PATH)));
+        } finally {
+            auth.stop();
+            alternate.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refusesManualRenewal_whenNoApprovalPolicyCanHoldTheSuccessor(boolean emptyLatestVersion) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        requireManualApproval();
+        if (emptyLatestVersion) {
+            var profile = approvals.requireApproval(raProfile, APPROVER_UUID);
+            ApprovalProfileVersion version = new ApprovalProfileVersion();
+            version.setApprovalProfileUuid(profile.getUuid());
+            version.setApprovalProfile(profile);
+            version.setVersion(2);
+            approvalProfileVersions.save(version);
+        }
+        long before = certificateRepository.count();
+        byte[] request = renewalMessage(client, MessageType.PKCS_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(request);
+
+        // then
+        assertRefusesWithoutSuccessor(response, before);
+    }
+
+    @Test
+    void rejectsQueuedManualRenewal_whenTheApprovalPolicyIsRemoved() throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        requireManualApproval();
+        var profile = approvals.requireApproval(raProfile, APPROVER_UUID);
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        byte[] poll = renewalMessage(client, MessageType.CERT_POLL, renewalPollData(client));
+
+        // when
+        ResponseEntity<Object> submission = postRenewalRequest(request);
+
+        // then
+        assertRenewalStatus(submission, PkiStatus.PENDING);
+        ActionMessage action = publishedAction();
+
+        // given
+        raProfileService
+                .disassociateApprovalProfile(raProfile.getAuthorityInstanceReferenceUuid().toString(),
+                        raProfile.getUuid().toString(), profile.getSecuredUuid());
+
+        // when
+        actionsListener.processMessage(action);
+        ResponseEntity<Object> afterPolicyRemoval = postRenewalRequest(poll);
+
+        // then
+        assertThat(certificateRepository.findByUuid(trackedSuccessor(client)))
+                .get()
+                .extracting(Certificate::getState)
+                .isEqualTo(CertificateState.REJECTED);
+        assertThat(approvalRepository.count()).isZero();
+        assertRenewalStatus(afterPolicyRemoval, PkiStatus.FAILURE);
+        assertNoAuthorityIssueOrRenew();
+    }
+
+    @Test
+    void rollsBackAutomaticApproval_whenTheSelectedPolicyStopsHoldingManualRenewal() throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        requireManualApproval();
+        approvals.requireApproval(raProfile, APPROVER_UUID);
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        assertRenewalStatus(request, PkiStatus.PENDING);
+        ActionMessage action = publishedAction();
+        UUID successor = trackedSuccessor(client);
+        TransactionTemplate policyEdit = new TransactionTemplate(transactionManager);
+        policyEdit.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        AtomicReference<ApprovalStatusEnum> automaticApprovalStatus = new AtomicReference<>();
+        MethodInterceptor editPolicyAfterSelection = invocation -> {
+            if (!successor.equals(invocation.getArguments()[3])) {
+                return invocation.proceed();
+            }
+            ApprovalProfileVersion selected = (ApprovalProfileVersion) invocation.getArguments()[0];
+            policyEdit.executeWithoutResult(status -> assertThat(jdbcTemplate.update("""
+                    UPDATE approval_step SET required_approvals = 0 WHERE approval_profile_version_uuid = ?
+                    """, selected.getUuid())).isOne());
+            Approval automaticApproval = (Approval) invocation.proceed();
+            automaticApprovalStatus.set(automaticApproval.getStatus());
+            return automaticApproval;
+        };
+        var advisor = new NameMatchMethodPointcutAdvisor(editPolicyAfterSelection);
+        advisor.setMappedName("createApproval");
+        Advised approvalProxy = (Advised) approvalService;
+
+        // when
+        ThrowingCallable requestApproval = () -> {
+            approvalProxy.addAdvisor(advisor);
+            try {
+                actionsListener.processMessage(action);
+            } finally {
+                approvalProxy.removeAdvisor(advisor);
+            }
+        };
+
+        // then
+        assertThatThrownBy(requestApproval)
+                .isInstanceOf(MessageHandlingException.class)
+                .hasMessageContaining("no approval policy that holds this request for manual approval");
+        assertThat(automaticApprovalStatus).hasValue(ApprovalStatusEnum.APPROVED);
+        assertThat(approvalRepository.count()).isZero();
+        assertThat(certificateRepository.findByUuid(successor))
+                .get()
+                .extracting(Certificate::getState)
+                .isEqualTo(CertificateState.REQUESTED);
+        verify(actionProducer).produceMessage(any());
+        verify(eventProducer, never())
+                .produceMessage(argThat(message -> message.getEvent() == ResourceEvent.APPROVAL_CLOSED));
+        assertNoAuthorityIssueOrRenew();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refusesAReplacement_whenARequiredRenewalAttributeIsMissing(boolean rekey) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        V3ConnectorStubs.stubRenewSchemaRequiringAnAttribute(renewalAuthority);
+        KeyPair requestKey = rekey ? rsaKeyPair() : client.keyPair();
+        long before = certificateRepository.count();
+        byte[] request = renewalMessage(client, MessageType.PKCS_REQ, ScepMessageTestData.renewalCsr(requestKey, null));
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(request);
+
+        // then
+        assertRefusesWithoutSuccessor(response, before);
+        renewalAuthority
+                .verify(1, WireMock.postRequestedFor(WireMock.urlEqualTo(V3ConnectorStubs.RENEW_PATH + "/attributes")));
+    }
+
+    @Test
+    void refusesRenewal_whenTheAuthorityInterfaceIsUnsupported() throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        var authority = authorityInstanceReferenceRepository
+                .findByUuid(raProfile.getAuthorityInstanceReferenceUuid())
+                .orElseThrow();
+        var connectorInterface = connectorInterfaces.findById(authority.getConnectorInterfaceUuid()).orElseThrow();
+        connectorInterface.setVersion("v999");
+        connectorInterfaces.save(connectorInterface);
+        long before = certificateRepository.count();
+        byte[] request = renewalMessage(client, MessageType.PKCS_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(request);
+
+        // then
+        assertRefusesWithoutSuccessor(response, before);
+        renewalAuthority
+                .verify(0, WireMock.postRequestedFor(WireMock.urlEqualTo(V3ConnectorStubs.RENEW_PATH + "/attributes")));
+    }
+
+    @Test
+    void submitsRenewal_whenOnlyAnIssuanceAttributeIsMissing() throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        V3ConnectorStubs.stubIssueSchemaRequiringAnAttribute(renewalAuthority);
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(request);
+
+        // then
+        assertRenewalStatus(response, PkiStatus.PENDING);
+        assertThat(publishedAction().getResourceAction()).isEqualTo(ResourceAction.RENEW);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"RENEWAL_REQ", "PKCS_REQ"})
+    void refusesTheBoundRetry_whenTheCsrChanges(MessageType wireType) throws Exception {
+        // given
+        RenewalClient client = seedBoundRenewal();
+        UUID successor = trackedSuccessor(client);
+        storeTransaction(client.predecessor().getUuid());
+        byte[] differentCsr = ScepMessageTestData.renewalCsr(rsaKeyPair(), ScepMessageTestData.CHALLENGE_PASSWORD);
+        byte[] retry = renewalMessage(client, wireType, differentCsr);
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(retry);
+
+        // then
+        assertRenewalBindingFailure(response);
+        assertThat(trackedSuccessor(client)).isEqualTo(successor);
+        verify(actionProducer).produceMessage(any());
+    }
+
+    @Test
+    void allowsFreshEnrollment_whenTheTransactionIdIsBoundToAnotherSignersRenewal() throws Exception {
+        // given
+        RenewalClient client = seedBoundRenewal();
+        UUID renewalSuccessor = trackedSuccessor(client);
+        requireManualApproval();
+        byte[] pollData = renewalPollData(client);
+        byte[] unmatchedPoll = ScepMessageTestData.passwordEnvelopedMessageWithCsr(MessageType.CERT_POLL, pollData);
+
+        // when
+        ResponseEntity<Object> unmatched = postRenewalRequest(unmatchedPoll);
+
+        // then
+        assertRenewalBindingFailure(unmatched);
+        assertThat(scepTransactionRepository
+                .findByTransactionIdAndScepProfileAndRenewalIsNull(ScepMessageTestData.TRANSACTION_ID, scepProfile))
+                .isEmpty();
+
+        // given
+        byte[] enrollment = ScepMessageTestData.passwordEnvelopedPkcsReq(ScepMessageTestData.CHALLENGE_PASSWORD);
+
+        // when
+        ResponseEntity<Object> enrollmentResponse = postRenewalRequest(enrollment);
+        ResponseEntity<Object> renewalPoll = postRenewalRequest(
+                renewalMessage(client, MessageType.CERT_POLL, pollData));
+
+        // then
+        assertRenewalStatus(enrollmentResponse, PkiStatus.PENDING);
+        UUID enrollmentUuid = scepTransactionRepository
+                .findByTransactionIdAndScepProfileAndRenewalIsNull(ScepMessageTestData.TRANSACTION_ID, scepProfile)
+                .orElseThrow()
+                .getCertificateUuid();
+        assertThat(enrollmentUuid).isNotEqualTo(renewalSuccessor);
+        assertThat(certificateRepository.findByUuid(enrollmentUuid))
+                .get()
+                .extracting(Certificate::getState)
+                .isEqualTo(CertificateState.REQUESTED);
+        assertRenewalStatus(renewalPoll, PkiStatus.PENDING);
+        assertThat(trackedSuccessor(client)).isEqualTo(renewalSuccessor);
+        verify(actionProducer).produceMessage(any());
+    }
+
+    @Test
+    void returnsTheBoundRenewalThroughCompletion_whenThePredecessorExpires() throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        byte[] csr = ScepMessageTestData.renewalCsr(client.keyPair(), null);
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ, csr);
+        assertRenewalStatus(request, PkiStatus.PENDING);
+        UUID successor = trackedSuccessor(client);
+
+        // The original signer and signed CSR still retrieve the queued result after the predecessor expires.
+        Certificate expired = certificateRepository.findByUuid(client.predecessor().getUuid()).orElseThrow();
+        expired.setNotAfter(new Date(System.currentTimeMillis() - 3_600_000));
+        certificateRepository.save(expired);
+        byte[] poll = renewalMessage(client, MessageType.CERT_POLL, renewalPollData(client));
+
+        // when
+        ResponseEntity<Object> originalRetry = postRenewalRequest(request);
+        ResponseEntity<Object> pendingPoll = postRenewalRequest(poll);
+
+        // then
+        assertRenewalStatus(originalRetry, PkiStatus.PENDING);
+        assertRenewalStatus(pendingPoll, PkiStatus.PENDING);
+
+        // given
+        // Complete the already bound certificate, as the worker does after the authority returns it.
+        X509Certificate issued = PkiFixtures
+                .clientCertificateFor(client.issuer(), client.keyPair(), Instant.now().minus(1, ChronoUnit.DAYS),
+                        Instant.now().plus(30, ChronoUnit.DAYS), ScepMessageTestData.SUBJECT_DN);
+        completeIssuance(successor, issued);
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfileRepository.save(scepProfile);
+
+        // when
+        ResponseEntity<Object> completedPoll = postRenewalRequest(poll);
+
+        // then
+        assertRenewalStatus(completedPoll, PkiStatus.SUCCESS);
+        verify(actionProducer).produceMessage(any());
+        assertThat(trackedSuccessor(client)).isEqualTo(successor);
+    }
+
+    @Test
+    void refusesPoll_whenAnotherRaRouteUsesTheSameScepProfile() throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        ResponseEntity<Object> submission = postRenewalRequest(request);
+        assertRenewalStatus(submission, PkiStatus.PENDING);
+        UUID bound = trackedSuccessor(client);
+        byte[] poll = renewalMessage(client, MessageType.CERT_POLL, renewalPollData(client));
+
+        RaProfile otherRoute = new RaProfile();
+        otherRoute.setName("other-scep-ra");
+        otherRoute.setEnabled(true);
+        otherRoute.setAuthorityInstanceReference(raProfile.getAuthorityInstanceReference());
+        otherRoute.setScepProfile(scepProfile);
+        raProfileRepository.save(otherRoute);
+        var originalRequest = RequestContextHolder.getRequestAttributes();
+        ServletRequestAttributes attributes = new ServletRequestAttributes(new MockHttpServletRequest("POST",
+                ScepServiceImpl.SCEP_URL_PREFIX + "/raProfile/" + otherRoute.getName() + "/pkiclient.exe"));
+
+        // when
+        RequestContextHolder.setRequestAttributes(attributes);
+        ResponseEntity<Object> response;
+        try {
+            response = scepService.handlePost(otherRoute.getName(), ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION, poll);
+        } finally {
+            attributes.requestCompleted();
+            RequestContextHolder.setRequestAttributes(originalRequest);
+        }
+        ResponseEntity<Object> originalRoutePoll = postRenewalRequest(poll);
+
+        // then
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+        assertThat(attribute(response, ScepConstants.id_failInfo))
+                .isEqualTo(String.valueOf(FailInfo.BAD_MESSAGE_CHECK.getValue()));
+        assertRenewalStatus(originalRoutePoll, PkiStatus.PENDING);
+        assertThat(trackedSuccessor(client)).isEqualTo(bound);
+        verify(actionProducer).produceMessage(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"RENEWAL_REQ", "PKCS_REQ"})
+    void storesOneRenewalAndPreservesEnrollment_whenTheTransactionIdIsReused(MessageType wireType) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        UUID enrolled = client.predecessor().getUuid();
+        storeTransaction(enrolled);
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfileRepository.save(scepProfile);
+        long before = certificateRepository.count();
+        byte[] request = renewalMessage(client, wireType, ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        byte[] pollData = renewalPollData(client);
+        byte[] renewalPoll = renewalMessage(client, MessageType.CERT_POLL, pollData);
+        byte[] enrollmentPoll = ScepMessageTestData.passwordEnvelopedMessageWithCsr(MessageType.CERT_POLL, pollData);
+
+        // when
+        ResponseEntity<Object> submission = postRenewalRequest(request);
+        ResponseEntity<Object> retry = postRenewalRequest(request);
+        ResponseEntity<Object> renewalPollResponse = postRenewalRequest(renewalPoll);
+        ResponseEntity<Object> enrollmentPollResponse = postRenewalRequest(enrollmentPoll);
+
+        // then
+        assertRenewalStatus(submission, PkiStatus.PENDING);
+        assertRenewalStatus(retry, PkiStatus.PENDING);
+        assertRenewalStatus(renewalPollResponse, PkiStatus.PENDING);
+        assertRenewalStatus(enrollmentPollResponse, PkiStatus.SUCCESS);
+        UUID successor = trackedSuccessor(client);
+        assertThat(successor).isNotEqualTo(enrolled);
+        assertThat(scepTransactionRepository
+                .findByTransactionIdAndScepProfileAndRenewalIsNull(ScepMessageTestData.TRANSACTION_ID, scepProfile))
+                .get()
+                .extracting(ScepTransaction::getCertificateUuid)
+                .isEqualTo(enrolled);
+        assertThat(certificateRepository.count()).isEqualTo(before + 1);
+        assertThat(publishedAction().getResourceUuid()).isEqualTo(successor);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void keepsSeparateResults_whenSuccessiveSameKeyRenewalsReuseTheTransactionId(boolean legacyBinding)
+            throws Exception {
+        // given
+        RenewalClient enrolled = seedRenewalClient();
+        if (legacyBinding) {
+            jdbcTemplate
+                    .update("UPDATE ra_profile SET authority_binding_revision = NULL, authority_bound_since = NULL WHERE uuid = ?",
+                            raProfile.getUuid());
+        }
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfileRepository.save(scepProfile);
+        byte[] csr = ScepMessageTestData.renewalCsr(enrolled.keyPair(), null);
+        byte[] firstRequest = renewalMessage(enrolled, MessageType.RENEWAL_REQ, csr);
+        assertRenewalStatus(firstRequest, PkiStatus.PENDING);
+        UUID firstSuccessor = trackedSuccessor(enrolled);
+        Instant now = Instant.now();
+        X509Certificate nextSigner = PkiFixtures
+                .clientCertificateFor(enrolled.issuer(), enrolled.keyPair(), now.minus(30, ChronoUnit.DAYS),
+                        now.plus(10, ChronoUnit.DAYS), ScepMessageTestData.SUBJECT_DN);
+        Certificate issued = completeIssuance(firstSuccessor, nextSigner);
+        RaProfile editable = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
+        editable.setDescription("Edited after the successor was issued");
+        raProfileRepository.saveAndFlush(editable);
+        if (legacyBinding) {
+            assertThat(raProfileRepository
+                    .wasAuthorityBoundBeforeCertificate(raProfile.getUuid(),
+                            raProfile.getAuthorityInstanceReferenceUuid(), issued.getUuid()))
+                    .isFalse();
+        }
+        RenewalClient renewed = new RenewalClient(issued, nextSigner, enrolled.keyPair(), enrolled.issuer());
+        byte[] secondRequest = renewalMessage(renewed, MessageType.RENEWAL_REQ, csr);
+        byte[] firstPoll = renewalMessage(enrolled, MessageType.CERT_POLL, renewalPollData(enrolled));
+        byte[] secondPoll = renewalMessage(renewed, MessageType.CERT_POLL, renewalPollData(renewed));
+
+        // when
+        ResponseEntity<Object> submission = postRenewalRequest(secondRequest);
+        ResponseEntity<Object> firstRetry = postRenewalRequest(firstRequest);
+        ResponseEntity<Object> firstPollResponse = postRenewalRequest(firstPoll);
+        ResponseEntity<Object> secondPollResponse = postRenewalRequest(secondPoll);
+
+        // then
+        assertRenewalStatus(submission, PkiStatus.PENDING);
+        assertRenewalStatus(firstRetry, PkiStatus.SUCCESS);
+        assertRenewalStatus(firstPollResponse, PkiStatus.SUCCESS);
+        assertRenewalStatus(secondPollResponse, PkiStatus.PENDING);
+        UUID secondSuccessor = trackedSuccessor(renewed);
+        assertThat(secondSuccessor).isNotEqualTo(firstSuccessor);
+        assertThat(trackedSuccessor(enrolled)).isEqualTo(firstSuccessor);
+        assertThat(certificateRelations
+                .findFirstByIdSuccessorCertificateUuidAndRelationTypeOrderByCreatedAtAsc(secondSuccessor,
+                        CertificateRelationType.PENDING))
+                .get()
+                .extracting(relation -> relation.getId().getPredecessorCertificateUuid())
+                .isEqualTo(firstSuccessor);
+        verify(actionProducer, times(2)).produceMessage(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"RENEWAL_REQ", "CERT_POLL"})
+    void preservesTheBoundResult_whenARequestHasAnInvalidOuterSignature(MessageType wireType) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        storeTransaction(client.predecessor().getUuid());
+        byte[] csr = ScepMessageTestData.renewalCsr(client.keyPair(), null);
+        byte[] renewal = renewalMessage(client, MessageType.RENEWAL_REQ, csr);
+        assertRenewalStatus(renewal, PkiStatus.PENDING);
+        UUID successor = trackedSuccessor(client);
+        byte[] data = wireType == MessageType.CERT_POLL ? renewalPollData(client) : csr;
+        byte[] invalidRequest = ScepMessageTestData
+                .passwordEnvelopedMessageSignedBy(wireType, data, client.signer(), rsaKeyPair().getPrivate());
+        byte[] validRequest = renewalMessage(client, wireType, data);
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(invalidRequest);
+
+        // then
+        assertRenewalStatus(response, PkiStatus.FAILURE);
+        assertThat(attribute(response, ScepConstants.id_failInfo))
+                .isEqualTo(String.valueOf(FailInfo.BAD_MESSAGE_CHECK.getValue()));
+        assertThat(attribute(response, ScepConstants.id_scep_failInfoText)).containsIgnoringCase("signature");
+
+        // when
+        ResponseEntity<Object> afterRefusal = postRenewalRequest(validRequest);
+
+        // then
+        assertRenewalStatus(afterRefusal, PkiStatus.PENDING);
+        assertThat(trackedSuccessor(client)).isEqualTo(successor);
+        verify(actionProducer).produceMessage(any());
+    }
+
+    @Test
+    void bindsOneSuccessor_whenIdenticalRenewalsArriveConcurrently() throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        renewalAuthority
+                .stubFor(WireMock
+                        .post(WireMock.urlMatching("/v3/authorityProvider/certificates/renew/attributes"))
+                        .willReturn(WireMock.okJson("[]").withFixedDelay(900)));
+        long before = certificateRepository.count();
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        CountDownLatch start = new CountDownLatch(1);
+        Callable<ResponseEntity<Object>> submit = renewalRequestOnAnotherThread(start, request);
+
+        // when
+        ResponseEntity<Object> firstResponse;
+        ResponseEntity<Object> secondResponse;
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var first = threads.submit(submit);
+            var second = threads.submit(submit);
+            start.countDown();
+            firstResponse = first.get(30, TimeUnit.SECONDS);
+            secondResponse = second.get(30, TimeUnit.SECONDS);
+        }
+
+        // then
+        assertRenewalStatus(firstResponse, PkiStatus.PENDING);
+        assertRenewalStatus(secondResponse, PkiStatus.PENDING);
+        renewalAuthority
+                .verify(2, WireMock
+                        .postRequestedFor(WireMock.urlMatching("/v3/authorityProvider/certificates/renew/attributes")));
+        assertThat(certificateRepository.count()).isEqualTo(before + 1);
+        verify(actionProducer).produceMessage(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void retainsTheBoundSuccessor_whenPublishingReportsFailure(boolean alreadyPickedUp) throws Exception {
+        // given
+        RenewalClient client = seedRenewalClient();
+        long before = certificateRepository.count();
+        if (alreadyPickedUp) {
+            doAnswer(invocation -> {
+                ActionMessage published = invocation.getArgument(0);
+                Certificate taken = certificateRepository.findByUuid(published.getResourceUuid()).orElseThrow();
+                taken.setState(CertificateState.PENDING_ISSUE);
+                certificateRepository.save(taken);
+                throw new IllegalStateException("acknowledgement lost");
+            }).when(actionProducer).produceMessage(any());
+        } else {
+            doThrow(new IllegalStateException("broker unavailable")).when(actionProducer).produceMessage(any());
+        }
+        byte[] request = renewalMessage(client, MessageType.RENEWAL_REQ,
+                ScepMessageTestData.renewalCsr(client.keyPair(), null));
+        byte[] poll = renewalMessage(client, MessageType.CERT_POLL, renewalPollData(client));
+        PkiStatus expected = alreadyPickedUp ? PkiStatus.PENDING : PkiStatus.FAILURE;
+
+        // when
+        ResponseEntity<Object> submission = postRenewalRequest(request);
+
+        // then
+        assertRenewalStatus(submission, expected);
+        UUID bound = trackedSuccessor(client);
+
+        // when
+        ResponseEntity<Object> pollResponse = postRenewalRequest(poll);
+        ResponseEntity<Object> retry = postRenewalRequest(request);
+
+        // then
+        assertRenewalStatus(pollResponse, expected);
+        assertRenewalStatus(retry, expected);
+        assertThat(trackedSuccessor(client)).isEqualTo(bound);
+        assertThat(certificateRepository.count()).isEqualTo(before + 1);
+        verify(actionProducer).produceMessage(any());
+    }
+
+    @Test
+    void requiresTheChallengePassword_whenTheSignerWasImportedWithAnAssignedRaProfile() throws Exception {
+        // given
+        storeSignerCertificate();
+        byte[] request = ScepMessageTestData.passwordEnvelopedPkcsReq(null);
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(request);
+
+        // then
+        assertSignerDoesNotWaiveChallengePassword(response);
+    }
+
+    @Test
+    void requiresTheChallengePassword_whenTheSignerCertificateWasReassignedToTheRaProfile() throws Exception {
+        // given
+        Certificate signer = registerSignerCertificate();
+        certificateHistory
+                .addEventHistory(signer.getUuid(), CertificateEvent.UPDATE_RA_PROFILE, CertificateEventStatus.SUCCESS,
+                        "another-profile -> " + raProfile.getName(), "");
+        byte[] request = ScepMessageTestData.passwordEnvelopedPkcsReq(null);
+
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(request);
+
+        // then
+        assertSignerDoesNotWaiveChallengePassword(response);
     }
 
     /** An initial enrollment with no challenge password is still rejected — with a SCEP failure, not a crash. */
@@ -337,18 +1311,21 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         assertScepFormatted(response);
     }
 
-    /**
-     * RENEWAL_REQ (message type 17) is validated but has no issuance branch, so it is reported as an unsupported
-     * operation — tracked for implementation in #1901.
-     */
     @Test
-    void renewalReqMessageType_isReportedUnsupported() throws Exception {
-        ResponseEntity<Object> response = scepService
-                .handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION, ScepMessageTestData
-                        .passwordEnvelopedMessage(MessageType.RENEWAL_REQ, ScepMessageTestData.CHALLENGE_PASSWORD));
+    void rejectsRenewalReq_whenNoPredecessorMatchesTheSigner() throws Exception {
+        // given
+        byte[] request = ScepMessageTestData
+                .passwordEnvelopedMessage(MessageType.RENEWAL_REQ, ScepMessageTestData.CHALLENGE_PASSWORD);
 
+        // when
+        ResponseEntity<Object> response = postRenewalRequest(request);
+
+        // then
         assertScepFormatted(response);
-        assertEquals(String.valueOf(FailInfo.BAD_REQUEST.getValue()), attribute(response, ScepConstants.id_failInfo));
+        assertThat(attribute(response, ScepConstants.id_failInfo))
+                .isEqualTo(String.valueOf(FailInfo.BAD_REQUEST.getValue()));
+        assertThat(attribute(response, ScepConstants.id_scep_failInfoText))
+                .isEqualTo("Certificate renewal could not be authenticated");
     }
 
     /**
@@ -379,6 +1356,8 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
                 .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
         assertThat(attribute(response, ScepConstants.id_failInfo))
                 .isEqualTo(String.valueOf(FailInfo.BAD_REQUEST.getValue()));
+        assertThat(attribute(response, ScepConstants.id_scep_failInfoText))
+                .startsWith("Failed to verify PKCS#10 request POP");
     }
 
     /**
@@ -529,6 +1508,185 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
+    private void requireManualApproval() {
+        scepProfile.setRequireManualApproval(true);
+        scepProfile = scepProfileRepository.save(scepProfile);
+    }
+
+    private void assertRefusesWithoutSuccessor(ResponseEntity<Object> response, long certificateCount)
+            throws Exception {
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+        assertThat(attribute(response, ScepConstants.id_scep_failInfoText))
+                .isEqualTo("Unable to submit certificate renewal");
+        assertThat(certificateRepository.count()).isEqualTo(certificateCount);
+        assertThat(scepTransactionRepository
+                .findAllByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile)).isEmpty();
+        verify(actionProducer, never()).produceMessage(any());
+        assertNoAuthorityIssueOrRenew();
+    }
+
+    private ActionMessage publishedAction() throws Exception {
+        ArgumentCaptor<ActionMessage> message = ArgumentCaptor.forClass(ActionMessage.class);
+        verify(actionProducer).produceMessage(message.capture());
+        return onTheWire(message.getValue());
+    }
+
+    private static ActionMessage onTheWire(ActionMessage message) throws Exception {
+        var mapper = ObjectMapperFactory.wire();
+        return mapper.readValue(mapper.writeValueAsBytes(message), ActionMessage.class);
+    }
+
+    private void assertNoAuthorityIssueOrRenew() {
+        renewalAuthority.verify(0, WireMock.postRequestedFor(WireMock.urlEqualTo(V3ConnectorStubs.RENEW_PATH)));
+        renewalAuthority
+                .verify(0, WireMock.postRequestedFor(WireMock.urlEqualTo("/v3/authorityProvider/certificates/issue")));
+    }
+
+    private Callable<ResponseEntity<Object>> renewalRequestOnAnotherThread(CountDownLatch start, byte[] request) {
+        var caller = SecurityContextHolder.getContext();
+        return () -> {
+            ServletRequestAttributes attributes = new ServletRequestAttributes(new MockHttpServletRequest("POST",
+                    ScepServiceImpl.SCEP_URL_PREFIX + "/" + SCEP_PROFILE_NAME + "/pkiclient.exe"));
+            SecurityContextHolder.setContext(caller);
+            RequestContextHolder.setRequestAttributes(attributes);
+            try {
+                assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                return scepService.handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION, request);
+            } finally {
+                attributes.requestCompleted();
+                RequestContextHolder.resetRequestAttributes();
+                SecurityContextHolder.clearContext();
+            }
+        };
+    }
+
+    private static byte[] renewalPollData(RenewalClient client) throws Exception {
+        return new DERSequence(new X500Name[]{
+                X500Name.getInstance(client.signer().getIssuerX500Principal().getEncoded()),
+                new X500Name(ScepMessageTestData.SUBJECT_DN)}).getEncoded();
+    }
+
+    private static Stream<Arguments> renewalWireTypesAndOperations() {
+        return Stream
+                .of(MessageType.RENEWAL_REQ, MessageType.PKCS_REQ)
+                .flatMap(wireType -> Stream
+                        .of(ResourceAction.RENEW, ResourceAction.REKEY)
+                        .map(action -> Arguments.of(wireType, action)));
+    }
+
+    private void rebindAuthority(UUID authorityUuid) {
+        var profile = raProfileRepository.findByUuid(raProfile.getUuid()).orElseThrow();
+        profile
+                .setAuthorityInstanceReference(
+                        authorityInstanceReferenceRepository.findByUuid(authorityUuid).orElseThrow());
+        raProfileRepository.saveAndFlush(profile);
+    }
+
+    private LocalDateTime authorityBindingDate() {
+        return jdbcTemplate
+                .queryForObject("SELECT authority_bound_since FROM ra_profile WHERE uuid = ?", LocalDateTime.class,
+                        raProfile.getUuid());
+    }
+
+    private void restoreAuthorityBindingDate(LocalDateTime boundSince) {
+        jdbcTemplate
+                .update("UPDATE ra_profile SET authority_bound_since = ? WHERE uuid = ?", boundSince,
+                        raProfile.getUuid());
+    }
+
+    private RenewalClient seedBoundRenewal() throws Exception {
+        RenewalClient client = seedRenewalClient();
+        assertRenewalStatus(
+                renewalMessage(client, MessageType.RENEWAL_REQ, ScepMessageTestData.renewalCsr(client.keyPair(), null)),
+                PkiStatus.PENDING);
+        return client;
+    }
+
+    private RenewalClient seedRenewalClient(Extension... extensions) throws Exception {
+        renewalAuthority = LoopbackWireMock.start(extensions);
+        V3ConnectorStubs.stubAttributesAndValidate(renewalAuthority);
+        raProfile = routes.seedRaProfileOnV3Authority(renewalAuthority, "scep-renew-ra");
+        scepProfile.setRaProfile(raProfile);
+        scepProfile = scepProfileRepository.save(scepProfile);
+
+        Ca issuer = PkiFixtures.rootCa("SCEP renewing device issuer");
+        KeyPair keys = rsaKeyPair();
+        Instant now = Instant.now();
+        X509Certificate signer = PkiFixtures
+                .clientCertificateFor(issuer, keys, now.minus(30, ChronoUnit.DAYS), now.plus(10, ChronoUnit.DAYS),
+                        ScepMessageTestData.SUBJECT_DN);
+        Certificate predecessor = storeCertificate(signer, null, raProfile);
+        certificateHistory
+                .addEventHistory(predecessor.getUuid(), CertificateEvent.ISSUE, CertificateEventStatus.SUCCESS,
+                        CertificateEventHistoryInternalService.ISSUED_USING_RA_PROFILE + raProfile.getName(), "");
+        return new RenewalClient(predecessor, signer, keys, issuer);
+    }
+
+    private static KeyPair rsaKeyPair() throws Exception {
+        return KeyPairGenerator.getInstance("RSA").generateKeyPair();
+    }
+
+    private static byte[] renewalMessage(RenewalClient client, MessageType wireType, byte[] csr) throws Exception {
+        return ScepMessageTestData
+                .passwordEnvelopedMessageSignedBy(wireType, csr, client.signer(), client.keyPair().getPrivate());
+    }
+
+    private ResponseEntity<Object> postRenewalRequest(byte[] request) throws Exception {
+        return scepService.handlePost(SCEP_PROFILE_NAME, ScepServiceImpl.SCEP_OPERATION_PKI_OPERATION, request);
+    }
+
+    private void assertRenewalBindingFailure(ResponseEntity<Object> response) throws Exception {
+        assertRenewalStatus(response, PkiStatus.FAILURE);
+        assertThat(attribute(response, ScepConstants.id_failInfo))
+                .isEqualTo(String.valueOf(FailInfo.BAD_MESSAGE_CHECK.getValue()));
+        assertThat(attribute(response, ScepConstants.id_scep_failInfoText))
+                .isEqualTo("The request does not match the certificate renewal transaction");
+    }
+
+    private void assertRenewalStatus(byte[] request, PkiStatus status) throws Exception {
+        assertRenewalStatus(postRenewalRequest(request), status);
+    }
+
+    private void assertRenewalStatus(ResponseEntity<Object> response, PkiStatus status) throws Exception {
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus)).isEqualTo(String.valueOf(status.getValue()));
+    }
+
+    private UUID trackedSuccessor(RenewalClient client) {
+        return scepTransactionRepository
+                .findByTransactionIdAndScepProfileAndRenewalSignerFingerprintAndRenewalIsTrue(
+                        ScepMessageTestData.TRANSACTION_ID, scepProfile, client.predecessor().getFingerprint())
+                .orElseThrow()
+                .getCertificateUuid();
+    }
+
+    private Certificate completeIssuance(UUID successor, X509Certificate issued) throws Exception {
+        Certificate requested = certificateRepository.findByUuid(successor).orElseThrow();
+        requested.setState(CertificateState.PENDING_ISSUE);
+        certificateRepository.save(requested);
+        certificateService
+                .issueRequestedCertificate(successor, Base64.getEncoder().encodeToString(issued.getEncoded()),
+                        List.of());
+        Certificate issuedRecord = certificateRepository.findByUuid(successor).orElseThrow();
+        issuedRecord.setValidationStatus(CertificateValidationStatus.VALID);
+        return certificateRepository.save(issuedRecord);
+    }
+
+    private record RenewalClient(Certificate predecessor, X509Certificate signer, KeyPair keyPair, Ca issuer) {
+    }
+
+    private void assertSignerDoesNotWaiveChallengePassword(ResponseEntity<Object> response) throws Exception {
+        assertScepFormatted(response);
+        assertThat(attribute(response, ScepConstants.id_pkiStatus))
+                .isEqualTo(String.valueOf(PkiStatus.FAILURE.getValue()));
+        assertThat(attribute(response, ScepConstants.id_failInfo))
+                .isEqualTo(String.valueOf(FailInfo.BAD_MESSAGE_CHECK.getValue()));
+        assertThat(scepTransactionRepository
+                .findAllByTransactionIdAndScepProfile(ScepMessageTestData.TRANSACTION_ID, scepProfile)).isEmpty();
+    }
+
     private LeafUnderIntermediate storeLeafOnlyDeliveryUnderAnIntermediate(String rootName) throws Exception {
         scepProfile.setIncludeCaCertificate(false);
         scepProfile.setIncludeCaCertificateChain(false);
@@ -589,14 +1747,22 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
      * Registers the request's signer certificate as an issued certificate of this RA profile, with the subject the
      * request asks for and a validity inside the default half-life renewal window.
      */
-    private void registerSignerCertificate() throws Exception {
+    private Certificate registerSignerCertificate() throws Exception {
+        Certificate certificate = storeSignerCertificate();
+        certificateHistory
+                .addEventHistory(certificate.getUuid(), CertificateEvent.ISSUE, CertificateEventStatus.SUCCESS,
+                        CertificateEventHistoryInternalService.ISSUED_USING_RA_PROFILE + raProfile.getName(), "");
+        return certificate;
+    }
+
+    private Certificate storeSignerCertificate() throws Exception {
         X509Certificate signerCertificate = ScepMessageTestData.signerCertificate();
         X509CertificateEntity certificate = X509CertificateEntity
                 .from(storeCertificate(signerCertificate, null, raProfile));
         certificate.setSubjectDn(new X500Name(ScepMessageTestData.SUBJECT_DN).toString());
         certificate.setNotBefore(new Date(System.currentTimeMillis() - 30L * 24 * 3600 * 1000));
         certificate.setNotAfter(new Date(System.currentTimeMillis() + 10L * 24 * 3600 * 1000));
-        certificateRepository.save(certificate);
+        return certificateRepository.save(certificate);
     }
 
     private Certificate storeCertificate(X509Certificate x509Certificate, CryptographicKey key, RaProfile owner)

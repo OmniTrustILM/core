@@ -63,6 +63,13 @@ public class CertificateEventHistoryServiceImpl
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public boolean hasCompletedIssuance(UUID certificateUuid, String raProfileName) {
+        return certificateEventHistoryRepository
+                .hasCompletedIssuance(certificateUuid, ISSUED_USING_RA_PROFILE + raProfileName);
+    }
+
+    @Override
     public void addEventHistory(UUID certificateUuid, CertificateEvent event, CertificateEventStatus status,
             String message, HashMap<String, Object> additionalInformation) {
         addEventHistory(certificateUuid, event, status, message, MetaDefinitions.serialize(additionalInformation));

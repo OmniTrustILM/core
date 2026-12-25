@@ -32,10 +32,13 @@ import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 import java.io.Serializable;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -77,6 +80,14 @@ public class RaProfile extends UniquelyIdentifiedAndAudited
 
     @Column(name = "authority_instance_ref_uuid")
     private UUID authorityInstanceReferenceUuid;
+
+    @Setter(AccessLevel.NONE)
+    @Column(name = "authority_binding_revision")
+    private UUID authorityBindingRevision;
+
+    @Setter(AccessLevel.NONE)
+    @Column(name = "authority_bound_since", columnDefinition = "timestamp")
+    private OffsetDateTime authorityBoundSince;
 
     @Column(name = "enabled")
     private Boolean enabled;
@@ -326,11 +337,17 @@ public class RaProfile extends UniquelyIdentifiedAndAudited
     }
 
     public void setAuthorityInstanceReference(AuthorityInstanceReference authorityInstanceReference) {
+        setAuthorityInstanceReferenceUuid(
+                authorityInstanceReference == null ? null : authorityInstanceReference.getUuid());
         this.authorityInstanceReference = authorityInstanceReference;
-        if (authorityInstanceReference != null) {
-            this.authorityInstanceReferenceUuid = authorityInstanceReference.getUuid();
-        } else {
-            this.authorityInstanceReferenceUuid = null;
+    }
+
+    public void setAuthorityInstanceReferenceUuid(UUID authorityUuid) {
+        if (!Objects.equals(authorityInstanceReferenceUuid, authorityUuid)) {
+            authorityInstanceReference = null;
+            authorityInstanceReferenceUuid = authorityUuid;
+            authorityBindingRevision = UUID.randomUUID();
+            authorityBoundSince = authorityUuid == null ? null : OffsetDateTime.now(ZoneOffset.UTC);
         }
     }
 

@@ -36,9 +36,12 @@ import com.otilm.api.model.common.attribute.common.AttributeVersion;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.DataAttributeProperties;
+import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
 import com.otilm.api.model.common.attribute.v2.DataAttributeV2;
 import com.otilm.api.model.common.attribute.v2.content.ObjectAttributeContentV2;
 import com.otilm.api.model.common.attribute.v2.content.StringAttributeContentV2;
+import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
@@ -89,11 +92,13 @@ import com.otilm.core.certificate.type.X509CertificateTypeHandler;
 import com.otilm.core.config.CustomAuditAware;
 import com.otilm.core.dao.entity.Approval;
 import com.otilm.core.dao.entity.ApprovalProfileVersion;
+import com.otilm.core.dao.entity.AttributeContent2Object;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.CertificateEventHistory;
 import com.otilm.core.dao.entity.CertificateLocation;
+import com.otilm.core.dao.entity.CertificateProtocolAssociation;
 import com.otilm.core.dao.entity.CertificateRelation;
 import com.otilm.core.dao.entity.CertificateRequestEntity;
 import com.otilm.core.dao.entity.Connector;
@@ -109,10 +114,12 @@ import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.dao.repository.ApprovalRepository;
+import com.otilm.core.dao.repository.AttributeContent2ObjectRepository;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateEventHistoryRepository;
+import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRequestRepository;
@@ -154,6 +161,7 @@ import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import com.otilm.core.service.CryptographicOperationExternalService;
 import com.otilm.core.service.CryptographicOperationInternalService;
+import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.impl.LocationServiceImpl;
 import com.otilm.core.service.v2.CancelConfirmation;
 import com.otilm.core.service.v2.ClientOperationExternalService;
@@ -175,6 +183,9 @@ import com.otilm.core.util.builders.AuthorityFixtures;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
 import com.otilm.core.util.builders.V3ConnectorStubs;
 import com.otilm.core.util.seeders.ApprovalProfileSeeder;
+import com.otilm.core.util.seeders.CertificateInventorySeeder;
+import com.otilm.core.util.seeders.CertificateInventorySeeder.InventoryMetadata;
+import com.otilm.core.util.seeders.CertificateInventorySeeder.StoredAttributeValue;
 import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
@@ -245,6 +256,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -263,6 +275,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -270,7 +283,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static com.otilm.core.util.RestrictedTypeHandlerFixtures.registryWithX509Lacking;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
+import static com.otilm.core.util.seeders.CertificateInventorySeeder.PROTECTED_ATTRIBUTE;
+import static com.otilm.core.util.seeders.CertificateInventorySeeder.VISIBLE_ATTRIBUTE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -418,6 +434,12 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     @Autowired
     private AttributeDefinitionRepository attributeDefinitionRepository;
     @Autowired
+    private AttributeContent2ObjectRepository attributeMappings;
+    @Autowired
+    private CertificateInventorySeeder inventory;
+    @Autowired
+    private ResourceObjectAssociationService objectAssociations;
+    @Autowired
     private DataSource dataSource;
     @Autowired
     private CryptographicKeyItemRepository cryptographicKeyItemRepository;
@@ -425,6 +447,8 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     private TokenProfileRepository tokenProfileRepository;
     @Autowired
     private TokenInstanceReferenceRepository tokenInstanceReferenceRepository;
+    @Autowired
+    private CertificateProtocolAssociationRepository protocolAssociationRepository;
     @Autowired
     private CertificateRelationRepository certificateRelationRepository;
     @Autowired
@@ -1000,22 +1024,30 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testRenewCertificate_validationFail_differentRaProfile() {
-        RaProfile raProfile2 = new RaProfile();
-        raProfile2.setName("testraprofile2");
-        raProfile2.setAuthorityInstanceReference(authorityInstanceReference);
-        raProfile2.setAuthorityInstanceReferenceUuid(authorityInstanceReference.getUuid());
-        raProfile2.setEnabled(true);
-        raProfileRepository.save(raProfile2);
+    void rejectsRenewal_whenTheCertificateBelongsToAnotherRaProfile() {
+        // given
+        RaProfile otherRaProfile = new RaProfile();
+        otherRaProfile.setName("testraprofile2");
+        otherRaProfile.setAuthorityInstanceReference(authorityInstanceReference);
+        otherRaProfile.setAuthorityInstanceReferenceUuid(authorityInstanceReference.getUuid());
+        otherRaProfile.setEnabled(true);
+        raProfileRepository.save(otherRaProfile);
+        SecuredParentUUID authorityUuid = SecuredParentUUID
+                .fromUUID(otherRaProfile.getAuthorityInstanceReferenceUuid());
+        SecuredUUID otherRaProfileUuid = otherRaProfile.getSecuredUuid();
+        String certificateUuid = certificate.getUuid().toString();
 
-        SecuredParentUUID authorityUuid = SecuredParentUUID.fromUUID(raProfile2.getAuthorityInstanceReferenceUuid());
-        SecuredUUID raProfileSecuredUuid = raProfile2.getSecuredUuid();
-        String certUuidString = certificate.getUuid().toString();
-        Assertions
-                .assertThrows(ValidationException.class, () -> clientOperationService
-                        .renewCertificate(authorityUuid, raProfileSecuredUuid, certUuidString, null));
+        // when
+        ThrowingCallable renew = () -> clientOperationService
+                .renewCertificate(authorityUuid, otherRaProfileUuid, certificateUuid, null);
 
-        raProfileRepository.delete(raProfile2);
+        // then
+        assertThatThrownBy(renew).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.count()).isEqualTo(1);
+        assertThat(certificateRelationRepository.count()).isZero();
+        verify(actionProducer, never()).produceMessage(any());
+
+        raProfileRepository.delete(otherRaProfile);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -1956,6 +1988,381 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
 
         // then
         assertThat(loadStoredRequestFormat(renewed)).isEqualTo(CertificateRequestFormat.PKCS10);
+    }
+
+    // ── RenewalInventory ──────────────────────────────────────────────────────
+
+    @Nested
+    class RenewalInventory {
+
+        private static final String SUBJECT_DN = "CN=renewal-inventory";
+        private KeyPair currentKeys;
+
+        @BeforeEach
+        void prepareIssuedSource() throws Exception {
+            stubAuthorityProviderAttributesEndpoints();
+            currentKeys = CertificateGeneratorHelper.generateKeyPair(KeyAlgorithm.RSA, null);
+            storeAsCurrentCertificate(currentKeys, SUBJECT_DN);
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = CertificateOperation.class, names = {"RENEW", "REKEY"})
+        void inheritsTheStoredMetadata_whenAnOperatorActsForTheOwner(CertificateOperation operation) throws Exception {
+            // given
+            var source = inventory.seedMetadata(certificate);
+            var operator = AuthHelper.getUserProfile().getUser();
+            UUID protectedDefinition = attributeDefinitionRepository
+                    .findByTypeAndName(AttributeType.CUSTOM, PROTECTED_ATTRIBUTE)
+                    .orElseThrow()
+                    .getUuid();
+            forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(protectedDefinition));
+
+            // when
+            ClientCertificateDataResponseDto replacement = replace(operation);
+
+            // then
+            UUID successorUuid = UUID.fromString(replacement.getUuid());
+            assertThat(source.ownerUuid()).isNotEqualTo(UUID.fromString(operator.getUuid()));
+            assertThat(source.groups()).hasSize(2);
+            assertThat(source.attributes())
+                    .filteredOn(value -> VISIBLE_ATTRIBUTE.equals(value.name()))
+                    .extracting(StoredAttributeValue::value)
+                    .containsExactly("North", "West");
+            assertThat(source.attributes())
+                    .filteredOn(value -> PROTECTED_ATTRIBUTE.equals(value.name()))
+                    .singleElement()
+                    .satisfies(value -> assertThat(value.encryptedValue()).isNotBlank());
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(source);
+            CertificateDetail detail = certificateExternalService.getCertificate(SecuredUUID.fromUUID(successorUuid));
+            assertThat(detail.getCustomAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(VISIBLE_ATTRIBUTE);
+            assertRequestAuthor(successorUuid, operator.getUsername());
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = CertificateOperation.class, names = {"RENEW", "REKEY"})
+        void keepsEmptyMetadata_whenTheSourceHasNoAssociations(CertificateOperation operation) throws Exception {
+            // given
+            var source = inventory.readMetadata(certificate.getUuid());
+            assertThat(source.ownerUuid()).isNull();
+            assertThat(source.groups()).isEmpty();
+            assertThat(source.attributes()).isEmpty();
+
+            // when
+            ClientCertificateDataResponseDto replacement = replace(operation);
+
+            // then
+            assertThat(inventory.readMetadata(UUID.fromString(replacement.getUuid()))).isEqualTo(source);
+        }
+
+        @Test
+        void omitsAttributesFromCopiedInventory_whenTheSourceHasConnectorAndOperationAttributes() throws Exception {
+            // given
+            UUID sourceUuid = certificate.getUuid();
+            seedConnectorAttributes(sourceUuid);
+            List<UUID> connectorValues = storedAttributeValues(sourceUuid);
+            var source = inventory.seedMetadata(certificate);
+
+            // when
+            ClientCertificateDataResponseDto replacement = replace(CertificateOperation.RENEW);
+
+            // then
+            UUID successorUuid = UUID.fromString(replacement.getUuid());
+            assertThat(connectorValues).hasSize(2);
+            assertThat(storedAttributeValues(successorUuid)).doesNotContainAnyElementsOf(connectorValues);
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(source);
+        }
+
+        @Test
+        void keepsTheCopiedMetadata_whenTheSourceAssociationsAreRemoved() throws Exception {
+            // given
+            UUID sourceUuid = certificate.getUuid();
+            var source = inventory.seedMetadata(certificate);
+            UUID successorUuid = UUID.fromString(replace(CertificateOperation.RENEW).getUuid());
+
+            // when
+            attributeEngine.deleteObjectAttributeContent(Resource.CERTIFICATE, sourceUuid);
+            objectAssociations.removeObjectAssociations(Resource.CERTIFICATE, sourceUuid);
+
+            // then
+            InventoryMetadata strippedSource = inventory.readMetadata(sourceUuid);
+            assertThat(strippedSource.ownerUuid()).isNull();
+            assertThat(strippedSource.groups()).isEmpty();
+            assertThat(strippedSource.attributes()).isEmpty();
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(source);
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = CertificateOperation.class, names = {"RENEW", "REKEY"})
+        void rollsBackTheSuccessor_whenTheStoreHookFails(CertificateOperation operation) throws Exception {
+            // given
+            var source = inventory.seedMetadata(certificate);
+            UUID sourceUuid = certificate.getUuid();
+            UUID estProfileUuid = UUID.randomUUID();
+            long mappingsBefore = attributeMappings.count();
+            long requestsBefore = certificateRequestRepository.count();
+            var hookFailure = new IllegalStateException("linking the stored EST request failed");
+            AtomicReference<StoredSuccessor> observed = new AtomicReference<>();
+            var throughEst = CertificateProtocolInfo.est(estProfileUuid, sourceUuid, uuid -> {
+                Optional<CertificateRelation> relation = certificateRelationRepository
+                        .findFirstByIdSuccessorCertificateUuidAndRelationTypeOrderByCreatedAtAsc(uuid,
+                                CertificateRelationType.PENDING);
+                Optional<CertificateProtocolAssociation> attribution = protocolAssociationRepository
+                        .findByCertificateUuid(uuid);
+                observed.set(new StoredSuccessor(uuid, inventory.readMetadata(uuid), relation, attribution));
+                throw hookFailure;
+            });
+            SecuredParentUUID authorityUuid = authorityInstanceReference.getSecuredParentUuid();
+            SecuredUUID raProfileUuid = raProfile.getSecuredUuid();
+
+            // when
+            ThrowingCallable replace = operation == CertificateOperation.RENEW
+                    ? () -> clientOperationInternalService
+                            .renewCertificate(authorityUuid, raProfileUuid, sourceUuid.toString(), buildRenewal(),
+                                    throughEst, null)
+                    : () -> clientOperationInternalService
+                            .rekeyCertificate(authorityUuid, raProfileUuid, sourceUuid.toString(), buildRekey(),
+                                    throughEst, null);
+
+            // then
+            assertThatThrownBy(replace).isInstanceOf(CertificateOperationException.class).hasCause(hookFailure);
+            StoredSuccessor stored = observed.get();
+            assertThat(stored.metadata()).isEqualTo(source);
+            assertThat(stored.relation())
+                    .get()
+                    .extracting(relation -> relation.getId().getPredecessorCertificateUuid())
+                    .isEqualTo(sourceUuid);
+            assertThat(stored.attribution())
+                    .get()
+                    .extracting(CertificateProtocolAssociation::getProtocol,
+                            CertificateProtocolAssociation::getProtocolProfileUuid,
+                            CertificateProtocolAssociation::getAdditionalProtocolUuid)
+                    .containsExactly(CertificateProtocol.EST, estProfileUuid, sourceUuid);
+            assertNoReplacement();
+            assertThat(certificateRepository.findByUuid(stored.uuid())).isEmpty();
+            assertThat(protocolAssociationRepository.findByCertificateUuid(stored.uuid())).isEmpty();
+            assertThat(objectAssociations.getOwner(Resource.CERTIFICATE, stored.uuid())).isNull();
+            assertThat(objectAssociations.getGroupUuids(Resource.CERTIFICATE, stored.uuid())).isEmpty();
+            assertThat(certificateRequestRepository.count()).isEqualTo(requestsBefore);
+            assertThat(attributeMappings.count()).isEqualTo(mappingsBefore);
+            assertThat(inventory.readMetadata(sourceUuid)).isEqualTo(source);
+        }
+
+        @Test
+        void refusesToCreateASuccessor_whenTheCertificateIsMissing() throws Exception {
+            // given
+            UUID missing = UUID.randomUUID();
+            ClientCertificateRenewRequestDto request = buildRenewal();
+
+            // when
+            ThrowingCallable renew = () -> clientOperationService
+                    .renewCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                            missing.toString(), request);
+
+            // then
+            assertThatThrownBy(renew).isInstanceOf(NotFoundException.class).hasMessageContaining(missing.toString());
+            assertNoReplacement();
+        }
+
+        @Test
+        void refusesToCreateASuccessor_whenTheOperatorCannotReadThePredecessor() throws Exception {
+            // given
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.DETAIL, certificate.getUuid());
+
+            // when
+            ThrowingCallable renew = () -> replace(CertificateOperation.RENEW);
+
+            // then
+            assertThatThrownBy(renew)
+                    .isInstanceOf(CertificateOperationException.class)
+                    .hasCauseInstanceOf(AccessDeniedException.class);
+            assertNoReplacement();
+            assertThat(certificateRequestRepository.count()).isZero();
+        }
+
+        @Test
+        void refusesToStoreASuccessor_whenThePredecessorWasArchivedAfterValidation() throws Exception {
+            // given
+            UUID sourceUuid = certificate.getUuid();
+            doAnswer(invocation -> {
+                Object attributes = invocation.callRealMethod();
+                Certificate source = certificateRepository.findByUuid(sourceUuid).orElseThrow();
+                source.setArchived(true);
+                certificateRepository.saveAndFlush(source);
+                return attributes;
+            }).when(extendedAttributeService).mergeAndValidateIssueAttributes(any(), any());
+
+            // when
+            ThrowingCallable renew = () -> replace(CertificateOperation.RENEW);
+
+            // then
+            assertThatThrownBy(renew)
+                    .isInstanceOf(CertificateOperationException.class)
+                    .hasMessageContaining("archived");
+            assertNoReplacement();
+        }
+
+        @Test
+        void failsFast_whenAnotherTransactionLocksThePredecessor() throws Exception {
+            // given
+            UUID sourceUuid = certificate.getUuid();
+            ClientCertificateRenewRequestDto request = buildRenewal();
+            var writer = transactionManager.getTransaction(new DefaultTransactionDefinition());
+            Future<Throwable> renewal = null;
+            try {
+                certificateRepository.findAndLockFreshByUuid(sourceUuid).orElseThrow();
+
+                // when
+                renewal = ConcurrentCalls
+                        .callInBackground(() -> catchThrowable(() -> clientOperationService
+                                .renewCertificate(authorityInstanceReference.getSecuredParentUuid(),
+                                        raProfile.getSecuredUuid(), sourceUuid.toString(), request)));
+
+                // then
+                assertThat(renewal.get(10, TimeUnit.SECONDS))
+                        .isInstanceOf(CertificateOperationException.class)
+                        .hasMessageContaining("The renewal or rekey source is being changed. Retry the request.");
+            } finally {
+                transactionManager.rollback(writer);
+                if (renewal != null) {
+                    renewal.get(10, TimeUnit.SECONDS);
+                }
+            }
+            assertNoReplacement();
+            assertThat(certificateRequestRepository.count()).isZero();
+        }
+
+        @Test
+        void keepsInventory_whenAnApprovedRenewalCompletesAsynchronously() throws Exception {
+            // given
+            var source = inventory.seedMetadata(certificate);
+            var operator = AuthHelper.getUserProfile().getUser();
+            UUID operatorUuid = UUID.fromString(operator.getUuid());
+            var profile = approvalProfiles.requireApproval(raProfile, UUID.randomUUID());
+            stubAccepted(RENEW_PATH);
+            ClientCertificateRenewRequestDto request = buildRenewal();
+            var queued = ArgumentCaptor.forClass(ActionMessage.class);
+
+            // when
+            ClientCertificateDataResponseDto response = clientOperationService
+                    .renewCertificate(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(),
+                            certificate.getUuid().toString(), request);
+            UUID successorUuid = UUID.fromString(response.getUuid());
+            verify(actionProducer).produceMessage(queued.capture());
+            clientOperationInternalService
+                    .requestApproval(profile.getTheLatestApprovalProfileVersion(), queued.getValue());
+
+            // then
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.PENDING_APPROVAL);
+            assertThat(readApprovalsOf(successorUuid))
+                    .singleElement()
+                    .extracting(Approval::getCreatorUuid)
+                    .isEqualTo(operatorUuid);
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(source);
+
+            // when
+            clientOperationInternalService.renewCertificateAction(successorUuid, request, true);
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.PENDING_ISSUE);
+            certificateService
+                    .issueRequestedCertificate(successorUuid,
+                            buildSelfSignedCertBase64(currentKeys, "renewal-inventory"), List.of());
+
+            // then
+            assertThat(certificateRepository.findByUuid(successorUuid).orElseThrow().getState())
+                    .isEqualTo(CertificateState.ISSUED);
+            assertThat(inventory.readMetadata(successorUuid)).isEqualTo(source);
+            assertRequestAuthor(successorUuid, operator.getUsername());
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private ClientCertificateDataResponseDto replace(CertificateOperation operation) throws Exception {
+            SecuredParentUUID authorityUuid = authorityInstanceReference.getSecuredParentUuid();
+            SecuredUUID raProfileUuid = raProfile.getSecuredUuid();
+            String sourceUuid = certificate.getUuid().toString();
+            if (operation == CertificateOperation.RENEW) {
+                return clientOperationService
+                        .renewCertificate(authorityUuid, raProfileUuid, sourceUuid, buildRenewal());
+            }
+            return clientOperationService.rekeyCertificate(authorityUuid, raProfileUuid, sourceUuid, buildRekey());
+        }
+
+        private ClientCertificateRenewRequestDto buildRenewal() throws Exception {
+            return ClientCertificateRenewRequestDto.builder().request(generatePkcs10(currentKeys, SUBJECT_DN)).build();
+        }
+
+        private static ClientCertificateRekeyRequestDto buildRekey() throws Exception {
+            KeyPair newKeys = CertificateGeneratorHelper.generateKeyPair(KeyAlgorithm.RSA, null);
+            return ClientCertificateRekeyRequestDto.builder().request(generatePkcs10(newKeys, SUBJECT_DN)).build();
+        }
+
+        private record StoredSuccessor(UUID uuid, InventoryMetadata metadata, Optional<CertificateRelation> relation,
+                Optional<CertificateProtocolAssociation> attribution) {
+        }
+
+        private void assertRequestAuthor(UUID successorUuid, String operatorUsername) {
+            Certificate successor = certificateRepository.findByUuid(successorUuid).orElseThrow();
+            assertThat(certificateEventHistoryRepository.findByCertificateOrderByCreatedDesc(successor))
+                    .filteredOn(event -> event.getEvent() == CertificateEvent.REQUEST)
+                    .singleElement()
+                    .extracting(CertificateEventHistory::getAuthor)
+                    .isEqualTo(operatorUsername);
+        }
+
+        private void assertNoReplacement() {
+            assertThat(certificateRepository.count()).isEqualTo(1);
+            assertThat(certificateRelationRepository.count()).isZero();
+            verify(actionProducer, never()).produceMessage(any());
+        }
+
+        private List<UUID> storedAttributeValues(UUID certificateUuid) {
+            return attributeMappings
+                    .findByObjectTypeAndObjectUuid(Resource.CERTIFICATE, certificateUuid)
+                    .stream()
+                    .map(AttributeContent2Object::getAttributeContentItemUuid)
+                    .toList();
+        }
+
+        private void seedConnectorAttributes(UUID sourceUuid) throws Exception {
+            MetadataAttributeV3 metadata = new MetadataAttributeV3();
+            metadata.setUuid(UUID.randomUUID().toString());
+            metadata.setName("inventoryConnectorMetadata");
+            metadata.setType(AttributeType.META);
+            metadata.setContentType(AttributeContentType.STRING);
+            MetadataAttributeProperties metadataProperties = new MetadataAttributeProperties();
+            metadataProperties.setLabel("Connector metadata");
+            metadataProperties.setGlobal(false);
+            metadata.setProperties(metadataProperties);
+            metadata.setContent(List.of(new StringAttributeContentV3("predecessor metadata")));
+            attributeEngine
+                    .updateMetadataAttribute(metadata,
+                            ObjectAttributeContentInfo
+                                    .builder(Resource.CERTIFICATE, sourceUuid)
+                                    .connector(connector.getUuid())
+                                    .build());
+
+            DataAttributeV3 operationAttribute = aDataAttribute()
+                    .withName("inventoryOperationData")
+                    .withLabel("Renew operation data")
+                    .build();
+            attributeEngine
+                    .updateDataAttributeDefinitions(connector.getUuid(), AttributeOperation.CERTIFICATE_RENEW,
+                            List.of(operationAttribute));
+            RequestAttribute operationValue = aDataAttributeValue()
+                    .withUuid(operationAttribute.getUuid())
+                    .withName(operationAttribute.getName())
+                    .withStringContent("predecessor operation value")
+                    .build();
+            attributeEngine
+                    .createObjectDataAttributesContent(ObjectAttributeContentInfo
+                            .builder(Resource.CERTIFICATE, sourceUuid)
+                            .connector(connector.getUuid())
+                            .operation(AttributeOperation.CERTIFICATE_RENEW)
+                            .build(), List.of(operationValue));
+        }
     }
 
     @ParameterizedTest(name = "{0}")

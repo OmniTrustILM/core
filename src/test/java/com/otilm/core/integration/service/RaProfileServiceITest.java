@@ -419,6 +419,8 @@ class RaProfileServiceITest extends ApprovalProfileData {
                 .editRaProfile(authorityInstanceReference.getSecuredParentUuid(), raProfile.getSecuredUuid(), request);
         Assertions.assertNotNull(dto);
         Assertions.assertEquals(request.getDescription(), dto.getDescription());
+        assertThat(reloadedRaProfile())
+                .returns(raProfile.getAuthorityBindingRevision(), RaProfile::getAuthorityBindingRevision);
     }
 
     @Test
@@ -1340,7 +1342,11 @@ class RaProfileServiceITest extends ApprovalProfileData {
         raProfileService
                 .editRaProfile(otherAuthority.getSecuredParentUuid(), raProfile.getSecuredUuid(), editRequest());
 
-        Assertions.assertEquals(otherAuthority.getUuid(), reloadedRaProfile().getAuthorityInstanceReferenceUuid());
+        RaProfile rebound = reloadedRaProfile();
+        assertThat(rebound.getAuthorityInstanceReferenceUuid()).isEqualTo(otherAuthority.getUuid());
+        assertThat(rebound.getAuthorityBindingRevision())
+                .isNotNull()
+                .isNotEqualTo(raProfile.getAuthorityBindingRevision());
     }
 
     @Test
@@ -1368,6 +1374,7 @@ class RaProfileServiceITest extends ApprovalProfileData {
         SecuredUUID raProfileUuid = raProfile.getSecuredUuid();
         EditRaProfileRequestDto request = editRequest();
         CountDownLatch release = responseGate.hold();
+        RaProfile committedMove;
 
         try (ExecutorService editor = new DelegatingSecurityContextExecutorService(
                 Executors.newSingleThreadExecutor())) {
@@ -1384,7 +1391,8 @@ class RaProfileServiceITest extends ApprovalProfileData {
                             .getCount() == 1);
             RaProfile moved = reloadedRaProfile();
             moved.setAuthorityInstanceReference(movedTo);
-            raProfileRepository.save(moved);
+            raProfileRepository.saveAndFlush(moved);
+            committedMove = reloadedRaProfile();
             release.countDown();
 
             ExecutionException failure = Assertions
@@ -1392,7 +1400,10 @@ class RaProfileServiceITest extends ApprovalProfileData {
             Assertions.assertInstanceOf(ValidationException.class, failure.getCause());
         }
 
-        Assertions.assertEquals(movedTo.getUuid(), reloadedRaProfile().getAuthorityInstanceReferenceUuid());
+        assertThat(reloadedRaProfile())
+                .returns(movedTo.getUuid(), RaProfile::getAuthorityInstanceReferenceUuid)
+                .returns(committedMove.getAuthorityBindingRevision(), RaProfile::getAuthorityBindingRevision)
+                .returns(committedMove.getAuthorityBoundSince(), RaProfile::getAuthorityBoundSince);
     }
 
     @Test
@@ -1563,7 +1574,11 @@ class RaProfileServiceITest extends ApprovalProfileData {
         assertThat(failures).isEmpty();
         assertThat(reloadedRaProfile())
                 .returns(true, RaProfile::getEnabled)
-                .returns(null, RaProfile::getAuthorityInstanceReferenceUuid);
+                .returns(null, RaProfile::getAuthorityInstanceReferenceUuid)
+                .returns(null, RaProfile::getAuthorityBoundSince);
+        assertThat(reloadedRaProfile().getAuthorityBindingRevision())
+                .isNotNull()
+                .isNotEqualTo(raProfile.getAuthorityBindingRevision());
         mockServer.resetRequests();
     }
 
