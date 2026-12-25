@@ -181,6 +181,8 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
 
     @Test
     void publishesTheCreateActionOnce() throws Exception {
+        // given — a TSP profile with a vault profile, and a user to map the credential to
+
         // when
         create(USERNAME);
 
