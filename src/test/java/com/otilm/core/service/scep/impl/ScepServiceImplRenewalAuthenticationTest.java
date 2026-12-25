@@ -48,6 +48,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -419,12 +420,20 @@ class ScepServiceImplRenewalAuthenticationTest {
      * A waived renewal must not be able to obtain names the renewed certificate does not already carry; asking for more
      * withholds the waiver, so the shared secret is required instead.
      */
-    @Test
-    void returnsNoPredecessor_whenRequestAddsASan() throws Exception {
+    @ParameterizedTest
+    @CsvSource(nullValues = "none",
+            value = {
+                    "none, extra.example.com",
+                    "*.lab.example, device.lab.example",
+                    "Device.lab.example, device.lab.example."})
+    void returnsNoPredecessor_whenRequestAddsASan(String heldDns, String requestedDns) throws Exception {
         // given
+        if (heldDns != null) {
+            clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, dnsSan(heldDns));
+        }
         when(certificateService.getCertificateEntityByFingerprint(any()))
                 .thenReturn(inventoryCertificate(RA_PROFILE_UUID));
-        ScepRequest request = renewalRequestWithSans(dnsSan("extra.example.com"));
+        ScepRequest request = renewalRequestWithSans(dnsSan(requestedDns));
 
         // when
         Certificate predecessor = service.authenticateRenewal(request);
@@ -433,14 +442,18 @@ class ScepServiceImplRenewalAuthenticationTest {
         assertThat(predecessor).isNull();
     }
 
-    @Test
-    void returnsPredecessor_whenRequestMatchesTheHeldDnsSan() throws Exception {
+    @ParameterizedTest
+    @CsvSource({
+            "device.lab.example, device.lab.example",
+            "Device.lab.example, device.lab.example",
+            "device.lab.example, Device.lab.example",
+            "*.Lab.example, *.lab.example"})
+    void returnsPredecessor_whenRequestMatchesTheHeldDnsSan(String heldDns, String requestedDns) throws Exception {
         // given
-        GeneralNames heldSan = dnsSan("held.example.com");
-        clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, heldSan);
+        clientCertificate = selfSignedCertificate(clientKeyPair, SUBJECT_DN, dnsSan(heldDns));
         Certificate issued = inventoryCertificate(RA_PROFILE_UUID);
         when(certificateService.getCertificateEntityByFingerprint(any())).thenReturn(issued);
-        ScepRequest request = renewalRequestWithSans(heldSan);
+        ScepRequest request = renewalRequestWithSans(dnsSan(requestedDns));
 
         // when
         Certificate predecessor = service.authenticateRenewal(request);
