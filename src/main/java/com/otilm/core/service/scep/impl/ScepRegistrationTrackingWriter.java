@@ -1,5 +1,7 @@
 package com.otilm.core.service.scep.impl;
 
+import com.otilm.api.model.core.logging.Sensitive;
+import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
 import com.otilm.core.service.writer.Writer;
@@ -31,11 +33,16 @@ public class ScepRegistrationTrackingWriter {
      * Records the transactionId -> certificate mapping the client polls against, committed before the ISSUE publish.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordPollMapping(String transactionId, UUID certificateUuid, UUID scepProfileUuid) {
+    public void recordPollMapping(String transactionId, UUID certificateUuid, UUID scepProfileUuid,
+            String signerKeyFingerprint) {
         ScepTransaction scepTransaction = new ScepTransaction();
         scepTransaction.setTransactionId(transactionId);
         scepTransaction.setCertificateUuid(certificateUuid);
         scepTransaction.setScepProfileUuid(scepProfileUuid);
+        if (signerKeyFingerprint != null) {
+            scepTransaction.setLegacySignerKeyFingerprint(signerKeyFingerprint);
+            scepTransaction.setDeliveryChallengeSource(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
+        }
         scepTransactionRepository.save(scepTransaction);
     }
 
@@ -43,11 +50,14 @@ public class ScepRegistrationTrackingWriter {
      * Records the renewal in the transaction storing the successor. A concurrent claimant rolls back its own submission
      * and can answer from the winner's mapping instead.
      */
-    public void bindRenewal(String transactionId, UUID certificateUuid, UUID scepProfileUuid, UUID raProfileUuid,
-            UUID authorityUuid, String signerFingerprint, String requestFingerprint) {
+    public void bindRenewal(@Sensitive ScepTransaction transaction) {
+        ProtocolChallengeSource source = transaction.getDeliveryChallengeSource();
         if (scepTransactionRepository
-                .bindRenewal(scepProfileUuid, transactionId, certificateUuid, raProfileUuid, authorityUuid,
-                        signerFingerprint, requestFingerprint) == 0) {
+                .bindRenewal(transaction.getScepProfileUuid(), transaction.getTransactionId(),
+                        transaction.getCertificateUuid(), transaction.getRenewalRaProfileUuid(),
+                        transaction.getRenewalAuthorityUuid(), transaction.getRenewalSignerFingerprint(),
+                        transaction.getRenewalRequestFingerprint(), source == null ? null : source.name(),
+                        transaction.getDeliveryChallengeCiphertext()) == 0) {
             throw new IllegalStateException("SCEP transaction was already claimed");
         }
     }

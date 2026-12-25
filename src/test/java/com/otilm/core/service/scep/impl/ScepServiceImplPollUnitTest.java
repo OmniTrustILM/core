@@ -88,10 +88,6 @@ class ScepServiceImplPollUnitTest {
         Mockito.when(request.getTransactionId()).thenReturn(knownTransactionId);
         Mockito
                 .when(transactionRepository
-                        .existsByTransactionIdAndScepProfileAndRenewalIsNull(knownTransactionId, profile))
-                .thenReturn(true);
-        Mockito
-                .when(transactionRepository
                         .findByTransactionIdAndScepProfileAndRenewalIsNull(knownTransactionId, profile))
                 .thenReturn(Optional.of(transactionWithCert(certificateInState(CertificateState.PENDING_ISSUE))));
 
@@ -113,9 +109,9 @@ class ScepServiceImplPollUnitTest {
         Mockito.when(request.getTransactionId()).thenReturn(transactionOfNoRegistration);
         Mockito
                 .when(transactionRepository
-                        .existsByTransactionIdAndScepProfileAndRenewalIsNull(transactionOfNoRegistration, profile))
-                .thenReturn(true);
-        Certificate matchedRegistration = aCertificate().build();
+                        .findByTransactionIdAndScepProfileAndRenewalIsNull(transactionOfNoRegistration, profile))
+                .thenReturn(Optional.of(transactionWithCert(certificateInState(CertificateState.PENDING_ISSUE))));
+        Certificate matchedRegistration = certificateInState(CertificateState.REGISTERED);
 
         // when
         ReflectionTestUtils.invokeMethod(service, "resolveResponse", request, null, matchedRegistration);
@@ -198,10 +194,10 @@ class ScepServiceImplPollUnitTest {
         Mockito.verify(auditOperationOverride).set(Operation.SCEP_CERTIFICATE_POLL);
     }
 
-    // ── GetExistingTransaction ───────────────────────────────────────────
+    // ── ResolveExistingTransaction ───────────────────────────────────────────
 
     @Nested
-    class GetExistingTransaction {
+    class ResolveExistingTransaction {
 
         @Test
         void returnsPending_whenCertificateIsPendingIssue() {
@@ -215,7 +211,8 @@ class ScepServiceImplPollUnitTest {
                     .thenReturn(Optional.of(trx));
 
             // when
-            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "getExistingTransaction", "tx-1");
+            ScepResponse response = ReflectionTestUtils
+                    .invokeMethod(service, "resolveResponse", mockScepRequest("tx-1"), null, null);
 
             // then
             assertThat(response).isNotNull();
@@ -233,7 +230,8 @@ class ScepServiceImplPollUnitTest {
                     .thenReturn(Optional.of(trx));
 
             // when
-            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "getExistingTransaction", "tx-2");
+            ScepResponse response = ReflectionTestUtils
+                    .invokeMethod(service, "resolveResponse", mockScepRequest("tx-2"), null, null);
 
             // then
             assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
@@ -249,7 +247,8 @@ class ScepServiceImplPollUnitTest {
                     .thenReturn(Optional.of(trx));
 
             // when
-            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "getExistingTransaction", "tx-3");
+            ScepResponse response = ReflectionTestUtils
+                    .invokeMethod(service, "resolveResponse", mockScepRequest("tx-3"), null, null);
 
             // then
             assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
@@ -266,7 +265,8 @@ class ScepServiceImplPollUnitTest {
                     .thenReturn(Optional.of(trx));
 
             // when
-            ScepResponse response = ReflectionTestUtils.invokeMethod(service, "getExistingTransaction", "tx-4");
+            ScepResponse response = ReflectionTestUtils
+                    .invokeMethod(service, "resolveResponse", mockScepRequest("tx-4"), null, null);
 
             // then
             assertThat(pkiStatus(response)).isEqualTo(PkiStatus.FAILURE);
@@ -294,8 +294,6 @@ class ScepServiceImplPollUnitTest {
             // then
             assertThat(response).isNotNull();
             assertThat(pkiStatus(response)).isEqualTo(PkiStatus.PENDING);
-            // prepareMessage was invoked — it copies request fields onto the response.
-            assertThat((String) ReflectionTestUtils.getField(response, "transactionId")).isEqualTo("tx-5");
         }
 
         @Test

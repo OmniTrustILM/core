@@ -18,7 +18,6 @@ import com.otilm.core.dao.entity.scep.ScepProfile;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
-import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
 import com.otilm.core.oid.OidHandler;
 import com.otilm.core.oid.OidRecord;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
@@ -32,6 +31,7 @@ import java.lang.reflect.UndeclaredThrowableException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Security;
+import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -86,7 +86,6 @@ class ScepServiceImplRegistrationModeTest {
     private ScepProfile profile;
     private X509CertificateRepository x509CertificateRepository;
     private CertificateEventHistoryInternalService eventHistoryService;
-    private ScepTransactionRepository scepTransactionRepository;
     private CertificateRegistrationAuthorizationRepository registrationAuthorizationRepository;
     private RegistrationChallengeStore registrationChallengeStore;
     private ClientOperationExternalService clientOperationExternalService;
@@ -123,7 +122,6 @@ class ScepServiceImplRegistrationModeTest {
         when(profile.getChallengeSource()).thenReturn(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
         x509CertificateRepository = mock(X509CertificateRepository.class);
         eventHistoryService = mock(CertificateEventHistoryInternalService.class);
-        scepTransactionRepository = mock(ScepTransactionRepository.class);
         registrationAuthorizationRepository = mock(CertificateRegistrationAuthorizationRepository.class);
         registrationChallengeStore = mock(RegistrationChallengeStore.class);
         clientOperationExternalService = mock(ClientOperationExternalService.class);
@@ -140,7 +138,6 @@ class ScepServiceImplRegistrationModeTest {
         ReflectionTestUtils.setField(service, "raProfile", raProfile);
         ReflectionTestUtils.setField(service, "x509CertificateRepository", x509CertificateRepository);
         ReflectionTestUtils.setField(service, "certificateEventHistoryService", eventHistoryService);
-        ReflectionTestUtils.setField(service, "scepTransactionRepository", scepTransactionRepository);
         ReflectionTestUtils
                 .setField(service, "registrationAuthorizationRepository", registrationAuthorizationRepository);
         ReflectionTestUtils.setField(service, "registrationChallengeStore", registrationChallengeStore);
@@ -211,13 +208,14 @@ class ScepServiceImplRegistrationModeTest {
         ScepRequest request = scepRequest("CN=device-1", CHALLENGE);
         when(request.getTransactionId()).thenReturn("tx-1");
 
-        ScepResponse response = ReflectionTestUtils.invokeMethod(service, "completeRegistration", request, matched);
+        ScepResponse response = ReflectionTestUtils
+                .invokeMethod(service, "completeRegistration", request, matched, null);
 
         Assertions.assertEquals(PkiStatus.PENDING, response.getPkiStatus());
         verify(clientOperationExternalService)
                 .issueExistingCertificate(any(), any(), eq(matched.getUuid().toString()),
                         Mockito.argThat(dto -> CHALLENGE.equals(dto.getAuthorizationSecret())));
-        verify(scepRegistrationTrackingWriter).recordPollMapping(eq("tx-1"), eq(matched.getUuid()), any());
+        verify(scepRegistrationTrackingWriter).recordPollMapping(eq("tx-1"), eq(matched.getUuid()), any(), eq(null));
         verify(certificateService).applyProtocolAssociations(eq(matched.getUuid()), any());
     }
 
@@ -234,7 +232,7 @@ class ScepServiceImplRegistrationModeTest {
 
         // when
         ThrowingCallable complete = () -> ReflectionTestUtils
-                .invokeMethod(service, "completeRegistration", request, matched);
+                .invokeMethod(service, "completeRegistration", request, matched, null);
 
         // then
         assertThatThrownBy(complete).cause().isInstanceOfSatisfying(ScepException.class, refusal -> {
@@ -252,7 +250,7 @@ class ScepServiceImplRegistrationModeTest {
                 .thenThrow(new ValidationException("The certificate registration challenge is invalid."));
 
         ScepException ex = scepRejection(
-                () -> ReflectionTestUtils.invokeMethod(service, "completeRegistration", request, matched));
+                () -> ReflectionTestUtils.invokeMethod(service, "completeRegistration", request, matched, null));
 
         Assertions.assertEquals(REGISTRATION_REJECTION, ex.getMessage());
         Assertions.assertEquals(FailInfo.BAD_MESSAGE_CHECK, ex.getFailInfo());
@@ -267,10 +265,11 @@ class ScepServiceImplRegistrationModeTest {
                 .when(certificateService)
                 .applyProtocolAssociations(any(), any());
 
-        ScepResponse response = ReflectionTestUtils.invokeMethod(service, "completeRegistration", request, matched);
+        ScepResponse response = ReflectionTestUtils
+                .invokeMethod(service, "completeRegistration", request, matched, null);
 
         Assertions.assertEquals(PkiStatus.PENDING, response.getPkiStatus());
-        verify(scepRegistrationTrackingWriter).recordPollMapping(eq("tx-2"), eq(matched.getUuid()), any());
+        verify(scepRegistrationTrackingWriter).recordPollMapping(eq("tx-2"), eq(matched.getUuid()), any(), eq(null));
     }
 
     @Test
@@ -292,39 +291,40 @@ class ScepServiceImplRegistrationModeTest {
     }
 
     @Test
-    void returnsStoredEnvelopePassword_whenPollMatchesAnAuthorization() {
+    void returnsStoredEnvelopePassword_whenAHistoricalPollMatchesAnAuthorization() throws Exception {
         // given
-        var knownTransactionId = "tx-3";
         var storedChallenge = "stored-challenge";
         ScepRequest request = mock(ScepRequest.class);
-        when(request.getTransactionId()).thenReturn(knownTransactionId);
+        X509Certificate signer = mock(X509Certificate.class);
+        when(request.getSignerCertificate()).thenReturn(signer);
+        when(signer.getPublicKey()).thenReturn(keyPair.getPublic());
+        when(request.verifySignature(keyPair.getPublic())).thenReturn(true);
         ScepTransaction transaction = new ScepTransaction();
         transaction.setCertificateUuid(CANDIDATE_UUID);
-        when(scepTransactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull(knownTransactionId, profile))
-                .thenReturn(Optional.of(transaction));
         CertificateRegistrationAuthorization authorization = new CertificateRegistrationAuthorization();
         when(registrationAuthorizationRepository.findByCertificateUuid(CANDIDATE_UUID))
                 .thenReturn(Optional.of(authorization));
         when(registrationChallengeStore.resolvePlaintext(authorization)).thenReturn(storedChallenge);
 
         // when
-        String envelopePassword = ReflectionTestUtils.invokeMethod(service, "resolveEnvelopePassword", request);
+        String envelopePassword = ReflectionTestUtils
+                .invokeMethod(service, "trackedEnvelopePassword", request, transaction);
 
         // then
         assertThat(envelopePassword).isEqualTo(storedChallenge);
     }
 
     @Test
-    void returnsNoEnvelopePassword_whenPollTransactionIsUnknown() {
+    void returnsNoEnvelopePassword_whenAHistoricalRegistrationHasNoAuthorization() {
         // given
-        var unknownTransactionId = "tx-unknown";
         ScepRequest request = mock(ScepRequest.class);
-        when(request.getTransactionId()).thenReturn(unknownTransactionId);
-        when(scepTransactionRepository.findByTransactionIdAndScepProfileAndRenewalIsNull(unknownTransactionId, profile))
-                .thenReturn(Optional.empty());
+        ScepTransaction transaction = new ScepTransaction();
+        transaction.setCertificateUuid(CANDIDATE_UUID);
+        when(registrationAuthorizationRepository.findByCertificateUuid(CANDIDATE_UUID)).thenReturn(Optional.empty());
 
         // when
-        String envelopePassword = ReflectionTestUtils.invokeMethod(service, "resolveEnvelopePassword", request);
+        String envelopePassword = ReflectionTestUtils
+                .invokeMethod(service, "trackedEnvelopePassword", request, transaction);
 
         // then
         assertThat(envelopePassword).isNull();

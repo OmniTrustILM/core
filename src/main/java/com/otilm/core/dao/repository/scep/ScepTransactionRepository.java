@@ -38,13 +38,17 @@ public interface ScepTransactionRepository extends SecurityFilterRepository<Scep
     @Query(value = """
             INSERT INTO {h-schema}scep_transaction
                 (uuid, scep_profile_uuid, transaction_id, certificate_uuid, renewal, renewal_ra_profile_uuid,
-                 renewal_authority_uuid, renewal_signer_fingerprint, renewal_request_fingerprint)
+                 renewal_authority_uuid, renewal_signer_fingerprint, renewal_request_fingerprint,
+                 delivery_challenge_source, delivery_challenge_ciphertext)
             VALUES (gen_random_uuid(), :scepProfileUuid, :transactionId, :certificateUuid, TRUE, :raProfileUuid,
-                :authorityUuid, :signerFingerprint, :requestFingerprint)
+                :authorityUuid, :signerFingerprint, :requestFingerprint, :deliveryChallengeSource,
+                :deliveryChallengeCiphertext)
             ON CONFLICT (scep_profile_uuid, transaction_id, renewal_signer_fingerprint) DO NOTHING
             """, nativeQuery = true)
     int bindRenewal(@Param("scepProfileUuid") UUID scepProfileUuid, @Param("transactionId") String transactionId,
             @Param("certificateUuid") UUID certificateUuid, @Param("raProfileUuid") UUID raProfileUuid,
             @Param("authorityUuid") UUID authorityUuid, @Param("signerFingerprint") String signerFingerprint,
-            @Param("requestFingerprint") String requestFingerprint);
+            @Param("requestFingerprint") String requestFingerprint,
+            @Param("deliveryChallengeSource") String deliveryChallengeSource,
+            @Param("deliveryChallengeCiphertext") String deliveryChallengeCiphertext);
 }

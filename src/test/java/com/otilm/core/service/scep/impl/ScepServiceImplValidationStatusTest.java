@@ -13,6 +13,7 @@ import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CertificateRepository.IssuedLeafValidation;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
+import com.otilm.core.model.auth.CertificateProtocolInfo;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.service.handler.InventoryIssuerPathFinder;
@@ -223,7 +224,9 @@ class ScepServiceImplValidationStatusTest {
         when(request.getPkcs10Request()).thenReturn(csr);
 
         // when
-        ThrowingCallable issue = () -> ReflectionTestUtils.invokeMethod(service, "issueCertificate", request, null);
+        ThrowingCallable issue = () -> ReflectionTestUtils
+                .invokeMethod(service, "issueCertificate", request, null,
+                        CertificateProtocolInfo.Scep(UUID.randomUUID()), null);
 
         // then
         assertThatThrownBy(issue)

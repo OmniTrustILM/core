@@ -11,6 +11,7 @@ import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.scep.ScepProfile;
+import com.otilm.core.model.auth.CertificateProtocolInfo;
 import com.otilm.core.service.scep.impl.ScepServiceImpl;
 import com.otilm.core.service.scep.message.ScepRequest;
 import com.otilm.core.service.v2.ClientOperationInternalService;
@@ -58,7 +59,9 @@ class ScepPkcsReqRequestAttributeValidationTest {
         // when / then — the seam shapes the policy violation into a ScepException carrying the safe,
         // platform-authored message and FailInfo.BAD_REQUEST.
         // ReflectionTestUtils wraps the target's declared checked ScepException in an UndeclaredThrowableException.
-        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(service, "issueCertificate", scepRequest, null))
+        assertThatThrownBy(() -> ReflectionTestUtils
+                .invokeMethod(service, "issueCertificate", scepRequest, null,
+                        CertificateProtocolInfo.Scep(UUID.randomUUID()), null))
                 .isInstanceOf(UndeclaredThrowableException.class)
                 .cause()
                 .isInstanceOf(ScepException.class)
@@ -86,7 +89,9 @@ class ScepPkcsReqRequestAttributeValidationTest {
                 .willReturn(new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(PKCS10_BASE64)));
 
         // when — the reflective call wraps the declared ScepException
-        ThrowingCallable issue = () -> ReflectionTestUtils.invokeMethod(service, "issueCertificate", scepRequest, null);
+        ThrowingCallable issue = () -> ReflectionTestUtils
+                .invokeMethod(service, "issueCertificate", scepRequest, null,
+                        CertificateProtocolInfo.Scep(UUID.randomUUID()), null);
 
         // then
         assertThatThrownBy(issue)
@@ -137,7 +142,9 @@ class ScepPkcsReqRequestAttributeValidationTest {
 
         // when / then — the manual-approval seam shapes the policy violation into a ScepException carrying the
         // safe, platform-authored message and FailInfo.BAD_REQUEST, not the generic "Unable to submit" mapping.
-        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(service, "generateCsr", scepRequest, null))
+        assertThatThrownBy(() -> ReflectionTestUtils
+                .invokeMethod(service, "generateCsr", scepRequest, null,
+                        CertificateProtocolInfo.Scep(UUID.randomUUID())))
                 .isInstanceOf(UndeclaredThrowableException.class)
                 .cause()
                 .isInstanceOf(ScepException.class)

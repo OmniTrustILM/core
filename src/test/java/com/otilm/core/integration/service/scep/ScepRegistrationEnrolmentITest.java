@@ -65,6 +65,8 @@ import com.otilm.core.util.CertificateRequestUtils;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.PkiFixtures;
+import com.otilm.core.util.SecretEncodingVersion;
+import com.otilm.core.util.SecretsUtil;
 import com.otilm.core.util.builders.V3ConnectorStubs;
 import com.otilm.core.util.mockbeans.ProducerMocks;
 import com.otilm.core.util.seeders.ApprovalProfileSeeder;
@@ -106,13 +108,12 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.cms.CMSEnvelopedData;
+import org.bouncycastle.cms.CMSException;
 import org.bouncycastle.cms.CMSSignedData;
 import org.bouncycastle.cms.KeyTransRecipientInformation;
-import org.bouncycastle.cms.PasswordRecipientInformation;
 import org.bouncycastle.cms.RecipientInformation;
 import org.bouncycastle.cms.SignerInformation;
 import org.bouncycastle.cms.jcajce.JceKeyTransEnvelopedRecipient;
-import org.bouncycastle.cms.jcajce.JcePasswordEnvelopedRecipient;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
@@ -120,6 +121,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
@@ -321,6 +323,128 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
                 .existsByTransactionIdAndScepProfileAndRenewalIsNull(ScepMessageTestData.TRANSACTION_ID, scepProfile))
                 .isTrue();
         verify(actionProducer).produceMessage(Mockito.argThat(m -> m.getResourceAction() == ResourceAction.ISSUE));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, replacement-profile-password", "false,", "true, replacement-profile-password"})
+    void deliversEcRegistration_whenTheProfileSwitchesToProtocolDefault(boolean historical, String replacementPassword)
+            throws Exception {
+        // given
+        String transactionId = ScepMessageTestData.TRANSACTION_ID;
+        String subject = ScepMessageTestData.SUBJECT_DN;
+        Certificate placeholder = registeredPlaceholder(subject, null, CHALLENGE);
+        var issuer = PkiFixtures.rootCa("SCEP registration issuer");
+        KeyPair keys = KeyPairGenerator.getInstance("EC").generateKeyPair();
+        X509Certificate signer = PkiFixtures
+                .clientCertificateFor(issuer, keys, Instant.now().minus(1, ChronoUnit.DAYS),
+                        Instant.now().plus(10, ChronoUnit.DAYS), subject);
+        X509Certificate recipient = caCertificateX509();
+        byte[] request = ScepMessageTestData
+                .keyTransportEnvelopedMessageSignedBy(MessageType.PKCS_REQ, recipient,
+                        ScepMessageTestData.renewalCsr(keys, CHALLENGE), signer, keys.getPrivate());
+
+        ScepMessageTestData
+                .assertCertRep((byte[]) postPkiOperation(request).getBody(), transactionId, PkiStatus.PENDING);
+        ScepTransaction transaction = legacyTransaction();
+        if (historical) {
+            transaction.setDeliveryChallengeSource(null);
+            transaction.setLegacySignerKeyFingerprint(null);
+            scepTransactionRepository.save(transaction);
+        }
+
+        scepProfile.setChallengeSource(ProtocolChallengeSource.PROTOCOL_DEFAULT);
+        scepProfile.setChallengePassword(replacementPassword);
+        scepProfile.setIncludeCaCertificate(false);
+        scepProfile = scepProfileRepository.save(scepProfile);
+        byte[] poll = ScepMessageTestData
+                .keyTransportEnvelopedMessageSignedBy(MessageType.CERT_POLL, recipient,
+                        ScepMessageTestData.certPollPayload(signer), signer, keys.getPrivate());
+        ScepMessageTestData.assertCertRep((byte[]) postPkiOperation(poll).getBody(), transactionId, PkiStatus.PENDING);
+        X509Certificate issued = completeRenewal(placeholder.getUuid(), issuer, keys);
+
+        // when
+        byte[] response = assertEcPollDelivers(poll, issued, CHALLENGE);
+
+        // then
+        assertEcPollDelivers(poll, issued, CHALLENGE);
+        if (replacementPassword != null) {
+            ThrowingCallable openWithReplacementPassword = () -> ScepMessageTestData
+                    .passwordEnvelopedReplyCertificates(response, replacementPassword);
+            assertThatThrownBy(openWithReplacementPassword).isInstanceOf(CMSException.class);
+        }
+        if (!historical) {
+            assertThat(transaction.getDeliveryChallengeSource())
+                    .isEqualTo(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
+            assertThat(transaction.getLegacySignerKeyFingerprint())
+                    .isEqualTo(CertificateUtil.getThumbprint(keys.getPublic().getEncoded()));
+            KeyPair otherKeys = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+            X509Certificate otherSigner = PkiFixtures
+                    .clientCertificateFor(issuer, otherKeys, Instant.now().minus(1, ChronoUnit.DAYS),
+                            Instant.now().plus(10, ChronoUnit.DAYS), subject);
+            byte[] otherPoll = ScepMessageTestData
+                    .keyTransportEnvelopedMessageSignedBy(MessageType.CERT_POLL, recipient,
+                            ScepMessageTestData.certPollPayload(otherSigner), otherSigner, otherKeys.getPrivate());
+            ScepMessageTestData
+                    .assertCertRep((byte[]) postPkiOperation(otherPoll).getBody(), transactionId, PkiStatus.FAILURE);
+        }
+        assertThat(legacyTransaction().getCertificateUuid()).isEqualTo(placeholder.getUuid());
+        assertThat(transaction.getDeliveryChallengeCiphertext()).isNull();
+        verify(actionProducer)
+                .produceMessage(Mockito
+                        .argThat(action -> action.getResourceAction() == ResourceAction.ISSUE
+                                && action.getResourceUuid().equals(placeholder.getUuid())));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deliversEcTransaction_whenTheProfileSwitchesToCertificateRegistration(boolean renewal) throws Exception {
+        // given
+        X509Certificate recipient = caCertificateX509();
+        WireMockServer authority = LoopbackWireMock.start();
+        try {
+            configureRegistrationRenewalProfile(authority, false);
+            scepProfile.setChallengeSource(ProtocolChallengeSource.PROTOCOL_DEFAULT);
+            scepProfile.setChallengePassword(ScepMessageTestData.CHALLENGE_PASSWORD);
+            scepProfile = scepProfileRepository.save(scepProfile);
+            var issuer = PkiFixtures.rootCa("SCEP shared-password issuer");
+            KeyPair keys = KeyPairGenerator.getInstance("EC").generateKeyPair();
+            X509Certificate signer = renewal
+                    ? issueRenewalSigner(issuer, keys)
+                    : PkiFixtures
+                            .clientCertificateFor(issuer, keys, Instant.now().minus(1, ChronoUnit.DAYS),
+                                    Instant.now().plus(10, ChronoUnit.DAYS), ScepMessageTestData.SUBJECT_DN);
+            MessageType requestType = renewal ? MessageType.RENEWAL_REQ : MessageType.PKCS_REQ;
+            byte[] csr = ScepMessageTestData.renewalCsr(keys, renewal ? null : ScepMessageTestData.CHALLENGE_PASSWORD);
+            byte[] request = ScepMessageTestData
+                    .keyTransportEnvelopedMessageSignedBy(requestType, recipient, csr, signer, keys.getPrivate());
+            ScepMessageTestData
+                    .assertCertRep((byte[]) postPkiOperation(request).getBody(), ScepMessageTestData.TRANSACTION_ID,
+                            PkiStatus.PENDING);
+            ScepTransaction transaction = renewal
+                    ? renewalTransaction(CertificateUtil.getThumbprint(signer))
+                    : legacyTransaction();
+
+            scepProfile.setChallengeSource(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
+            scepProfile.setChallengePassword(null);
+            scepProfile = scepProfileRepository.save(scepProfile);
+            X509Certificate issued = completeRenewal(transaction.getCertificateUuid(), issuer, keys);
+            byte[] poll = ScepMessageTestData
+                    .keyTransportEnvelopedMessageSignedBy(MessageType.CERT_POLL, recipient,
+                            ScepMessageTestData.certPollPayload(signer), signer, keys.getPrivate());
+
+            // when
+            assertEcPollDelivers(poll, issued, ScepMessageTestData.CHALLENGE_PASSWORD);
+
+            // then
+            assertThat(transaction.getDeliveryChallengeSource()).isEqualTo(ProtocolChallengeSource.PROTOCOL_DEFAULT);
+            String ciphertext = transaction.getDeliveryChallengeCiphertext();
+            assertThat(ciphertext).isNotBlank().doesNotContain(ScepMessageTestData.CHALLENGE_PASSWORD);
+            assertThat(SecretsUtil.decodeAndDecryptSecretString(ciphertext, SecretEncodingVersion.V1))
+                    .isEqualTo(ScepMessageTestData.CHALLENGE_PASSWORD);
+            verify(actionProducer).produceMessage(Mockito.any());
+        } finally {
+            authority.stop();
+        }
     }
 
     @Test
@@ -774,6 +898,9 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
             CMSEnvelopedData envelope = new CMSEnvelopedData((byte[]) signed.getSignedContent().getContent());
             RecipientInformation keyRecipient = envelope.getRecipientInfos().getRecipients().iterator().next();
             assertThat(keyRecipient).isInstanceOf(KeyTransRecipientInformation.class);
+            ScepTransaction transaction = renewalTransaction(fingerprint);
+            assertThat(transaction.getDeliveryChallengeSource()).isNull();
+            assertThat(transaction.getDeliveryChallengeCiphertext()).isNull();
             byte[] decrypted = keyRecipient
                     .getContent(new JceKeyTransEnvelopedRecipient(signerKeys.getPrivate())
                             .setProvider(BouncyCastleProvider.PROVIDER_NAME));
@@ -934,9 +1061,9 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void deliversEcRenewalThroughCertPoll_whenThePredecessorChallengeIsInherited(boolean manualApproval)
-            throws Exception {
+    @CsvSource({"false, false,", "true, false,", "false, true,", "true, true, replacement-profile-password"})
+    void deliversEcRenewalThroughCertPoll_whenThePredecessorChallengeIsInherited(boolean manualApproval,
+            boolean changeSource, String replacementPassword) throws Exception {
         // given
         X509Certificate recipient = caCertificateX509();
         WireMockServer authority = LoopbackWireMock.start();
@@ -960,11 +1087,8 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
             assertScepFormatted(submission);
             assertThat(attribute(submission, ScepConstants.id_pkiStatus))
                     .isEqualTo(String.valueOf(PkiStatus.PENDING.getValue()));
-            UUID successor = scepTransactionRepository
-                    .findByTransactionIdAndScepProfileAndRenewalSignerFingerprintAndRenewalIsTrue(
-                            ScepMessageTestData.TRANSACTION_ID, scepProfile, signerFingerprint)
-                    .orElseThrow()
-                    .getCertificateUuid();
+            ScepTransaction transaction = renewalTransaction(signerFingerprint);
+            UUID successor = transaction.getCertificateUuid();
             assertThat(authorizationRepository.findByCertificateUuid(successor))
                     .get()
                     .extracting(CertificateRegistrationAuthorization::getState)
@@ -975,31 +1099,26 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
                                     && action.getResourceUuid().equals(successor)
                                     && action.isManualApprovalRequired() == manualApproval));
 
-            // given
+            if (changeSource) {
+                scepProfile.setChallengeSource(ProtocolChallengeSource.PROTOCOL_DEFAULT);
+                scepProfile.setChallengePassword(replacementPassword);
+                scepProfile = scepProfileRepository.save(scepProfile);
+            }
             X509Certificate issued = completeRenewal(successor, issuer, keys);
-            byte[] poll = new DERSequence(new X500Name[]{
-                    X500Name.getInstance(signer.getIssuerX500Principal().getEncoded()),
-                    new X500Name(ScepMessageTestData.SUBJECT_DN)}).getEncoded();
-            byte[] signedPoll = ScepMessageTestData
-                    .keyTransportEnvelopedMessageSignedBy(MessageType.CERT_POLL, recipient, poll, signer,
-                            keys.getPrivate());
+            byte[] poll = ScepMessageTestData
+                    .keyTransportEnvelopedMessageSignedBy(MessageType.CERT_POLL, recipient,
+                            ScepMessageTestData.certPollPayload(signer), signer, keys.getPrivate());
 
-            // when
-            ResponseEntity<Object> response = postPkiOperation(signedPoll);
-
-            // then
-            assertScepFormatted(response);
-            assertThat(attribute(response, ScepConstants.id_pkiStatus))
-                    .isEqualTo(String.valueOf(PkiStatus.SUCCESS.getValue()));
-            CMSSignedData signed = new CMSSignedData((byte[]) response.getBody());
-            CMSEnvelopedData envelope = new CMSEnvelopedData((byte[]) signed.getSignedContent().getContent());
-            RecipientInformation passwordRecipient = envelope.getRecipientInfos().getRecipients().iterator().next();
-            assertThat(passwordRecipient).isInstanceOf(PasswordRecipientInformation.class);
-            byte[] decrypted = passwordRecipient
-                    .getContent(new JcePasswordEnvelopedRecipient(CHALLENGE.toCharArray())
-                            .setProvider(BouncyCastleProvider.PROVIDER_NAME));
-            assertThat(new CMSSignedData(decrypted).getCertificates().getMatches(null))
-                    .containsExactly(new JcaX509CertificateHolder(issued));
+            byte[] response = assertEcPollDelivers(poll, issued, CHALLENGE);
+            if (replacementPassword != null) {
+                assertThatThrownBy(
+                        () -> ScepMessageTestData.passwordEnvelopedReplyCertificates(response, replacementPassword))
+                        .isInstanceOf(CMSException.class);
+            }
+            assertThat(transaction.getDeliveryChallengeSource())
+                    .isEqualTo(ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
+            assertThat(transaction.getDeliveryChallengeCiphertext()).isNull();
+            assertThat(renewalTransaction(signerFingerprint).getCertificateUuid()).isEqualTo(successor);
         } finally {
             authority.stop();
         }
@@ -1189,6 +1308,29 @@ class ScepRegistrationEnrolmentITest extends BaseSpringBootTest {
                 "older-registration-challenge");
         storeTransaction(ScepMessageTestData.TRANSACTION_ID, oldEnrollment.getUuid(), scepProfile);
         return oldEnrollment;
+    }
+
+    private ScepTransaction legacyTransaction() {
+        return scepTransactionRepository
+                .findByTransactionIdAndScepProfileAndRenewalIsNull(ScepMessageTestData.TRANSACTION_ID, scepProfile)
+                .orElseThrow();
+    }
+
+    private ScepTransaction renewalTransaction(String signerFingerprint) {
+        return scepTransactionRepository
+                .findByTransactionIdAndScepProfileAndRenewalSignerFingerprintAndRenewalIsTrue(
+                        ScepMessageTestData.TRANSACTION_ID, scepProfile, signerFingerprint)
+                .orElseThrow();
+    }
+
+    private byte[] assertEcPollDelivers(byte[] poll, X509Certificate issued, String password) throws Exception {
+        ResponseEntity<Object> response = postPkiOperation(poll);
+        assertScepFormatted(response);
+        byte[] reply = (byte[]) response.getBody();
+        ScepMessageTestData.assertCertRep(reply, ScepMessageTestData.TRANSACTION_ID, PkiStatus.SUCCESS);
+        assertThat(ScepMessageTestData.passwordEnvelopedReplyCertificates(reply, password))
+                .containsExactly(new JcaX509CertificateHolder(issued));
+        return reply;
     }
 
     private X509Certificate completeRenewal(UUID successor, PkiFixtures.Ca issuer, KeyPair keys) throws Exception {

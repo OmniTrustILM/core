@@ -1,10 +1,14 @@
 package com.otilm.core.dao.entity.scep;
 
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.UniquelyIdentified;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
@@ -63,6 +67,18 @@ public class ScepTransaction extends UniquelyIdentified {
 
     @Column(name = "renewal_request_fingerprint")
     private String renewalRequestFingerprint;
+
+    @Column(name = "legacy_signer_key_fingerprint", length = 64)
+    private String legacySignerKeyFingerprint;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "delivery_challenge_source")
+    private ProtocolChallengeSource deliveryChallengeSource;
+
+    @Column(name = "delivery_challenge_ciphertext")
+    @JsonIgnore
+    @ToString.Exclude
+    private String deliveryChallengeCiphertext;
 
     public void setCertificate(Certificate certificate) {
         this.certificate = certificate;
