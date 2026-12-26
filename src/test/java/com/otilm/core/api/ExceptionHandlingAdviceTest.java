@@ -12,6 +12,7 @@ import com.otilm.api.exception.CertificateRequestException;
 import com.otilm.api.model.common.AuthenticationServiceExceptionDto;
 import com.otilm.api.model.common.ErrorMessageDto;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.oid.OidCategory;
 import com.otilm.core.attribute.engine.ReferenceAccessDeniedException;
 import com.otilm.core.exception.PreconditionFailedException;
 import com.otilm.core.service.trust.PlatformTrustImportPendingException;
@@ -19,6 +20,7 @@ import com.otilm.core.util.AuthHelper;
 import java.lang.reflect.Method;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -37,6 +39,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -297,6 +300,60 @@ class ExceptionHandlingAdviceTest {
 
         // then
         assertThat(status.value()).isEqualTo(HttpStatus.PRECONDITION_FAILED);
+    }
+
+    @Test
+    void namesParameterAndAllowedCodes_whenPlatformEnumValueIsUnknown() throws Exception {
+        // given
+        var unknownCategory = createTypeMismatch("category", OidCategory.class);
+
+        // when
+        ErrorMessageDto response = advice.handleMethodArgumentTypeMismatchException(unknownCategory);
+
+        // then
+        assertThat(response.getMessage())
+                .isEqualTo("Invalid value for parameter 'category'. Allowed values: "
+                        + "rdnAttributeType, extendedKeyUsage, certificateExtension, generic.");
+    }
+
+    @Test
+    void namesParameterAndAllowedConstants_whenPlainEnumValueIsUnknown() throws Exception {
+        // given
+        var unknownColour = createTypeMismatch("colour", PlainColour.class);
+
+        // when
+        ErrorMessageDto response = advice.handleMethodArgumentTypeMismatchException(unknownColour);
+
+        // then
+        assertThat(response.getMessage())
+                .isEqualTo("Invalid value for parameter 'colour'. Allowed values: RED, GREEN.");
+    }
+
+    @Test
+    void namesOnlyTheParameter_whenValueIsNotAnEnum() throws Exception {
+        // given
+        var malformedUuid = createTypeMismatch("uuid", UUID.class);
+
+        // when
+        ErrorMessageDto response = advice.handleMethodArgumentTypeMismatchException(malformedUuid);
+
+        // then
+        assertThat(response.getMessage()).isEqualTo("Invalid value for parameter 'uuid'.");
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private enum PlainColour {
+        RED,
+        GREEN
+    }
+
+    private static MethodArgumentTypeMismatchException createTypeMismatch(String parameterName, Class<?> requiredType)
+            throws NoSuchMethodException {
+        MethodParameter parameter = new MethodParameter(
+                ExceptionHandlingAdviceTest.class.getDeclaredMethod("dummy", String.class), 0);
+        return new MethodArgumentTypeMismatchException("bogus", requiredType, parameterName, parameter,
+                new IllegalArgumentException("Failed to convert to " + requiredType.getName()));
     }
 
     /**
