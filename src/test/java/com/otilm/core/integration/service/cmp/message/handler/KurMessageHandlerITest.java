@@ -1,6 +1,7 @@
 package com.otilm.core.integration.service.cmp.message.handler;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.otilm.api.interfaces.core.cmp.error.CmpProcessingException;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
@@ -11,26 +12,31 @@ import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.FunctionGroupCode;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
+import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
+import com.otilm.core.dao.entity.CertificateProtocolAssociation;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.Connector2FunctionGroup;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.FunctionGroup;
+import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.cmp.CmpProfile;
 import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
+import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
+import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
@@ -50,34 +56,48 @@ import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
 import com.otilm.core.util.mockbeans.PollMocks;
+import com.otilm.core.util.seeders.CertificateInventorySeeder;
+import com.otilm.core.util.seeders.CertificateInventorySeeder.InventoryMetadata;
 import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.DEROctetString;
 import org.bouncycastle.asn1.cmp.CMPCertificate;
 import org.bouncycastle.asn1.cmp.CertRepMessage;
 import org.bouncycastle.asn1.cmp.PKIBody;
+import org.bouncycastle.asn1.cmp.PKIFailureInfo;
 import org.bouncycastle.asn1.cmp.PKIMessage;
+import org.bouncycastle.cert.X509CertificateHolder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CertificateContentBuilder.aCertificateContent;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @Transactional
 @Import(PollMocks.class)
@@ -119,6 +139,15 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
 
     @Autowired
     private PollFeature pollFeature;
+
+    @Autowired
+    private CertificateInventorySeeder inventory;
+
+    @Autowired
+    private CertificateProtocolAssociationRepository protocolAttributions;
+
+    @Autowired
+    private ProtocolCertificateAssociationsRepository protocolDefaults;
 
     private CrmfMessageHandler testedHandler;
     private CmpProfile cmpProfileSigPrt;
@@ -250,30 +279,35 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
         mockServer.stop();
     }
 
-    @Test
-    public void test_handle_kur_3gpp_signature_protection() throws Exception {
-        // -- WHEN --
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rekeysWithThePredecessorsMetadata_whenTheCsrBringsANewKey(boolean hasMetadata) throws Exception {
+        // given
+        InventoryMetadata expected = hasMetadata
+                ? inventory.seedMetadata(issuedCertificate)
+                : inventory.readMetadata(issuedCertificate.getUuid());
+        attributeThePredecessorToCmp();
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        TestTransaction.start();
+        cmpProfileSigPrt = cmpProfileRepository.findByUuid(cmpProfileSigPrt.getUuid()).orElseThrow();
         String trxId = "779";
         PKIMessage request = CmpTestUtil
                 .createKur(trxId, x509Certificate.getSerialNumber(), CmpTestUtil.generateKeyPairEC())
                 .toASN1Structure();
 
-        // -- issue of certificate is mocked
         given(pollFeature.pollCertificate(any(), any(), any(), any()))
                 .willReturn(new PollResult.Reached(issuedCertificate));
 
-        // -- test handling of message
+        // when
         PKIMessage response = testedHandler
                 .handle(request, new Mobile3gppProfileContext(cmpProfileSigPrt, raProfile, request,
                         certificateKeyService, null, null));
-        // -- THEN --
-        // (1) check structure: type, transactionId(trxId) and content (type)
-        assertEquals(PKIBody.TYPE_KEY_UPDATE_REP, response.getBody().getType());
-        assertEquals(new DEROctetString(trxId.getBytes()).toString(),
-                response.getHeader().getTransactionID().toString());
-        assertInstanceOf(CertRepMessage.class, response.getBody().getContent());
 
-        // (2) check certificate (found by serial number) and its state
+        // then
+        assertThat(response.getBody().getType()).isEqualTo(PKIBody.TYPE_KEY_UPDATE_REP);
+        assertThat(response.getHeader().getTransactionID()).isEqualTo(new DEROctetString(trxId.getBytes()));
+        assertThat(response.getBody().getContent()).isInstanceOf(CertRepMessage.class);
         CertRepMessage responseBody = (CertRepMessage) response.getBody().getContent();
         CMPCertificate responseCert = responseBody.getResponse()[0]
                 .getCertifiedKeyPair()
@@ -281,14 +315,59 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
                 .getCertificate();
         String serialNumber = responseCert.getX509v3PKCert().getSerialNumber().getValue().toString(16);
 
-        Optional<Certificate> certificate = certificateRepository.findBySerialNumberIgnoreCase(serialNumber);
-        assertFalse(certificate.isEmpty());
-        assertEquals(CertificateState.ISSUED, certificate.get().getState());
+        assertThat(certificateRepository.findBySerialNumberIgnoreCase(serialNumber))
+                .hasValueSatisfying(
+                        certificate -> assertThat(certificate.getState()).isEqualTo(CertificateState.ISSUED));
 
-        // (3) check transaction (found by serial number - same as related with cert) and its state
-        cmpTransactionService
-                .findByTransactionIdAndCertificateSerialNumber(transactionId, serialNumber)
-                .ifPresent(cmpTransaction -> assertEquals(CmpTransactionState.CERT_REKEYED, cmpTransaction.getState()));
+        assertThat(cmpTransactionService
+                .findByTransactionIdAndCertificateSerialNumber(request.getHeader().getTransactionID().toString(),
+                        serialNumber))
+                .hasValueSatisfying(
+                        transaction -> assertThat(transaction.getState()).isEqualTo(CmpTransactionState.CERT_REKEYED));
+
+        ArgumentCaptor<String> submittedUuid = ArgumentCaptor.forClass(String.class);
+        verify(pollFeature).pollCertificate(any(), any(), submittedUuid.capture(), any());
+        UUID successorUuid = UUID.fromString(submittedUuid.getValue());
+        assertThat(successorUuid).isNotEqualTo(issuedCertificate.getUuid());
+        assertThat(inventory.readMetadata(successorUuid)).isEqualTo(expected);
+        assertThat(protocolAttributions.findByCertificateUuid(successorUuid)).hasValueSatisfying(attribution -> {
+            assertThat(attribution.getProtocol()).isEqualTo(CertificateProtocol.CMP);
+            assertThat(attribution.getProtocolProfileUuid()).isEqualTo(cmpProfileSigPrt.getUuid());
+        });
+    }
+
+    @Test
+    void rejectsKeyUpdate_whenTheCsrKeepsItsKey() throws Exception {
+        // given
+        KeyPair currentKeys = CmpTestUtil.generateKeyPairEC();
+        String subject = x509Certificate.getSubjectX500Principal().getName();
+        BigInteger serial = x509Certificate.getSerialNumber();
+        X509CertificateHolder current = CmpTestUtil
+                .makeV3Certificate(serial, currentKeys, subject, currentKeys, subject);
+        byte[] currentEncoding = current.getEncoded();
+        CertificateContent content = certificateContentRepository
+                .save(aCertificateContent()
+                        .withFingerprint(CertificateUtil.getThumbprint(currentEncoding))
+                        .withContent(Base64.getEncoder().encodeToString(currentEncoding))
+                        .build());
+        Certificate predecessor = certificateRepository.findByUuid(issuedCertificate.getUuid()).orElseThrow();
+        predecessor.setCertificateContent(content);
+        certificateRepository.save(predecessor);
+        long certificates = certificateRepository.count();
+        PKIMessage request = CmpTestUtil.createKur("780", serial, currentKeys).toASN1Structure();
+        var configuration = new Mobile3gppProfileContext(cmpProfileSigPrt, raProfile, request, certificateKeyService,
+                null, null);
+
+        // when
+        ThrowingCallable rekey = () -> testedHandler.handle(request, configuration);
+
+        // then
+        assertThatThrownBy(rekey)
+                .isInstanceOfSatisfying(CmpProcessingException.class,
+                        failure -> assertThat(failure.getFailureInfo()).isEqualTo(PKIFailureInfo.badMessageCheck))
+                .hasMessageContaining("both public key are the same");
+        assertThat(certificateRepository.count()).isEqualTo(certificates);
+        verifyNoInteractions(pollFeature);
     }
 
     // @Test
@@ -340,6 +419,19 @@ public class KurMessageHandlerITest extends BaseSpringBootTest {
     // ----------------------------------------------------------------------------------------------------------
 
     // -- entities
+    private void attributeThePredecessorToCmp() {
+        ProtocolCertificateAssociations defaults = new ProtocolCertificateAssociations();
+        defaults.setOwnerUuid(UUID.randomUUID());
+        cmpProfileSigPrt.setCertificateAssociationsUuid(protocolDefaults.save(defaults).getUuid());
+        cmpProfileSigPrt = cmpProfileRepository.save(cmpProfileSigPrt);
+
+        CertificateProtocolAssociation attribution = new CertificateProtocolAssociation();
+        attribution.setCertificate(issuedCertificate);
+        attribution.setProtocol(CertificateProtocol.CMP);
+        attribution.setProtocolProfileUuid(cmpProfileSigPrt.getUuid());
+        protocolAttributions.save(attribution);
+    }
+
     private Certificate createSigningCertificateEntity(WireMockServer mockServer) {
         Connector connector = new Connector();
         connector.setName("signingCertConnector");

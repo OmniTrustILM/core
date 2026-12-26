@@ -6,8 +6,11 @@ import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.api.model.core.est.EstAuthenticationPolicy;
 import com.otilm.api.model.core.v2.ClientCertificateRenewRequestDto;
 import com.otilm.core.dao.entity.Certificate;
-import com.otilm.core.dao.entity.OwnerAssociation;
+import com.otilm.core.dao.entity.Group;
+import com.otilm.core.dao.entity.ProtocolCertificateAssociations;
 import com.otilm.core.dao.repository.CertificateProtocolAssociationRepository;
+import com.otilm.core.dao.repository.GroupRepository;
+import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
 import com.otilm.core.service.est.authentication.EstClientCredentials;
 import com.otilm.core.service.est.enrollment.EstReenrollmentKind;
 import com.otilm.core.service.est.message.EstError;
@@ -16,15 +19,19 @@ import com.otilm.core.service.v2.ClientOperationInternalService;
 import com.otilm.core.util.EstCsrFixtures;
 import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.mocks.AuthorityV2ConnectorStubs;
+import com.otilm.core.util.seeders.CertificateInventorySeeder;
+import com.otilm.core.util.seeders.CertificateInventorySeeder.InventoryMetadata;
 import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.cert.X509Certificate;
+import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -52,16 +59,28 @@ class EstReenrollmentITest extends AbstractEstReenrollmentITest {
     @Autowired
     private CertificateProtocolAssociationRepository protocolAssociationRepository;
 
+    @Autowired
+    private CertificateInventorySeeder inventory;
+
+    @Autowired
+    private ProtocolCertificateAssociationsRepository protocolDefaults;
+
+    @Autowired
+    private GroupRepository groups;
+
     // ── Renewals ──────────────────────────────────────────────────────────────
 
     @Nested
     class Renewals {
 
-        @Test
-        void answersRenewedCertificate_whenCsrCarriesTheSourceKey() throws Exception {
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void renewsWithThePredecessorsMetadata_whenCsrCarriesTheSourceKey(boolean hasMetadata) throws Exception {
             // given
             X509Certificate source = issueDueCertificate(deviceKeys);
             Certificate seededSource = routes.seedIssuedCertificate(source, raProfile, estProfile);
+            InventoryMetadata expected = sourceMetadata(seededSource, hasMetadata);
+            configureProfileDefaults();
             X509Certificate renewed = issueFreshCertificate(deviceKeys);
             AuthorityV2ConnectorStubs.on(connector).stubRenew(renewed);
             byte[] requestWithTheSourceKey = signRequest(deviceKeys);
@@ -74,14 +93,18 @@ class EstReenrollmentITest extends AbstractEstReenrollmentITest {
             assertThat(readCertificate(response)).isEqualTo(renewed);
             Certificate successor = findInInventory(renewed);
             assertSuccessorOf(seededSource, successor);
-            assertAttributedToTheEstProfile(successor);
+            assertAttributedToTheEstProfile(successor, seededSource);
+            assertThat(inventory.readMetadata(successor.getUuid())).isEqualTo(expected);
         }
 
-        @Test
-        void answersRekeyedCertificate_whenCsrCarriesANewKey() throws Exception {
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void rekeysWithThePredecessorsMetadata_whenCsrCarriesANewKey(boolean hasMetadata) throws Exception {
             // given
             X509Certificate source = issueDueCertificate(deviceKeys);
             Certificate seededSource = routes.seedIssuedCertificate(source, raProfile, estProfile);
+            InventoryMetadata expected = sourceMetadata(seededSource, hasMetadata);
+            configureProfileDefaults();
             KeyPair newKeys = PkiFixtures.keyPair();
             X509Certificate rekeyed = issueFreshCertificate(newKeys);
             AuthorityV2ConnectorStubs.on(connector).stubRenew(rekeyed);
@@ -95,7 +118,8 @@ class EstReenrollmentITest extends AbstractEstReenrollmentITest {
             assertThat(readCertificate(response)).isEqualTo(rekeyed);
             Certificate successor = findInInventory(rekeyed);
             assertSuccessorOf(seededSource, successor);
-            assertAttributedToTheEstProfile(successor);
+            assertAttributedToTheEstProfile(successor, seededSource);
+            assertThat(inventory.readMetadata(successor.getUuid())).isEqualTo(expected);
         }
 
         @Test
@@ -180,20 +204,28 @@ class EstReenrollmentITest extends AbstractEstReenrollmentITest {
             estProfile = estProfileRepository.save(estProfile);
         }
 
-        /**
-         * The certificate is associated with the EST Profile and has the owner of the profile, which only a renewal or
-         * rekey requested through the profile gives it: one requested without a protocol keeps the attribution of the
-         * certificate it replaces, but not the owner.
-         */
-        private void assertAttributedToTheEstProfile(Certificate certificate) {
+        private InventoryMetadata sourceMetadata(Certificate source, boolean hasMetadata) throws Exception {
+            return hasMetadata ? inventory.seedMetadata(source) : inventory.readMetadata(source.getUuid());
+        }
+
+        private void configureProfileDefaults() throws Exception {
+            ProtocolCertificateAssociations defaults = protocolDefaults.findByEstProfileUuid(estProfile.getUuid());
+            Group group = new Group();
+            group.setName("est-default-group");
+            defaults.setGroupUuids(List.of(groups.save(group).getUuid()));
+            defaults
+                    .setCustomAttributes(
+                            List.of(inventory.registerCustomAttribute("estInventoryDefault", "EST enrollment")));
+            protocolDefaults.save(defaults);
+        }
+
+        private void assertAttributedToTheEstProfile(Certificate certificate, Certificate source) {
             assertThat(protocolAssociationRepository.findByCertificateUuid(certificate.getUuid()))
                     .hasValueSatisfying(attribution -> {
                         assertThat(attribution.getProtocol()).isEqualTo(CertificateProtocol.EST);
                         assertThat(attribution.getProtocolProfileUuid()).isEqualTo(estProfile.getUuid());
+                        assertThat(attribution.getAdditionalProtocolUuid()).isEqualTo(source.getUuid());
                     });
-            assertThat(certificateRepository.findWithAssociationsByUuid(certificate.getUuid()).orElseThrow().getOwner())
-                    .extracting(OwnerAssociation::getOwnerUuid)
-                    .isEqualTo(PROFILE_OWNER_UUID);
         }
     }
 
