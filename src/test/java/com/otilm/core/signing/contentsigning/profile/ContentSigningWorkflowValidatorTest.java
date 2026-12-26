@@ -6,7 +6,10 @@ import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.record.SigningRecordPersistenceMode;
 import com.otilm.api.model.client.signing.profile.scheme.ManagedSigningType;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
+import com.otilm.api.model.client.signing.profile.workflow.CodeSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
+import com.otilm.api.model.client.signing.profile.workflow.CustomSigningWorkflowRequestDto;
+import com.otilm.api.model.client.signing.profile.workflow.DocumentSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.client.signing.profile.workflow.timestamp.InternalTimestampSourceRequestDto;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
@@ -135,6 +138,24 @@ class ContentSigningWorkflowValidatorTest {
             assertThatThrownBy(validate)
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining("does not declare the pades family");
+        }
+
+        @Test
+        void rejects_whenTheFamilyBelongsToAnotherWorkflowType() {
+            // given
+            Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.SIGNED);
+            var codeSigning = new CodeSigningWorkflowRequestDto();
+            codeSigning.setFamily(SignatureFamilyFixtures.PADES);
+            codeSigning.setLevel(SignatureLevel.SIGNED);
+
+            // when
+            ThrowingCallable validate = () -> validator.validate(codeSigning, connector, SIGNATURE_ALGORITHM, null);
+
+            // then
+            assertThatThrownBy(validate)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(
+                            "The PAdES family belongs to document_signing, so a code_signing profile cannot use it");
         }
 
         @Test
@@ -298,7 +319,7 @@ class ContentSigningWorkflowValidatorTest {
             Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.TIMESTAMPED);
             UUID referenced = UUID.randomUUID();
             SigningProfileVersion version = timestampingVersion(SigningRecordPersistenceMode.IMMEDIATE, true);
-            version.setWorkflowType(SigningWorkflowType.CONTENT_SIGNING);
+            version.setWorkflowType(SigningWorkflowType.DOCUMENT_SIGNING);
             when(versionRepository.findLatestByProfileUuid(referenced)).thenReturn(Optional.of(version));
 
             // when
@@ -456,7 +477,9 @@ class ContentSigningWorkflowValidatorTest {
 
     private static ContentSigningWorkflowRequestDto request(String family, SignatureLevel level,
             UUID timestampSourceUuid) {
-        ContentSigningWorkflowRequestDto dto = new ContentSigningWorkflowRequestDto();
+        ContentSigningWorkflowRequestDto dto = SignatureFamilyFixtures.PADES.equals(family)
+                ? new DocumentSigningWorkflowRequestDto()
+                : new CustomSigningWorkflowRequestDto();
         dto.setSignatureFormattingConnectorUuid(UUID.randomUUID());
         dto.setFamily(family);
         dto.setLevel(level);

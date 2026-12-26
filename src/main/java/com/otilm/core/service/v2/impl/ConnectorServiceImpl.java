@@ -89,7 +89,7 @@ import com.otilm.core.service.v2.ConnectorExternalService;
 import com.otilm.core.service.v2.ConnectorInternalService;
 import com.otilm.core.service.writer.ConnectorWriter;
 import com.otilm.core.service.writer.DiscoveryWriter;
-import com.otilm.core.signing.contentsigning.declaration.SignatureLevelNames;
+import com.otilm.core.signing.contentsigning.declaration.ContentSigningDeclarations;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.RequestValidatorHelper;
@@ -470,7 +470,7 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
                             .findByUrlAndVersion(request.getUrl(), connectorAdapter.getVersion())
                             .map(Connector::getUuid));
             knownConnectorUuid.ifPresent(connectInfo::setConnectorUuid);
-            connectInfos.add(withEveryLevelNamed(connectInfo));
+            connectInfos.add(withDeclarationCompleted(connectInfo));
         }
 
         if (connectInfos.isEmpty()) {
@@ -489,7 +489,7 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
     @OutsideTransaction
     public ConnectInfo reconnect(SecuredUUID uuid) throws NotFoundException, ConnectorException {
         ConnectInfo reconnected = reconnect(loadCallTarget(uuid));
-        return withEveryLevelNamed(reconnected);
+        return withDeclarationCompleted(reconnected);
     }
 
     @Override
@@ -812,12 +812,12 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
         return connectInfo;
     }
 
-    /** Names a declaration's levels on a copy for clients, so the stored declaration stays as the connector sent it. */
-    private static ConnectInfo withEveryLevelNamed(ConnectInfo connectInfo) {
+    /** Completes a copy of the declaration for clients, so the stored one stays as the connector sent it. */
+    private static ConnectInfo withDeclarationCompleted(ConnectInfo connectInfo) {
         if (connectInfo instanceof ConnectInfoV2 connectInfoV2
                 && connectInfoV2.getSignatureFormattingDeclaration() != null) {
             SignatureFormattingDeclarationDto declared = connectInfoV2.getSignatureFormattingDeclaration();
-            connectInfoV2.setSignatureFormattingDeclaration(SignatureLevelNames.withEveryLevelNamed(declared));
+            connectInfoV2.setSignatureFormattingDeclaration(ContentSigningDeclarations.completed(declared));
         }
         return connectInfo;
     }

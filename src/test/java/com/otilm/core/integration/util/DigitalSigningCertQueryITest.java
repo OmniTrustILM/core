@@ -52,6 +52,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -121,8 +122,10 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
         tokenProfileRepository.save(tokenProfile);
     }
 
-    @Test
-    void contentSigning_returnsIssuedCertsWithActiveSigningKeyButNotATimestampingCertificate() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
+    void contentSigning_returnsIssuedCertsWithActiveSigningKeyButNotATimestampingCertificate(
+            SigningWorkflowType workflowType) throws Exception {
         Certificate noEku = saveCert(CertificateTestUtil.createCertificateWithoutEku(), createKey());
         Certificate tsaCrit = saveCert(CertificateTestUtil.createTimestampingCertificate(), createKey());
         Certificate archived = saveCert(CertificateTestUtil.createCertificateWithoutEku(), createKey());
@@ -132,7 +135,7 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
         revoked.setState(com.otilm.api.model.core.certificate.CertificateState.REVOKED);
         certificateRepository.save(revoked);
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false);
+        List<UUID> found = queryUuids(workflowType, false);
 
         assertThat(found).containsExactly(noEku.getUuid()).doesNotContain(tsaCrit.getUuid());
     }
@@ -200,7 +203,7 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
         Certificate keyEncipherment = savePurposeCert(CertificateKeyUsage.KEY_ENCIPHERMENT);
         Certificate noKeyUsage = savePurposeCert();
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false);
+        List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false);
 
         assertThat(found)
                 .contains(digitalSignature.getUuid(), nonRepudiation.getUuid())
@@ -214,7 +217,7 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
         intermediateCa.setSubjectType(CertificateSubjectType.INTERMEDIATE_CA);
         certificateRepository.save(intermediateCa);
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false);
+        List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false);
 
         assertThat(found).contains(endEntity.getUuid()).doesNotContain(intermediateCa.getUuid());
     }
@@ -224,7 +227,7 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
         Certificate digitalSignature = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
         Certificate nonRepudiation = savePurposeCert(CertificateKeyUsage.NON_REPUDIATION);
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false,
+        List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false,
                 new CertificatePurposeRequirements(true, Set.of()));
 
         assertThat(found).contains(nonRepudiation.getUuid()).doesNotContain(digitalSignature.getUuid());
@@ -236,7 +239,7 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
         Certificate longerOid = savePurposeCertWithEku(DOCUMENT_SIGNING_OID + "0");
         Certificate noEku = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false,
+        List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false,
                 new CertificatePurposeRequirements(false, Set.of(DOCUMENT_SIGNING_OID)));
 
         assertThat(found).contains(documentSigning.getUuid()).doesNotContain(longerOid.getUuid(), noEku.getUuid());
@@ -247,7 +250,7 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
         Certificate both = savePurposeCertWithEku(DOCUMENT_SIGNING_OID, SystemOid.EMAIL_PROTECTION.getOid());
         Certificate onlyOne = savePurposeCertWithEku(DOCUMENT_SIGNING_OID);
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false, new CertificatePurposeRequirements(
+        List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false, new CertificatePurposeRequirements(
                 false, Set.of(DOCUMENT_SIGNING_OID, SystemOid.EMAIL_PROTECTION.getOid())));
 
         assertThat(found).contains(both.getUuid()).doesNotContain(onlyOne.getUuid());
@@ -257,7 +260,7 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
     void contentSigning_requiredEkuOids_treatsALikeWildcardLiterally() throws Exception {
         savePurposeCertWithEku(DOCUMENT_SIGNING_OID);
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false,
+        List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false,
                 new CertificatePurposeRequirements(false, Set.of("%")));
 
         assertThat(found).isEmpty();
@@ -270,7 +273,7 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
                 DOCUMENT_SIGNING_OID);
         Certificate noEku = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false);
+        List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false);
 
         assertThat(found).contains(alsoDocumentSigning.getUuid(), noEku.getUuid()).doesNotContain(tsaOnly.getUuid());
     }

@@ -20,7 +20,7 @@ class SigningWorkflowModelsTest {
         DelegatedTimestampingWorkflow wf = new DelegatedTimestampingWorkflow("1.2.3", List.of("1.2.3", "1.2.4"),
                 List.of(DigestAlgorithm.SHA_256), Boolean.TRUE);
 
-        assertEquals(SigningWorkflowType.TIMESTAMPING, wf.getWorkflowType());
+        assertEquals(SigningWorkflowType.TIMESTAMPING, wf.workflowType());
         assertEquals("1.2.3", wf.defaultPolicyId());
         assertEquals(List.of("1.2.3", "1.2.4"), wf.allowedPolicyIds());
         assertEquals(List.of(DigestAlgorithm.SHA_256), wf.allowedDigestAlgorithms());
@@ -36,11 +36,11 @@ class SigningWorkflowModelsTest {
         List<RequestAttribute> attrs = List.of();
 
         // when
-        ManagedContentSigningWorkflow wf = new ManagedContentSigningWorkflow(connectorUuid, attrs, null, null, null,
-                CertificatePurposeRequirements.NONE, Set.of());
+        ManagedContentSigningWorkflow wf = new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING,
+                connectorUuid, attrs, null, null, null, CertificatePurposeRequirements.NONE, Set.of());
 
         // then
-        assertThat(wf.getWorkflowType()).isEqualTo(SigningWorkflowType.CONTENT_SIGNING);
+        assertThat(wf.workflowType()).isEqualTo(SigningWorkflowType.DOCUMENT_SIGNING);
         assertThat(wf.signatureFormattingConnectorUuid()).isEqualTo(connectorUuid);
         assertThat(wf.signatureFormattingConnectorAttributes()).isNotNull();
         assertThat(wf).isInstanceOf(ContentSigningWorkflow.class).isInstanceOf(SigningWorkflow.class);
@@ -48,9 +48,9 @@ class SigningWorkflowModelsTest {
 
     @Test
     void delegatedContentSigningWorkflow_reportsContentSigningType() {
-        DelegatedContentSigningWorkflow wf = new DelegatedContentSigningWorkflow();
+        DelegatedContentSigningWorkflow wf = new DelegatedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING);
 
-        assertEquals(SigningWorkflowType.CONTENT_SIGNING, wf.getWorkflowType());
+        assertEquals(SigningWorkflowType.DOCUMENT_SIGNING, wf.workflowType());
         assertInstanceOf(ContentSigningWorkflow.class, wf);
         assertInstanceOf(SigningWorkflow.class, wf);
     }
@@ -64,7 +64,7 @@ class SigningWorkflowModelsTest {
         ManagedRawSigningWorkflow wf = new ManagedRawSigningWorkflow(purpose);
 
         // then
-        assertThat(wf.getWorkflowType()).isEqualTo(SigningWorkflowType.RAW_SIGNING);
+        assertThat(wf.workflowType()).isEqualTo(SigningWorkflowType.RAW_SIGNING);
         assertThat(wf).isInstanceOf(RawSigningWorkflow.class).isInstanceOf(SigningWorkflow.class);
     }
 
@@ -83,7 +83,7 @@ class SigningWorkflowModelsTest {
     void delegatedRawSigningWorkflow_reportsRawSigningType() {
         DelegatedRawSigningWorkflow wf = new DelegatedRawSigningWorkflow();
 
-        assertEquals(SigningWorkflowType.RAW_SIGNING, wf.getWorkflowType());
+        assertEquals(SigningWorkflowType.RAW_SIGNING, wf.workflowType());
         assertInstanceOf(RawSigningWorkflow.class, wf);
         assertInstanceOf(SigningWorkflow.class, wf);
     }

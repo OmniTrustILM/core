@@ -42,7 +42,8 @@ class SigningProfileSupportedProtocolsTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = SigningWorkflowType.class, names = {"CONTENT_SIGNING", "RAW_SIGNING"})
+    @EnumSource(value = SigningWorkflowType.class,
+            names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
     void offersOnlyIlmNative_whenWorkflowSignsContentOrRawData(SigningWorkflowType workflowType) {
         // given — a content-signing or raw-signing workflow
 

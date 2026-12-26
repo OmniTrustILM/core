@@ -802,7 +802,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         void leavesOutRawCertificate_whenKeysProviderIsVersion1() {
             // given — the key of defaultSigningCertificate sits on the version 1 provider
             String certificateOnVersion1Provider = defaultSigningCertificate.getUuid().toString();
-            assertThat(listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING))
+            assertThat(listSigningCertificateUuids(SigningWorkflowType.DOCUMENT_SIGNING))
                     .contains(certificateOnVersion1Provider);
 
             // when
@@ -836,7 +836,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     keyPairWithoutDataDigestSigning);
             String certificateOnProviderWithoutDataDigestSigning = issueSigningCertificate(
                     keyPairWithoutDataDigestSigning, "Signing Without Data Digests").getUuid().toString();
-            assertThat(listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING))
+            assertThat(listSigningCertificateUuids(SigningWorkflowType.DOCUMENT_SIGNING))
                     .contains(certificateOnProviderWithoutDataDigestSigning);
 
             // when
@@ -853,7 +853,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             persistV2KeyPair(dataDigestSigningProvider.token(), dataDigestSigningProvider.profile(), mlDsaKeyPair,
                     KeyAlgorithm.MLDSA);
             String mlDsaCertificate = issueSigningCertificate(mlDsaKeyPair, "ML-DSA Signing").getUuid().toString();
-            assertThat(listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING)).contains(mlDsaCertificate);
+            assertThat(listSigningCertificateUuids(SigningWorkflowType.DOCUMENT_SIGNING)).contains(mlDsaCertificate);
 
             // when
             List<String> listed = listSigningCertificateUuids(SigningWorkflowType.RAW_SIGNING);
@@ -868,7 +868,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             String certificateOnVersion1Provider = defaultSigningCertificate.getUuid().toString();
 
             // when
-            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.CONTENT_SIGNING);
+            List<String> listed = listSigningCertificateUuids(SigningWorkflowType.DOCUMENT_SIGNING);
 
             // then
             assertThat(listed).contains(certificateOnVersion1Provider);
@@ -2023,6 +2023,31 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .isInstanceOf(ValidationException.class)
                     .hasMessageContaining(
                             "family, level and timestampSource must be omitted for delegated content signing");
+        }
+
+        @Test
+        void refusesACodeSigningProfile_whenItsFamilyBelongsToDocumentSigning() throws Exception {
+            // given
+            var request = aSigningProfileRequest()
+                    .withName("ct-code-signing-pades")
+                    .withStaticKeyManagedSigning(defaultSigningCertificate.getUuid())
+                    .withContentSigning(aContentSigningWorkflow()
+                            .withWorkflowType(SigningWorkflowType.CODE_SIGNING)
+                            .withSignatureFormattingConnector(
+                                    UUID.fromString(contentSigningFormattingConnector.getUuid()))
+                            .withFamily(SignatureFamilyFixtures.PADES)
+                            .withLevel(SignatureLevel.SIGNED)
+                            .build())
+                    .build();
+
+            // when
+            ThrowableAssert.ThrowingCallable create = () -> signingProfileService.createSigningProfile(request);
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(
+                            "The PAdES family belongs to document_signing, so a code_signing profile cannot use it");
         }
 
         @Test
@@ -3857,7 +3882,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
             // then
             assertThat(updated.getVersion()).isEqualTo(contentProfile.getVersion() + 1);
             assertThat(persistedVersion(contentProfile.getUuid(), contentProfile.getVersion()).getWorkflowType())
-                    .isEqualTo(SigningWorkflowType.CONTENT_SIGNING);
+                    .isEqualTo(SigningWorkflowType.DOCUMENT_SIGNING);
         }
 
         @Test
@@ -5933,6 +5958,26 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
+        void statesTheDerivedWorkflowType_whenTheConnectorLeftItOut() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            declarationRepository
+                    .save(new ConnectorContentSigningDeclaration(connectorUuid,
+                            aFamilyDeclaration(SignatureFamilyFixtures.PADES)
+                                    .withoutWorkflowType()
+                                    .buildDeclaration()));
+
+            // when
+            List<SignatureFamilyDeclarationDto> declared = signingProfileService
+                    .listSignatureFormattingConnectorDeclarations(connectorUuid, SecuredUUID.fromUUID(null));
+
+            // then
+            assertThat(declared)
+                    .extracting(SignatureFamilyDeclarationDto::getWorkflowType)
+                    .containsExactly(SigningWorkflowType.DOCUMENT_SIGNING);
+        }
+
+        @Test
         void composesTheLevelName_whenTheConnectorLeftItUnnamed() throws Exception {
             // given
             var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
@@ -5986,6 +6031,55 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         }
 
         @Test
+        void storesTheFamilyWithoutAType_whenTheConnectorLeftItOut() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            contentSigningFormattingMock.stubDeclaration(padesWithoutAWorkflowType());
+
+            // when
+            connectorService.reconnect(SecuredUUID.fromUUID(connectorUuid));
+
+            // then
+            SignatureFormattingDeclarationDto stored = declarationRepository
+                    .findById(connectorUuid)
+                    .orElseThrow()
+                    .getDeclaration();
+            assertThat(stored.getFamilies().getFirst().getWorkflowType()).isNull();
+        }
+
+        @Test
+        void statesTheDerivedTypeInTheReconnectAnswer_whenTheConnectorLeftItOut() throws Exception {
+            // given
+            var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
+            contentSigningFormattingMock.stubDeclaration(padesWithoutAWorkflowType());
+
+            // when
+            ConnectInfo reconnected = connectorService.reconnect(SecuredUUID.fromUUID(connectorUuid));
+
+            // then
+            assertThat(extractWorkflowTypes(reconnected)).containsExactly(SigningWorkflowType.DOCUMENT_SIGNING);
+        }
+
+        @Test
+        void statesTheDerivedTypeInTheConnectAnswer_whenTheConnectorLeftItOut() throws Exception {
+            // given
+            contentSigningFormattingMock.stubDeclaration(padesWithoutAWorkflowType());
+            var request = new ConnectRequestDto();
+            request.setUrl(contentSigningFormattingMock.getUrl());
+            request.setAuthType(AuthType.NONE);
+
+            // when
+            List<ConnectInfo> answers = connectorService.connect(request);
+
+            // then
+            assertThat(answers)
+                    .filteredOn(ConnectInfoV2.class::isInstance)
+                    .singleElement()
+                    .satisfies(answer -> assertThat(extractWorkflowTypes(answer))
+                            .containsExactly(SigningWorkflowType.DOCUMENT_SIGNING));
+        }
+
+        @Test
         void namesTheLevelInTheConnectAnswer_whenTheConnectorLeftItUnnamed() throws Exception {
             // given
             contentSigningFormattingMock.stubDeclaration(padesWithAnUnnamedSignedLevel());
@@ -6036,6 +6130,19 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .withHighestLevel(SignatureLevel.SIGNED)
                     .withLevelName(SignatureLevel.SIGNED, null)
                     .buildDeclaration();
+        }
+
+        private static SignatureFormattingDeclarationDto padesWithoutAWorkflowType() {
+            return aFamilyDeclaration(SignatureFamilyFixtures.PADES).withoutWorkflowType().buildDeclaration();
+        }
+
+        private static List<SigningWorkflowType> extractWorkflowTypes(ConnectInfo answer) {
+            return ((ConnectInfoV2) answer)
+                    .getSignatureFormattingDeclaration()
+                    .getFamilies()
+                    .stream()
+                    .map(SignatureFamilyDeclarationDto::getWorkflowType)
+                    .toList();
         }
 
         private static List<String> extractLevelNames(ConnectInfo answer) {

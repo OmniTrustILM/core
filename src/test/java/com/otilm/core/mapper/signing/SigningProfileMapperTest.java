@@ -304,7 +304,7 @@ class SigningProfileMapperTest {
             // given
             SigningProfile header = newHeader();
             SigningProfileVersion version = newTimestampingVersion();
-            version.setWorkflowType(SigningWorkflowType.CONTENT_SIGNING);
+            version.setWorkflowType(SigningWorkflowType.DOCUMENT_SIGNING);
             version.setSigningScheme(SigningScheme.MANAGED);
             version.setManagedSigningType(ManagedSigningType.STATIC_KEY);
 
@@ -400,8 +400,8 @@ class SigningProfileMapperTest {
         @Test
         void mapsAManagedContentSigningProfileToItsModel() {
             // given
-            SigningProfile header = aSigningProfileHeader(SigningWorkflowType.CONTENT_SIGNING);
-            SigningProfileVersion version = aVersion(SigningWorkflowType.CONTENT_SIGNING, SigningScheme.MANAGED);
+            SigningProfile header = aSigningProfileHeader(SigningWorkflowType.DOCUMENT_SIGNING);
+            SigningProfileVersion version = aVersion(SigningWorkflowType.DOCUMENT_SIGNING, SigningScheme.MANAGED);
             version.setSignatureFormattingConnectorUuid(FORMATTING_CONNECTOR_UUID);
 
             // when
@@ -411,7 +411,7 @@ class SigningProfileMapperTest {
             // then
             assertThat(model.workflow().signatureFormattingConnectorUuid()).isEqualTo(FORMATTING_CONNECTOR_UUID);
             assertThat(model.workflow().signatureFormattingConnectorAttributes()).containsExactly(A_FORMAT_ATTRIBUTE);
-            assertThat(model.workflow().getWorkflowType()).isEqualTo(SigningWorkflowType.CONTENT_SIGNING);
+            assertThat(model.workflow().workflowType()).isEqualTo(SigningWorkflowType.DOCUMENT_SIGNING);
         }
 
         @Test
@@ -430,8 +430,8 @@ class SigningProfileMapperTest {
         @Test
         void refusesToMapADelegatedSchemeAsContentSigning() {
             // given
-            SigningProfile header = aSigningProfileHeader(SigningWorkflowType.CONTENT_SIGNING);
-            SigningProfileVersion version = aVersion(SigningWorkflowType.CONTENT_SIGNING, SigningScheme.DELEGATED);
+            SigningProfile header = aSigningProfileHeader(SigningWorkflowType.DOCUMENT_SIGNING);
+            SigningProfileVersion version = aVersion(SigningWorkflowType.DOCUMENT_SIGNING, SigningScheme.DELEGATED);
 
             // when / then
             assertThatThrownBy(

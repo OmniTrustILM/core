@@ -19,6 +19,8 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static com.otilm.core.util.CertificateTestData.DOCUMENT_SIGNING_OID;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -105,11 +107,13 @@ class SigningProfileMapperContentSigningTest {
     @Nested
     class ToDto {
 
-        @Test
-        void carriesTheLevelLadderFields_whenTheVersionSetsThem() {
+        @ParameterizedTest
+        @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
+        void carriesTheLevelLadderFields_whenTheVersionSetsThem(SigningWorkflowType workflowType) {
             // given
             var timestampSourceUuid = UUID.randomUUID();
             SigningProfileVersion version = aContentSigningVersion();
+            version.setWorkflowType(workflowType);
             version.setTimestampSourceProfileUuid(timestampSourceUuid);
 
             // when
@@ -197,6 +201,22 @@ class SigningProfileMapperContentSigningTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
+    void keepsTheVersionsWorkflowType_whenItMapsToTheDtoAndTheModel(SigningWorkflowType workflowType) {
+        // given
+        SigningProfileVersion version = aContentSigningVersion();
+        version.setWorkflowType(workflowType);
+
+        // when
+        SigningProfileDto dto = SigningProfileMapper.toDto(aHeader(), version, List.of(), List.of(), List.of(), null);
+        var model = SigningProfileMapper.toManagedContentSigningModel(aHeader(), version, List.of(), List.of());
+
+        // then
+        assertThat(dto.getWorkflow().getType()).isEqualTo(workflowType);
+        assertThat(model.workflow().workflowType()).isEqualTo(workflowType);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static SigningProfile aHeader() {
@@ -210,7 +230,7 @@ class SigningProfileMapperContentSigningTest {
     private static SigningProfileVersion aContentSigningVersion() {
         SigningProfileVersion version = new SigningProfileVersion();
         version.setVersion(3);
-        version.setWorkflowType(SigningWorkflowType.CONTENT_SIGNING);
+        version.setWorkflowType(SigningWorkflowType.DOCUMENT_SIGNING);
         version.setSigningScheme(SigningScheme.MANAGED);
         version.setManagedSigningType(ManagedSigningType.STATIC_KEY);
         version.setSignatureFormattingConnectorUuid(UUID.randomUUID());

@@ -136,7 +136,7 @@ class StaticKeyManagedContentSigningResolverTest {
         assertThat(resolved.version()).isEqualTo(1);
         assertThat(resolved.enabled()).isTrue();
         assertThat(resolved.enabledProtocols()).containsExactly(SigningProtocol.TSP);
-        assertThat(resolved.workflowType()).isEqualTo(SigningWorkflowType.CONTENT_SIGNING);
+        assertThat(resolved.workflowType()).isEqualTo(SigningWorkflowType.DOCUMENT_SIGNING);
     }
 
     @Test
@@ -148,9 +148,9 @@ class StaticKeyManagedContentSigningResolverTest {
 
         // when
         ResolvedManagedContentSigningProfile resolved = (ResolvedManagedContentSigningProfile) resolver
-                .resolve(aProfile(
-                        new ManagedContentSigningWorkflow(FORMATTING_CONNECTOR_UUID, List.of(A_FORMAT_ATTRIBUTE),
-                                SignatureFamilyFixtures.CADES, SignatureLevel.SIGNED, null, purpose, Set.of())));
+                .resolve(aProfile(new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING,
+                        FORMATTING_CONNECTOR_UUID, List.of(A_FORMAT_ATTRIBUTE), SignatureFamilyFixtures.CADES,
+                        SignatureLevel.SIGNED, null, purpose, Set.of())));
 
         // then
         assertThat(resolved.certificatePurpose()).isEqualTo(purpose);
@@ -185,6 +185,27 @@ class StaticKeyManagedContentSigningResolverTest {
         assertThatThrownBy(resolve).isInstanceOfSatisfying(SigningEngineException.class, e -> {
             assertThat(e.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED);
             assertThat(e.operatorMessage()).contains("cades");
+        });
+    }
+
+    @Test
+    void reportsMisconfiguration_whenTheConnectorMovedTheFamilyToAnotherWorkflowType() throws Exception {
+        // given
+        givenSchemeResolutionSucceeds();
+        given(connectorService.getConnectorForApiClient(FORMATTING_CONNECTOR_UUID)).willReturn(CONNECTOR_INFO);
+        given(declarations.family(FORMATTING_CONNECTOR_UUID, SignatureFamilyFixtures.CADES))
+                .willReturn(Optional
+                        .of(aFamilyDeclaration(SignatureFamilyFixtures.CADES)
+                                .withWorkflowType(SigningWorkflowType.CUSTOM_SIGNING)
+                                .build()));
+
+        // when
+        ThrowingCallable resolve = () -> resolver.resolve(aManagedContentSigningProfile());
+
+        // then
+        assertThatThrownBy(resolve).isInstanceOfSatisfying(SigningEngineException.class, e -> {
+            assertThat(e.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED);
+            assertThat(e.operatorMessage()).contains("custom_signing", "document_signing");
         });
     }
 
@@ -264,8 +285,9 @@ class StaticKeyManagedContentSigningResolverTest {
 
     private static SigningProfileModel<?, ?> aManagedContentSigningProfile(String family, SignatureLevel level,
             UUID timestampSourceProfileUuid) {
-        return aProfile(new ManagedContentSigningWorkflow(FORMATTING_CONNECTOR_UUID, List.of(A_FORMAT_ATTRIBUTE),
-                family, level, timestampSourceProfileUuid, CertificatePurposeRequirements.NONE, Set.of()));
+        return aProfile(new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING,
+                FORMATTING_CONNECTOR_UUID, List.of(A_FORMAT_ATTRIBUTE), family, level, timestampSourceProfileUuid,
+                CertificatePurposeRequirements.NONE, Set.of()));
     }
 
     private static SigningProfileModel<?, ?> aManagedTimestampingProfile() {

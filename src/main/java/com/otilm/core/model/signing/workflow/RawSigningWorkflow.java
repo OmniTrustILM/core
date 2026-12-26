@@ -9,7 +9,7 @@ public sealed interface RawSigningWorkflow extends SigningWorkflow
         permits ManagedRawSigningWorkflow, DelegatedRawSigningWorkflow {
 
     @Override
-    default SigningWorkflowType getWorkflowType() {
+    default SigningWorkflowType workflowType() {
         return SigningWorkflowType.RAW_SIGNING;
     }
 }

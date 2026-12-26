@@ -9,6 +9,7 @@ import com.otilm.core.model.signing.SigningProfileGateRow;
 import com.otilm.core.model.signing.SigningProfileModel;
 
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Stateless checks run before every native signing operation dispatches. {@link IlmNativeProfileResolver} is the only
@@ -34,7 +35,7 @@ final class IlmNativeGate {
             throw new NotFoundException("Signing Profile not found: " + requestedUuid);
         }
         requireServes(profile.name(), profile.enabledProtocols().contains(SigningProtocol.ILM_NATIVE),
-                profile.enabled(), profile.workflow().getWorkflowType(), profile.signingScheme().getSchemeType(),
+                profile.enabled(), profile.workflow().workflowType(), profile.signingScheme().getSchemeType(),
                 operation);
     }
 
@@ -47,9 +48,13 @@ final class IlmNativeGate {
         if (!enabled) {
             throw new ValidationException("Signing profile '%s' is disabled.".formatted(name));
         }
-        if (workflowType != operation.servedWorkflow()) {
-            throw new ValidationException(
-                    "Signing profile '%s' is not a %s profile.".formatted(name, operation.servedWorkflow().getCode()));
+        if (!operation.servedWorkflows().contains(workflowType)) {
+            String served = operation
+                    .servedWorkflows()
+                    .stream()
+                    .map(SigningWorkflowType::getCode)
+                    .collect(Collectors.joining(" or "));
+            throw new ValidationException("Signing profile '%s' is not a %s profile.".formatted(name, served));
         }
         if (scheme == SigningScheme.DELEGATED) {
             throw new ValidationException(

@@ -1139,7 +1139,7 @@ class ManagedContentSigningEngineTest {
     @Nested
     class SigningCertificateGate {
 
-        private static final String REFUSAL_DETAIL = "Signing certificate is not acceptable for content_signing";
+        private static final String REFUSAL_DETAIL = "Signing certificate is not acceptable for document_signing";
 
         @BeforeEach
         void useTheRealValidator() throws Exception {

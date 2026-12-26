@@ -68,8 +68,8 @@ public class StaticKeyManagedContentSigningResolver implements SigningProfileRes
                 ? null
                 : timestampSourceResolver.profileNameFor(workflow.timestampSourceProfileUuid());
 
-        return new ResolvedManagedContentSigningProfile(model.uuid(), model.name(), model.description(),
-                model.version(), model.enabled(), model.enabledProtocols(),
+        return new ResolvedManagedContentSigningProfile(model.uuid(), model.name(), workflow.workflowType(),
+                model.description(), model.version(), model.enabled(), model.enabledProtocols(),
                 workflow.signatureFormattingConnectorAttributes(), formattingDefinitions,
                 workflow.allowedSigningRequestAttributes(), familyDeclaration, workflow.level(),
                 timestampSourceProfileName, workflow.certificatePurpose(), connector, resolvedScheme);
@@ -85,16 +85,25 @@ public class StaticKeyManagedContentSigningResolver implements SigningProfileRes
         }
     }
 
-    /** A reconnect may have dropped the family from the connector's declaration since the profile was saved. */
+    /** Since the profile was saved, a reconnect may have dropped the family or moved it to another workflow type. */
     private SignatureFamilyDeclarationDto requireDeclaredFamily(ManagedContentSigningWorkflow workflow)
             throws SigningEngineException {
         UUID connectorUuid = workflow.signatureFormattingConnectorUuid();
-        return declarations
+        SignatureFamilyDeclarationDto declared = declarations
                 .family(connectorUuid, workflow.family())
-                .orElseThrow(() -> new SigningEngineException(SigningEngineFailure.MISCONFIGURED,
-                        "Signature formatting connector %s does not declare the %s family"
-                                .formatted(connectorUuid, workflow.family()),
-                        "Internal error: signing configuration is invalid"));
+                .orElseThrow(() -> misconfigured("Signature formatting connector %s does not declare the %s family"
+                        .formatted(connectorUuid, workflow.family())));
+        if (declared.getWorkflowType() != workflow.workflowType()) {
+            throw misconfigured(
+                    "Signature formatting connector %s declares the %s family for %s, but the profile is for %s"
+                            .formatted(connectorUuid, workflow.family(), declared.getWorkflowType().getCode(),
+                                    workflow.workflowType().getCode()));
+        }
+        return declared;
     }
 
+    private static SigningEngineException misconfigured(String operatorMessage) {
+        return new SigningEngineException(SigningEngineFailure.MISCONFIGURED, operatorMessage,
+                "Internal error: signing configuration is invalid");
+    }
 }

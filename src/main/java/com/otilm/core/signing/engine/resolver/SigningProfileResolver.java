@@ -6,7 +6,7 @@ import com.otilm.core.signing.engine.error.SigningEngineException;
 
 /**
  * Resolves a cached, UUID-only {@link SigningProfileModel} into the transient {@link ResolvedSigningProfile}. Each
- * implementation handles one workflow type and declares support via {@link #supports}.
+ * implementation declares the profiles it handles via {@link #supports}.
  */
 public interface SigningProfileResolver {
 

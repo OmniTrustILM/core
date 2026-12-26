@@ -1,23 +1,26 @@
 package com.otilm.core.signing.nativesigning;
 
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
 
 /**
- * Operations of the native signing API. Each is served by exactly one workflow type and signs only with keys ILM
- * manages.
+ * Every operation signs only with keys ILM manages.
  */
 public enum NativeOperation {
 
     SIGN_RAW(SigningWorkflowType.RAW_SIGNING),
-    SIGN_DOCUMENT(SigningWorkflowType.CONTENT_SIGNING);
+    SIGN_DOCUMENT(SigningWorkflowType.DOCUMENT_SIGNING, SigningWorkflowType.CODE_SIGNING,
+            SigningWorkflowType.CUSTOM_SIGNING);
 
-    private final SigningWorkflowType servedWorkflow;
+    private final Set<SigningWorkflowType> servedWorkflows;
 
-    NativeOperation(SigningWorkflowType servedWorkflow) {
-        this.servedWorkflow = servedWorkflow;
+    NativeOperation(SigningWorkflowType first, SigningWorkflowType... rest) {
+        this.servedWorkflows = Collections.unmodifiableSet(EnumSet.of(first, rest));
     }
 
-    public SigningWorkflowType servedWorkflow() {
-        return servedWorkflow;
+    public Set<SigningWorkflowType> servedWorkflows() {
+        return servedWorkflows;
     }
 }

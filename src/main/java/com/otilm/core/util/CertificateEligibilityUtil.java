@@ -327,11 +327,11 @@ public class CertificateEligibilityUtil {
      * |-- (TIMESTAMPING only) extendedKeyUsageCritical is true (RFC 3161)
      * |-- (TIMESTAMPING + qualifiedTimestamp only) certificate carries id-etsi-qcs-QcCompliance
      * |       (ETSI EN 319 412-5 / EN 319 421)
-     * |-- (CONTENT_SIGNING / RAW_SIGNING only) subjectType is END_ENTITY or SELF_SIGNED_END_ENTITY
-     * |-- (CONTENT_SIGNING / RAW_SIGNING only) keyUsage carries digitalSignature or nonRepudiation
+     * |-- (every type except TIMESTAMPING) subjectType is END_ENTITY or SELF_SIGNED_END_ENTITY
+     * |-- (every type except TIMESTAMPING) keyUsage carries digitalSignature or nonRepudiation
      * |       (nonRepudiation alone when the profile requires it)
-     * |-- (CONTENT_SIGNING / RAW_SIGNING only) extendedKeyUsage contains every OID the profile requires
-     * |-- (CONTENT_SIGNING / RAW_SIGNING only) extendedKeyUsage is not exclusively the TSA OID (RFC 3161)
+     * |-- (every type except TIMESTAMPING) extendedKeyUsage contains every OID the profile requires
+     * |-- (every type except TIMESTAMPING) extendedKeyUsage is not exclusively the TSA OID (RFC 3161)
      */
     // @formatter:on
     public static TriFunction<Root<Certificate>, CriteriaBuilder, CriteriaQuery<?>, Predicate> constructQueryDigitalSigningCertAcceptable(
@@ -391,7 +391,8 @@ public class CertificateEligibilityUtil {
             CertificatePurposeRequirements certificatePurpose) {
         return switch (workflowType) {
             case TIMESTAMPING -> timestampingPredicates(root, cb, qualifiedTimestamp);
-            case CONTENT_SIGNING, RAW_SIGNING -> signingPurposePredicates(root, cb, certificatePurpose);
+            case DOCUMENT_SIGNING, CODE_SIGNING, CUSTOM_SIGNING, RAW_SIGNING ->
+                signingPurposePredicates(root, cb, certificatePurpose);
         };
     }
 
@@ -470,9 +471,9 @@ public class CertificateEligibilityUtil {
      * For {@link SigningWorkflowType#TIMESTAMPING}, RFC 3161 requirements are enforced (exclusive, critical extended
      * key usage EKU). When {@code qualifiedTimestamp} is {@code true}, the certificate is additionally required to
      * carry the {@code id-etsi-qcs-QcCompliance} statement (OID {@code 0.4.0.1862.1.1}) as mandated by ETSI EN 319 421
-     * §6.2 and defined in ETSI EN 319 412-5. {@link SigningWorkflowType#CONTENT_SIGNING} and
-     * {@link SigningWorkflowType#RAW_SIGNING} require an end-entity subject type, a signing key usage, and an extended
-     * key usage that is not exclusively the TSA OID, narrowed further by {@code certificatePurpose} demands.
+     * §6.2 and defined in ETSI EN 319 412-5. Every other workflow type requires an end-entity subject type, a signing
+     * key usage, and an extended key usage that is not exclusively the TSA OID, narrowed further by
+     * {@code certificatePurpose} demands.
      *
      * @param certificate the entity to evaluate
      * @param workflowType the signing workflow
@@ -597,7 +598,8 @@ public class CertificateEligibilityUtil {
 
         return switch (workflowType) {
             case TIMESTAMPING -> isAcceptableTimestampingCertificate(view, qualifiedTimestamp);
-            case CONTENT_SIGNING, RAW_SIGNING -> isAcceptableSigningPurpose(view, certificatePurpose);
+            case DOCUMENT_SIGNING, CODE_SIGNING, CUSTOM_SIGNING, RAW_SIGNING ->
+                isAcceptableSigningPurpose(view, certificatePurpose);
         };
     }
 
@@ -611,7 +613,7 @@ public class CertificateEligibilityUtil {
             SigningWorkflowType workflowType, CertificatePurposeRequirements certificatePurpose) {
         return switch (workflowType) {
             case TIMESTAMPING -> Optional.empty();
-            case CONTENT_SIGNING,
+            case DOCUMENT_SIGNING, CODE_SIGNING, CUSTOM_SIGNING,
                     RAW_SIGNING ->
                 Optional
                         .ofNullable(signingPurposeMismatch(certificate.getSubjectType(),

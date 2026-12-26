@@ -18,7 +18,7 @@ public sealed interface TimestampingWorkflow extends SigningWorkflow
         permits ManagedTimestampingWorkflow, DelegatedTimestampingWorkflow {
 
     @Override
-    default SigningWorkflowType getWorkflowType() {
+    default SigningWorkflowType workflowType() {
         return SigningWorkflowType.TIMESTAMPING;
     }
 

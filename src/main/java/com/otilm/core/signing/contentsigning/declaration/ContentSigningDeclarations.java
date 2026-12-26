@@ -34,7 +34,8 @@ public class ContentSigningDeclarations {
     }
 
     /**
-     * Families the connector declared, with every level named; empty for a connector that serves no content signing.
+     * Families the connector declared, with every level named and every workflow type stated; empty for a connector
+     * that serves no content signing.
      */
     public List<SignatureFamilyDeclarationDto> families(UUID connectorUuid) {
         return declaration(connectorUuid).map(SignatureFormattingDeclarationDto::getFamilies).orElse(List.of());
@@ -42,6 +43,11 @@ public class ContentSigningDeclarations {
 
     public Optional<SignatureFamilyDeclarationDto> family(UUID connectorUuid, String family) {
         return families(connectorUuid).stream().filter(declared -> family.equals(declared.getCode())).findFirst();
+    }
+
+    /** Fills in what the connector may leave out: the names of levels and the workflow types of families. */
+    public static SignatureFormattingDeclarationDto completed(SignatureFormattingDeclarationDto declared) {
+        return FamilyWorkflowTypes.withEveryTypeStated(SignatureLevelNames.withEveryLevelNamed(declared));
     }
 
     @EventListener
@@ -55,6 +61,6 @@ public class ContentSigningDeclarations {
                         () -> repository
                                 .findById(connectorUuid)
                                 .map(ConnectorContentSigningDeclaration::getDeclaration)
-                                .map(SignatureLevelNames::withEveryLevelNamed));
+                                .map(ContentSigningDeclarations::completed));
     }
 }

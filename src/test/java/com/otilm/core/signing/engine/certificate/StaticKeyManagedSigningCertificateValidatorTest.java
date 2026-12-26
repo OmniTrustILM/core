@@ -91,7 +91,7 @@ class StaticKeyManagedSigningCertificateValidatorTest {
         var timestamping = provider
                 .validate(scheme, SigningWorkflowType.TIMESTAMPING, false, CertificatePurposeRequirements.NONE);
         var contentSigning = provider
-                .validate(scheme, SigningWorkflowType.CONTENT_SIGNING, false, CertificatePurposeRequirements.NONE);
+                .validate(scheme, SigningWorkflowType.DOCUMENT_SIGNING, false, CertificatePurposeRequirements.NONE);
 
         // then
         assertThat(timestamping).isInstanceOf(ValidationResult.Nok.class);

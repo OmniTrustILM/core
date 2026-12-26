@@ -18,6 +18,7 @@ import java.util.UUID;
  *
  * @param uuid Signing Profile UUID.
  * @param name Signing Profile name.
+ * @param workflowType Content-signing type of the profile.
  * @param description Optional description.
  * @param version Profile version.
  * @param enabled Whether the profile is enabled.
@@ -33,18 +34,13 @@ import java.util.UUID;
  * @param signatureFormattingConnector Resolved Signature Formatting Provider routing info.
  * @param resolvedScheme Resolved scheme (e.g. resolved certificate).
  */
-public record ResolvedManagedContentSigningProfile(UUID uuid, String name, String description, int version,
-        boolean enabled, List<SigningProtocol> enabledProtocols,
+public record ResolvedManagedContentSigningProfile(UUID uuid, String name, SigningWorkflowType workflowType,
+        String description, int version, boolean enabled, List<SigningProtocol> enabledProtocols,
         List<RequestAttribute> signatureFormattingConnectorAttributes,
         ContentSigningFormattingDefinitions formattingDefinitions, Set<String> allowedSigningRequestAttributes,
         SignatureFamilyDeclarationDto familyDeclaration, SignatureLevel level, String timestampSourceProfileName,
         CertificatePurposeRequirements certificatePurpose, ApiClientConnectorInfo signatureFormattingConnector,
         ResolvedManagedScheme resolvedScheme) implements ResolvedSigningProfile {
-
-    @Override
-    public SigningWorkflowType workflowType() {
-        return SigningWorkflowType.CONTENT_SIGNING;
-    }
 
     public String family() {
         return familyDeclaration.getCode();

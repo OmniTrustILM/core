@@ -121,10 +121,10 @@ public final class ResolvedManagedContentSigningProfileBuilder {
     }
 
     public ResolvedManagedContentSigningProfile build() {
-        return new ResolvedManagedContentSigningProfile(uuid, name, description, version, enabled, enabledProtocols,
-                signatureFormattingConnectorAttributes, formattingDefinitions, allowedSigningRequestAttributes,
-                familyDeclaration, level, timestampSourceProfileName, certificatePurpose, signatureFormattingConnector,
-                resolvedScheme);
+        return new ResolvedManagedContentSigningProfile(uuid, name, familyDeclaration.getWorkflowType(), description,
+                version, enabled, enabledProtocols, signatureFormattingConnectorAttributes, formattingDefinitions,
+                allowedSigningRequestAttributes, familyDeclaration, level, timestampSourceProfileName,
+                certificatePurpose, signatureFormattingConnector, resolvedScheme);
     }
 
     private static ResolvedManagedScheme defaultScheme() {

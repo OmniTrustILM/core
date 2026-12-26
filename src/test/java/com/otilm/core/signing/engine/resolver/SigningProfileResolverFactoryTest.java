@@ -44,8 +44,8 @@ class SigningProfileResolverFactoryTest {
     }
 
     private static SigningProfileModel<?, ?> aManagedContentSigningProfileModel() {
-        ManagedContentSigningWorkflow workflow = new ManagedContentSigningWorkflow(UUID.randomUUID(), List.of(), null,
-                null, null, CertificatePurposeRequirements.NONE, Set.of());
+        ManagedContentSigningWorkflow workflow = new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING,
+                UUID.randomUUID(), List.of(), null, null, null, CertificatePurposeRequirements.NONE, Set.of());
         return new SigningProfileModel<>(UUID.randomUUID(), "test-profile", null, 1, true, List.of(SigningProtocol.TSP),
                 UUID.randomUUID(), workflow, new StaticKeyManagedSigning(UUID.randomUUID(), List.of()),
                 SigningRecordPolicyModelBuilder.notRecording().build());
@@ -134,7 +134,7 @@ class SigningProfileResolverFactoryTest {
 
         // then
         assertThat(result).isSameAs(resolved);
-        assertThat(result.workflowType()).isEqualTo(SigningWorkflowType.CONTENT_SIGNING);
+        assertThat(result.workflowType()).isEqualTo(SigningWorkflowType.DOCUMENT_SIGNING);
     }
 
     @Test

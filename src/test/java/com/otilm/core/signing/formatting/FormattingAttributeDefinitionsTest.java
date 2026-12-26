@@ -6,6 +6,7 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.interfaces.client.v2.AttributesSyncApiClient;
 import com.otilm.api.model.client.connector.v2.attribute.AttributeDefinitionsDto;
+import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.signature.SignatureLevel;
@@ -307,6 +308,7 @@ class FormattingAttributeDefinitionsTest {
     }
 
     private ManagedContentSigningWorkflow contentSigningWorkflowAt(SignatureLevel level) {
-        return new ManagedContentSigningWorkflow(connectorUuid, List.of(), FAMILY, level, null, null, null);
+        return new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING, connectorUuid, List.of(), FAMILY,
+                level, null, null, null);
     }
 }

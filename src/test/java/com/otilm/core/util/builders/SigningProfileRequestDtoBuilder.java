@@ -19,6 +19,7 @@ import com.otilm.api.model.client.signing.profile.scheme.StaticKeyManagedSigning
 import com.otilm.api.model.client.signing.profile.scheme.StaticKeyManagedSigningRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowDto;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
+import com.otilm.api.model.client.signing.profile.workflow.DocumentSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.RawSigningWorkflowDto;
 import com.otilm.api.model.client.signing.profile.workflow.RawSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.TimestampingWorkflowDto;
@@ -137,11 +138,11 @@ public class SigningProfileRequestDtoBuilder {
     }
 
     public SigningProfileRequestDtoBuilder withDelegatedContentSigning() {
-        return withWorkflow(new ContentSigningWorkflowRequestDto());
+        return withWorkflow(new DocumentSigningWorkflowRequestDto());
     }
 
     public SigningProfileRequestDtoBuilder withManagedContentSigning(UUID signatureFormattingConnectorUuid) {
-        ContentSigningWorkflowRequestDto contentSigningWorkflow = new ContentSigningWorkflowRequestDto();
+        ContentSigningWorkflowRequestDto contentSigningWorkflow = new DocumentSigningWorkflowRequestDto();
         contentSigningWorkflow.setSignatureFormattingConnectorUuid(signatureFormattingConnectorUuid);
         contentSigningWorkflow.setFamily(SignatureFamilyFixtures.PADES);
         contentSigningWorkflow.setLevel(SignatureLevel.SIGNED);
@@ -210,7 +211,8 @@ public class SigningProfileRequestDtoBuilder {
                 yield req;
             }
             case ContentSigningWorkflowDto c -> {
-                ContentSigningWorkflowRequestDto req = new ContentSigningWorkflowRequestDto();
+                ContentSigningWorkflowRequestDto req = ContentSigningWorkflowRequestDtoBuilder
+                        .emptyRequestOf(c.getType());
                 if (c.getSignatureFormattingConnector() != null) {
                     req
                             .setSignatureFormattingConnectorUuid(

@@ -170,9 +170,11 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
      * reach belong here.
      */
     private static final Map<SigningWorkflowType, Set<SigningProtocol>> SUPPORTED_PROTOCOLS = Map
-            .of(SigningWorkflowType.TIMESTAMPING, EnumSet.of(SigningProtocol.TSP), SigningWorkflowType.CONTENT_SIGNING,
-                    EnumSet.of(SigningProtocol.ILM_NATIVE), SigningWorkflowType.RAW_SIGNING,
-                    EnumSet.of(SigningProtocol.ILM_NATIVE));
+            .ofEntries(Map.entry(SigningWorkflowType.TIMESTAMPING, EnumSet.of(SigningProtocol.TSP)),
+                    Map.entry(SigningWorkflowType.DOCUMENT_SIGNING, EnumSet.of(SigningProtocol.ILM_NATIVE)),
+                    Map.entry(SigningWorkflowType.CODE_SIGNING, EnumSet.of(SigningProtocol.ILM_NATIVE)),
+                    Map.entry(SigningWorkflowType.CUSTOM_SIGNING, EnumSet.of(SigningProtocol.ILM_NATIVE)),
+                    Map.entry(SigningWorkflowType.RAW_SIGNING, EnumSet.of(SigningProtocol.ILM_NATIVE)));
 
     private SigningProfileServiceImpl self;
     private AuthHelper authHelper;
@@ -405,9 +407,11 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
             case TIMESTAMPING -> SigningProfileMapper
                     .toManagedTimestampingModel(profile, currentVersion, signingOperationAttributes,
                             signatureFormattingConnectorAttributes);
-            case CONTENT_SIGNING -> SigningProfileMapper
-                    .toManagedContentSigningModel(profile, currentVersion, signingOperationAttributes,
-                            signatureFormattingConnectorAttributes);
+            case DOCUMENT_SIGNING, CODE_SIGNING,
+                    CUSTOM_SIGNING ->
+                SigningProfileMapper
+                        .toManagedContentSigningModel(profile, currentVersion, signingOperationAttributes,
+                                signatureFormattingConnectorAttributes);
             case RAW_SIGNING ->
                 SigningProfileMapper.toManagedRawSigningModel(profile, currentVersion, signingOperationAttributes);
         };
