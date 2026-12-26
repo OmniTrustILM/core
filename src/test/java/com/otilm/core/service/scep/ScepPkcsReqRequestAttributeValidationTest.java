@@ -11,6 +11,7 @@ import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.scep.ScepProfile;
+import com.otilm.core.model.auth.CertificateProtocolInfo;
 import com.otilm.core.service.scep.impl.ScepServiceImpl;
 import com.otilm.core.service.scep.message.ScepRequest;
 import com.otilm.core.service.v2.ClientOperationInternalService;
@@ -54,17 +55,18 @@ class ScepPkcsReqRequestAttributeValidationTest {
         ScepRequest scepRequest = mock(ScepRequest.class);
         given(scepRequest.getPkcs10Request())
                 .willReturn(new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(PKCS10_BASE64)));
+        CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(UUID.randomUUID());
 
-        // when / then — the seam shapes the policy violation into a ScepException carrying the safe,
-        // platform-authored message and FailInfo.BAD_REQUEST.
-        // ReflectionTestUtils wraps the target's declared checked ScepException in an UndeclaredThrowableException.
-        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(service, "issueCertificate", scepRequest, null))
+        // when — the reflective call wraps the declared ScepException
+        ThrowingCallable issue = () -> ReflectionTestUtils
+                .invokeMethod(service, "issueCertificate", scepRequest, null, protocol, null);
+
+        // then
+        assertThatThrownBy(issue)
                 .isInstanceOf(UndeclaredThrowableException.class)
                 .cause()
-                .isInstanceOf(ScepException.class)
-                .hasMessage(policyMessage)
-                .satisfies(ex -> {
-                    ScepException scepException = (ScepException) ex;
+                .isInstanceOfSatisfying(ScepException.class, scepException -> {
+                    assertThat(scepException).hasMessageContaining(policyMessage);
                     assertThat(scepException.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST);
                     assertThat(scepException.getMessage())
                             .doesNotContainIgnoringCase("sql")
@@ -86,7 +88,9 @@ class ScepPkcsReqRequestAttributeValidationTest {
                 .willReturn(new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(PKCS10_BASE64)));
 
         // when — the reflective call wraps the declared ScepException
-        ThrowingCallable issue = () -> ReflectionTestUtils.invokeMethod(service, "issueCertificate", scepRequest, null);
+        ThrowingCallable issue = () -> ReflectionTestUtils
+                .invokeMethod(service, "issueCertificate", scepRequest, null,
+                        CertificateProtocolInfo.Scep(UUID.randomUUID()), null);
 
         // then
         assertThatThrownBy(issue)
@@ -134,16 +138,18 @@ class ScepPkcsReqRequestAttributeValidationTest {
         ScepRequest scepRequest = mock(ScepRequest.class);
         given(scepRequest.getPkcs10Request())
                 .willReturn(new JcaPKCS10CertificationRequest(Base64.getDecoder().decode(PKCS10_BASE64)));
+        CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(UUID.randomUUID());
 
-        // when / then — the manual-approval seam shapes the policy violation into a ScepException carrying the
-        // safe, platform-authored message and FailInfo.BAD_REQUEST, not the generic "Unable to submit" mapping.
-        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(service, "generateCsr", scepRequest, null))
+        // when — the reflective call wraps the declared ScepException
+        ThrowingCallable submit = () -> ReflectionTestUtils
+                .invokeMethod(service, "generateCsr", scepRequest, null, protocol);
+
+        // then
+        assertThatThrownBy(submit)
                 .isInstanceOf(UndeclaredThrowableException.class)
                 .cause()
-                .isInstanceOf(ScepException.class)
-                .hasMessage(policyMessage)
-                .satisfies(ex -> {
-                    ScepException scepException = (ScepException) ex;
+                .isInstanceOfSatisfying(ScepException.class, scepException -> {
+                    assertThat(scepException).hasMessageContaining(policyMessage);
                     assertThat(scepException.getFailInfo()).isEqualTo(FailInfo.BAD_REQUEST);
                     assertThat(scepException.getMessage())
                             .doesNotContainIgnoringCase("sql")

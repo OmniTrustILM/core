@@ -1,6 +1,7 @@
 package com.otilm.core.service.scep;
 
 import com.otilm.api.model.core.scep.MessageType;
+import com.otilm.api.model.core.scep.PkiStatus;
 import com.otilm.core.service.scep.message.ScepConstants;
 import com.otilm.core.util.CertificateUtil;
 import java.security.KeyFactory;
@@ -12,13 +13,17 @@ import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.function.UnaryOperator;
 import org.bouncycastle.asn1.ASN1Encoding;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.ASN1String;
 import org.bouncycastle.asn1.DEROctetString;
 import org.bouncycastle.asn1.DERPrintableString;
+import org.bouncycastle.asn1.DERSequence;
 import org.bouncycastle.asn1.DERSet;
 import org.bouncycastle.asn1.cms.Attribute;
 import org.bouncycastle.asn1.cms.AttributeTable;
@@ -40,13 +45,17 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
 import org.bouncycastle.cms.CMSAlgorithm;
 import org.bouncycastle.cms.CMSEnvelopedData;
 import org.bouncycastle.cms.CMSEnvelopedDataGenerator;
+import org.bouncycastle.cms.CMSException;
 import org.bouncycastle.cms.CMSProcessableByteArray;
+import org.bouncycastle.cms.CMSSignedData;
 import org.bouncycastle.cms.CMSSignedDataGenerator;
 import org.bouncycastle.cms.DefaultSignedAttributeTableGenerator;
 import org.bouncycastle.cms.PasswordRecipientInfoGenerator;
+import org.bouncycastle.cms.RecipientInformation;
 import org.bouncycastle.cms.jcajce.JcaSignerInfoGeneratorBuilder;
 import org.bouncycastle.cms.jcajce.JceCMSContentEncryptorBuilder;
 import org.bouncycastle.cms.jcajce.JceKeyTransRecipientInfoGenerator;
+import org.bouncycastle.cms.jcajce.JcePasswordEnvelopedRecipient;
 import org.bouncycastle.cms.jcajce.JcePasswordRecipientInfoGenerator;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
@@ -55,6 +64,8 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 import org.bouncycastle.util.CollectionStore;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * SCEP wire messages for tests. The material is a P-256 signer certificate with its private key and a PKCS#10 request
@@ -233,9 +244,53 @@ public final class ScepMessageTestData {
     /** Signs a password-enveloped renewal CSR or CertPoll issuer-and-subject with the given client certificate. */
     public static byte[] passwordEnvelopedMessageSignedBy(MessageType messageType, byte[] request,
             X509Certificate signer, PrivateKey key) throws Exception {
+        return passwordEnvelopedMessageSignedBy(messageType, request, signer, key, CHALLENGE_PASSWORD, TRANSACTION_ID);
+    }
+
+    public static byte[] passwordEnvelopedMessageSignedBy(MessageType messageType, byte[] request,
+            X509Certificate signer, PrivateKey key, String envelopePassword, String transactionId) throws Exception {
         X509CertificateHolder signerHolder = new JcaX509CertificateHolder(signer);
-        return signedMessage(envelopedPkcs10Request(request), messageType, TRANSACTION_ID, "SHA256withRSA", key,
-                signerHolder, List.of(signerHolder)).getEncoded();
+        return signedMessage(envelopedPkcs10Request(request, envelopePassword), messageType, transactionId,
+                signingAlgorithm(key), key, signerHolder, List.of(signerHolder)).getEncoded();
+    }
+
+    public static Collection<X509CertificateHolder> passwordEnvelopedReplyCertificates(byte[] reply,
+            String envelopePassword) throws CMSException {
+        CMSSignedData signed = new CMSSignedData(reply);
+        CMSEnvelopedData envelope = new CMSEnvelopedData((byte[]) signed.getSignedContent().getContent());
+        RecipientInformation recipient = envelope.getRecipientInfos().getRecipients().iterator().next();
+        byte[] content = recipient
+                .getContent(new JcePasswordEnvelopedRecipient(envelopePassword.toCharArray())
+                        .setProvider(BouncyCastleProvider.PROVIDER_NAME));
+        return new CMSSignedData(content).getCertificates().getMatches(null);
+    }
+
+    public static byte[] certPollPayload(X509Certificate signer) throws Exception {
+        return new DERSequence(new X500Name[]{
+                X500Name.getInstance(signer.getIssuerX500Principal().getEncoded()),
+                X500Name.getInstance(signer.getSubjectX500Principal().getEncoded())}).getEncoded();
+    }
+
+    /** Checks the status and request correlation in the reply's CMS signed attributes. */
+    public static void assertCertRep(byte[] reply, String transactionId, PkiStatus status) throws CMSException {
+        CMSSignedData signed = new CMSSignedData(reply);
+        assertThat(signed.getSignerInfos().getSigners()).hasSize(1);
+        AttributeTable attributes = signed.getSignerInfos().getSigners().iterator().next().getSignedAttributes();
+        assertThat(readPrintableAttribute(attributes, ScepConstants.id_messageType))
+                .isEqualTo(Integer.toString(MessageType.CERT_REP.getValue()));
+        assertThat(readPrintableAttribute(attributes, ScepConstants.id_transactionId)).isEqualTo(transactionId);
+        assertThat(readPrintableAttribute(attributes, ScepConstants.id_pkiStatus))
+                .isEqualTo(Integer.toString(status.getValue()));
+        Attribute recipientNonce = attributes.get(new ASN1ObjectIdentifier(ScepConstants.id_recipientNonce));
+        assertThat(ASN1OctetString.getInstance(recipientNonce.getAttrValues().getObjectAt(0)).getOctets())
+                .containsExactly(Base64.getDecoder().decode(SENDER_NONCE_B64));
+        if (status != PkiStatus.SUCCESS) {
+            assertThat((byte[]) signed.getSignedContent().getContent()).isEmpty();
+        }
+    }
+
+    private static String readPrintableAttribute(AttributeTable attributes, String oid) {
+        return ((ASN1String) attributes.get(new ASN1ObjectIdentifier(oid)).getAttrValues().getObjectAt(0)).getString();
     }
 
     /** Signs a renewal with the inventory certificate and encrypts the CSR to the SCEP CA. */

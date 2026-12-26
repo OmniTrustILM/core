@@ -1,5 +1,6 @@
 package com.otilm.core.dao.repository.scep;
 
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.dao.entity.scep.ScepProfile;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.SecurityFilterRepository;
@@ -29,6 +30,19 @@ public interface ScepTransactionRepository extends SecurityFilterRepository<Scep
 
     void deleteByTransactionIdAndScepProfileUuidAndRenewalIsNull(String transactionId, UUID scepProfileUuid);
 
+    /** Locks the certificate row used by the ISSUE action's claim before deleting its failed enrollment mapping. */
+    @Modifying
+    @Query(value = """
+            DELETE FROM {h-schema}scep_transaction AS mapping
+            WHERE mapping.uuid = :transactionUuid AND mapping.renewal IS NULL
+              AND EXISTS (
+                SELECT 1 FROM {h-schema}certificate AS bound
+                WHERE bound.uuid = mapping.certificate_uuid AND bound.state = 'FAILED'
+                FOR UPDATE
+              )
+            """, nativeQuery = true)
+    void deleteFailedEnrollmentMapping(@Param("transactionUuid") UUID transactionUuid);
+
     /**
      * Binds a renewal to its successor in the submission transaction. Flush first for the successor foreign key. The
      * unique constraint arbitrates concurrent submissions by the same signer. Other signers and legacy enrolments can
@@ -38,13 +52,19 @@ public interface ScepTransactionRepository extends SecurityFilterRepository<Scep
     @Query(value = """
             INSERT INTO {h-schema}scep_transaction
                 (uuid, scep_profile_uuid, transaction_id, certificate_uuid, renewal, renewal_ra_profile_uuid,
-                 renewal_authority_uuid, renewal_signer_fingerprint, renewal_request_fingerprint)
-            VALUES (gen_random_uuid(), :scepProfileUuid, :transactionId, :certificateUuid, TRUE, :raProfileUuid,
-                :authorityUuid, :signerFingerprint, :requestFingerprint)
+                 renewal_authority_uuid, renewal_signer_fingerprint, renewal_request_fingerprint,
+                 delivery_challenge_source, delivery_challenge_ciphertext)
+            VALUES (gen_random_uuid(), :#{#binding.scepProfileUuid()}, :#{#binding.transactionId()},
+                :#{#binding.certificateUuid()}, TRUE, :#{#binding.raProfileUuid()}, :#{#binding.authorityUuid()},
+                :#{#binding.signerFingerprint()}, :#{#binding.requestFingerprint()}, :deliveryChallengeSource,
+                :deliveryChallengeCiphertext)
             ON CONFLICT (scep_profile_uuid, transaction_id, renewal_signer_fingerprint) DO NOTHING
             """, nativeQuery = true)
-    int bindRenewal(@Param("scepProfileUuid") UUID scepProfileUuid, @Param("transactionId") String transactionId,
-            @Param("certificateUuid") UUID certificateUuid, @Param("raProfileUuid") UUID raProfileUuid,
-            @Param("authorityUuid") UUID authorityUuid, @Param("signerFingerprint") String signerFingerprint,
-            @Param("requestFingerprint") String requestFingerprint);
+    int bindRenewal(@Param("binding") RenewalBinding binding,
+            @Param("deliveryChallengeSource") String deliveryChallengeSource,
+            @Param("deliveryChallengeCiphertext") @Sensitive String deliveryChallengeCiphertext);
+
+    record RenewalBinding(String transactionId, UUID certificateUuid, UUID scepProfileUuid, UUID raProfileUuid,
+            UUID authorityUuid, String signerFingerprint, String requestFingerprint) {
+    }
 }

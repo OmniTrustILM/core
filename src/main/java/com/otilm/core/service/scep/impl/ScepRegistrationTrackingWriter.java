@@ -1,7 +1,10 @@
 package com.otilm.core.service.scep.impl;
 
+import com.otilm.api.model.core.logging.Sensitive;
+import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
+import com.otilm.core.dao.repository.scep.ScepTransactionRepository.RenewalBinding;
 import com.otilm.core.service.writer.Writer;
 import java.util.UUID;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,25 +34,47 @@ public class ScepRegistrationTrackingWriter {
      * Records the transactionId -> certificate mapping the client polls against, committed before the ISSUE publish.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordPollMapping(String transactionId, UUID certificateUuid, UUID scepProfileUuid) {
+    public void recordPollMapping(String transactionId, UUID certificateUuid, UUID scepProfileUuid,
+            String signerKeyFingerprint) {
+        ProtocolChallengeSource source = signerKeyFingerprint == null
+                ? null
+                : ProtocolChallengeSource.CERTIFICATE_REGISTRATION;
+        saveEnrollment(transactionId, certificateUuid, scepProfileUuid, signerKeyFingerprint, source, null);
+    }
+
+    /** Stores the shared-password mapping in the transaction storing the enrollment. */
+    public UUID recordSharedPasswordPollMapping(String transactionId, UUID certificateUuid, UUID scepProfileUuid,
+            String signerKeyFingerprint, @Sensitive String ciphertext) {
+        return saveEnrollment(transactionId, certificateUuid, scepProfileUuid, signerKeyFingerprint,
+                ProtocolChallengeSource.PROTOCOL_DEFAULT, ciphertext);
+    }
+
+    private UUID saveEnrollment(String transactionId, UUID certificateUuid, UUID scepProfileUuid,
+            String signerKeyFingerprint, ProtocolChallengeSource source, String ciphertext) {
         ScepTransaction scepTransaction = new ScepTransaction();
         scepTransaction.setTransactionId(transactionId);
         scepTransaction.setCertificateUuid(certificateUuid);
         scepTransaction.setScepProfileUuid(scepProfileUuid);
-        scepTransactionRepository.save(scepTransaction);
+        scepTransaction.setLegacySignerKeyFingerprint(signerKeyFingerprint);
+        scepTransaction.setDeliveryChallengeSource(source);
+        scepTransaction.setDeliveryChallengeCiphertext(ciphertext);
+        return scepTransactionRepository.save(scepTransaction).getUuid();
     }
 
     /**
      * Records the renewal in the transaction storing the successor. A concurrent claimant rolls back its own submission
      * and can answer from the winner's mapping instead.
      */
-    public void bindRenewal(String transactionId, UUID certificateUuid, UUID scepProfileUuid, UUID raProfileUuid,
-            UUID authorityUuid, String signerFingerprint, String requestFingerprint) {
-        if (scepTransactionRepository
-                .bindRenewal(scepProfileUuid, transactionId, certificateUuid, raProfileUuid, authorityUuid,
-                        signerFingerprint, requestFingerprint) == 0) {
+    public void bindRenewal(RenewalBinding binding, ProtocolChallengeSource source, @Sensitive String ciphertext) {
+        if (scepTransactionRepository.bindRenewal(binding, source == null ? null : source.name(), ciphertext) == 0) {
             throw new IllegalStateException("SCEP transaction was already claimed");
         }
+    }
+
+    /** Removes the mapping only after a terminal issuance failure, independently of the PKI operation transaction. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void discardFailedEnrollmentMapping(UUID transactionUuid) {
+        scepTransactionRepository.deleteFailedEnrollmentMapping(transactionUuid);
     }
 
     /** Drops a mapping staged for a completion that was then rejected before anything was published. */
