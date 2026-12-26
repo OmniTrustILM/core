@@ -46,6 +46,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -106,6 +107,11 @@ class UserManagementServiceITest extends BaseSpringBootTest {
 
     @MockitoBean
     AuthenticationCache authenticationCache;
+
+    @BeforeEach
+    void stubCurrentUserDetail() {
+        when(userManagementApiClient.getUserDetail(anyString())).thenReturn(userDetailDto());
+    }
 
     @Test
     void testDoNotUseArchivedCertificates() {
@@ -554,6 +560,45 @@ class UserManagementServiceITest extends BaseSpringBootTest {
         ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
         verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
         assertThat(requestCaptor.getValue().getGroups()).isNotNull();
+    }
+
+    @Test
+    void keepsCurrentGroups_whenUpdateOmitsGroupUuids() throws Exception {
+        // given
+        String userUuid = UUID.randomUUID().toString();
+        List<NameAndUuidDto> currentGroups = List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "operations"));
+        UserDetailDto current = userDetailDto();
+        current.setGroups(currentGroups);
+        when(userManagementApiClient.getUserDetail(userUuid)).thenReturn(current);
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+
+        // when
+        userManagementService.updateUser(userUuid, new UpdateUserRequestDto());
+
+        // then
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
+        assertThat(requestCaptor.getValue().getGroups()).isEqualTo(currentGroups);
+    }
+
+    @Test
+    void removesEveryGroup_whenUpdateSendsEmptyGroupUuids() throws Exception {
+        // given
+        String userUuid = UUID.randomUUID().toString();
+        UserDetailDto current = userDetailDto();
+        current.setGroups(List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "operations")));
+        when(userManagementApiClient.getUserDetail(userUuid)).thenReturn(current);
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setGroupUuids(List.of());
+
+        // when
+        userManagementService.updateUser(userUuid, request);
+
+        // then
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
+        assertThat(requestCaptor.getValue().getGroups()).isEmpty();
     }
 
     private Group saveGroup(String name) {

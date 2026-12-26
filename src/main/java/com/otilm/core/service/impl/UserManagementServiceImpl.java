@@ -238,9 +238,10 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
             throws NotFoundException, CertificateException, AttributeException {
         attributeEngine.validateCustomAttributesContent(Resource.USER, request.getCustomAttributes());
         try {
+            // Auth replaces the membership with the request's groups, so an omitted list must carry the current one.
             List<NameAndUuidDto> groups = request.getGroupUuids() != null
                     ? resolveGroups(request.getGroupUuids())
-                    : null;
+                    : userManagementApiClient.getUserDetail(userUuid).getGroups();
             UserDetailDto dto = getUserUpdateRequestPayload(userUuid, request, groups, "", "");
             dto
                     .setCustomAttributes(attributeEngine
