@@ -100,6 +100,21 @@ class SigningProfileMapperContentSigningTest {
             assertThat(model.workflow().allowedSigningRequestAttributes())
                     .containsExactlyInAnyOrderElementsOf(allowedNames);
         }
+
+        @ParameterizedTest
+        @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
+        void keepsTheVersionsWorkflowType(SigningWorkflowType workflowType) {
+            // given
+            SigningProfileVersion version = aContentSigningVersion();
+            version.setWorkflowType(workflowType);
+
+            // when
+            SigningProfileModel<ManagedContentSigningWorkflow, ?> model = SigningProfileMapper
+                    .toManagedContentSigningModel(aHeader(), version, List.of(), List.of());
+
+            // then
+            assertThat(model.workflow().workflowType()).isEqualTo(workflowType);
+        }
     }
 
     // ── ToDto ─────────────────────────────────────────────────────────────────
@@ -199,22 +214,21 @@ class SigningProfileMapperContentSigningTest {
             ContentSigningWorkflowDto workflow = (ContentSigningWorkflowDto) dto.getWorkflow();
             assertThat(workflow.getAllowedSigningRequestAttributes()).containsExactlyElementsOf(allowedNames);
         }
-    }
 
-    @ParameterizedTest
-    @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
-    void keepsTheVersionsWorkflowType_whenItMapsToTheDtoAndTheModel(SigningWorkflowType workflowType) {
-        // given
-        SigningProfileVersion version = aContentSigningVersion();
-        version.setWorkflowType(workflowType);
+        @ParameterizedTest
+        @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
+        void keepsTheVersionsWorkflowType(SigningWorkflowType workflowType) {
+            // given
+            SigningProfileVersion version = aContentSigningVersion();
+            version.setWorkflowType(workflowType);
 
-        // when
-        SigningProfileDto dto = SigningProfileMapper.toDto(aHeader(), version, List.of(), List.of(), List.of(), null);
-        var model = SigningProfileMapper.toManagedContentSigningModel(aHeader(), version, List.of(), List.of());
+            // when
+            SigningProfileDto dto = SigningProfileMapper
+                    .toDto(aHeader(), version, List.of(), List.of(), List.of(), null);
 
-        // then
-        assertThat(dto.getWorkflow().getType()).isEqualTo(workflowType);
-        assertThat(model.workflow().workflowType()).isEqualTo(workflowType);
+            // then
+            assertThat(dto.getWorkflow().getType()).isEqualTo(workflowType);
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

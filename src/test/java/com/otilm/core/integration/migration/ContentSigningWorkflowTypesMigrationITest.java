@@ -55,8 +55,8 @@ class ContentSigningWorkflowTypesMigrationITest extends BaseMigrationTest {
             runMigration(connection);
 
             // then
-            assertThat(versionType(connection, versionUuid)).isEqualTo(migratedType);
-            assertThat(profileType(connection, profile)).isEqualTo(migratedType);
+            assertThat(readVersionType(connection, versionUuid)).isEqualTo(migratedType);
+            assertThat(readProfileType(connection, profile)).isEqualTo(migratedType);
         }
     }
 
@@ -73,9 +73,9 @@ class ContentSigningWorkflowTypesMigrationITest extends BaseMigrationTest {
             runMigration(connection);
 
             // then
-            assertThat(versionType(connection, supersededUuid)).isEqualTo("DOCUMENT_SIGNING");
-            assertThat(versionType(connection, latestUuid)).isEqualTo("CUSTOM_SIGNING");
-            assertThat(profileType(connection, profile)).isEqualTo("CUSTOM_SIGNING");
+            assertThat(readVersionType(connection, supersededUuid)).isEqualTo("DOCUMENT_SIGNING");
+            assertThat(readVersionType(connection, latestUuid)).isEqualTo("CUSTOM_SIGNING");
+            assertThat(readProfileType(connection, profile)).isEqualTo("CUSTOM_SIGNING");
         }
     }
 
@@ -94,8 +94,8 @@ class ContentSigningWorkflowTypesMigrationITest extends BaseMigrationTest {
             runMigration(connection);
 
             // then
-            assertThat(profileType(connection, documentProfile)).isEqualTo("DOCUMENT_SIGNING");
-            assertThat(profileType(connection, customProfile)).isEqualTo("CUSTOM_SIGNING");
+            assertThat(readProfileType(connection, documentProfile)).isEqualTo("DOCUMENT_SIGNING");
+            assertThat(readProfileType(connection, customProfile)).isEqualTo("CUSTOM_SIGNING");
         }
     }
 
@@ -107,13 +107,13 @@ class ContentSigningWorkflowTypesMigrationITest extends BaseMigrationTest {
         insertVersion(profile, 2, SigningWorkflowType.DOCUMENT_SIGNING, "pades");
         try (Connection connection = dataSource.getConnection()) {
             restoreOldType(connection, profile);
-            String before = settingsBesidesType(connection, profile);
+            String before = readSettingsBesidesType(connection, profile);
 
             // when
             runMigration(connection);
 
             // then
-            assertThat(settingsBesidesType(connection, profile)).isEqualTo(before);
+            assertThat(readSettingsBesidesType(connection, profile)).isEqualTo(before);
         }
     }
 
@@ -129,8 +129,8 @@ class ContentSigningWorkflowTypesMigrationITest extends BaseMigrationTest {
             runMigration(connection);
 
             // then
-            assertThat(versionType(connection, versionUuid)).isEqualTo(workflowType.name());
-            assertThat(profileType(connection, profile)).isEqualTo(workflowType.name());
+            assertThat(readVersionType(connection, versionUuid)).isEqualTo(workflowType.name());
+            assertThat(readProfileType(connection, profile)).isEqualTo(workflowType.name());
         }
     }
 
@@ -183,18 +183,18 @@ class ContentSigningWorkflowTypesMigrationITest extends BaseMigrationTest {
         execute(connection, new ClassPathResource(MIGRATION_RESOURCE).getContentAsString(StandardCharsets.UTF_8));
     }
 
-    private static String versionType(Connection connection, UUID versionUuid) throws SQLException {
-        return text(connection,
+    private static String readVersionType(Connection connection, UUID versionUuid) throws SQLException {
+        return readText(connection,
                 "SELECT workflow_type FROM signing_profile_version WHERE uuid = '%s'".formatted(versionUuid));
     }
 
-    private static String profileType(Connection connection, SigningProfile profile) throws SQLException {
-        return text(connection,
+    private static String readProfileType(Connection connection, SigningProfile profile) throws SQLException {
+        return readText(connection,
                 "SELECT workflow_type FROM signing_profile WHERE uuid = '%s'".formatted(profile.getUuid()));
     }
 
-    private static String settingsBesidesType(Connection connection, SigningProfile profile) throws SQLException {
-        return text(connection, """
+    private static String readSettingsBesidesType(Connection connection, SigningProfile profile) throws SQLException {
+        return readText(connection, """
                 SELECT jsonb_build_array(
                     (SELECT to_jsonb(p) - 'workflow_type' FROM signing_profile p WHERE p.uuid = '%1$s'),
                     (SELECT jsonb_agg(to_jsonb(v) - 'workflow_type' ORDER BY v.version)
@@ -202,7 +202,7 @@ class ContentSigningWorkflowTypesMigrationITest extends BaseMigrationTest {
                 """.formatted(profile.getUuid()));
     }
 
-    private static String text(Connection connection, String query) throws SQLException {
+    private static String readText(Connection connection, String query) throws SQLException {
         try (Statement statement = connection.createStatement(); ResultSet resultSet = statement.executeQuery(query)) {
             resultSet.next();
             return resultSet.getString(1);

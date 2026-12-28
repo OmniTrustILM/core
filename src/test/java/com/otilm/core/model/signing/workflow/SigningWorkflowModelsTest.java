@@ -10,23 +10,27 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class SigningWorkflowModelsTest {
 
     @Test
-    void delegatedTimestampingWorkflow_reportsTimestampingType_andExposesFields() {
-        DelegatedTimestampingWorkflow wf = new DelegatedTimestampingWorkflow("1.2.3", List.of("1.2.3", "1.2.4"),
-                List.of(DigestAlgorithm.SHA_256), Boolean.TRUE);
+    void exposesItsTypeAndSettings_whenWorkflowIsDelegatedTimestamping() {
+        // given
+        var defaultPolicyId = "1.2.3";
+        var allowedPolicyIds = List.of(defaultPolicyId, "1.2.4");
+        var allowedDigestAlgorithms = List.of(DigestAlgorithm.SHA_256);
 
-        assertEquals(SigningWorkflowType.TIMESTAMPING, wf.workflowType());
-        assertEquals("1.2.3", wf.defaultPolicyId());
-        assertEquals(List.of("1.2.3", "1.2.4"), wf.allowedPolicyIds());
-        assertEquals(List.of(DigestAlgorithm.SHA_256), wf.allowedDigestAlgorithms());
-        assertEquals(Boolean.TRUE, wf.validateTokenSignature());
-        assertInstanceOf(TimestampingWorkflow.class, wf);
-        assertInstanceOf(SigningWorkflow.class, wf);
+        // when
+        DelegatedTimestampingWorkflow wf = new DelegatedTimestampingWorkflow(defaultPolicyId, allowedPolicyIds,
+                allowedDigestAlgorithms, Boolean.TRUE);
+
+        // then
+        assertThat(wf.workflowType()).isEqualTo(SigningWorkflowType.TIMESTAMPING);
+        assertThat(wf.defaultPolicyId()).isEqualTo(defaultPolicyId);
+        assertThat(wf.allowedPolicyIds()).isEqualTo(allowedPolicyIds);
+        assertThat(wf.allowedDigestAlgorithms()).isEqualTo(allowedDigestAlgorithms);
+        assertThat(wf.validateTokenSignature()).isTrue();
+        assertThat(wf).isInstanceOf(TimestampingWorkflow.class).isInstanceOf(SigningWorkflow.class);
     }
 
     @Test
@@ -47,12 +51,16 @@ class SigningWorkflowModelsTest {
     }
 
     @Test
-    void delegatedContentSigningWorkflow_reportsContentSigningType() {
-        DelegatedContentSigningWorkflow wf = new DelegatedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING);
+    void reportsContentSigningType_whenWorkflowIsDelegated() {
+        // given
+        var workflowType = SigningWorkflowType.DOCUMENT_SIGNING;
 
-        assertEquals(SigningWorkflowType.DOCUMENT_SIGNING, wf.workflowType());
-        assertInstanceOf(ContentSigningWorkflow.class, wf);
-        assertInstanceOf(SigningWorkflow.class, wf);
+        // when
+        DelegatedContentSigningWorkflow wf = new DelegatedContentSigningWorkflow(workflowType);
+
+        // then
+        assertThat(wf.workflowType()).isEqualTo(workflowType);
+        assertThat(wf).isInstanceOf(ContentSigningWorkflow.class).isInstanceOf(SigningWorkflow.class);
     }
 
     @Test
@@ -80,11 +88,14 @@ class SigningWorkflowModelsTest {
     }
 
     @Test
-    void delegatedRawSigningWorkflow_reportsRawSigningType() {
+    void reportsRawSigningType_whenWorkflowIsDelegatedRaw() {
+        // given — a workflow without settings
+
+        // when
         DelegatedRawSigningWorkflow wf = new DelegatedRawSigningWorkflow();
 
-        assertEquals(SigningWorkflowType.RAW_SIGNING, wf.workflowType());
-        assertInstanceOf(RawSigningWorkflow.class, wf);
-        assertInstanceOf(SigningWorkflow.class, wf);
+        // then
+        assertThat(wf.workflowType()).isEqualTo(SigningWorkflowType.RAW_SIGNING);
+        assertThat(wf).isInstanceOf(RawSigningWorkflow.class).isInstanceOf(SigningWorkflow.class);
     }
 }

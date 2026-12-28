@@ -6,7 +6,6 @@ import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.record.SigningRecordPersistenceMode;
 import com.otilm.api.model.client.signing.profile.scheme.ManagedSigningType;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
-import com.otilm.api.model.client.signing.profile.workflow.CodeSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.CustomSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.DocumentSigningWorkflowRequestDto;
@@ -39,6 +38,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
+import static com.otilm.core.util.builders.ContentSigningWorkflowRequestDtoBuilder.aContentSigningWorkflow;
 import static com.otilm.core.util.builders.SignatureFamilyDeclarationDtoBuilder.aFamilyDeclaration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -144,9 +144,11 @@ class ContentSigningWorkflowValidatorTest {
         void rejects_whenTheFamilyBelongsToAnotherWorkflowType() {
             // given
             Connector connector = connectorDeclaring(SignatureFamilyFixtures.PADES, SignatureLevel.SIGNED);
-            var codeSigning = new CodeSigningWorkflowRequestDto();
-            codeSigning.setFamily(SignatureFamilyFixtures.PADES);
-            codeSigning.setLevel(SignatureLevel.SIGNED);
+            var codeSigning = aContentSigningWorkflow()
+                    .withWorkflowType(SigningWorkflowType.CODE_SIGNING)
+                    .withFamily(SignatureFamilyFixtures.PADES)
+                    .withLevel(SignatureLevel.SIGNED)
+                    .build();
 
             // when
             ThrowingCallable validate = () -> validator.validate(codeSigning, connector, SIGNATURE_ALGORITHM, null);

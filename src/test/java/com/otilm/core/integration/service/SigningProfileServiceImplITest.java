@@ -6034,7 +6034,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         void storesTheFamilyWithoutAType_whenTheConnectorLeftItOut() throws Exception {
             // given
             var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
-            contentSigningFormattingMock.stubDeclaration(padesWithoutAWorkflowType());
+            contentSigningFormattingMock.stubDeclaration(declarePadesWithoutAWorkflowType());
 
             // when
             connectorService.reconnect(SecuredUUID.fromUUID(connectorUuid));
@@ -6051,7 +6051,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         void statesTheDerivedTypeInTheReconnectAnswer_whenTheConnectorLeftItOut() throws Exception {
             // given
             var connectorUuid = UUID.fromString(contentSigningFormattingConnector.getUuid());
-            contentSigningFormattingMock.stubDeclaration(padesWithoutAWorkflowType());
+            contentSigningFormattingMock.stubDeclaration(declarePadesWithoutAWorkflowType());
 
             // when
             ConnectInfo reconnected = connectorService.reconnect(SecuredUUID.fromUUID(connectorUuid));
@@ -6063,7 +6063,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
         @Test
         void statesTheDerivedTypeInTheConnectAnswer_whenTheConnectorLeftItOut() throws Exception {
             // given
-            contentSigningFormattingMock.stubDeclaration(padesWithoutAWorkflowType());
+            contentSigningFormattingMock.stubDeclaration(declarePadesWithoutAWorkflowType());
             var request = new ConnectRequestDto();
             request.setUrl(contentSigningFormattingMock.getUrl());
             request.setAuthType(AuthType.NONE);
@@ -6132,7 +6132,7 @@ class SigningProfileServiceImplITest extends BaseSpringBootTest {
                     .buildDeclaration();
         }
 
-        private static SignatureFormattingDeclarationDto padesWithoutAWorkflowType() {
+        private static SignatureFormattingDeclarationDto declarePadesWithoutAWorkflowType() {
             return aFamilyDeclaration(SignatureFamilyFixtures.PADES).withoutWorkflowType().buildDeclaration();
         }
 

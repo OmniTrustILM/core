@@ -21,6 +21,7 @@ import com.otilm.core.model.signing.workflow.ManagedTimestampingWorkflow;
 import com.otilm.core.util.builders.RequestAttributeV3Builder;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -308,10 +309,12 @@ class SigningProfileMapperTest {
             version.setSigningScheme(SigningScheme.MANAGED);
             version.setManagedSigningType(ManagedSigningType.STATIC_KEY);
 
-            // when / then
-            assertThatThrownBy(
-                    () -> SigningProfileMapper.toManagedTimestampingModel(header, version, List.of(), List.of()))
-                    .isInstanceOf(IllegalArgumentException.class);
+            // when
+            ThrowingCallable toManagedTimestampingModel = () -> SigningProfileMapper
+                    .toManagedTimestampingModel(header, version, List.of(), List.of());
+
+            // then
+            assertThatThrownBy(toManagedTimestampingModel).isInstanceOf(IllegalArgumentException.class);
         }
 
         @Test
@@ -433,9 +436,12 @@ class SigningProfileMapperTest {
             SigningProfile header = aSigningProfileHeader(SigningWorkflowType.DOCUMENT_SIGNING);
             SigningProfileVersion version = aVersion(SigningWorkflowType.DOCUMENT_SIGNING, SigningScheme.DELEGATED);
 
-            // when / then
-            assertThatThrownBy(
-                    () -> SigningProfileMapper.toManagedContentSigningModel(header, version, List.of(), List.of()))
+            // when
+            ThrowingCallable toManagedContentSigningModel = () -> SigningProfileMapper
+                    .toManagedContentSigningModel(header, version, List.of(), List.of());
+
+            // then
+            assertThatThrownBy(toManagedContentSigningModel)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("does not use a managed signing scheme");
         }

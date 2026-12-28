@@ -15,6 +15,7 @@ import com.otilm.core.model.signing.SigningCertificateBuilder;
 import com.otilm.core.util.builders.CertificateBuilder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -41,36 +42,62 @@ class CertificatePurposeEligibilityTest {
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
     void acceptsDigitalSignatureAlone(SigningWorkflowType workflowType) {
-        assertThat(isAcceptable(aCertificate(CertificateKeyUsage.DIGITAL_SIGNATURE), workflowType,
-                CertificatePurposeRequirements.NONE)).isTrue();
+        // given
+        SigningCertificate certificate = aCertificate(CertificateKeyUsage.DIGITAL_SIGNATURE);
+
+        // when
+        boolean acceptable = isAcceptable(certificate, workflowType, CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isTrue();
     }
 
     @ParameterizedTest
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
     void acceptsNonRepudiationAlone(SigningWorkflowType workflowType) {
+        // given
         // ETSI EN 319 412-2: qualified signing certificates commonly carry nonRepudiation and nothing else.
-        assertThat(isAcceptable(aCertificate(CertificateKeyUsage.NON_REPUDIATION), workflowType,
-                CertificatePurposeRequirements.NONE)).isTrue();
+        SigningCertificate certificate = aCertificate(CertificateKeyUsage.NON_REPUDIATION);
+
+        // when
+        boolean acceptable = isAcceptable(certificate, workflowType, CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isTrue();
     }
 
     @ParameterizedTest
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
     void refusesACertificateCarryingNoKeyUsageExtension(SigningWorkflowType workflowType) {
-        assertThat(isAcceptable(aCertificate(), workflowType, CertificatePurposeRequirements.NONE)).isFalse();
+        // given
+        SigningCertificate certificate = aCertificate();
+
+        // when
+        boolean acceptable = isAcceptable(certificate, workflowType, CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isFalse();
     }
 
     @ParameterizedTest
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
     void refusesAKeyUsageThatCannotSign(SigningWorkflowType workflowType) {
-        assertThat(isAcceptable(aCertificate(CertificateKeyUsage.KEY_ENCIPHERMENT), workflowType,
-                CertificatePurposeRequirements.NONE)).isFalse();
+        // given
+        SigningCertificate certificate = aCertificate(CertificateKeyUsage.KEY_ENCIPHERMENT);
+
+        // when
+        boolean acceptable = isAcceptable(certificate, workflowType, CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isFalse();
     }
 
     @Test
     void acceptsASelfSignedEndEntity() {
+        // given
         SigningCertificate certificate = SigningCertificateBuilder
                 .aSigningCertificate()
                 .keyUsage(CertificateKeyUsage.DIGITAL_SIGNATURE)
@@ -78,13 +105,18 @@ class CertificatePurposeEligibilityTest {
                 .subjectType(CertificateSubjectType.SELF_SIGNED_END_ENTITY)
                 .build();
 
-        assertThat(isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, CertificatePurposeRequirements.NONE))
-                .isTrue();
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
+                CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isTrue();
     }
 
     @ParameterizedTest
     @EnumSource(value = CertificateSubjectType.class, names = {"ROOT_CA", "INTERMEDIATE_CA"})
     void refusesACaCertificate(CertificateSubjectType subjectType) {
+        // given
         SigningCertificate certificate = SigningCertificateBuilder
                 .aSigningCertificate()
                 .keyUsage(CertificateKeyUsage.DIGITAL_SIGNATURE)
@@ -92,8 +124,12 @@ class CertificatePurposeEligibilityTest {
                 .subjectType(subjectType)
                 .build();
 
-        assertThat(isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, CertificatePurposeRequirements.NONE))
-                .isFalse();
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
+                CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isFalse();
     }
 
     @Test
@@ -108,19 +144,29 @@ class CertificatePurposeEligibilityTest {
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
     void refusesACertificateWhoseOnlyExtendedKeyUsageIsTimestamping(SigningWorkflowType workflowType) {
+        // given
         // RFC 3161 reserves this certificate for a TSA, so it may not sign content.
         SigningCertificate certificate = aSigningCertificateWithEku(SystemOid.TIME_STAMPING.getOid());
 
-        assertThat(isAcceptable(certificate, workflowType, CertificatePurposeRequirements.NONE)).isFalse();
+        // when
+        boolean acceptable = isAcceptable(certificate, workflowType, CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isFalse();
     }
 
     @Test
     void acceptsACertificateCarryingTimestampingAlongsideAnotherPurpose() {
+        // given
         SigningCertificate certificate = aSigningCertificateWithEku(SystemOid.TIME_STAMPING.getOid(),
                 DOCUMENT_SIGNING_OID);
 
-        assertThat(isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, CertificatePurposeRequirements.NONE))
-                .isTrue();
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
+                CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isTrue();
     }
 
     // ── constraint construction ──────────────────────────────────────────────
@@ -146,100 +192,156 @@ class CertificatePurposeEligibilityTest {
     // ── requireNonRepudiation ────────────────────────────────────────────────
 
     @Test
-    void refusesDigitalSignatureAloneWhenTheProfileDemandsNonRepudiation() {
-        assertThat(isAcceptable(aCertificate(CertificateKeyUsage.DIGITAL_SIGNATURE),
-                SigningWorkflowType.DOCUMENT_SIGNING, requireNonRepudiation())).isFalse();
+    void refusesDigitalSignatureAlone_whenTheProfileDemandsNonRepudiation() {
+        // given
+        SigningCertificate certificate = aCertificate(CertificateKeyUsage.DIGITAL_SIGNATURE);
+        CertificatePurposeRequirements purpose = requireNonRepudiation();
+
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(acceptable).isFalse();
     }
 
     @Test
-    void acceptsNonRepudiationWhenTheProfileDemandsIt() {
-        assertThat(isAcceptable(aCertificate(CertificateKeyUsage.NON_REPUDIATION), SigningWorkflowType.DOCUMENT_SIGNING,
-                requireNonRepudiation())).isTrue();
+    void acceptsNonRepudiation_whenTheProfileDemandsIt() {
+        // given
+        SigningCertificate certificate = aCertificate(CertificateKeyUsage.NON_REPUDIATION);
+        CertificatePurposeRequirements purpose = requireNonRepudiation();
+
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(acceptable).isTrue();
     }
 
     @Test
-    void acceptsBothBitsWhenTheProfileDemandsNonRepudiation() {
-        assertThat(
-                isAcceptable(aCertificate(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.NON_REPUDIATION),
-                        SigningWorkflowType.DOCUMENT_SIGNING, requireNonRepudiation()))
-                .isTrue();
+    void acceptsBothBits_whenTheProfileDemandsNonRepudiation() {
+        // given
+        SigningCertificate certificate = aCertificate(CertificateKeyUsage.DIGITAL_SIGNATURE,
+                CertificateKeyUsage.NON_REPUDIATION);
+        CertificatePurposeRequirements purpose = requireNonRepudiation();
+
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(acceptable).isTrue();
     }
 
     // ── requiredExtendedKeyUsageOids ─────────────────────────────────────────
 
     @Test
     void acceptsACertificateCarryingEveryRequiredOid() {
+        // given
         SigningCertificate certificate = aSigningCertificateWithEku(DOCUMENT_SIGNING_OID, EMAIL_PROTECTION_OID);
+        CertificatePurposeRequirements purpose = requireExtendedKeyUsage(DOCUMENT_SIGNING_OID);
 
-        assertThat(isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
-                requireExtendedKeyUsage(DOCUMENT_SIGNING_OID))).isTrue();
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(acceptable).isTrue();
     }
 
     @Test
     void refusesACertificateMissingOneRequiredOid() {
+        // given
         SigningCertificate certificate = aSigningCertificateWithEku(DOCUMENT_SIGNING_OID);
+        CertificatePurposeRequirements purpose = requireExtendedKeyUsage(DOCUMENT_SIGNING_OID, EMAIL_PROTECTION_OID);
 
-        assertThat(isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
-                requireExtendedKeyUsage(DOCUMENT_SIGNING_OID, EMAIL_PROTECTION_OID))).isFalse();
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(acceptable).isFalse();
     }
 
     @Test
     void refusesACertificateCarryingNoExtendedKeyUsageAtAll() {
+        // given
         SigningCertificate certificate = aSigningCertificateWithEku();
+        CertificatePurposeRequirements purpose = requireExtendedKeyUsage(DOCUMENT_SIGNING_OID);
 
-        assertThat(isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
-                requireExtendedKeyUsage(DOCUMENT_SIGNING_OID))).isFalse();
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(acceptable).isFalse();
     }
 
     @Test
-    void ignoresExtendedKeyUsageWhenTheProfileRequiresNoOid() {
+    void ignoresExtendedKeyUsage_whenTheProfileRequiresNoOid() {
+        // given
         SigningCertificate certificate = aSigningCertificateWithEku();
 
-        assertThat(isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING, CertificatePurposeRequirements.NONE))
-                .isTrue();
+        // when
+        boolean acceptable = isAcceptable(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
+                CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(acceptable).isTrue();
     }
 
     // ── describing why a certificate was refused ─────────────────────────────
 
     @Test
     void namesTheKeyUsageTheProfileDemands() {
+        // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.DIGITAL_SIGNATURE);
+        CertificatePurposeRequirements purpose = requireNonRepudiation();
 
-        assertThat(CertificateEligibilityUtil
-                .describeSigningPurposeMismatch(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
-                        requireNonRepudiation()))
-                .hasValueSatisfying(reason -> assertThat(reason).contains("nonRepudiation"));
+        // when
+        Optional<String> mismatch = CertificateEligibilityUtil
+                .describeSigningPurposeMismatch(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(mismatch).hasValueSatisfying(reason -> assertThat(reason).contains("nonRepudiation"));
     }
 
     @Test
     void namesTheMissingExtendedKeyUsageOids() {
+        // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.DIGITAL_SIGNATURE, DOCUMENT_SIGNING_OID);
+        CertificatePurposeRequirements purpose = requireExtendedKeyUsage(EMAIL_PROTECTION_OID);
 
-        assertThat(CertificateEligibilityUtil
-                .describeSigningPurposeMismatch(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
-                        requireExtendedKeyUsage(EMAIL_PROTECTION_OID)))
-                .hasValueSatisfying(reason -> assertThat(reason).contains(EMAIL_PROTECTION_OID));
+        // when
+        Optional<String> mismatch = CertificateEligibilityUtil
+                .describeSigningPurposeMismatch(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(mismatch).hasValueSatisfying(reason -> assertThat(reason).contains(EMAIL_PROTECTION_OID));
     }
 
     @Test
     void namesACaSubjectType() {
+        // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.DIGITAL_SIGNATURE);
         certificate.setSubjectType(CertificateSubjectType.INTERMEDIATE_CA);
 
-        assertThat(CertificateEligibilityUtil
+        // when
+        Optional<String> mismatch = CertificateEligibilityUtil
                 .describeSigningPurposeMismatch(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
-                        CertificatePurposeRequirements.NONE))
-                .hasValueSatisfying(reason -> assertThat(reason).contains("end entity"));
+                        CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(mismatch).hasValueSatisfying(reason -> assertThat(reason).contains("end entity"));
     }
 
     @Test
     void describesNoMismatchForAnAcceptableCertificate() {
+        // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.NON_REPUDIATION, DOCUMENT_SIGNING_OID);
+        CertificatePurposeRequirements purpose = requireNonRepudiation();
 
-        assertThat(CertificateEligibilityUtil
-                .describeSigningPurposeMismatch(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
-                        requireNonRepudiation()))
-                .isEmpty();
+        // when
+        Optional<String> mismatch = CertificateEligibilityUtil
+                .describeSigningPurposeMismatch(certificate, SigningWorkflowType.DOCUMENT_SIGNING, purpose);
+
+        // then
+        assertThat(mismatch).isEmpty();
     }
 
     @Test
@@ -254,13 +356,17 @@ class CertificatePurposeEligibilityTest {
 
     @Test
     void namesATimestampingOnlyExtendedKeyUsage() {
+        // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.DIGITAL_SIGNATURE,
                 SystemOid.TIME_STAMPING.getOid());
 
-        assertThat(CertificateEligibilityUtil
+        // when
+        Optional<String> mismatch = CertificateEligibilityUtil
                 .describeSigningPurposeMismatch(certificate, SigningWorkflowType.DOCUMENT_SIGNING,
-                        CertificatePurposeRequirements.NONE))
-                .hasValueSatisfying(reason -> assertThat(reason).contains("timestamping certificate"));
+                        CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(mismatch).hasValueSatisfying(reason -> assertThat(reason).contains("timestamping certificate"));
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
