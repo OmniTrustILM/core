@@ -355,6 +355,54 @@ class SecretServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refusesToPrepareAnOwnedSecret_whenTheNameIsTaken() {
+        // given
+        String takenName = secret.getName();
+        var content = new BasicAuthSecretContent("user", "secret");
+        SecuredParentUUID vaultUuid = vaultInstance.getSecuredParentUuid();
+        UUID vaultProfileUuid = vaultProfile.getUuid();
+
+        // when
+        ThrowingCallable prepareSecret = () -> secretService
+                .prepareOwnedSecret(takenName, content, vaultUuid, vaultProfileUuid);
+
+        // then
+        assertThatThrownBy(prepareSecret).isInstanceOf(AlreadyExistException.class);
+    }
+
+    @Test
+    void refusesToPrepareAnOwnedSecret_whenTheVaultProfileDoesNotExist() {
+        // given
+        var content = new BasicAuthSecretContent("user", "secret");
+        SecuredParentUUID vaultUuid = vaultInstance.getSecuredParentUuid();
+        UUID missingVaultProfileUuid = UUID.randomUUID();
+
+        // when
+        ThrowingCallable prepareSecret = () -> secretService
+                .prepareOwnedSecret("newSecret", content, vaultUuid, missingVaultProfileUuid);
+
+        // then
+        assertThatThrownBy(prepareSecret).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void refusesToPrepareAnOwnedSecret_whenTheVaultProfileBelongsToAnotherVault() {
+        // given
+        var content = new BasicAuthSecretContent("user", "secret");
+        SecuredParentUUID otherVaultUuid = SecuredParentUUID.fromUUID(UUID.randomUUID());
+        UUID vaultProfileUuid = vaultProfile.getUuid();
+
+        // when
+        ThrowingCallable prepareSecret = () -> secretService
+                .prepareOwnedSecret("newSecret", content, otherVaultUuid, vaultProfileUuid);
+
+        // then
+        assertThatThrownBy(prepareSecret)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("is not a member of Vault Instance");
+    }
+
+    @Test
     void createsTheSecret_whenTheRequestIsValid() throws Exception {
         // given
         var secretContent = new BasicAuthSecretContent();
