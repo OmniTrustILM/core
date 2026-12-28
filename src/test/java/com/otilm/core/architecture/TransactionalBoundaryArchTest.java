@@ -5,6 +5,7 @@ import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.architecture.service.writer.ServiceInTheWriterPackage;
 import com.otilm.core.dao.entity.Audited;
 import com.otilm.core.dao.entity.ComplianceSubject;
+import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.Secret;
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.service.store.Store;
@@ -48,6 +49,8 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.hibernate.Session;
+import org.hibernate.query.MutationQuery;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -303,8 +306,6 @@ public class TransactionalBoundaryArchTest {
 
     /** Writers are judged too: their transaction comes from {@code @Writer}. */
     static final ArchRule HAND_OPENED_TRANSACTIONS = classes()
-            .that()
-            .doNotBelongToAnyOf(TransactionHandler.class)
             .should(haveNone("dependency on an API that opens a transaction by hand",
                     TransactionalBoundaryArchTest::transactionApiUsesOf));
 
@@ -633,8 +634,7 @@ public class TransactionalBoundaryArchTest {
 
     /** Importing a package is slow, so the parameterized tests share one import. */
     private static final JavaClasses FIXTURE_PACKAGES = new ClassFileImporter()
-            .importPackagesOf(TransactionalBoundaryArchTest.class, Writer.class, TransactionHandler.class,
-                    Secret.class);
+            .importPackagesOf(TransactionalBoundaryArchTest.class, Writer.class, Secret.class);
 
     // ── Role fixtures ─────────────────────────────────────────────────────────
     // Abstract, so component scanning in the Spring tests passes over them.
@@ -910,6 +910,7 @@ public class TransactionalBoundaryArchTest {
             entityManager.merge(secret);
             entityManager.remove(secret);
             entityManager.createQuery("DELETE FROM Secret").executeUpdate();
+            entityManager.unwrap(Session.class).createMutationQuery("DELETE FROM Secret").executeUpdate();
         }
 
         TransactionSynchronization flushBeforeCommit() {
@@ -1066,7 +1067,8 @@ public class TransactionalBoundaryArchTest {
                                                 " writes through EntityManager.merge(Object)",
                                                 " writes through EntityManager.remove(Object)",
                                                 " writes through EntityManager.flush()",
-                                                " writes through Query.executeUpdate()")),
+                                                " writes through Query.executeUpdate()",
+                                                " writes through MutationQuery.executeUpdate()")),
                         arguments(named("entities crossing a writer's boundary", WRITER_SIGNATURES),
                                 WriterPassingEntities.class,
                                 List
@@ -1091,14 +1093,14 @@ public class TransactionalBoundaryArchTest {
                         ServiceWithoutWriteTransactions.class),
                         arguments(named("a writer's own transaction", WRITE_TRANSACTIONS), AWriter.class),
                         arguments(named("the role annotation itself", WRITE_TRANSACTIONS), Writer.class),
-                        arguments(named("the transaction handler", HAND_OPENED_TRANSACTIONS), TransactionHandler.class),
                         arguments(named("a write from a class inside a writer", WRITES), WriterWriting.class),
                         arguments(named("values crossing a writer's boundary", WRITER_SIGNATURES),
                                 WriterPassingValues.class),
                         arguments(named("a listener with a fallback", LISTENER_FALLBACK), ListenerWithFallback.class),
                         arguments(named("an entity setter called from a writer", ENTITY_CHANGES),
                                 WriterChangingAnEntity.class),
-                        arguments(named("a setter an entity calls on itself", ENTITY_CHANGES), Secret.class));
+                        arguments(named("a setter an entity calls on itself", ENTITY_CHANGES),
+                                CryptographicKeyItem.class));
     }
 
     private static ArchCondition<JavaMethod> haveEffectivePropagation(Propagation expected) {
@@ -1206,7 +1208,8 @@ public class TransactionalBoundaryArchTest {
             return REPOSITORY_WRITE.matcher(name).matches() && !isModifying(access);
         }
         return owner.isAssignableTo(EntityManager.class) && ENTITY_MANAGER_WRITES.contains(name)
-                || owner.isAssignableTo(jakarta.persistence.Query.class) && name.equals("executeUpdate");
+                || (owner.isAssignableTo(jakarta.persistence.Query.class) || owner.isAssignableTo(MutationQuery.class))
+                        && name.equals("executeUpdate");
     }
 
     private static boolean isModifying(JavaCodeUnitAccess<?> access) {
