@@ -41,7 +41,7 @@ class CertificatePurposeEligibilityTest {
     @ParameterizedTest
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
-    void acceptsDigitalSignatureAlone(SigningWorkflowType workflowType) {
+    void acceptsTheCertificate_whenItCarriesDigitalSignatureAlone(SigningWorkflowType workflowType) {
         // given
         SigningCertificate certificate = aCertificate(CertificateKeyUsage.DIGITAL_SIGNATURE);
 
@@ -55,7 +55,7 @@ class CertificatePurposeEligibilityTest {
     @ParameterizedTest
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
-    void acceptsNonRepudiationAlone(SigningWorkflowType workflowType) {
+    void acceptsTheCertificate_whenItCarriesNonRepudiationAlone(SigningWorkflowType workflowType) {
         // given
         // ETSI EN 319 412-2: qualified signing certificates commonly carry nonRepudiation and nothing else.
         SigningCertificate certificate = aCertificate(CertificateKeyUsage.NON_REPUDIATION);
@@ -70,7 +70,7 @@ class CertificatePurposeEligibilityTest {
     @ParameterizedTest
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
-    void refusesACertificateCarryingNoKeyUsageExtension(SigningWorkflowType workflowType) {
+    void refusesTheCertificate_whenItCarriesNoKeyUsageExtension(SigningWorkflowType workflowType) {
         // given
         SigningCertificate certificate = aCertificate();
 
@@ -84,7 +84,7 @@ class CertificatePurposeEligibilityTest {
     @ParameterizedTest
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
-    void refusesAKeyUsageThatCannotSign(SigningWorkflowType workflowType) {
+    void refusesTheCertificate_whenItsKeyUsageCannotSign(SigningWorkflowType workflowType) {
         // given
         SigningCertificate certificate = aCertificate(CertificateKeyUsage.KEY_ENCIPHERMENT);
 
@@ -96,7 +96,7 @@ class CertificatePurposeEligibilityTest {
     }
 
     @Test
-    void acceptsASelfSignedEndEntity() {
+    void acceptsTheCertificate_whenItIsASelfSignedEndEntity() {
         // given
         SigningCertificate certificate = SigningCertificateBuilder
                 .aSigningCertificate()
@@ -115,7 +115,7 @@ class CertificatePurposeEligibilityTest {
 
     @ParameterizedTest
     @EnumSource(value = CertificateSubjectType.class, names = {"ROOT_CA", "INTERMEDIATE_CA"})
-    void refusesACaCertificate(CertificateSubjectType subjectType) {
+    void refusesTheCertificate_whenItBelongsToACa(CertificateSubjectType subjectType) {
         // given
         SigningCertificate certificate = SigningCertificateBuilder
                 .aSigningCertificate()
@@ -143,7 +143,7 @@ class CertificatePurposeEligibilityTest {
     @ParameterizedTest
     @EnumSource(value = SigningWorkflowType.class,
             names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "RAW_SIGNING"})
-    void refusesACertificateWhoseOnlyExtendedKeyUsageIsTimestamping(SigningWorkflowType workflowType) {
+    void refusesTheCertificate_whenTimestampingIsItsOnlyExtendedKeyUsage(SigningWorkflowType workflowType) {
         // given
         // RFC 3161 reserves this certificate for a TSA, so it may not sign content.
         SigningCertificate certificate = aSigningCertificateWithEku(SystemOid.TIME_STAMPING.getOid());
@@ -156,7 +156,7 @@ class CertificatePurposeEligibilityTest {
     }
 
     @Test
-    void acceptsACertificateCarryingTimestampingAlongsideAnotherPurpose() {
+    void acceptsTheCertificate_whenItCarriesTimestampingAlongsideAnotherPurpose() {
         // given
         SigningCertificate certificate = aSigningCertificateWithEku(SystemOid.TIME_STAMPING.getOid(),
                 DOCUMENT_SIGNING_OID);
@@ -234,7 +234,7 @@ class CertificatePurposeEligibilityTest {
     // ── requiredExtendedKeyUsageOids ─────────────────────────────────────────
 
     @Test
-    void acceptsACertificateCarryingEveryRequiredOid() {
+    void acceptsTheCertificate_whenItCarriesEveryRequiredOid() {
         // given
         SigningCertificate certificate = aSigningCertificateWithEku(DOCUMENT_SIGNING_OID, EMAIL_PROTECTION_OID);
         CertificatePurposeRequirements purpose = requireExtendedKeyUsage(DOCUMENT_SIGNING_OID);
@@ -247,7 +247,7 @@ class CertificatePurposeEligibilityTest {
     }
 
     @Test
-    void refusesACertificateMissingOneRequiredOid() {
+    void refusesTheCertificate_whenOneRequiredOidIsMissing() {
         // given
         SigningCertificate certificate = aSigningCertificateWithEku(DOCUMENT_SIGNING_OID);
         CertificatePurposeRequirements purpose = requireExtendedKeyUsage(DOCUMENT_SIGNING_OID, EMAIL_PROTECTION_OID);
@@ -260,7 +260,7 @@ class CertificatePurposeEligibilityTest {
     }
 
     @Test
-    void refusesACertificateCarryingNoExtendedKeyUsageAtAll() {
+    void refusesTheCertificate_whenItCarriesNoExtendedKeyUsageAtAll() {
         // given
         SigningCertificate certificate = aSigningCertificateWithEku();
         CertificatePurposeRequirements purpose = requireExtendedKeyUsage(DOCUMENT_SIGNING_OID);
@@ -288,7 +288,7 @@ class CertificatePurposeEligibilityTest {
     // ── describing why a certificate was refused ─────────────────────────────
 
     @Test
-    void namesTheKeyUsageTheProfileDemands() {
+    void namesTheDemandedKeyUsage_whenTheCertificateLacksIt() {
         // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.DIGITAL_SIGNATURE);
         CertificatePurposeRequirements purpose = requireNonRepudiation();
@@ -302,7 +302,7 @@ class CertificatePurposeEligibilityTest {
     }
 
     @Test
-    void namesTheMissingExtendedKeyUsageOids() {
+    void namesTheMissingOids_whenTheCertificateLacksARequiredExtendedKeyUsage() {
         // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.DIGITAL_SIGNATURE, DOCUMENT_SIGNING_OID);
         CertificatePurposeRequirements purpose = requireExtendedKeyUsage(EMAIL_PROTECTION_OID);
@@ -316,7 +316,7 @@ class CertificatePurposeEligibilityTest {
     }
 
     @Test
-    void namesACaSubjectType() {
+    void namesTheEndEntityRequirement_whenTheCertificateBelongsToACa() {
         // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.DIGITAL_SIGNATURE);
         certificate.setSubjectType(CertificateSubjectType.INTERMEDIATE_CA);
@@ -331,7 +331,7 @@ class CertificatePurposeEligibilityTest {
     }
 
     @Test
-    void describesNoMismatchForAnAcceptableCertificate() {
+    void describesNoMismatch_whenTheCertificateIsAcceptable() {
         // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.NON_REPUDIATION, DOCUMENT_SIGNING_OID);
         CertificatePurposeRequirements purpose = requireNonRepudiation();
@@ -355,7 +355,7 @@ class CertificatePurposeEligibilityTest {
     }
 
     @Test
-    void namesATimestampingOnlyExtendedKeyUsage() {
+    void namesTheTimestampingCertificate_whenTimestampingIsItsOnlyExtendedKeyUsage() {
         // given
         Certificate certificate = aCertificateEntity(CertificateKeyUsage.DIGITAL_SIGNATURE,
                 SystemOid.TIME_STAMPING.getOid());

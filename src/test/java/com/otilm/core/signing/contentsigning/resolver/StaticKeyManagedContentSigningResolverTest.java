@@ -120,7 +120,7 @@ class StaticKeyManagedContentSigningResolverTest {
     }
 
     @Test
-    void mapsAllProfileFieldsOntoTheResolvedProfile() throws Exception {
+    void mapsAllProfileFieldsOntoTheResolvedProfile_whenTheProfileIsManagedContentSigning() throws Exception {
         // given
         givenSchemeResolutionSucceeds();
         given(connectorService.getConnectorForApiClient(FORMATTING_CONNECTOR_UUID)).willReturn(CONNECTOR_INFO);
