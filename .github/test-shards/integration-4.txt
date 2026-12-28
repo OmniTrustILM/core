@@ -104,6 +104,7 @@ com/otilm/core/integration/service/renewal/IlmKeyRenewalITest.java
 com/otilm/core/integration/service/renewal/LocationRenewalITest.java
 com/otilm/core/integration/service/renewal/RenewalInfoRefreshITest.java
 com/otilm/core/integration/service/renewal/RenewalWindowWriterITest.java
+com/otilm/core/integration/service/store/AttributeContentStoreITest.java
 com/otilm/core/integration/service/store/ObjectAssociationStoreITest.java
 com/otilm/core/integration/service/store/ObjectDependentsStoreITest.java
 com/otilm/core/integration/service/store/ObjectExistenceStoreITest.java

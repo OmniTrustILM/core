@@ -1,9 +1,11 @@
 package com.otilm.core.service.writer;
 
+import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.serialization.AttributeDefinitionJson;
+import com.otilm.core.service.store.AttributeContentStore;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.LocalDateTime;
@@ -25,14 +27,23 @@ public class AttributeDefinitionWriter {
             ON CONFLICT DO NOTHING
             """;
 
+    /** Metadata is locked in the order it is written in, and other definitions in the order they are registered in. */
+    private static final String LOCK_DEFINITIONS_OF_CONNECTOR = """
+            SELECT uuid FROM {h-schema}attribute_definition WHERE connector_uuid = :connectorUuid
+            ORDER BY type, CASE WHEN type = 'META' THEN name END COLLATE "C", attribute_uuid, name FOR UPDATE
+            """;
+
     private final AttributeDefinitionRepository attributeDefinitionRepository;
+    private final AttributeContentStore attributeContentStore;
 
     @PersistenceContext
     private EntityManager entityManager;
 
     @Autowired
-    public AttributeDefinitionWriter(AttributeDefinitionRepository attributeDefinitionRepository) {
+    public AttributeDefinitionWriter(AttributeDefinitionRepository attributeDefinitionRepository,
+            AttributeContentStore attributeContentStore) {
         this.attributeDefinitionRepository = attributeDefinitionRepository;
+        this.attributeContentStore = attributeContentStore;
     }
 
     /** Returns whether this call set the operation of a definition that had none. */
@@ -80,5 +91,27 @@ public class AttributeDefinitionWriter {
                         StandardBasicTypes.STRING)
                 .setParameter("now", now, StandardBasicTypes.LOCAL_DATE_TIME)
                 .executeUpdate() == 1;
+    }
+
+    /**
+     * Deletes the connector's data and group definitions with their content. Metadata it reported stays, without naming
+     * the connector.
+     */
+    public void removeConnector(UUID connectorUuid) {
+        lockDefinitionsOf(connectorUuid);
+        attributeContentStore.removeConnector(connectorUuid);
+        attributeDefinitionRepository.deleteByTypeAndConnectorUuid(AttributeType.DATA, connectorUuid);
+        attributeDefinitionRepository.deleteByTypeAndConnectorUuid(AttributeType.GROUP, connectorUuid);
+        attributeDefinitionRepository.removeConnectorByTypeAndConnectorUuid(AttributeType.META, connectorUuid);
+    }
+
+    /** A content write locks the definition before its content, so a removal takes its locks in the same order. */
+    private void lockDefinitionsOf(UUID connectorUuid) {
+        entityManager
+                .createNativeQuery(LOCK_DEFINITIONS_OF_CONNECTOR)
+                .unwrap(NativeQuery.class)
+                .addSynchronizedEntityClass(AttributeDefinition.class)
+                .setParameter("connectorUuid", connectorUuid, StandardBasicTypes.UUID)
+                .getResultList();
     }
 }

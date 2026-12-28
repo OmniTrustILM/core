@@ -1,9 +1,3 @@
-com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.deleteAllOperationAttributesByVersion(AttributeType, String, String, Resource, UUID, Integer) from neither a @Writer nor a @Store
-com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.deleteByObjectTypeAndObjectUuidIn(Resource, List) from neither a @Writer nor a @Store
-com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.deleteOperationObjectAttributesByVersion(AttributeType, String, String, UUID, Resource, UUID, Integer, Resource, UUID) from neither a @Writer nor a @Store
-com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.deleteOperationObjectAttributesUnversioned(AttributeType, String, String, UUID, Resource, UUID, Resource, UUID) from neither a @Writer nor a @Store
-com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeContent2ObjectRepository.removeConnectorByConnectorUuid(UUID) from neither a @Writer nor a @Store
-com.otilm.core.attribute.engine.AttributeEngine calls @Modifying AttributeDefinitionRepository.removeConnectorByTypeAndConnectorUuid(AttributeType, UUID) from neither a @Writer nor a @Store
 com.otilm.core.events.handlers.CertificateUploadedEventHandler calls @Modifying TriggerHistoryRepository.updateObjectUuidAndObjectResource(UUID, Resource, UUID) from neither a @Writer nor a @Store
 com.otilm.core.service.handler.CertificateHandler calls @Modifying CertificateRepository.setKeyUuid(UUID, List) from neither a @Writer nor a @Store
 com.otilm.core.service.handler.CertificateHandler calls @Modifying X509CertificateRepository.setAltKeyUuidAndHybridCertificate(UUID, List) from neither a @Writer nor a @Store
