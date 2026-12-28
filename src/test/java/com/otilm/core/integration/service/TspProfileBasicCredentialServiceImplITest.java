@@ -113,7 +113,7 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private UUID secretUuidOf(TspBasicCredentialDto credential) {
+    private UUID findSecretUuid(TspBasicCredentialDto credential) {
         return credentialRepository.findById(credential.getUuid()).orElseThrow().getSecretUuid();
     }
 
@@ -208,7 +208,7 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             service.update(parent, credentialUuid, updateRequest("svc-renamed", "newsecret"));
 
             // then
-            verify(secretService, times(1)).updateSecret(eq(secretUuidOf(created)), any());
+            verify(secretService, times(1)).updateSecret(eq(findSecretUuid(created)), any());
         }
 
         @Test
@@ -276,7 +276,7 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
             SecuredParentUUID parent = SecuredParentUUID.fromUUID(profileWithVault.getUuid());
             TspBasicCredentialDto created = service.create(parent, createRequest("svc", "secret"));
             SecuredUUID credentialUuid = SecuredUUID.fromUUID(created.getUuid());
-            when(secretService.updateSecret(eq(secretUuidOf(created)), any()))
+            when(secretService.updateSecret(eq(findSecretUuid(created)), any()))
                     .thenThrow(new ConnectorCommunicationException("vault timeout", null));
 
             // when
@@ -338,7 +338,7 @@ class TspProfileBasicCredentialServiceImplITest extends BaseSpringBootTest {
 
             TspBasicCredentialDto created = service.create(parent, createRequest("svc", "secret"));
             SecuredUUID credentialUuid = SecuredUUID.fromUUID(created.getUuid());
-            UUID secretUuid = secretUuidOf(created);
+            UUID secretUuid = findSecretUuid(created);
 
             // when
             service.delete(parent, credentialUuid);

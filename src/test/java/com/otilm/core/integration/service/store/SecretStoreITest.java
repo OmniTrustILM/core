@@ -38,7 +38,7 @@ class SecretStoreITest extends BaseSpringBootTest {
     void savesAnInactiveSecretWithItsFirstVersionAndOwner() {
         // given
         VaultProfile vaultProfile = secretSeeder.seedVaultProfile("store");
-        NewSecret newSecret = aNewSecret(vaultProfile.getUuid());
+        NewSecret newSecret = buildNewSecret(vaultProfile.getUuid());
 
         // when
         UUID secretUuid = new TransactionTemplate(transactionManager).execute(status -> secretStore.create(newSecret));
@@ -59,7 +59,7 @@ class SecretStoreITest extends BaseSpringBootTest {
     @Test
     void refusesToRun_whenNoTransactionIsActive() {
         // given
-        NewSecret newSecret = aNewSecret(UUID.randomUUID());
+        NewSecret newSecret = buildNewSecret(UUID.randomUUID());
 
         // when
         ThrowingCallable create = () -> secretStore.create(newSecret);
@@ -70,7 +70,7 @@ class SecretStoreITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static NewSecret aNewSecret(UUID vaultProfileUuid) {
+    private static NewSecret buildNewSecret(UUID vaultProfileUuid) {
         return new NewSecret("stored-secret", SecretType.BASIC_AUTH, "fingerprint", vaultProfileUuid, UUID.randomUUID(),
                 "owner");
     }

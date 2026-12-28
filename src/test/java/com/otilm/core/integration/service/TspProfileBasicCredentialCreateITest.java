@@ -187,7 +187,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         create(USERNAME);
 
         // then
-        ActionMessage action = onlyPublishedAction();
+        ActionMessage action = captureOnlyPublishedAction();
         assertThat(action.getResourceAction()).isEqualTo(ResourceAction.CREATE);
         assertThat(action.getApprovalProfileResourceUuid()).isEqualTo(vaultProfile.getUuid());
     }
@@ -220,7 +220,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         create(USERNAME);
 
         // then
-        assertThat(onlyPublishedAction().getUserUuid()).hasToString(requesterUuid);
+        assertThat(captureOnlyPublishedAction().getUserUuid()).hasToString(requesterUuid);
     }
 
     @Test
@@ -264,7 +264,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         create(USERNAME);
 
         // when
-        secretInternalService.processSecretAction(onlyPublishedAction(), false, false);
+        secretInternalService.processSecretAction(captureOnlyPublishedAction(), false, false);
 
         // then
         assertThat(secretRepository.findAll())
@@ -297,7 +297,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
 
         // when
         Future<TspBasicCredentialDto> losingCreate = lockContention
-                .callBlockedBy(() -> saveCredential(winnersSecret), asTheTestUser(() -> create(USERNAME)));
+                .callBlockedBy(() -> saveCredential(winnersSecret), runAsTestUser(() -> create(USERNAME)));
         ThrowingCallable awaitLosingCreate = losingCreate::get;
 
         // then
@@ -309,14 +309,14 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     }
 
     @Test
-    void surfacesTheRefusalAndLeavesNoSecret_whenTheTspProfileIsDeletedConcurrently() {
+    void leavesNoSecret_whenTheTspProfileIsDeletedConcurrently() {
         // given
         Runnable deleteTspProfile = () -> jdbcTemplate
                 .update("DELETE FROM " + dbSchema + ".tsp_profile WHERE uuid = ?", tspProfile.getUuid());
 
         // when
         Future<TspBasicCredentialDto> lateCreate = lockContention
-                .callBlockedBy(deleteTspProfile, asTheTestUser(() -> create(USERNAME)));
+                .callBlockedBy(deleteTspProfile, runAsTestUser(() -> create(USERNAME)));
         ThrowingCallable awaitLateCreate = lateCreate::get;
 
         // then
@@ -345,7 +345,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         create(USERNAME);
 
         // when
-        actionsListener.processMessage(onlyPublishedAction());
+        actionsListener.processMessage(captureOnlyPublishedAction());
 
         // then
         assertThat(secretRepository.findAll())
@@ -359,7 +359,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         // given
         requireApprovalForTheVaultProfile();
         create(USERNAME);
-        actionsListener.processMessage(onlyPublishedAction());
+        actionsListener.processMessage(captureOnlyPublishedAction());
 
         // when
         ThrowingCallable createDuplicate = () -> create(USERNAME);
@@ -375,7 +375,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         // given
         var attributeName = "costCentre";
         attributeEngine
-                .updateCustomAttributeDefinition(requiredCustomAttribute(attributeName), List.of(Resource.SECRET));
+                .updateCustomAttributeDefinition(buildRequiredCustomAttribute(attributeName), List.of(Resource.SECRET));
 
         // when
         ThrowingCallable create = () -> create(USERNAME);
@@ -391,14 +391,14 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         // given
         Connector connector = connectVaultConnector("http://localhost:1");
         attributeEngine
-                .updateDataAttributeDefinitions(connector.getUuid(), null, List.of(requiredDataAttribute("path")));
+                .updateDataAttributeDefinitions(connector.getUuid(), null, List.of(buildRequiredDataAttribute("path")));
 
         // when
         TspBasicCredentialDto created = create(USERNAME);
 
         // then
         assertThat(credentialRepository.existsById(created.getUuid())).isTrue();
-        assertThat(onlyPublishedAction().getResourceAction()).isEqualTo(ResourceAction.CREATE);
+        assertThat(captureOnlyPublishedAction().getResourceAction()).isEqualTo(ResourceAction.CREATE);
     }
 
     @Test
@@ -452,7 +452,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         return service.create(SecuredParentUUID.fromUUID(tspProfile.getUuid()), request);
     }
 
-    private static <T> Callable<T> asTheTestUser(Callable<T> call) {
+    private static <T> Callable<T> runAsTestUser(Callable<T> call) {
         return new DelegatingSecurityContextCallable<>(call);
     }
 
@@ -465,7 +465,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         credentialRepository.saveAndFlush(credential);
     }
 
-    private ActionMessage onlyPublishedAction() {
+    private ActionMessage captureOnlyPublishedAction() {
         ArgumentCaptor<ActionMessage> published = ArgumentCaptor.forClass(ActionMessage.class);
         verify(actionProducer, times(1)).produceMessage(published.capture());
         return published.getValue();
@@ -516,7 +516,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         return connector;
     }
 
-    private static CustomAttributeV3 requiredCustomAttribute(String name) {
+    private static CustomAttributeV3 buildRequiredCustomAttribute(String name) {
         var properties = new CustomAttributeProperties();
         properties.setLabel(name);
         properties.setRequired(true);
@@ -529,7 +529,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         return attribute;
     }
 
-    private static DataAttributeV3 requiredDataAttribute(String name) {
+    private static DataAttributeV3 buildRequiredDataAttribute(String name) {
         DataAttributeV3 attribute = aDataAttribute().withName(name).build();
         attribute.getProperties().setRequired(true);
         return attribute;
