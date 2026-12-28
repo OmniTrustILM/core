@@ -143,7 +143,7 @@ class CertificateServiceImplTypeHandlerTest {
             when(requestedCertificate.mapToDto()).thenReturn(detail);
             when(requestedCertificate.getUuid()).thenReturn(UUID.randomUUID());
             when(requestEntity.getUuid()).thenReturn(UUID.randomUUID());
-            when(requestEntity.getFingerprint()).thenReturn("request-fingerprint");
+            when(requestEntity.nameLabel()).thenReturn("request-fingerprint");
             when(certificateRepository.save(requestedCertificate)).thenReturn(requestedCertificate);
         }
 

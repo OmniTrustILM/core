@@ -73,7 +73,7 @@ public interface CryptographicKeyInternalService extends ResourceExtensionServic
     void lockKeyForCertificateRequest(UUID keyUuid);
 
     /**
-     * Upload public key of existing certificate
+     * Registers a public key held without a token, or resolves the key that already holds it by its fingerprint
      *
      * @param name Name of the cryptographic key
      * @param publicKey Public Key to be uploaded

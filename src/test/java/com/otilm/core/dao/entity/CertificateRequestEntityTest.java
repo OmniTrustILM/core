@@ -1,6 +1,9 @@
 package com.otilm.core.dao.entity;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.otilm.core.util.builders.CertificateRequestEntityBuilder.aCertificateRequest;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,12 +24,14 @@ class CertificateRequestEntityTest {
         assertThat(name).isEqualTo("example.com");
     }
 
-    @Test
-    void namesTheRequestByItsFingerprint_whenItHasNoCommonName() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "  "})
+    void namesTheRequestByItsFingerprint_whenItsCommonNameIsBlank(String blankCommonName) {
         // given
         var fingerprint = "3f5a";
         CertificateRequestEntity request = aCertificateRequest().build();
-        request.setCommonName(null);
+        request.setCommonName(blankCommonName);
         request.setFingerprint(fingerprint);
 
         // when

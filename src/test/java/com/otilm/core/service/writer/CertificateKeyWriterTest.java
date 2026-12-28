@@ -100,6 +100,9 @@ class CertificateKeyWriterTest {
         assertThat(entry.getEvent()).isEqualTo(KeyEvent.CREATE);
         assertThat(entry.getStatus()).isEqualTo(KeyEventStatus.SUCCESS);
         assertThat(entry.getMessage()).isEqualTo(expectedMessage);
+        assertThat(entry.getAdditionalInformation())
+                .as("absent metadata, as the other key events store it")
+                .isEqualTo("null");
     }
 
     @Test

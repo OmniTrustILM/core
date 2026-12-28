@@ -4686,6 +4686,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .createCertificate(hybridWithCommonNameSubject, CertificateType.X509);
 
             // then
+            assertThat(created.getAltKeyUuid()).isNotEqualTo(created.getKeyUuid());
             assertCreatedFrom(created.getKeyUuid(), "Key Registered from Certificate subject");
             assertCreatedFrom(created.getAltKeyUuid(), "Key Registered from Certificate subject");
         }
@@ -4706,6 +4707,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             X509CertificateRequestEntity stored = (X509CertificateRequestEntity) certificateRequestRepository
                     .findByUuid(requestUuid)
                     .orElseThrow();
+            assertThat(stored.getAltKeyUuid()).isNotEqualTo(stored.getKeyUuid());
             assertCreatedFrom(stored.getKeyUuid(), "Key Registered from Certificate Request requested");
             assertCreatedFrom(stored.getAltKeyUuid(), "Key Registered from Certificate Request requested");
         }
@@ -4713,18 +4715,21 @@ class CertificateServiceITest extends BaseSpringBootTest {
         @Test
         void keepsTheHistoryUnchanged_whenAnotherCertificateCarriesTheSameKey() throws Exception {
             // given
-            KeyPair sharedKey = KeyPairGenerator.getInstance("RSA").generateKeyPair();
-            Certificate first = certificateService.createCertificate(certificateFor(sharedKey), CertificateType.X509);
-            var historyMessages = historyMessagesOf(first.getKeyUuid());
+            KeyPair sharedKey = PkiFixtures.keyPair();
+            Certificate first = certificateService
+                    .createCertificate(certificateFor(sharedKey, "CN=first"), CertificateType.X509);
+            UUID originalEntryUuid = historyOf(first.getKeyUuid()).getFirst().getUuid();
 
             // when
-            Certificate second = certificateService.createCertificate(certificateFor(sharedKey), CertificateType.X509);
+            Certificate second = certificateService
+                    .createCertificate(certificateFor(sharedKey, "CN=second"), CertificateType.X509);
 
             // then
             assertThat(second.getUuid()).isNotEqualTo(first.getUuid());
             assertThat(second.getKeyUuid()).isEqualTo(first.getKeyUuid());
-            assertThat(historyMessages).hasSize(1);
-            assertThat(historyMessagesOf(second.getKeyUuid())).isEqualTo(historyMessages);
+            assertThat(historyOf(second.getKeyUuid()))
+                    .extracting(CryptographicKeyEventHistory::getUuid, CryptographicKeyEventHistory::getMessage)
+                    .containsExactly(tuple(originalEntryUuid, "Key Registered from Certificate first"));
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────────
@@ -4736,19 +4741,17 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .containsExactly(tuple(KeyEvent.CREATE, KeyEventStatus.SUCCESS, expectedMessage));
         }
 
-        private List<String> historyMessagesOf(UUID keyUuid) {
-            return historyOf(keyUuid).stream().map(CryptographicKeyEventHistory::getMessage).toList();
-        }
-
         private List<CryptographicKeyEventHistory> historyOf(UUID keyUuid) {
             CryptographicKeyItem item = cryptographicKeyItemRepository.findByKeyUuidIn(List.of(keyUuid)).getFirst();
             return keyEventHistoryRepository.findByKeyOrderByCreatedDesc(item);
         }
 
-        private static String certificateFor(KeyPair keyPair) throws Exception {
-            return Base64
-                    .getEncoder()
-                    .encodeToString(CertificateTestUtil.generateRandomX509Certificate(keyPair).getEncoded());
+        private static String certificateFor(KeyPair keyPair, String subjectDn) throws Exception {
+            Instant now = Instant.now();
+            X509Certificate issued = PkiFixtures
+                    .clientCertificateFor(PkiFixtures.rootCa("CN=issuer of a shared key"), keyPair,
+                            now.minus(Duration.ofDays(1)), now.plus(Duration.ofDays(1)), subjectDn);
+            return Base64.getEncoder().encodeToString(issued.getEncoded());
         }
 
         private static String hybridRequest(String subjectDn) throws Exception {

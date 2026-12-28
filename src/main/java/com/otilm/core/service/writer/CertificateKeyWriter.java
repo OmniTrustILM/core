@@ -15,6 +15,7 @@ import com.otilm.core.key.description.KeyDescriber;
 import com.otilm.core.key.description.KeyParameters;
 import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.util.CryptographyUtil;
+import com.otilm.core.util.MetaDefinitions;
 import java.security.PublicKey;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -36,10 +37,10 @@ public class CertificateKeyWriter {
     }
 
     /**
-     * Imports a public key Core holds without a token — a certificate's, or one a discovery found on its own — adopting
-     * the existing parent when its fingerprint is already stored. An inserted item gets a creation history entry naming
-     * the source; an adopted one keeps its history unchanged. Parent creation, item insertion, its history entry, and
-     * unused-parent cleanup commit or roll back together with the caller.
+     * Imports a public key Core holds without a token — a certificate's, a certificate request's, or one a discovery
+     * found on its own — adopting the existing parent when its fingerprint is already stored. An inserted item gets a
+     * creation history entry naming the source; an adopted one keeps its history unchanged. Parent creation, item
+     * insertion, its history entry, and unused-parent cleanup commit or roll back together with the caller.
      *
      * @param name name for a newly created parent and public-key item
      * @param publicKey non-null public key to import
@@ -76,6 +77,7 @@ public class CertificateKeyWriter {
         entry.setEvent(KeyEvent.CREATE);
         entry.setStatus(KeyEventStatus.SUCCESS);
         entry.setMessage(source.historyMessage());
+        entry.setAdditionalInformation(MetaDefinitions.serialize(null));
         return entry;
     }
 

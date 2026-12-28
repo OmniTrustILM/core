@@ -27,6 +27,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
+import org.apache.commons.lang3.StringUtils;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -137,8 +138,10 @@ public abstract class CertificateRequestEntity extends UniquelyIdentifiedAndAudi
         return CertificateRequestEntity.class.hashCode();
     }
 
-    /** What a key registered from the request is named after: its common name, or its fingerprint without one. */
+    /**
+     * What a key registered from the request is named after: its common name, or its fingerprint when that is blank.
+     */
     public String nameLabel() {
-        return Objects.requireNonNullElse(commonName, fingerprint);
+        return StringUtils.defaultIfBlank(commonName, fingerprint);
     }
 }

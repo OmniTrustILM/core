@@ -1983,10 +1983,10 @@ public class CertificateServiceImpl
         if (publicKey != null && certificate.getKeyUuid() == null) {
             keyUuid = cryptographicKeyService.findKeyByFingerprint(certificate.getPublicKeyFingerprint());
             if (keyUuid == null) {
+                KeyRegistrationSource source = KeyRegistrationSource.certificate(certificate.nameLabel());
                 keyUuid = cryptographicKeyService
-                        .uploadCertificatePublicKey("certKey_" + certificate.nameLabel(), publicKey,
-                                certificate.getKeySize(), certificate.getPublicKeyFingerprint(),
-                                KeyRegistrationSource.certificate(certificate.nameLabel()));
+                        .uploadCertificatePublicKey("certKey_" + source.name(), publicKey, certificate.getKeySize(),
+                                certificate.getPublicKeyFingerprint(), source);
             }
             certificate.setKeyUuid(keyUuid);
         }
@@ -2011,9 +2011,10 @@ public class CertificateServiceImpl
             UUID altKeyUuid = cryptographicKeyService.findKeyByFingerprint(fingerprint);
             int keyLength = KeySizeUtil.getKeyLength(altPublicKey);
             if (altKeyUuid == null) {
+                KeyRegistrationSource source = KeyRegistrationSource.certificate(certificate.nameLabel());
                 altKeyUuid = cryptographicKeyService
-                        .uploadCertificatePublicKey("altCertKey_" + certificate.nameLabel(), altPublicKey, keyLength,
-                                fingerprint, KeyRegistrationSource.certificate(certificate.nameLabel()));
+                        .uploadCertificatePublicKey("altCertKey_" + source.name(), altPublicKey, keyLength, fingerprint,
+                                source);
             }
             X509CertificateEntity x509Certificate = X509CertificateEntity.from(certificate);
             x509Certificate.setAltKeyUuid(altKeyUuid);
@@ -3093,10 +3094,10 @@ public class CertificateServiceImpl
         String fingerprint = publicKeyFingerprint(csrPublicKey);
         UUID keyUuid = cryptographicKeyService.findKeyByFingerprint(fingerprint);
         if (keyUuid == null) {
+            KeyRegistrationSource source = KeyRegistrationSource.certificateRequest(certificateRequest.nameLabel());
             keyUuid = cryptographicKeyService
-                    .uploadCertificatePublicKey("certKey_" + certificateRequest.nameLabel(), csrPublicKey,
-                            KeySizeUtil.getKeyLength(csrPublicKey), fingerprint,
-                            KeyRegistrationSource.certificateRequest(certificateRequest.nameLabel()));
+                    .uploadCertificatePublicKey("certKey_" + source.name(), csrPublicKey,
+                            KeySizeUtil.getKeyLength(csrPublicKey), fingerprint, source);
         }
         certificateRequest.setKeyUuid(keyUuid);
         return keyUuid;
@@ -3111,10 +3112,10 @@ public class CertificateServiceImpl
         String fingerprint = publicKeyFingerprint(csrPublicKey);
         UUID altKeyUuid = cryptographicKeyService.findKeyByFingerprint(fingerprint);
         if (altKeyUuid == null) {
+            KeyRegistrationSource source = KeyRegistrationSource.certificateRequest(certificateRequest.nameLabel());
             altKeyUuid = cryptographicKeyService
-                    .uploadCertificatePublicKey("altCertKey_" + certificateRequest.nameLabel(), csrPublicKey,
-                            KeySizeUtil.getKeyLength(csrPublicKey), fingerprint,
-                            KeyRegistrationSource.certificateRequest(certificateRequest.nameLabel()));
+                    .uploadCertificatePublicKey("altCertKey_" + source.name(), csrPublicKey,
+                            KeySizeUtil.getKeyLength(csrPublicKey), fingerprint, source);
         }
         certificateRequest.setAltKeyUuid(altKeyUuid);
         certificateRequest
