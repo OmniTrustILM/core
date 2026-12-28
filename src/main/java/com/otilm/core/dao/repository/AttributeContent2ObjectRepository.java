@@ -425,6 +425,9 @@ public interface AttributeContent2ObjectRepository extends SecurityFilterReposit
 
     List<AttributeContent2Object> findByObjectTypeAndObjectUuid(Resource objectType, UUID objectUuid);
 
+    List<AttributeContent2Object> findByObjectTypeAndObjectUuidAndAttributeContentItemAttributeDefinitionType(
+            Resource objectType, UUID objectUuid, AttributeType attributeType);
+
     Long deleteByObjectTypeAndObjectUuid(Resource objectType, UUID objectUuid);
 
     // Version-scoped bulk delete — removes all attribute rows for one specific version of a resource.

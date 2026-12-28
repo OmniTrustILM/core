@@ -9,6 +9,7 @@ import com.otilm.api.exception.ScepException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.attribute.v2.DataAttributeV2;
+import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateDetail;
@@ -26,6 +27,8 @@ import com.otilm.api.model.core.scep.MessageType;
 import com.otilm.api.model.core.scep.PkiStatus;
 import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.api.model.core.v2.ClientCertificateRekeyRequestDto;
+import com.otilm.api.model.core.v2.ClientCertificateRenewRequestDto;
 import com.otilm.api.model.core.v2.ClientCertificateRequestDto;
 import com.otilm.core.aop.AuditOperationOverride;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -38,6 +41,7 @@ import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.entity.RegistrationState;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.scep.ScepProfile;
 import com.otilm.core.dao.entity.scep.ScepTransaction;
@@ -46,6 +50,7 @@ import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepTransactionRepository;
+import com.otilm.core.dao.repository.scep.ScepTransactionRepository.RenewalBinding;
 import com.otilm.core.intune.scepvalidation.IntuneConfigProperties;
 import com.otilm.core.intune.scepvalidation.IntuneScepServiceClient;
 import com.otilm.core.logging.LoggingHelper;
@@ -62,6 +67,7 @@ import com.otilm.core.service.handler.CertificateValidationStatusPoller;
 import com.otilm.core.service.handler.InventoryIssuerPathFinder;
 import com.otilm.core.service.handler.key.KeyProviderAdapterFactory;
 import com.otilm.core.service.protocol.ProtocolRaProfileAttributes;
+import com.otilm.core.service.registration.RegistrationChallengeException;
 import com.otilm.core.service.registration.RegistrationChallengeGate;
 import com.otilm.core.service.registration.RegistrationChallengeStore;
 import com.otilm.core.service.registration.RegistrationIdentityMatcher;
@@ -74,7 +80,10 @@ import com.otilm.core.util.AttributeDefinitionUtils;
 import com.otilm.core.util.CertificateEligibilityUtil;
 import com.otilm.core.util.CertificateRequestUtils;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.CryptographyUtil;
 import com.otilm.core.util.RandomUtil;
+import com.otilm.core.util.SecretEncodingVersion;
+import com.otilm.core.util.SecretsUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.InvalidAlgorithmParameterException;
@@ -94,10 +103,15 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import org.bouncycastle.asn1.ASN1IA5String;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.pkcs.Attribute;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
@@ -113,6 +127,7 @@ import org.bouncycastle.cms.CMSSignedDataGenerator;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.pkcs.PKCSException;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
+import org.bouncycastle.util.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -150,9 +165,7 @@ public class ScepServiceImpl implements ScepExternalService {
     private static final Set<CertificateValidationStatus> NON_RENEWABLE_VALIDATION_STATUSES = EnumSet
             .of(CertificateValidationStatus.REVOKED, CertificateValidationStatus.EXPIRED,
                     CertificateValidationStatus.INVALID);
-    // FAILED means the platform could not complete validation (an unreachable CRL or OCSP responder), which
-    // is not evidence against the certificate — so it does not reject the renewal. It is not evidence for the
-    // certificate either, so it withholds the challenge password waiver and the shared secret is required.
+    // FAILED means the platform could not complete validation. A legacy PKCSReq can still use the enrollment gate.
     private static final Set<CertificateValidationStatus> INCONCLUSIVE_VALIDATION_STATUSES = EnumSet
             .of(CertificateValidationStatus.FAILED);
 
@@ -164,6 +177,7 @@ public class ScepServiceImpl implements ScepExternalService {
     private RaProfile raProfile;
     private List<RequestAttribute> issueAttributes;
     private ScepProfile scepProfile;
+    private String pkiOperationProfilePassword;
     private RaProfileRepository raProfileRepository;
     private ScepProfileRepository scepProfileRepository;
     private ScepTransactionRepository scepTransactionRepository;
@@ -509,6 +523,8 @@ public class ScepServiceImpl implements ScepExternalService {
                 logger.error("Failed to build the SCEP failure response", failureResponseError);
                 return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
             }
+        } finally {
+            pkiOperationProfilePassword = null;
         }
     }
 
@@ -536,8 +552,9 @@ public class ScepServiceImpl implements ScepExternalService {
             recordAuditOperation(Operation.SCEP_CERTIFICATE_POLL);
         }
 
+        AuthenticatedPasswordPoll authenticatedPoll;
         try {
-            decryptRequestData(scepRequest);
+            authenticatedPoll = decryptRequestData(scepRequest);
         } catch (ScepException | CMSException e) {
             // ScepException covers the undecryptable cases decryptData rejects itself (e.g. a password
             // recipient with no challenge password configured); answering here keeps the response in the
@@ -558,41 +575,107 @@ public class ScepServiceImpl implements ScepExternalService {
                 ? buildIntuneClient(getIntuneConfiguration())
                 : null;
 
-        Certificate matchedRegistration = null;
-        if (scepRequest.getMessageType().equals(MessageType.PKCS_REQ)
-                || scepRequest.getMessageType().equals(MessageType.RENEWAL_REQ)) {
-            try {
-                // Classify first: both challenge regimes need the renewal verdict.
-                boolean authenticatedRenewal = authenticateRenewal(scepRequest);
-                if (!registrationMode()) {
-                    validateChallengePassword(scepRequest.getChallengePassword(), authenticatedRenewal);
-                }
-                // Checked before the registration match, so a forged CSR is refused alike whether or not its
-                // identity is registered.
-                verifyProofOfPossession(scepRequest);
-                // An authenticated renewal proved possession of the replaced certificate's key — the
-                // RFC-blessed equivalent of a challenge — so only initial enrolments must match a
-                // pre-registration. The match travels as a parameter.
-                if (registrationMode() && !authenticatedRenewal) {
-                    matchedRegistration = matchRegistration(scepRequest);
-                }
-            } catch (ScepException e) {
-                return buildResponse(scepRequest, buildFailedResponse(e, scepRequest.getTransactionId()));
-            }
+        ScepResponse response;
+        try {
+            response = authenticatedPoll == null
+                    ? authenticatedResponse(scepRequest, intuneClient)
+                    : answerAuthenticatedPoll(scepRequest, intuneClient, authenticatedPoll);
+        } catch (ScepException e) {
+            response = buildFailedResponse(e, scepRequest.getTransactionId());
         }
-
-        return buildResponse(scepRequest, resolveResponse(scepRequest, intuneClient, matchedRegistration));
+        return buildResponse(scepRequest, response);
     }
 
-    /** Decrypts the enveloped PKCS#10 request with the private key of the SCEP profile's CA certificate. */
-    private void decryptRequestData(ScepRequest scepRequest) throws ScepException, CMSException {
+    private ScepResponse authenticatedResponse(ScepRequest request, IntuneScepServiceClient intuneClient)
+            throws ScepException {
+        ScepTransaction renewal = getRenewalTransaction(request.getTransactionId(), requestSignerFingerprint(request));
+        if (renewal != null) {
+            if (isEnrollment(request)) {
+                recordAuditOperation(Operation.SCEP_TRANSACTION_CHECK);
+            }
+            return answerRenewal(request, intuneClient, renewal);
+        }
+        Certificate matchedRegistration = null;
+        if (isEnrollment(request)) {
+            Certificate predecessor = authenticateRenewal(request);
+            if (!registrationMode()) {
+                validateChallengePassword(request.getChallengePassword(), predecessor != null);
+            }
+            verifyProofOfPossession(request);
+            if (predecessor != null) {
+                try {
+                    return submitRenewal(request, intuneClient, predecessor);
+                } catch (ScepException e) {
+                    return enrollmentFailureResponse(request, intuneClient, e);
+                }
+            }
+            if (registrationMode()) {
+                matchedRegistration = matchRegistration(request);
+            }
+        }
+        return resolveResponse(request, intuneClient, matchedRegistration);
+    }
+
+    private static boolean isEnrollment(ScepRequest request) {
+        return request.getMessageType() == MessageType.PKCS_REQ || request.getMessageType() == MessageType.RENEWAL_REQ;
+    }
+
+    private AuthenticatedPasswordPoll decryptRequestData(ScepRequest request) throws ScepException, CMSException {
         CryptographicKey key = scepProfile.getCaCertificate().getKey();
         CryptographicKeyItem item = cryptographicKeyService.getKeyItemFromKey(key, KeyType.PRIVATE_KEY);
         PlatformPrivateKey privateKey = getPlatformPrivateKey(item);
         PlatformProvider provider = PlatformProvider
                 .getInstance(scepProfile.getName(), true, keyProviderAdapterFactory);
 
-        scepRequest.decryptData(privateKey, provider, item.getKeyAlgorithm(), scepProfile.getChallengePassword());
+        // Only a CertPoll to a CA that cannot do key transport can use a previously accepted password to
+        // open the incoming envelope. Other requests still use the current profile configuration.
+        ScepTransaction transaction = item.getKeyAlgorithm() != KeyAlgorithm.RSA
+                && request.getMessageType() == MessageType.CERT_POLL ? authenticatePasswordPoll(request) : null;
+        String password = transaction == null
+                ? scepProfile.getChallengePassword()
+                : trackedEnvelopePassword(request, transaction);
+        request.decryptData(privateKey, provider, item.getKeyAlgorithm(), password);
+        if (transaction == null) {
+            pkiOperationProfilePassword = password;
+            return null;
+        }
+        return new AuthenticatedPasswordPoll(transaction, password);
+    }
+
+    private ScepTransaction authenticatePasswordPoll(ScepRequest request) throws ScepException {
+        String transactionId = request.getTransactionId();
+        ScepTransaction renewal = getRenewalTransaction(transactionId, requestSignerFingerprint(request));
+        ScepTransaction transaction = renewal != null ? renewal : getTransaction(transactionId);
+        if (transaction == null
+                || transaction.getDeliveryChallengeSource() != ProtocolChallengeSource.PROTOCOL_DEFAULT) {
+            return null;
+        }
+        if (renewal != null) {
+            requireRenewalBinding(request, renewal);
+        } else {
+            requireLegacyBinding(request, transaction);
+        }
+        return transaction;
+    }
+
+    private ScepResponse answerAuthenticatedPoll(ScepRequest request, IntuneScepServiceClient intuneClient,
+            AuthenticatedPasswordPoll poll) throws ScepException {
+        ScepTransaction transaction = poll.transaction;
+        if (Boolean.TRUE.equals(transaction.getRenewal())) {
+            return answerBoundRenewal(request, intuneClient, transaction, poll.password);
+        }
+        recordAuditOperation(Operation.SCEP_TRANSACTION_CHECK);
+        return existingTransactionResponse(request, transaction, poll.password);
+    }
+
+    private static final class AuthenticatedPasswordPoll {
+        private final ScepTransaction transaction;
+        private final String password;
+
+        private AuthenticatedPasswordPoll(ScepTransaction transaction, String password) {
+            this.transaction = transaction;
+            this.password = password;
+        }
     }
 
     private PlatformPrivateKey getPlatformPrivateKey(CryptographicKeyItem item) throws ScepException {
@@ -606,38 +689,59 @@ public class ScepServiceImpl implements ScepExternalService {
 
     /** Produces the response body for a request that has been decrypted and, where applicable, authenticated. */
     private ScepResponse resolveResponse(ScepRequest scepRequest, IntuneScepServiceClient intuneClient,
-            Certificate matchedRegistration) {
-        if (scepTransactionRepository
-                .existsByTransactionIdAndScepProfile(scepRequest.getTransactionId(), scepProfile)) {
+            Certificate matchedRegistration) throws ScepException {
+        ScepTransaction transaction = getTransaction(scepRequest.getTransactionId());
+        if (transaction != null) {
             recordAuditOperation(Operation.SCEP_TRANSACTION_CHECK);
             // The registration was matched on identity alone, so anything but a verified retry is refused like an
             // unknown identity: answering it would let a known transaction ID reveal registered identities.
-            if (matchedRegistration != null && !isVerifiedRetry(scepRequest, matchedRegistration)) {
+            if (matchedRegistration != null && !isVerifiedRetry(scepRequest, matchedRegistration, transaction)) {
                 return buildFailedResponse(new ScepException(REGISTRATION_REJECTION, FailInfo.BAD_MESSAGE_CHECK),
                         scepRequest.getTransactionId());
             }
-            return existingTransactionResponse(scepRequest);
+            requireLegacyBinding(scepRequest, transaction);
+            return existingTransactionResponse(scepRequest, transaction, null);
         }
         if (scepRequest.getMessageType().equals(MessageType.PKCS_REQ)) {
             return enrollmentResponse(scepRequest, intuneClient, matchedRegistration);
         }
         if (scepRequest.getMessageType().equals(MessageType.CERT_POLL)) {
+            if (scepTransactionRepository
+                    .existsByTransactionIdAndScepProfileAndRenewalIsTrue(scepRequest.getTransactionId(), scepProfile)) {
+                return buildFailedResponse(renewalBindingFailure(), scepRequest.getTransactionId());
+            }
             return pollCertificate(scepRequest, intuneClient);
         }
         return buildFailedResponse(new ScepException("Unsupported Operation. The requested operation is not supported",
                 FailInfo.BAD_REQUEST), scepRequest.getTransactionId());
     }
 
-    private ScepResponse existingTransactionResponse(ScepRequest scepRequest) {
+    private ScepResponse existingTransactionResponse(ScepRequest request, ScepTransaction transaction,
+            String authenticatedPollPassword) throws ScepException {
+        ScepResponse response;
         try {
-            return getExistingTransaction(scepRequest.getTransactionId());
+            response = answerTrackedTransaction(transaction);
         } catch (ScepException e) {
             return buildFailedResponse(new ScepException("Error while formatting certificate", FailInfo.BAD_REQUEST),
-                    scepRequest.getTransactionId());
+                    request.getTransactionId());
         } catch (NotFoundException e) {
             return buildFailedResponse(new ScepException("Transaction certificate not found", FailInfo.BAD_REQUEST),
-                    scepRequest.getTransactionId());
+                    request.getTransactionId());
         }
+        setTrackedResponseChallenge(request, transaction, response, authenticatedPollPassword);
+        return response;
+    }
+
+    private void requireLegacyBinding(ScepRequest request, ScepTransaction transaction) throws ScepException {
+        String fingerprint = transaction.getLegacySignerKeyFingerprint();
+        if (fingerprint == null && transaction.getDeliveryChallengeSource() == null) {
+            return;
+        }
+        if (!requestSignerKeyFingerprint(request).equals(fingerprint)) {
+            throw new ScepException("The request does not match the certificate transaction",
+                    FailInfo.BAD_MESSAGE_CHECK);
+        }
+        verifyRequestSignature(request);
     }
 
     private ScepResponse enrollmentResponse(ScepRequest scepRequest, IntuneScepServiceClient intuneClient,
@@ -646,7 +750,17 @@ public class ScepServiceImpl implements ScepExternalService {
         try {
             // Reject before issuing when the response could never be delivered, so the platform
             // does not commit a certificate the client can never retrieve (RFC 8894 §3.2.2).
-            verifyResponseEnvelopable(scepRequest);
+            String envelopePassword = verifyResponseEnvelopable(scepRequest);
+            String signerKeyFingerprint;
+            if (envelopePassword == null) {
+                signerKeyFingerprint = null;
+            } else {
+                if (scepRequest.getTransactionId() == null || scepRequest.getTransactionId().isBlank()) {
+                    throw new ScepException("A transaction ID is required", FailInfo.BAD_REQUEST);
+                }
+                verifyRequestSignature(scepRequest);
+                signerKeyFingerprint = requestSignerKeyFingerprint(scepRequest);
+            }
             try {
                 requireEnrollable(matchedRegistration);
             } catch (ScepException e) {
@@ -654,25 +768,197 @@ public class ScepServiceImpl implements ScepExternalService {
                 return buildFailedResponse(e, scepRequest.getTransactionId());
             }
             if (matchedRegistration != null) {
-                return completeRegistration(scepRequest, matchedRegistration);
+                return completeRegistration(scepRequest, matchedRegistration, signerKeyFingerprint);
+            }
+            CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(scepProfile.getUuid());
+            AtomicReference<UUID> storedTransactionUuid = signerKeyFingerprint == null ? null : new AtomicReference<>();
+            if (storedTransactionUuid != null) {
+                String ciphertext = encryptDeliveryChallenge(envelopePassword);
+                protocol
+                        .setOnStored(certificateUuid -> storedTransactionUuid
+                                .set(scepRegistrationTrackingWriter
+                                        .recordSharedPasswordPollMapping(scepRequest.getTransactionId(),
+                                                certificateUuid, scepProfile.getUuid(), signerKeyFingerprint,
+                                                ciphertext)));
             }
             if (issuesWithoutApproval()) {
-                return issueCertificate(scepRequest, intuneClient);
+                ScepResponse response = issueCertificate(scepRequest, intuneClient, protocol, storedTransactionUuid);
+                if (response.getPkiStatus() == PkiStatus.SUCCESS) {
+                    response.setChallengePassword(envelopePassword);
+                }
+                return response;
             }
-            return generateCsr(scepRequest, intuneClient);
+            return generateCsr(scepRequest, intuneClient, protocol);
         } catch (ScepException e) {
-            ScepResponse failureResponse = buildFailedResponse(e, scepRequest.getTransactionId());
-            if (scepProfile.isIntuneEnabled()) {
-                // 32-bit error code formulated using the instructions specified in
-                // https://msdn.microsoft.com/en-us/library/cc231198.aspx
-                // this is a vendor specific error code
-                FailInfo failInfo = e.getFailInfo() != null ? e.getFailInfo() : FailInfo.BAD_REQUEST;
-                String detail = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                sendIntuneFailureMessage(intuneClient, scepRequest, 0x20000000L + failInfo.getValue(),
-                        detail.substring(0, Math.min(detail.length(), 255)));
-            }
-            return failureResponse;
+            return enrollmentFailureResponse(scepRequest, intuneClient, e);
         }
+    }
+
+    private ScepResponse enrollmentFailureResponse(ScepRequest request, IntuneScepServiceClient intuneClient,
+            ScepException failure) {
+        if (scepProfile.isIntuneEnabled()) {
+            // Intune uses a vendor-specific 32-bit error code.
+            FailInfo failInfo = failure.getFailInfo() != null ? failure.getFailInfo() : FailInfo.BAD_REQUEST;
+            String detail = failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
+            sendIntuneFailureMessage(intuneClient, request, 0x20000000L + failInfo.getValue(),
+                    detail.substring(0, Math.min(detail.length(), 255)));
+        }
+        return buildFailedResponse(failure, request.getTransactionId());
+    }
+
+    private ScepResponse submitRenewal(ScepRequest request, IntuneScepServiceClient intuneClient,
+            Certificate predecessor) throws ScepException {
+        String transactionId = request.getTransactionId();
+        if (transactionId == null || transactionId.isBlank()) {
+            throw renewalBindingFailure();
+        }
+        String envelopePassword = verifyResponseEnvelopable(request);
+        if (intuneClient != null) {
+            validateIntuneRequest(intuneClient, request);
+        }
+
+        try {
+            byte[] csr = request.getPkcs10Request().getEncoded();
+            String csrFingerprint = CertificateUtil.getThumbprint(csr);
+            CertificateProtocolInfo protocol = CertificateProtocolInfo.Scep(scepProfile.getUuid());
+            protocol.setManualApprovalRequired(!issuesWithoutApproval());
+            ProtocolChallengeSource source = deliveryChallengeSource(envelopePassword);
+            String ciphertext = source == ProtocolChallengeSource.PROTOCOL_DEFAULT
+                    ? encryptDeliveryChallenge(envelopePassword)
+                    : null;
+            protocol.setRegistrationChallengeRequired(source == ProtocolChallengeSource.CERTIFICATE_REGISTRATION);
+            UUID raProfileUuid = raProfile.getUuid();
+            UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
+            UUID authorityRevision = raProfile.getAuthorityBindingRevision();
+            protocol.setScepRenewalAuthorityRevision(authorityRevision);
+            // The mapping commits with the successor, before Core publishes its action. A competing transaction
+            // cannot store a second successor, and a compliance refusal can still be polled.
+            protocol.setOnStored(successorUuid -> {
+                // Core already holds the RA profile lock. A move away and back can leave the same authority UUID.
+                if (!raProfileRepository.hasAuthorityBinding(raProfileUuid, authorityUuid, authorityRevision)) {
+                    throw new ValidationException("The SCEP renewal authority binding changed during submission.");
+                }
+                RenewalBinding binding = new RenewalBinding(transactionId, successorUuid, scepProfile.getUuid(),
+                        raProfileUuid, authorityUuid, predecessor.getFingerprint(), csrFingerprint);
+                scepRegistrationTrackingWriter.bindRenewal(binding, source, ciphertext);
+            });
+            queueRenewal(request, predecessor, protocol, csr);
+        } catch (Exception e) {
+            ScepTransaction bound = getRenewalTransaction(transactionId, predecessor.getFingerprint());
+            if (bound != null) {
+                // A competing request won the binding, or Core may already have published this successor's action.
+                // Inspect the durable outcome under the same authorization as a repeat or poll.
+                return answerRenewal(request, intuneClient, bound);
+            }
+            logger
+                    .warn("SCEP renewal of certificate {} could not be submitted ({})", predecessor.getUuid(),
+                            e.getClass().getSimpleName());
+            FailInfo failInfo = e instanceof RegistrationChallengeException
+                    ? FailInfo.BAD_MESSAGE_CHECK
+                    : FailInfo.BAD_REQUEST;
+            throw new ScepException("Unable to submit certificate renewal", failInfo);
+        }
+        return answerRenewal(request, intuneClient, getRenewalTransaction(transactionId, predecessor.getFingerprint()));
+    }
+
+    private void queueRenewal(ScepRequest request, Certificate predecessor, CertificateProtocolInfo protocol,
+            byte[] csr) throws NotFoundException, CertificateException, CertificateOperationException,
+            CertificateRequestException, ConnectorException, AttributeException, NoSuchAlgorithmException,
+            InvalidKeySpecException, InvalidKeyException, IOException {
+        boolean sameKey = Arrays
+                .equals(request.getSignerCertificate().getPublicKey().getEncoded(),
+                        CryptographyUtil
+                                .decodePublicKey(request.getPkcs10Request().getSubjectPublicKeyInfo())
+                                .getEncoded());
+        var authorityUuid = raProfile.getAuthorityInstanceReference().getSecuredParentUuid();
+        var profileUuid = raProfile.getSecuredUuid();
+        String predecessorUuid = predecessor.getUuid().toString();
+        String encodedCsr = Base64.getEncoder().encodeToString(csr);
+        String authorizationSecret = request.getChallengePassword();
+        Consumer<UUID> beforeDispatch = protocol.isRegistrationChallengeRequired()
+                ? this::requireRenewalDeliveryAuthorization
+                : null;
+        if (sameKey) {
+            recordAuditOperation(Operation.RENEW);
+            ClientCertificateRenewRequestDto renewal = new ClientCertificateRenewRequestDto();
+            renewal.setRequest(encodedCsr);
+            renewal.setFormat(CertificateRequestFormat.PKCS10);
+            renewal.setAuthorizationSecret(authorizationSecret);
+            clientOperationService
+                    .renewCertificate(authorityUuid, profileUuid, predecessorUuid, renewal, protocol, beforeDispatch);
+        } else {
+            recordAuditOperation(Operation.REKEY);
+            ClientCertificateRekeyRequestDto rekey = new ClientCertificateRekeyRequestDto();
+            rekey.setRequest(encodedCsr);
+            rekey.setFormat(CertificateRequestFormat.PKCS10);
+            rekey.setAuthorizationSecret(authorizationSecret);
+            clientOperationService
+                    .rekeyCertificate(authorityUuid, profileUuid, predecessorUuid, rekey, protocol, beforeDispatch);
+        }
+    }
+
+    private void requireRenewalDeliveryAuthorization(UUID successorUuid) {
+        if (registrationAuthorizationRepository
+                .findByCertificateUuid(successorUuid)
+                .filter(authorization -> authorization.getState() == RegistrationState.ACTIVE)
+                .isEmpty()) {
+            throw new ValidationException("The SCEP renewal has no active registration challenge for delivery.");
+        }
+    }
+
+    private ScepResponse answerRenewal(ScepRequest request, IntuneScepServiceClient intuneClient, ScepTransaction bound)
+            throws ScepException {
+        requireRenewalBinding(request, bound);
+        return answerBoundRenewal(request, intuneClient, bound, null);
+    }
+
+    private ScepResponse answerBoundRenewal(ScepRequest request, IntuneScepServiceClient intuneClient,
+            ScepTransaction bound, String authenticatedPollPassword) throws ScepException {
+        try {
+            ScepResponse response = answerTrackedTransaction(bound);
+            setTrackedResponseChallenge(request, bound, response, authenticatedPollPassword);
+            if (intuneClient != null && response.getPkiStatus() == PkiStatus.SUCCESS) {
+                Certificate issued = bound.getCertificate();
+                sendIntuneSuccessNotification(intuneClient, request,
+                        parseResponseCertificate(issued.getCertificateContent().getContent()),
+                        issued.getCertificateRequest().getContent());
+            }
+            return response;
+        } catch (NotFoundException e) {
+            throw new ScepException("Transaction certificate not found", FailInfo.BAD_REQUEST);
+        }
+    }
+
+    private void requireRenewalBinding(ScepRequest request, ScepTransaction bound) throws ScepException {
+        if (bound == null || !bound.getRenewalRaProfileUuid().equals(raProfile.getUuid())
+                || !bound.getRenewalAuthorityUuid().equals(raProfile.getAuthorityInstanceReferenceUuid())) {
+            throw renewalBindingFailure();
+        }
+        try {
+            // CertPoll carries the transaction ID and the original signer, but no CSR.
+            if (!bound
+                    .getRenewalSignerFingerprint()
+                    .equals(CertificateUtil.getThumbprint(request.getSignerCertificate()))
+                    || (isEnrollment(request) && !bound
+                            .getRenewalRequestFingerprint()
+                            .equals(CertificateUtil.getThumbprint(request.getPkcs10Request().getEncoded())))) {
+                throw renewalBindingFailure();
+            }
+        } catch (IOException | CertificateEncodingException | NoSuchAlgorithmException e) {
+            throw renewalBindingFailure();
+        }
+        verifyRequestSignature(request);
+        if (isEnrollment(request)) {
+            verifyProofOfPossession(request);
+            if (!registrationMode()) {
+                validateChallengePassword(request.getChallengePassword(), true);
+            }
+        }
+    }
+
+    private static ScepException renewalBindingFailure() {
+        return new ScepException("The request does not match the certificate renewal transaction",
+                FailInfo.BAD_MESSAGE_CHECK);
     }
 
     /** An enrolment issues at once when it completes a registration or its profile needs no manual approval. */
@@ -745,8 +1031,8 @@ public class ScepServiceImpl implements ScepExternalService {
         }
     }
 
-    private ScepResponse issueCertificate(ScepRequest scepRequest, IntuneScepServiceClient intuneClient)
-            throws ScepException {
+    private ScepResponse issueCertificate(ScepRequest scepRequest, IntuneScepServiceClient intuneClient,
+            CertificateProtocolInfo protocol, AtomicReference<UUID> storedTransactionUuid) throws ScepException {
         if (scepProfile.isIntuneEnabled()) {
             validateIntuneRequest(intuneClient, scepRequest);
         }
@@ -762,8 +1048,7 @@ public class ScepServiceImpl implements ScepExternalService {
         try {
             response = clientOperationService
                     .issueCertificate(raProfile.getAuthorityInstanceReference().getSecuredParentUuid(),
-                            raProfile.getSecuredUuid(), requestDto,
-                            CertificateProtocolInfo.Scep(scepProfile.getUuid()));
+                            raProfile.getSecuredUuid(), requestDto, protocol);
         } catch (RequestAttributePolicyViolationException | UnsupportedCertificateTypeException e) {
             throw new ScepException(e.getMessage(), e, FailInfo.BAD_REQUEST); // platform-authored, safe
         } catch (CertificateException | NotFoundException | CertificateOperationException e) {
@@ -774,12 +1059,29 @@ public class ScepServiceImpl implements ScepExternalService {
             throw new ScepException("Unable to issue certificate. Error parsing CSR.", e, FailInfo.BAD_REQUEST);
         } catch (InvalidKeyException e) {
             throw new ScepException("Unable to issue certificate. Invalid key", e, FailInfo.BAD_REQUEST);
+        } catch (RuntimeException e) {
+            UUID transactionUuid = storedTransactionUuid == null ? null : storedTransactionUuid.get();
+            if (transactionUuid == null) {
+                throw e;
+            }
+            // The publish may have reached the broker even if Core could not record the failure.
+            try {
+                scepRegistrationTrackingWriter.discardFailedEnrollmentMapping(transactionUuid);
+            } catch (RuntimeException cleanupFailure) {
+                logger
+                        .warn("Unable to discard failed SCEP enrollment mapping {} ({})", transactionUuid,
+                                cleanupFailure.getClass().getSimpleName());
+            }
+            logger
+                    .warn("Unable to queue SCEP enrollment for transactionId={} ({})", scepRequest.getTransactionId(),
+                            e.getClass().getSimpleName());
+            throw new ScepException("Unable to issue certificate", e, FailInfo.BAD_REQUEST);
         }
 
         ScepResponse scepResponse = new ScepResponse();
         if (response.getCertificateData() == null || response.getCertificateData().isEmpty()) {
             // certificate is not yet issued
-            addTransactionEntity(scepRequest.getTransactionId(), response.getUuid());
+            storeUntrackedEnrollment(scepRequest.getTransactionId(), response.getUuid(), protocol);
             scepResponse.setPkiStatus(PkiStatus.PENDING);
             return scepResponse;
         }
@@ -796,7 +1098,7 @@ public class ScepServiceImpl implements ScepExternalService {
             certificateEntity = certificateService.getCertificateEntity(SecuredUUID.fromString(response.getUuid()));
             // Stored before delivery is checked, so a retry with this transaction ID reaches the issued certificate
             // instead of issuing another.
-            addTransactionEntity(scepRequest.getTransactionId(), response.getUuid());
+            storeUntrackedEnrollment(scepRequest.getTransactionId(), response.getUuid(), protocol);
             scepResponse.setCertificateChain(getIssuedCertificateChain(certificateEntity));
         } catch (NotFoundException e) {
             throw new ScepException(
@@ -811,8 +1113,8 @@ public class ScepServiceImpl implements ScepExternalService {
         return scepResponse;
     }
 
-    private ScepResponse generateCsr(ScepRequest scepRequest, IntuneScepServiceClient intuneClient)
-            throws ScepException {
+    private ScepResponse generateCsr(ScepRequest scepRequest, IntuneScepServiceClient intuneClient,
+            CertificateProtocolInfo protocol) throws ScepException {
         if (scepProfile.isIntuneEnabled()) {
             validateIntuneRequest(intuneClient, scepRequest);
         }
@@ -829,8 +1131,7 @@ public class ScepServiceImpl implements ScepExternalService {
         }
         CertificateDetail response;
         try {
-            response = clientOperationService
-                    .submitCertificateRequest(requestDto, CertificateProtocolInfo.Scep(scepProfile.getUuid()));
+            response = clientOperationService.submitCertificateRequest(requestDto, protocol);
         } catch (RequestAttributePolicyViolationException | UnsupportedCertificateTypeException e) {
             throw new ScepException(e.getMessage(), e, FailInfo.BAD_REQUEST); // platform-authored, safe
         } catch (CertificateException | NotFoundException | NoSuchAlgorithmException | AttributeException
@@ -838,7 +1139,7 @@ public class ScepServiceImpl implements ScepExternalService {
             throw new ScepException("Unable to submit certificate request", e, FailInfo.BAD_REQUEST);
         }
 
-        addTransactionEntity(scepRequest.getTransactionId(), response.getUuid());
+        storeUntrackedEnrollment(scepRequest.getTransactionId(), response.getUuid(), protocol);
         scepResponse.setPkiStatus(PkiStatus.PENDING);
 
         return scepResponse;
@@ -859,12 +1160,9 @@ public class ScepServiceImpl implements ScepExternalService {
         };
     }
 
-    private ScepResponse getExistingTransaction(String transactionId) throws ScepException, NotFoundException {
-        ScepTransaction scepTransaction = scepTransactionRepository
-                .findByTransactionIdAndScepProfile(transactionId, scepProfile)
-                .orElse(null);
-        assert scepTransaction != null;
-        Certificate certificate = scepTransaction.getCertificate();
+    private ScepResponse answerTrackedTransaction(ScepTransaction transaction) throws ScepException, NotFoundException {
+        String transactionId = transaction.getTransactionId();
+        Certificate certificate = transaction.getCertificate();
 
         PkiStatus pkiStatus = pkiStatusForCertState(certificate.getState());
         if (pkiStatus == PkiStatus.FAILURE) {
@@ -886,58 +1184,71 @@ public class ScepServiceImpl implements ScepExternalService {
         return scepResponse;
     }
 
-    private void addTransactionEntity(String transactionId, String certificateUuid) {
-        ScepTransaction scepTransaction = new ScepTransaction();
-        scepTransaction.setTransactionId(transactionId);
-        scepTransaction.setCertificateUuid(UUID.fromString(certificateUuid));
-        scepTransaction.setScepProfile(scepProfile);
-        scepTransactionRepository.save(scepTransaction);
+    private void storeUntrackedEnrollment(String transactionId, String certificateUuid,
+            CertificateProtocolInfo protocol) {
+        if (protocol.getOnStored() == null) {
+            ScepTransaction transaction = new ScepTransaction();
+            transaction.setTransactionId(transactionId);
+            transaction.setCertificateUuid(UUID.fromString(certificateUuid));
+            transaction.setScepProfile(scepProfile);
+            scepTransactionRepository.save(transaction);
+        }
     }
 
-    private ScepResponse pollCertificate(ScepRequest scepRequest, IntuneScepServiceClient intuneClient) {
-        ScepResponse scepResponse = new ScepResponse();
-        try {
-            ScepTransaction transaction = getTransaction(scepRequest.getTransactionId());
-            if (transaction == null) {
-                // No tracked transaction — keep the client polling (the originating request
-                // may still be in the queue).
-                scepResponse.setPkiStatus(PkiStatus.PENDING);
-                prepareMessage(scepRequest, scepResponse);
-                return scepResponse;
-            }
-
-            Certificate certificate = transaction.getCertificate();
-            PkiStatus pkiStatus = pkiStatusForCertState(certificate.getState());
-
-            if (pkiStatus == PkiStatus.FAILURE) {
-                String reason = certificate.getState() == CertificateState.REJECTED
-                        ? "Certificate issuance was rejected"
-                        : "Certificate issuance failed";
-                return buildFailedResponse(new ScepException(reason, FailInfo.BAD_REQUEST),
-                        scepRequest.getTransactionId());
-            }
-
-            scepResponse.setPkiStatus(pkiStatus);
-            if (pkiStatus == PkiStatus.SUCCESS) {
-                X509Certificate x509Certificate = CertificateUtil
-                        .parseCertificate(certificate.getCertificateContent().getContent());
-                scepResponse.setCertificateChain(getIssuedCertificateChain(certificate));
-                sendIntuneSuccessNotification(intuneClient, scepRequest, x509Certificate);
-            } else if (pkiStatus == PkiStatus.PENDING) {
-                logger
-                        .debug("SCEP poll on transactionId={} returning PENDING (cert {} state={})",
-                                scepRequest.getTransactionId(), certificate.getUuid(), certificate.getState());
-            }
-            prepareMessage(scepRequest, scepResponse);
-        } catch (Exception e) {
-            logger
-                    .error("SCEP poll failed for transactionId={}: {}", scepRequest.getTransactionId(), e.getMessage(),
-                            e);
-            // Keep the client polling rather than returning a half-initialised (possibly
-            // null-status) response that would fail response generation with an HTTP error.
-            scepResponse.setPkiStatus(PkiStatus.PENDING);
+    private ProtocolChallengeSource deliveryChallengeSource(String envelopePassword) {
+        if (envelopePassword == null) {
+            return null;
         }
-        return scepResponse;
+        return registrationMode()
+                ? ProtocolChallengeSource.CERTIFICATE_REGISTRATION
+                : ProtocolChallengeSource.PROTOCOL_DEFAULT;
+    }
+
+    private static String encryptDeliveryChallenge(String password) {
+        return SecretsUtil.encryptAndEncodeSecretString(password, SecretEncodingVersion.V1);
+    }
+
+    private ScepResponse pollCertificate(ScepRequest request, IntuneScepServiceClient intuneClient)
+            throws ScepException {
+        ScepTransaction transaction;
+        try {
+            transaction = getTransaction(request.getTransactionId());
+        } catch (RuntimeException e) {
+            return retryPoll(request, e);
+        }
+        if (transaction == null) {
+            // The originating request may still be in the queue.
+            return pendingPoll();
+        }
+
+        // A mapping may have appeared after the initial lookup in resolveResponse.
+        requireLegacyBinding(request, transaction);
+        ScepResponse response;
+        X509Certificate issued;
+        try {
+            response = answerTrackedTransaction(transaction);
+            issued = response.getPkiStatus() == PkiStatus.SUCCESS
+                    ? parseResponseCertificate(transaction.getCertificate().getCertificateContent().getContent())
+                    : null;
+        } catch (Exception e) {
+            return retryPoll(request, e);
+        }
+        setTrackedResponseChallenge(request, transaction, response, null);
+        if (issued != null) {
+            sendIntuneSuccessNotification(intuneClient, request, issued);
+        }
+        return response;
+    }
+
+    private ScepResponse retryPoll(ScepRequest request, Exception e) {
+        logger.error("SCEP poll failed for transactionId={}: {}", request.getTransactionId(), e.getMessage(), e);
+        return pendingPoll();
+    }
+
+    private static ScepResponse pendingPoll() {
+        ScepResponse response = new ScepResponse();
+        response.setPkiStatus(PkiStatus.PENDING);
+        return response;
     }
 
     private List<X509Certificate> loadCertificateChain(Certificate certificate, boolean includeLeaf)
@@ -1000,17 +1311,22 @@ public class ScepServiceImpl implements ScepExternalService {
      * envelope password is available, the issued certificate could never be delivered — reject the request before
      * issuing rather than committing an unretrievable certificate.
      */
-    void verifyResponseEnvelopable(ScepRequest scepRequest) throws ScepException {
+    String verifyResponseEnvelopable(ScepRequest scepRequest) throws ScepException {
         X509Certificate signerCertificate = scepRequest.getSignerCertificate();
-        if (signerCertificate == null) {
-            return;
+        if (signerCertificate == null || supportsKeyTransport(signerCertificate)) {
+            return null;
         }
-        boolean keyTransportCapable = "RSA".equalsIgnoreCase(signerCertificate.getPublicKey().getAlgorithm());
-        if (!keyTransportCapable && resolveEnvelopePassword(scepRequest) == null) {
+        String envelopePassword = resolveEnvelopePassword(scepRequest);
+        if (envelopePassword == null) {
             throw new ScepException(
                     "A challenge password must be configured on the SCEP profile, or the enrolment must complete a certificate registration, to issue certificates to non-RSA client keys",
                     FailInfo.BAD_ALG);
         }
+        return envelopePassword;
+    }
+
+    private static boolean supportsKeyTransport(X509Certificate certificate) {
+        return "RSA".equalsIgnoreCase(certificate.getPublicKey().getAlgorithm());
     }
 
     private byte[] resolveRecipientKeyInfo(ScepRequest scepRequest) {
@@ -1041,51 +1357,101 @@ public class ScepServiceImpl implements ScepExternalService {
         scepResponse.setDigestAlgorithmOid(scepRequest.getDigestAlgorithmOid());
         scepResponse.setSenderNonce(RandomUtil.generateRandomNonceBase64(16));
         scepResponse.setContentEncryptionAlgorithm(scepRequest.getContentEncryptionAlgorithm());
-        // Enveloping a SUCCESS response to a recipient key that cannot do key transport (e.g. EC)
-        // requires a password recipient (RFC 8894 §3.2.2).
-        scepResponse.setChallengePassword(resolveEnvelopePassword(scepRequest));
     }
 
-    /**
-     * The RFC 8894 password-recipient secret for enveloping a response to a non-key-transport client key. In the
-     * profile-password regime it is the shared challenge password. In registration mode it is the per-registration
-     * challenge: the one presented in the enrolment CSR, or — on a poll, where no CSR rides the request — the one
-     * recovered from the durable authorization behind the poll's transaction. {@code null} when no password is
-     * available (the enveloper then raises its delivery error).
-     */
-    private String resolveEnvelopePassword(ScepRequest scepRequest) {
-        if (!registrationMode()) {
-            String profilePassword = scepProfile.getChallengePassword();
-            return profilePassword == null || profilePassword.isEmpty() ? null : profilePassword;
+    private String resolveEnvelopePassword(ScepRequest request) {
+        String password = registrationMode() ? request.getChallengePassword() : currentProfileChallengePassword();
+        return password == null || password.isEmpty() ? null : password;
+    }
+
+    private String currentProfileChallengePassword() {
+        return pkiOperationProfilePassword == null ? scepProfile.getChallengePassword() : pkiOperationProfilePassword;
+    }
+
+    private void setTrackedResponseChallenge(ScepRequest request, ScepTransaction transaction, ScepResponse response,
+            String authenticatedPollPassword) throws ScepException {
+        if (response.getPkiStatus() == PkiStatus.SUCCESS && !supportsKeyTransport(request.getSignerCertificate())) {
+            response
+                    .setChallengePassword(authenticatedPollPassword == null
+                            ? trackedEnvelopePassword(request, transaction)
+                            : authenticatedPollPassword);
         }
-        if (scepRequest == null) {
-            return null;
+    }
+
+    private String trackedEnvelopePassword(ScepRequest request, ScepTransaction transaction) throws ScepException {
+        ProtocolChallengeSource source = transaction.getDeliveryChallengeSource();
+        if (source == ProtocolChallengeSource.PROTOCOL_DEFAULT) {
+            String ciphertext = transaction.getDeliveryChallengeCiphertext();
+            return readDeliveryChallenge(transaction,
+                    () -> ciphertext == null
+                            ? null
+                            : SecretsUtil.decodeAndDecryptSecretString(ciphertext, SecretEncodingVersion.V1));
         }
-        if (scepRequest.getPkcs10Request() != null) {
-            String presented = scepRequest.getChallengePassword();
-            if (presented != null && !presented.isEmpty()) {
-                return presented;
+
+        var authorization = registrationAuthorizationRepository.findByCertificateUuid(transaction.getCertificateUuid());
+        if (source == null) {
+            if (authorization.isEmpty()) {
+                return registrationMode() ? null : resolveEnvelopePassword(request);
+            }
+            // Historical registration enrolments did not bind the transaction to an original CMS signer.
+            // Renewal mappings have already checked the signer, route and signature.
+            if (!Boolean.TRUE.equals(transaction.getRenewal())) {
+                verifyRequestSignature(request);
             }
         }
-        return resolvePollEnvelopePassword(scepRequest);
+        return readDeliveryChallenge(transaction,
+                () -> authorization.map(registrationChallengeStore::resolvePlaintext).orElse(null));
     }
 
-    private String resolvePollEnvelopePassword(ScepRequest scepRequest) {
-        ScepTransaction transaction = getTransaction(scepRequest.getTransactionId());
-        if (transaction == null) {
-            return null;
+    private static String readDeliveryChallenge(ScepTransaction transaction, Supplier<String> readPassword)
+            throws ScepException {
+        String password;
+        try {
+            password = readPassword.get();
+        } catch (RuntimeException e) {
+            logger
+                    .warn("Cannot read the SCEP delivery challenge for transactionId={} ({})",
+                            transaction.getTransactionId(), e.getClass().getSimpleName());
+            throw deliveryChallengeFailure();
         }
-        return registrationAuthorizationRepository
-                .findByCertificateUuid(transaction.getCertificateUuid())
-                .map(registrationChallengeStore::resolvePlaintext)
-                .orElse(null);
+        if (password == null || password.isEmpty()) {
+            logger.warn("No SCEP delivery challenge for transactionId={}", transaction.getTransactionId());
+            throw deliveryChallengeFailure();
+        }
+        return password;
+    }
+
+    private static ScepException deliveryChallengeFailure() {
+        return new ScepException("Unable to resolve the SCEP delivery challenge", FailInfo.BAD_REQUEST);
     }
 
     private ScepTransaction getTransaction(String transactionId) {
-        // Transaction ids are client-chosen and can collide across SCEP profiles, so the fetch is scoped to the
-        // current profile — matching the exists-check in resolveResponse, so a poll never resolves another
-        // profile's transaction (and, in registration mode, never recovers another registration's challenge).
-        return scepTransactionRepository.findByTransactionIdAndScepProfile(transactionId, scepProfile).orElse(null);
+        return scepTransactionRepository
+                .findByTransactionIdAndScepProfileAndRenewalIsNull(transactionId, scepProfile)
+                .orElse(null);
+    }
+
+    private ScepTransaction getRenewalTransaction(String transactionId, String signerFingerprint) {
+        return scepTransactionRepository
+                .findByTransactionIdAndScepProfileAndRenewalSignerFingerprintAndRenewalIsTrue(transactionId,
+                        scepProfile, signerFingerprint)
+                .orElse(null);
+    }
+
+    private static String requestSignerFingerprint(ScepRequest request) throws ScepException {
+        try {
+            return CertificateUtil.getThumbprint(request.getSignerCertificate());
+        } catch (CertificateEncodingException | NoSuchAlgorithmException e) {
+            throw new ScepException("Unable to identify the SCEP request signer", FailInfo.BAD_MESSAGE_CHECK);
+        }
+    }
+
+    private static String requestSignerKeyFingerprint(ScepRequest request) throws ScepException {
+        try {
+            return CertificateUtil.getThumbprint(request.getSignerCertificate().getPublicKey().getEncoded());
+        } catch (NoSuchAlgorithmException e) {
+            throw new ScepException("Unable to identify the SCEP request signer", FailInfo.BAD_MESSAGE_CHECK);
+        }
     }
 
     /**
@@ -1093,8 +1459,8 @@ public class ScepServiceImpl implements ScepExternalService {
      * to the registration and its challenge verifies. The challenge goes through the gate, so a wrong one is counted
      * towards the lockout as at the completion.
      */
-    private boolean isVerifiedRetry(ScepRequest scepRequest, Certificate registration) {
-        if (!isTransactionOf(scepRequest.getTransactionId(), registration)) {
+    private boolean isVerifiedRetry(ScepRequest scepRequest, Certificate registration, ScepTransaction transaction) {
+        if (!registration.getUuid().equals(transaction.getCertificateUuid())) {
             logger
                     .info("SCEP registration enrolment rejected: transaction {} belongs to another certificate than registration {}",
                             scepRequest.getTransactionId(), registration.getUuid());
@@ -1107,11 +1473,6 @@ public class ScepServiceImpl implements ScepExternalService {
             logger.info("SCEP registration retry rejected: {}", e.getMessage());
             return false;
         }
-    }
-
-    private boolean isTransactionOf(String transactionId, Certificate registration) {
-        ScepTransaction transaction = getTransaction(transactionId);
-        return transaction != null && registration.getUuid().equals(transaction.getCertificateUuid());
     }
 
     /** The single wire message for every registration-mode rejection, so a prober cannot enumerate registrations. */
@@ -1195,8 +1556,8 @@ public class ScepServiceImpl implements ScepExternalService {
      * completion. Registration completion is always asynchronous: the client receives PENDING and polls the
      * transaction.
      */
-    private ScepResponse completeRegistration(ScepRequest scepRequest, Certificate matchedRegistration)
-            throws ScepException {
+    private ScepResponse completeRegistration(ScepRequest scepRequest, Certificate matchedRegistration,
+            String signerKeyFingerprint) throws ScepException {
         ClientCertificateIssueRequestDto requestDto = new ClientCertificateIssueRequestDto();
         try {
             requestDto.setRequest(Base64.getEncoder().encodeToString(scepRequest.getPkcs10Request().getEncoded()));
@@ -1213,8 +1574,8 @@ public class ScepServiceImpl implements ScepExternalService {
         // while the client's transactionId resolves to nothing. Nothing throws after the enqueue, so any failure
         // below means no ISSUE was published; discard the staged mapping on every failure path.
         scepRegistrationTrackingWriter
-                .recordPollMapping(scepRequest.getTransactionId(), matchedRegistration.getUuid(),
-                        scepProfile.getUuid());
+                .recordPollMapping(scepRequest.getTransactionId(), matchedRegistration.getUuid(), scepProfile.getUuid(),
+                        signerKeyFingerprint);
         try {
             clientOperationExternalService
                     .issueExistingCertificate(raProfile.getAuthorityInstanceReference().getSecuredParentUuid(),
@@ -1280,7 +1641,7 @@ public class ScepServiceImpl implements ScepExternalService {
      */
     // package-private for unit tests
     void validateChallengePassword(String requestChallengePassword, boolean authenticatedRenewal) throws ScepException {
-        String profileChallengePassword = scepProfile.getChallengePassword();
+        String profileChallengePassword = currentProfileChallengePassword();
         if (profileChallengePassword == null || profileChallengePassword.isEmpty()) {
             return;
         }
@@ -1325,61 +1686,72 @@ public class ScepServiceImpl implements ScepExternalService {
         }
     }
 
-    /**
-     * Classifies the request as a renewal and validates it when it is one. The classification follows the signer
-     * certificate rather than the message type: per draft-nourse-scep-23 §3.1.1.2 — the version implemented by common
-     * clients such as sscep and jscep — a renewal is a PKCS_REQ signed with the key of the certificate being replaced.
-     *
-     * <p>
-     * The waiver is deliberately narrower than the renewal itself: it additionally requires the renewed certificate to
-     * be associated with this profile's RA profile and the request to ask for no name the renewed certificate does not
-     * already carry. An RA-profile association can also be set by an operator on a certificate the platform never
-     * issued, so the waiver trusts that association — narrowing it to proven issuance provenance is tracked separately.
-     * </p>
-     *
-     * @return {@code true} when the request proved possession of a certificate of this RA profile and may therefore
-     * enroll without the profile's challenge password
-     * @throws ScepException when the request is a renewal that must be rejected (unverifiable signature, archived,
-     * pending, revoked or otherwise unusable certificate, subject DN mismatch, outside the renewal timeframe)
-     */
+    /** Authenticates the predecessor named by the signer of a standard or legacy renewal request. */
     // package-private for unit tests
-    boolean authenticateRenewal(ScepRequest scepRequest) throws ScepException {
+    Certificate authenticateRenewal(ScepRequest scepRequest) throws ScepException {
         Certificate renewedCertificate = resolveRenewedCertificate(scepRequest);
         if (renewedCertificate == null) {
-            // No known certificate behind the signer: an initial enrollment, not a renewal.
-            return false;
+            return unverifiedRenewal(scepRequest);
         }
         recordAuditOperation(enrollmentOperation(false));
+        // Verify possession before exposing the certificate's state or other inventory details.
+        verifyRequestSignature(scepRequest);
         validateRenewal(scepRequest, renewedCertificate);
-        // Waive the challenge password only for a certificate of this profile's RA profile: holding some
-        // other RA profile's certificate does not entitle a client to enroll here.
-        if (renewedCertificate.getRaProfileUuid() == null
-                || !renewedCertificate.getRaProfileUuid().equals(raProfile.getUuid())) {
-            logger.debug("Challenge password not waived: the signer certificate belongs to another RA profile");
-            return false;
-        }
-        // ... nor when the platform could not establish that the certificate is still valid.
         if (INCONCLUSIVE_VALIDATION_STATUSES.contains(renewedCertificate.getValidationStatus())) {
             logger
-                    .debug("Challenge password not waived: validation of certificate {} is inconclusive (status={})",
+                    .debug("Renewal authentication refused: validation of certificate {} is inconclusive (status={})",
                             renewedCertificate.getUuid(), renewedCertificate.getValidationStatus());
-            return false;
+            return unverifiedRenewal(scepRequest);
         }
-        // ... and only when the request asks for no identity the renewed certificate does not already hold,
-        // so a waived renewal cannot obtain a certificate for a name it was never issued.
         if (!requestedNamesAreAlreadyHeld(scepRequest)) {
-            logger
-                    .debug("Challenge password not waived: the request asks for subject alternative names the "
-                            + "renewed certificate does not carry");
-            return false;
+            logger.debug("Renewal authentication refused: the request asks for unissued subject alternative names");
+            return unverifiedRenewal(scepRequest);
         }
-        return true;
+        if (!wasIssuedForRoute(renewedCertificate)) {
+            logger
+                    .debug("Renewal authentication refused: no matching issuance provenance for certificate {}",
+                            renewedCertificate.getUuid());
+            return unverifiedRenewal(scepRequest);
+        }
+        return renewedCertificate;
+    }
+
+    private boolean wasIssuedForRoute(Certificate certificate) {
+        UUID authorityUuid = raProfile.getAuthorityInstanceReferenceUuid();
+        return raProfile.getUuid().equals(certificate.getRaProfileUuid()) && authorityUuid != null
+                && hasAuthorityProvenance(certificate, authorityUuid)
+                && certificateEventHistoryService.hasCompletedIssuance(certificate.getUuid(), raProfile.getName());
+    }
+
+    private boolean hasAuthorityProvenance(Certificate certificate, UUID authorityUuid) {
+        var association = certificate.getProtocolAssociation();
+        if (association != null && association.hasScepRenewalRoute()) {
+            return raProfile.getUuid().equals(association.getScepRenewalRaProfileUuid())
+                    && authorityUuid.equals(association.getScepRenewalAuthorityUuid())
+                    && Objects
+                            .equals(raProfile.getAuthorityBindingRevision(),
+                                    association.getScepRenewalAuthorityRevision());
+        }
+        // Older issuance history names the RA profile. The binding must predate the inventory record.
+        return raProfileRepository
+                .wasAuthorityBoundBeforeCertificate(raProfile.getUuid(), authorityUuid, certificate.getUuid());
+    }
+
+    private Certificate unverifiedRenewal(ScepRequest request) throws ScepException {
+        if (MessageType.RENEWAL_REQ.equals(request.getMessageType())) {
+            if (registrationMode()) {
+                throw new ScepException(REGISTRATION_REJECTION, FailInfo.BAD_MESSAGE_CHECK);
+            }
+            throw new ScepException("Certificate renewal could not be authenticated", FailInfo.BAD_REQUEST);
+        }
+        return null;
     }
 
     /**
      * Whether every subject alternative name the request asks for is already present in the certificate being renewed —
-     * which is the request's signer certificate, so no second parse of the inventory content is needed. Names that
-     * cannot be read withhold the waiver rather than guess.
+     * which is the request's signer certificate, so no second parse of the inventory content is needed. DNS names
+     * compare case-insensitively using ASCII case folding. Other name types use DER equality because their string
+     * renderings can differ (for example, IP address text and hex octets). Unreadable names withhold the waiver.
      */
     private boolean requestedNamesAreAlreadyHeld(ScepRequest scepRequest) {
         try {
@@ -1391,12 +1763,7 @@ public class ScepServiceImpl implements ScepExternalService {
         }
     }
 
-    /**
-     * The names carried by the certificate being renewed, as DER structures. The comparison is deliberately made on the
-     * encoded form rather than on the platform's string rendering of it: the renderings disagree for an iPAddress —
-     * decoded text on the certificate side, a hex octet string on the request side — which would withhold the waiver
-     * from a device renewing on an address it already holds.
-     */
+    /** The names carried by the certificate being renewed, represented for the renewal comparison. */
     private static Set<GeneralName> subjectAlternativeNames(X509Certificate certificate) {
         byte[] extension = certificate.getExtensionValue(Extension.subjectAlternativeName.getId());
         if (extension == null) {
@@ -1405,7 +1772,7 @@ public class ScepServiceImpl implements ScepExternalService {
         return namesOf(GeneralNames.getInstance(ASN1OctetString.getInstance(extension).getOctets()));
     }
 
-    /** The names the request asks for, read from its extensionRequest attribute as DER structures. */
+    /** The names the request asks for, read from its extensionRequest attribute. */
     private static Set<GeneralName> subjectAlternativeNames(JcaPKCS10CertificationRequest pkcs10Request) {
         for (Attribute attribute : pkcs10Request.getAttributes(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest)) {
             if (attribute.getAttrValues().size() == 0) {
@@ -1422,7 +1789,16 @@ public class ScepServiceImpl implements ScepExternalService {
     }
 
     private static Set<GeneralName> namesOf(GeneralNames names) {
-        return new HashSet<>(Arrays.asList(names.getNames()));
+        Set<GeneralName> comparisonNames = new HashSet<>();
+        for (GeneralName name : names.getNames()) {
+            if (name.getTagNo() == GeneralName.dNSName) {
+                String dnsName = ASN1IA5String.getInstance(name.getName()).getString();
+                comparisonNames.add(new GeneralName(GeneralName.dNSName, Strings.toLowerCase(dnsName)));
+            } else {
+                comparisonNames.add(name);
+            }
+        }
+        return comparisonNames;
     }
 
     /**
@@ -1445,10 +1821,7 @@ public class ScepServiceImpl implements ScepExternalService {
         }
     }
 
-    private void validateRenewal(ScepRequest scepRequest, Certificate renewedCertificate) throws ScepException {
-        // Verify possession of the existing certificate's key first: the checks below report the state of
-        // that certificate, which an unauthenticated client must not be able to probe by replaying a
-        // certificate it does not own.
+    private void verifyRequestSignature(ScepRequest scepRequest) throws ScepException {
         try {
             if (!scepRequest.verifySignature(scepRequest.getSignerCertificate().getPublicKey())) {
                 throw new ScepException("SCEP Request signature verification failed", FailInfo.BAD_MESSAGE_CHECK);
@@ -1457,6 +1830,9 @@ public class ScepServiceImpl implements ScepExternalService {
             logger.debug("Failed to verify the signature of the SCEP request", e);
             throw new ScepException("Failed to verify the SCEP request signature", FailInfo.BAD_MESSAGE_CHECK);
         }
+    }
+
+    private void validateRenewal(ScepRequest scepRequest, Certificate renewedCertificate) throws ScepException {
         if (renewedCertificate.isArchived()) {
             throw new ScepException("Certificate with UUID %s is archived. Cannot be renewed by SCEP."
                     .formatted(renewedCertificate.getUuid()), FailInfo.BAD_REQUEST);
@@ -1491,8 +1867,6 @@ public class ScepServiceImpl implements ScepExternalService {
             throw new ScepException("Subject DN for the renewal request does not match the original certificate",
                     FailInfo.BAD_REQUEST);
         }
-        // No need to verify the same key pair used in request since it is already handled by the rekey method in client
-        // operations
         checkRenewalTimeframe(renewedCertificate);
     }
 
@@ -1561,6 +1935,11 @@ public class ScepServiceImpl implements ScepExternalService {
 
     private void sendIntuneSuccessNotification(IntuneScepServiceClient client, ScepRequest request,
             X509Certificate certificate) {
+        sendIntuneSuccessNotification(client, request, certificate, null);
+    }
+
+    private void sendIntuneSuccessNotification(IntuneScepServiceClient client, ScepRequest request,
+            X509Certificate certificate, String storedRequest) {
         String pattern = "yyyy-MM-dd'T'HH:mm:ss.SSSXXX";
         SimpleDateFormat simpleDateFormat = new SimpleDateFormat(pattern);
         String expiryDate = simpleDateFormat.format(certificate.getNotAfter());
@@ -1569,10 +1948,12 @@ public class ScepServiceImpl implements ScepExternalService {
 
         try {
             String sha1Thumbprint = CertificateUtil.getSha1Thumbprint(certificate.getEncoded());
+            String requestContent = storedRequest != null
+                    ? storedRequest
+                    : CertificateRequestUtils.byteArrayCsrToString(request.getPkcs10Request().getEncoded());
             client
-                    .SendSuccessNotification(request.getTransactionId(),
-                            CertificateRequestUtils.byteArrayCsrToString(request.getPkcs10Request().getEncoded()),
-                            sha1Thumbprint, serialNumber, expiryDate, issuingAuthority, "", "");
+                    .SendSuccessNotification(request.getTransactionId(), requestContent, sha1Thumbprint, serialNumber,
+                            expiryDate, issuingAuthority, "", "");
         } catch (Exception e) {
             logger.error("Unable to update Intune with success notification: {}", e.getMessage());
         }

@@ -89,6 +89,13 @@ public class RegistrationChallengeGate {
                 authorization -> registrationChallengeStore.verify(authorization, presentedSecret));
     }
 
+    /** Verifies the challenge and requires the certificate to have an active authorization. */
+    public void require(UUID certificateUuid, @Sensitive String presentedSecret, CertificateEvent operationEvent) {
+        if (!verify(certificateUuid, presentedSecret, operationEvent)) {
+            throw new RegistrationChallengeException(REQUIRED_CHALLENGE);
+        }
+    }
+
     /**
      * Whether an operation on the certificate has to present its registration challenge, read without a lock and
      * without recording anything. Such an operation without a secret is denied by {@link #verify}.
