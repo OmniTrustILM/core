@@ -62,6 +62,8 @@ import com.otilm.api.model.core.certificate.group.GroupDto;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.FunctionGroupCode;
+import com.otilm.api.model.core.cryptography.key.KeyEvent;
+import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.api.model.core.enums.CertificateProtocol;
@@ -102,6 +104,7 @@ import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.Connector2FunctionGroup;
 import com.otilm.core.dao.entity.Crl;
 import com.otilm.core.dao.entity.CryptographicKey;
+import com.otilm.core.dao.entity.CryptographicKeyEventHistory;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.EntityInstanceReference;
 import com.otilm.core.dao.entity.FunctionGroup;
@@ -134,6 +137,7 @@ import com.otilm.core.dao.repository.ComplianceProfileRepository;
 import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CrlRepository;
+import com.otilm.core.dao.repository.CryptographicKeyEventHistoryRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.EntityInstanceReferenceRepository;
@@ -198,6 +202,7 @@ import java.security.GeneralSecurityException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
@@ -231,6 +236,7 @@ import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.OperatorCreationException;
@@ -377,6 +383,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private CryptographicKeyItemRepository cryptographicKeyItemRepository;
+
+    @Autowired
+    private CryptographicKeyEventHistoryRepository keyEventHistoryRepository;
 
     @Autowired
     private TokenProfileRepository tokenProfileRepository;
@@ -4658,6 +4667,103 @@ class CertificateServiceITest extends BaseSpringBootTest {
             assertThat(stored.getCertificateRequestFormat()).isEqualTo(CertificateRequestFormat.PKCS10);
             registered = certificateRepository.findByUuid(registered.getUuid()).orElseThrow();
             assertThat(registered.getCommonName()).isEqualTo("placeholder-cn");
+        }
+    }
+
+    // ── RegisteredKeyHistory ─────────────────────────────────────────────────
+    @Nested
+    class RegisteredKeyHistory {
+
+        @Test
+        void namesTheCertificateOnBothKeys_whenAHybridCertificateIsCreated() throws Exception {
+            // given
+            var hybridWithCommonNameSubject = Base64
+                    .getEncoder()
+                    .encodeToString(CertificateTestUtil.createHybridCertificate().getEncoded());
+
+            // when
+            Certificate created = certificateService
+                    .createCertificate(hybridWithCommonNameSubject, CertificateType.X509);
+
+            // then
+            assertCreatedFrom(created.getKeyUuid(), "Key Registered from Certificate subject");
+            assertCreatedFrom(created.getAltKeyUuid(), "Key Registered from Certificate subject");
+        }
+
+        @Test
+        void namesTheRequestOnBothKeys_whenAHybridRequestIsAttached() throws Exception {
+            // given
+            Certificate registered = certificateRepository
+                    .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
+            var issueRequest = new ClientCertificateIssueRequestDto();
+            issueRequest.setRequest(hybridRequest("CN=requested"));
+            issueRequest.setFormat(CertificateRequestFormat.PKCS10);
+
+            // when
+            UUID requestUuid = certificateService.addCertificateRequestToExisting(registered.getUuid(), issueRequest);
+
+            // then
+            X509CertificateRequestEntity stored = (X509CertificateRequestEntity) certificateRequestRepository
+                    .findByUuid(requestUuid)
+                    .orElseThrow();
+            assertCreatedFrom(stored.getKeyUuid(), "Key Registered from Certificate Request requested");
+            assertCreatedFrom(stored.getAltKeyUuid(), "Key Registered from Certificate Request requested");
+        }
+
+        @Test
+        void keepsTheHistoryUnchanged_whenAnotherCertificateCarriesTheSameKey() throws Exception {
+            // given
+            KeyPair sharedKey = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+            Certificate first = certificateService.createCertificate(certificateFor(sharedKey), CertificateType.X509);
+            var historyMessages = historyMessagesOf(first.getKeyUuid());
+
+            // when
+            Certificate second = certificateService.createCertificate(certificateFor(sharedKey), CertificateType.X509);
+
+            // then
+            assertThat(second.getUuid()).isNotEqualTo(first.getUuid());
+            assertThat(second.getKeyUuid()).isEqualTo(first.getKeyUuid());
+            assertThat(historyMessages).hasSize(1);
+            assertThat(historyMessagesOf(second.getKeyUuid())).isEqualTo(historyMessages);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────────
+
+        private void assertCreatedFrom(UUID keyUuid, String expectedMessage) {
+            assertThat(historyOf(keyUuid))
+                    .extracting(CryptographicKeyEventHistory::getEvent, CryptographicKeyEventHistory::getStatus,
+                            CryptographicKeyEventHistory::getMessage)
+                    .containsExactly(tuple(KeyEvent.CREATE, KeyEventStatus.SUCCESS, expectedMessage));
+        }
+
+        private List<String> historyMessagesOf(UUID keyUuid) {
+            return historyOf(keyUuid).stream().map(CryptographicKeyEventHistory::getMessage).toList();
+        }
+
+        private List<CryptographicKeyEventHistory> historyOf(UUID keyUuid) {
+            CryptographicKeyItem item = cryptographicKeyItemRepository.findByKeyUuidIn(List.of(keyUuid)).getFirst();
+            return keyEventHistoryRepository.findByKeyOrderByCreatedDesc(item);
+        }
+
+        private static String certificateFor(KeyPair keyPair) throws Exception {
+            return Base64
+                    .getEncoder()
+                    .encodeToString(CertificateTestUtil.generateRandomX509Certificate(keyPair).getEncoded());
+        }
+
+        private static String hybridRequest(String subjectDn) throws Exception {
+            var provider = new BouncyCastleProvider();
+            KeyPair keyPair = PkiFixtures.keyPair();
+            var generator = KeyPairGenerator.getInstance("ML-DSA", provider);
+            generator.initialize(MLDSAParameterSpec.ml_dsa_44);
+            KeyPair alternativeKeyPair = generator.generateKeyPair();
+            var request = new JcaPKCS10CertificationRequestBuilder(new X500Name(subjectDn), keyPair.getPublic())
+                    .build(new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate()),
+                            SubjectPublicKeyInfo.getInstance(alternativeKeyPair.getPublic().getEncoded()),
+                            new JcaContentSignerBuilder("ML-DSA")
+                                    .setProvider(provider)
+                                    .build(alternativeKeyPair.getPrivate()));
+            return Base64.getEncoder().encodeToString(request.getEncoded());
         }
     }
 

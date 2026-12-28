@@ -5,6 +5,7 @@ import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.DiscoveryItem;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.DiscoveryItemRepository;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.writer.CertificateKeyWriter;
 import com.otilm.core.service.writer.Writer;
@@ -45,16 +46,17 @@ public class DiscoveredKeyWriter {
      * certificate public-key insert, and stamps the item with that record. The claim comes first so a tick that lost
      * the row to another one, or to the run's ending, touches nothing.
      *
+     * @param discoveryName name of the run that found the key, for the history of a new record
      * @return the key item the public key is filed as, or empty when the item was no longer pending
      */
-    public Optional<UUID> importKey(DiscoveryItem item, PublicKey publicKey, String fingerprint) {
+    public Optional<UUID> importKey(DiscoveryItem item, PublicKey publicKey, String fingerprint, String discoveryName) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         if (itemRepository.claimPending(item.getUuid(), now) == 0) {
             return Optional.empty();
         }
         CryptographicKeyItem keyItem = keyItemRepository
                 .findByFingerprint(fingerprint)
-                .orElseGet(() -> fileNewKey(item, publicKey, fingerprint));
+                .orElseGet(() -> fileNewKey(item, publicKey, fingerprint, discoveryName));
         itemRepository.markImported(item.getUuid(), keyItem.getKeyUuid(), now);
         return Optional.of(keyItem.getUuid());
     }
@@ -63,10 +65,11 @@ public class DiscoveredKeyWriter {
      * Writes the record and points the certificates carrying this key at it, as a token's newly created public key
      * does. A certificate can hold the key's fingerprint and no key record: deleting a key leaves it that way.
      */
-    private CryptographicKeyItem fileNewKey(DiscoveryItem item, PublicKey publicKey, String fingerprint) {
+    private CryptographicKeyItem fileNewKey(DiscoveryItem item, PublicKey publicKey, String fingerprint,
+            String discoveryName) {
         UUID keyUuid = publicKeyWriter
                 .uploadCertificatePublicKey(nameFor(item, fingerprint), publicKey, KeySizeUtil.getKeyLength(publicKey),
-                        fingerprint);
+                        fingerprint, KeyRegistrationSource.discovery(discoveryName));
         certificateService.updateCertificateKeys(keyUuid, fingerprint);
         return keyItemRepository
                 .findByFingerprint(fingerprint)

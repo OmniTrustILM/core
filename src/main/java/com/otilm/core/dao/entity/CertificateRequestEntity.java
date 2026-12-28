@@ -136,4 +136,9 @@ public abstract class CertificateRequestEntity extends UniquelyIdentifiedAndAudi
     public final int hashCode() {
         return CertificateRequestEntity.class.hashCode();
     }
+
+    /** What a key registered from the request is named after: its common name, or its fingerprint without one. */
+    public String nameLabel() {
+        return Objects.requireNonNullElse(commonName, fingerprint);
+    }
 }

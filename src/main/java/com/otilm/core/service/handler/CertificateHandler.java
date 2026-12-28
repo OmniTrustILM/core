@@ -24,6 +24,7 @@ import com.otilm.core.events.transaction.CertificateValidationEvent;
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.messaging.jms.producers.ValidationProducer;
 import com.otilm.core.messaging.model.ValidationMessage;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.ComplianceInternalService;
@@ -42,7 +43,6 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -335,10 +335,11 @@ public class CertificateHandler {
 
         UUID keyUuid = cryptographicKeyService.findKeyByFingerprint(fingerprint);
         if (keyUuid == null) {
-            String keyName = namePrefix
-                    + Objects.requireNonNullElse(firstCertificate.getCommonName(), firstCertificate.getSerialNumber());
+            String certificateName = firstCertificate.nameLabel();
             keyUuid = cryptographicKeyService
-                    .uploadCertificatePublicKey(keyName, publicKey, KeySizeUtil.getKeyLength(publicKey), fingerprint);
+                    .uploadCertificatePublicKey(namePrefix + certificateName, publicKey,
+                            KeySizeUtil.getKeyLength(publicKey), fingerprint,
+                            KeyRegistrationSource.certificate(certificateName));
         }
         return keyUuid;
     }

@@ -15,11 +15,14 @@ import com.otilm.api.model.connector.discovery.v2.DiscoveredKeyDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
+import com.otilm.api.model.core.cryptography.key.KeyEvent;
+import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
+import com.otilm.core.dao.entity.CryptographicKeyEventHistory;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.Discovery;
 import com.otilm.core.dao.entity.DiscoveryItem;
@@ -28,12 +31,14 @@ import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
+import com.otilm.core.dao.repository.CryptographicKeyEventHistoryRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.DiscoveryItemRepository;
 import com.otilm.core.dao.repository.DiscoveryRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.handler.discovery.DiscoveredKeyIdentity;
@@ -71,6 +76,7 @@ import static com.otilm.core.util.builders.DiscoveredKeyDtoBuilder.aPublicKey;
 import static com.otilm.core.util.builders.DiscoveredKeyDtoBuilder.aSecretKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * What a staged key item becomes. The pipeline's job is one key record per key, whichever run or connector reported it,
@@ -101,6 +107,8 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
     private CertificateKeyWriter certificateKeyWriter;
     @Autowired
     private CryptographicKeyItemRepository keyItemRepository;
+    @Autowired
+    private CryptographicKeyEventHistoryRepository keyEventHistoryRepository;
     @Autowired
     private AuthorizationEnforcer authorizationEnforcer;
     @Autowired
@@ -144,6 +152,43 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
         assertThat(keyRepository.findByUuid(imported.getInventoryUuid()).orElseThrow().getTokenInstanceReferenceUuid())
                 .as("a discovered key belongs to no token instance")
                 .isNull();
+    }
+
+    @Test
+    void recordsTheCreationNamingTheDiscovery_whenAStagedKeyBecomesANewRecord() {
+        // given
+        Discovery run = processingRun();
+        stageKey(run, "ssh://host-a:22", SPKI_BASE64, "connector-a");
+
+        // when
+        handler.importBatch(run, pendingKeys(run));
+
+        // then
+        UUID keyUuid = itemOf(run, "ssh://host-a:22").getInventoryUuid();
+        assertThat(historyOf(keyUuid))
+                .extracting(CryptographicKeyEventHistory::getEvent, CryptographicKeyEventHistory::getStatus,
+                        CryptographicKeyEventHistory::getMessage)
+                .containsExactly(
+                        tuple(KeyEvent.CREATE, KeyEventStatus.SUCCESS, "Key Discovered by Discovery " + run.getName()));
+    }
+
+    @Test
+    void keepsTheHistoryUnchanged_whenAnotherRunFindsTheSameKey() {
+        // given
+        Discovery first = processingRun();
+        stageKey(first, "ssh://host-a:22", SPKI_BASE64, "connector-a");
+        handler.importBatch(first, pendingKeys(first));
+        Discovery second = processingRun();
+        stageKey(second, "tls://host-b:443", SPKI_BASE64, "connector-b");
+
+        // when
+        handler.importBatch(second, pendingKeys(second));
+
+        // then
+        UUID keyUuid = itemOf(second, "tls://host-b:443").getInventoryUuid();
+        assertThat(historyOf(keyUuid))
+                .extracting(CryptographicKeyEventHistory::getMessage)
+                .containsExactly("Key Discovered by Discovery " + first.getName());
     }
 
     @Test
@@ -344,7 +389,8 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
         // never says how a connector computes the fingerprint it reports. Trusting the connector's string here
         // would file the same key twice: once as a key, once as the key of a certificate carrying it.
         UUID fromCertificate = certificateKeyWriter
-                .uploadCertificatePublicKey("certKey_example", PUBLIC_KEY, 2048, certificatePathFingerprint());
+                .uploadCertificatePublicKey("certKey_example", PUBLIC_KEY, 2048, certificatePathFingerprint(),
+                        KeyRegistrationSource.certificate("example.com"));
 
         Discovery run = processingRun();
         stageKey(run, "tls://host-c:443", SPKI_BASE64, "a-fingerprint-of-the-connectors-own-devising");
@@ -380,7 +426,8 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
                 .getPublicKey(SubjectPublicKeyInfo.getInstance(ecKey.getEncoded()));
         UUID fromCertificate = certificateKeyWriter
                 .uploadCertificatePublicKey("certKey_ec", asTheCertificateReadsIt, 256,
-                        DiscoveredKeyIdentity.fingerprintOf(asTheCertificateReadsIt));
+                        DiscoveredKeyIdentity.fingerprintOf(asTheCertificateReadsIt),
+                        KeyRegistrationSource.certificate("example.com"));
 
         assertThat(fromCertificate).isEqualTo(fromDiscovery);
         assertThat(storedItem(fromDiscovery).getKeyAlgorithm()).isEqualTo(KeyAlgorithm.ECDSA);
@@ -420,7 +467,8 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
         UUID fromDiscovery = itemOf(run, "tls://host-c:443").getInventoryUuid();
 
         UUID fromCertificate = certificateKeyWriter
-                .uploadCertificatePublicKey("certKey_example", PUBLIC_KEY, 2048, certificatePathFingerprint());
+                .uploadCertificatePublicKey("certKey_example", PUBLIC_KEY, 2048, certificatePathFingerprint(),
+                        KeyRegistrationSource.certificate("example.com"));
 
         assertThat(fromCertificate).isEqualTo(fromDiscovery);
         assertThat(keyRepository.findWithKeyItemsAndTokenByUuid(fromDiscovery).orElseThrow().getItems()).hasSize(1);
@@ -436,11 +484,12 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
         DiscoveredKeyWriter unreachableThird = new DiscoveredKeyWriter(keyItemRepository, itemRepository,
                 certificateKeyWriter, certificateService) {
             @Override
-            public Optional<UUID> importKey(DiscoveryItem item, PublicKey publicKey, String fingerprint) {
+            public Optional<UUID> importKey(DiscoveryItem item, PublicKey publicKey, String fingerprint,
+                    String discoveryName) {
                 if ("vault://unreachable".equals(item.getUniqueRef())) {
                     throw new CannotAcquireLockException("lock timeout");
                 }
-                return super.importKey(item, publicKey, fingerprint);
+                return super.importKey(item, publicKey, fingerprint, discoveryName);
             }
         };
         KeyDiscoveredHandler perKey = new KeyDiscoveredHandler(unreachableThird, authorizationEnforcer, objectMapper,
@@ -498,6 +547,10 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
 
     private CryptographicKeyItem storedItem(UUID keyUuid) {
         return keyRepository.findWithKeyItemsAndTokenByUuid(keyUuid).orElseThrow().getItems().iterator().next();
+    }
+
+    private List<CryptographicKeyEventHistory> historyOf(UUID keyUuid) {
+        return keyEventHistoryRepository.findByKeyOrderByCreatedDesc(storedItem(keyUuid));
     }
 
     /** Read per key item, as the key APIs read metadata, and per run. */

@@ -41,4 +41,33 @@ class CertificateTest {
         // then
         assertThat(expiryInDays).isEqualTo(-daysSinceExpiry);
     }
+
+    @Test
+    void namesTheCertificateByItsCommonName_whenItHasOne() {
+        // given
+        Certificate certificate = aCertificate().build();
+        certificate.setCommonName("example.com");
+        certificate.setSerialNumber("AB12CD");
+
+        // when
+        String name = certificate.nameLabel();
+
+        // then
+        assertThat(name).isEqualTo("example.com");
+    }
+
+    @Test
+    void namesTheCertificateByItsSerialNumber_whenItHasNoCommonName() {
+        // given
+        var serialNumber = "AB12CD";
+        Certificate certificate = aCertificate().build();
+        certificate.setCommonName(null);
+        certificate.setSerialNumber(serialNumber);
+
+        // when
+        String name = certificate.nameLabel();
+
+        // then
+        assertThat(name).isEqualTo(serialNumber);
+    }
 }

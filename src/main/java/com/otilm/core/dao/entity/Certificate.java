@@ -426,4 +426,9 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
     public String identityLabel() {
         return serialNumber;
     }
+
+    /** What a key registered from the certificate is named after: its common name, or its serial number without one. */
+    public String nameLabel() {
+        return Objects.requireNonNullElse(commonName, serialNumber);
+    }
 }

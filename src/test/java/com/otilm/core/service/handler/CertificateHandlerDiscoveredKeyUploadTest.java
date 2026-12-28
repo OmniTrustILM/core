@@ -3,6 +3,7 @@ package com.otilm.core.service.handler;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
@@ -61,7 +62,8 @@ class CertificateHandlerDiscoveredKeyUploadTest {
         boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
 
         assertThat(associated).isFalse();
-        verify(cryptographicKeyService, never()).uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString());
+        verify(cryptographicKeyService, never())
+                .uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString(), any());
         verify(certificateRepository, never()).setKeyUuid(any(), anyList());
     }
 
@@ -74,7 +76,8 @@ class CertificateHandlerDiscoveredKeyUploadTest {
         boolean associated = handler.uploadDiscoveredCertificateAltKey(publicKey, uuids);
 
         assertThat(associated).isFalse();
-        verify(cryptographicKeyService, never()).uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString());
+        verify(cryptographicKeyService, never())
+                .uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString(), any());
         verify(x509CertificateRepository, never()).setAltKeyUuidAndHybridCertificate(any(), anyList());
     }
 
@@ -90,7 +93,8 @@ class CertificateHandlerDiscoveredKeyUploadTest {
         // shared key cannot make a skipped association look clean.
         assertThat(associated).isFalse();
         verify(cryptographicKeyService, never()).findKeyByFingerprint(anyString());
-        verify(cryptographicKeyService, never()).uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString());
+        verify(cryptographicKeyService, never())
+                .uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString(), any());
         verify(certificateRepository, never()).setKeyUuid(any(), anyList());
     }
 
@@ -104,7 +108,8 @@ class CertificateHandlerDiscoveredKeyUploadTest {
         when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
         when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
         when(cryptographicKeyService
-                .uploadCertificatePublicKey(eq("certKey_example.com"), any(), anyInt(), anyString()))
+                .uploadCertificatePublicKey(eq("certKey_example.com"), any(), anyInt(), anyString(),
+                        eq(KeyRegistrationSource.certificate("example.com"))))
                 .thenReturn(keyUuid);
 
         boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
@@ -123,7 +128,8 @@ class CertificateHandlerDiscoveredKeyUploadTest {
         when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
         when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
         when(cryptographicKeyService
-                .uploadCertificatePublicKey(eq("altCertKey_example.com"), any(), anyInt(), anyString()))
+                .uploadCertificatePublicKey(eq("altCertKey_example.com"), any(), anyInt(), anyString(),
+                        eq(KeyRegistrationSource.certificate("example.com"))))
                 .thenReturn(keyUuid);
 
         boolean associated = handler.uploadDiscoveredCertificateAltKey(publicKey, uuids);
@@ -145,7 +151,8 @@ class CertificateHandlerDiscoveredKeyUploadTest {
         boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
 
         assertThat(associated).isTrue();
-        verify(cryptographicKeyService, never()).uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString());
+        verify(cryptographicKeyService, never())
+                .uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString(), any());
         verify(certificateRepository).setKeyUuid(keyUuid, uuids);
     }
 
@@ -159,7 +166,9 @@ class CertificateHandlerDiscoveredKeyUploadTest {
 
         when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
         when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
-        when(cryptographicKeyService.uploadCertificatePublicKey(eq("certKey_AB12CD"), any(), anyInt(), anyString()))
+        when(cryptographicKeyService
+                .uploadCertificatePublicKey(eq("certKey_AB12CD"), any(), anyInt(), anyString(),
+                        eq(KeyRegistrationSource.certificate("AB12CD"))))
                 .thenReturn(keyUuid);
 
         boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);

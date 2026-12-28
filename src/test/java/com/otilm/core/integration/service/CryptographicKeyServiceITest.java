@@ -93,6 +93,7 @@ import com.otilm.core.model.crypto.CryptographicKeyBasicModel;
 import com.otilm.core.model.crypto.CryptographicKeyFullModel;
 import com.otilm.core.model.crypto.ImmutableTokenInstanceBasicModel;
 import com.otilm.core.model.crypto.ImmutableTokenProfileBasicModel;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.crypto.ProviderKeyItem;
 import com.otilm.core.model.crypto.RemoteKeyReference;
 import com.otilm.core.model.crypto.TransferableKeyType;
@@ -3351,10 +3352,12 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
                         Base64.getEncoder().encodeToString(publicKey.getEncoded()).getBytes(StandardCharsets.UTF_8));
 
         UUID firstKeyUuid = cryptographicKeyInternalService
-                .uploadCertificatePublicKey("certKey_first", publicKey, keyLength, fingerprint);
+                .uploadCertificatePublicKey("certKey_first", publicKey, keyLength, fingerprint,
+                        KeyRegistrationSource.certificate("example.com"));
         long keysAfterFirstUpload = cryptographicKeyRepository.count();
         UUID secondKeyUuid = cryptographicKeyInternalService
-                .uploadCertificatePublicKey("certKey_second", publicKey, keyLength, fingerprint);
+                .uploadCertificatePublicKey("certKey_second", publicKey, keyLength, fingerprint,
+                        KeyRegistrationSource.certificate("example.com"));
 
         Assertions.assertNotNull(firstKeyUuid);
         Assertions
@@ -3376,13 +3379,16 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
         int keyLength = KeySizeUtil.getKeyLength(publicKey);
         String fingerprint = CertificateUtil.getThumbprint(publicKey.getEncoded());
         long originalParentCount = cryptographicKeyRepository.count();
+        long originalHistoryCount = cryptographicKeyEventHistoryRepository.count();
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
 
         // when
         UUID importedParent = transaction.execute(status -> {
             UUID result = cryptographicKeyInternalService
-                    .uploadCertificatePublicKey("rolled-back-certificate-key", publicKey, keyLength, fingerprint);
+                    .uploadCertificatePublicKey("rolled-back-certificate-key", publicKey, keyLength, fingerprint,
+                            KeyRegistrationSource.certificate("example.com"));
             Assertions.assertTrue(cryptographicKeyItemRepository.findByFingerprint(fingerprint).isPresent());
+            Assertions.assertEquals(originalHistoryCount + 1, cryptographicKeyEventHistoryRepository.count());
             status.setRollbackOnly();
             return result;
         });
@@ -3391,6 +3397,7 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
         Assertions.assertFalse(cryptographicKeyRepository.existsById(importedParent));
         Assertions.assertTrue(cryptographicKeyItemRepository.findByFingerprint(fingerprint).isEmpty());
         Assertions.assertEquals(originalParentCount, cryptographicKeyRepository.count());
+        Assertions.assertEquals(originalHistoryCount, cryptographicKeyEventHistoryRepository.count());
     }
 
     @ParameterizedTest

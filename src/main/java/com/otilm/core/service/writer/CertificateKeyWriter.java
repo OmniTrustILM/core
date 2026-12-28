@@ -2,13 +2,18 @@ package com.otilm.core.service.writer;
 
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
+import com.otilm.api.model.core.cryptography.key.KeyEvent;
+import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.core.dao.entity.CryptographicKey;
+import com.otilm.core.dao.entity.CryptographicKeyEventHistory;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.repository.CryptographicKeyEventHistoryRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.key.description.KeyDescriber;
 import com.otilm.core.key.description.KeyParameters;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.util.CryptographyUtil;
 import java.security.PublicKey;
 import java.time.LocalDateTime;
@@ -21,31 +26,37 @@ public class CertificateKeyWriter {
 
     private final CryptographicKeyRepository keyRepository;
     private final CryptographicKeyItemRepository itemRepository;
+    private final CryptographicKeyEventHistoryRepository eventHistoryRepository;
 
-    public CertificateKeyWriter(CryptographicKeyRepository keyRepository,
-            CryptographicKeyItemRepository itemRepository) {
+    public CertificateKeyWriter(CryptographicKeyRepository keyRepository, CryptographicKeyItemRepository itemRepository,
+            CryptographicKeyEventHistoryRepository eventHistoryRepository) {
         this.keyRepository = keyRepository;
         this.itemRepository = itemRepository;
+        this.eventHistoryRepository = eventHistoryRepository;
     }
 
     /**
      * Imports a public key Core holds without a token — a certificate's, or one a discovery found on its own — adopting
-     * the existing parent when its fingerprint is already stored. Parent creation, item insertion, and unused-parent
-     * cleanup commit or roll back together with the caller.
+     * the existing parent when its fingerprint is already stored. An inserted item gets a creation history entry naming
+     * the source; an adopted one keeps its history unchanged. Parent creation, item insertion, its history entry, and
+     * unused-parent cleanup commit or roll back together with the caller.
      *
      * @param name name for a newly created parent and public-key item
      * @param publicKey non-null public key to import
      * @param keyLength public-key length in bits, kept for a key of an algorithm outside Core's parameter table
      * @param fingerprint non-null fingerprint identifying the public key
+     * @param source where the key came from
      * @return UUID of the parent containing the public-key item
      * @throws IllegalStateException if a conflicting fingerprint no longer identifies an existing item
      */
-    public UUID uploadCertificatePublicKey(String name, PublicKey publicKey, int keyLength, String fingerprint) {
+    public UUID uploadCertificatePublicKey(String name, PublicKey publicKey, int keyLength, String fingerprint,
+            KeyRegistrationSource source) {
         CryptographicKey parent = new CryptographicKey();
         parent.setName(name);
         keyRepository.save(parent);
         CryptographicKeyItem item = publicKeyItem(parent, publicKey, keyLength, fingerprint);
         if (itemRepository.insertWithFingerprintConflictResolve(item) == 1) {
+            eventHistoryRepository.save(creationEntry(item, source));
             return parent.getUuid();
         }
 
@@ -56,6 +67,16 @@ public class CertificateKeyWriter {
                         "Public key with the same fingerprint was committed concurrently but could no longer be read"));
         keyRepository.delete(parent);
         return survivingKeyUuid;
+    }
+
+    private static CryptographicKeyEventHistory creationEntry(CryptographicKeyItem item, KeyRegistrationSource source) {
+        CryptographicKeyEventHistory entry = new CryptographicKeyEventHistory();
+        // By UUID, not as an entity: the native insert leaves the item unknown to the persistence context.
+        entry.setKeyUuid(item.getUuid());
+        entry.setEvent(KeyEvent.CREATE);
+        entry.setStatus(KeyEventStatus.SUCCESS);
+        entry.setMessage(source.historyMessage());
+        return entry;
     }
 
     private CryptographicKeyItem publicKeyItem(CryptographicKey parent, PublicKey publicKey, int keyLength,

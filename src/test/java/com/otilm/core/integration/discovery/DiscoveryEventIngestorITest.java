@@ -34,6 +34,7 @@ import com.otilm.core.dao.repository.DiscoveryMessageRepository;
 import com.otilm.core.dao.repository.DiscoveryRepository;
 import com.otilm.core.events.handlers.CertificateDiscoveredEventHandler;
 import com.otilm.core.mapper.discovery.DiscoveryDtoMapper;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.discovery.DiscoveryMessageCode;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.CertificateInternalService;
@@ -281,7 +282,8 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
         PublicKey material = rsaPublicKey();
         // The record a certificate carrying this key would have left behind, under the identity that path computes.
         certificateKeyWriter
-                .uploadCertificatePublicKey("certKey_example", material, 2048, certificatePathFingerprint(material));
+                .uploadCertificatePublicKey("certKey_example", material, 2048, certificatePathFingerprint(material),
+                        KeyRegistrationSource.certificate("example.com"));
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
 
         // The connector reports its own fingerprint, computed however it likes. Staging has to reach the same
