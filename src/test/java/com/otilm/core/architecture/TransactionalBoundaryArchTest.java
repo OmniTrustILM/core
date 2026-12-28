@@ -153,18 +153,19 @@ public class TransactionalBoundaryArchTest {
             .should(new ArchCondition<JavaMethod>("only be called from a @Writer or a @Store") {
                 @Override
                 public void check(JavaMethod method, ConditionEvents events) {
-                    for (JavaCodeUnitAccess<?> call : method.getAccessesToSelf()) {
-                        JavaClass caller = call.getOriginOwner();
-                        if (caller.isAnnotatedWith(Writer.class) || caller.isAnnotatedWith(Store.class)) {
-                            continue;
-                        }
-                        events
-                                .add(SimpleConditionEvent
-                                        .violated(call,
-                                                caller.getName() + " calls @Modifying "
-                                                        + method.getOwner().getSimpleName() + "." + method.getName()
-                                                        + "() from neither a @Writer nor a @Store"));
-                    }
+                    method
+                            .getAccessesToSelf()
+                            .stream()
+                            .map(JavaCodeUnitAccess::getOriginOwner)
+                            .filter(ORCHESTRATOR)
+                            .map(caller -> namedClassOf(caller).getName())
+                            .distinct()
+                            .forEach(caller -> events
+                                    .add(SimpleConditionEvent
+                                            .violated(method,
+                                                    caller + " calls @Modifying " + method.getOwner().getSimpleName()
+                                                            + "." + method.getName()
+                                                            + "() from neither a @Writer nor a @Store")));
                 }
             });
 
@@ -521,9 +522,23 @@ public class TransactionalBoundaryArchTest {
         assertThat(result.hasViolation()).isFalse();
     }
 
+    @Test
+    void acceptsTheCall_whenAClassInsideAStoreCallsAModifyingMethod() {
+        // given
+        JavaClasses imported = new ClassFileImporter()
+                .importClasses(StoreModifyingInACallback.class, StoreModifyingInACallback.Callback.class,
+                        AModifyingRepository.class);
+
+        // when
+        EvaluationResult result = MODIFYING_CALLERS.evaluate(imported);
+
+        // then
+        assertThat(result.hasViolation()).isFalse();
+    }
+
     @ParameterizedTest
     @ValueSource(classes = {ServiceCallingAModifyingMethod.class, ServiceReferringToAModifyingMethod.class})
-    void reportsTheCall_whenAServiceCallsAModifyingMethod(Class<?> service) {
+    void reportsTheCallerOnce_whenAServiceCallsAModifyingMethod(Class<?> service) {
         // given
         JavaClasses imported = new ClassFileImporter().importClasses(service, AModifyingRepository.class);
 
@@ -750,12 +765,24 @@ public class TransactionalBoundaryArchTest {
         }
     }
 
+    @Store
+    abstract static class StoreModifyingInACallback {
+
+        abstract static class Callback {
+            AModifyingRepository repository;
+
+            int purge() {
+                return repository.purge();
+            }
+        }
+    }
+
     @Service
     abstract static class ServiceCallingAModifyingMethod {
         AModifyingRepository repository;
 
-        public int purge() {
-            return repository.purge();
+        public int purgeTwice() {
+            return repository.purge() + repository.purge();
         }
     }
 

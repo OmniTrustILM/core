@@ -8,11 +8,9 @@ com.otilm.core.events.handlers.CertificateUploadedEventHandler calls @Modifying 
 com.otilm.core.service.handler.CertificateHandler calls @Modifying CertificateRepository.setKeyUuid() from neither a @Writer nor a @Store
 com.otilm.core.service.handler.CertificateHandler calls @Modifying X509CertificateRepository.setAltKeyUuidAndHybridCertificate() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.AcmeProfileServiceImpl calls @Modifying AcmeAccountRepository.updateRaProfileForDefaultAccounts() from neither a @Writer nor a @Store
-com.otilm.core.service.impl.AcmeProfileServiceImpl calls @Modifying AcmeAccountRepository.updateRaProfileForDefaultAccounts() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.ActionServiceImpl calls @Modifying ExecutionItemRepository.deleteByExecution() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.CertificateServiceImpl calls @Modifying CertificateContentRepository.deleteUnusedCertificateContents() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.CertificateServiceImpl calls @Modifying CertificateContentRepository.insertWithFingerprintConflictResolve() from neither a @Writer nor a @Store
-com.otilm.core.service.impl.CertificateServiceImpl calls @Modifying CertificateRepository.archiveCertificates() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.CertificateServiceImpl calls @Modifying CertificateRepository.archiveCertificates() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.CertificateServiceImpl calls @Modifying CertificateRepository.clearAltKeyAssociations() from neither a @Writer nor a @Store
 com.otilm.core.service.impl.CertificateServiceImpl calls @Modifying CertificateRepository.clearAltKeyAssociationsIn() from neither a @Writer nor a @Store

@@ -375,6 +375,9 @@ com.otilm.core.service.impl.CertificateServiceImpl calls CertificateProtocolAsso
 com.otilm.core.service.impl.CertificateServiceImpl calls CertificateProtocolAssociation.setCertificate
 com.otilm.core.service.impl.CertificateServiceImpl calls CertificateProtocolAssociation.setProtocol
 com.otilm.core.service.impl.CertificateServiceImpl calls CertificateProtocolAssociation.setProtocolProfileUuid
+com.otilm.core.service.impl.CertificateServiceImpl calls CertificateProtocolAssociation.setScepRenewalAuthorityRevision
+com.otilm.core.service.impl.CertificateServiceImpl calls CertificateProtocolAssociation.setScepRenewalAuthorityUuid
+com.otilm.core.service.impl.CertificateServiceImpl calls CertificateProtocolAssociation.setScepRenewalRaProfileUuid
 com.otilm.core.service.impl.CertificateServiceImpl calls CertificateRelation.setId
 com.otilm.core.service.impl.CertificateServiceImpl calls CertificateRelation.setPredecessorCertificate
 com.otilm.core.service.impl.CertificateServiceImpl calls CertificateRelation.setRelationType

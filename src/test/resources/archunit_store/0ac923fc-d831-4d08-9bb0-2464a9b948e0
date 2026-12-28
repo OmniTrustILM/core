@@ -81,6 +81,7 @@ com.otilm.core.service.impl.CertificateServiceImpl.clearKeyAssociations carries 
 com.otilm.core.service.impl.CertificateServiceImpl.createDiscoveredCertificateAtomic carries a write @Transactional
 com.otilm.core.service.impl.CertificateServiceImpl.createRegistrationPlaceholder carries a write @Transactional
 com.otilm.core.service.impl.CertificateServiceImpl.storeDiscoveredCertificate carries a write @Transactional
+com.otilm.core.service.impl.CertificateServiceImpl.submitSuccessorRequest carries a write @Transactional
 com.otilm.core.service.impl.ClientOperationServiceImpl carries a write @Transactional
 com.otilm.core.service.impl.CmpProfileServiceImpl carries a write @Transactional
 com.otilm.core.service.impl.CmpProfileServiceImpl.createInTransaction carries a write @Transactional
@@ -127,6 +128,7 @@ com.otilm.core.service.impl.RaProfileServiceImpl.addInOwnTransaction carries a w
 com.otilm.core.service.impl.RaProfileServiceImpl.editInOwnTransaction carries a write @Transactional
 com.otilm.core.service.impl.ResourceObjectAssociationServiceImpl carries a write @Transactional
 com.otilm.core.service.impl.ResourceObjectAssociationServiceImpl.bulkRemoveObjectAssociations carries a write @Transactional
+com.otilm.core.service.impl.ResourceObjectAssociationServiceImpl.copyObjectAssociations carries a write @Transactional
 com.otilm.core.service.impl.ResourceServiceImpl carries a write @Transactional
 com.otilm.core.service.impl.ResourceServiceImpl.updateAttributeContentForObject carries a write @Transactional
 com.otilm.core.service.impl.RuleServiceImpl carries a write @Transactional
