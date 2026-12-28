@@ -17,6 +17,7 @@ import com.otilm.api.model.core.auth.UserDetailDto;
 import com.otilm.api.model.core.logging.enums.AuditLogOutput;
 import com.otilm.api.model.core.logging.enums.Operation;
 import com.otilm.api.model.core.logging.enums.OperationResult;
+import com.otilm.api.model.core.logging.records.ResourceObjectIdentity;
 import com.otilm.api.model.core.secret.SecretState;
 import com.otilm.api.model.core.settings.logging.AuditLoggingSettingsDto;
 import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
@@ -368,11 +369,18 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
 
         // then
         assertThat(credentialRepository.existsById(created.getUuid())).isTrue();
-        assertThat(auditLogRepository.findAll())
-                .filteredOn(auditLog -> auditLog.getOperation() == Operation.CREATE)
-                .singleElement()
-                .extracting(AuditLog::getResource, AuditLog::getOperationResult)
-                .containsExactly(Resource.TSP_PROFILE_BASIC_CREDENTIAL, OperationResult.SUCCESS);
+        AuditLog auditRecord = auditLogRepository
+                .findAll()
+                .stream()
+                .filter(auditLog -> auditLog.getOperation() == Operation.CREATE)
+                .findFirst()
+                .orElseThrow();
+        assertThat(auditRecord.getOperationResult()).isEqualTo(OperationResult.SUCCESS);
+        assertThat(auditRecord.getResource()).isEqualTo(Resource.TSP_PROFILE_BASIC_CREDENTIAL);
+        assertThat(auditRecord.getAffiliatedResource()).isEqualTo(Resource.TSP_PROFILE);
+        assertThat(auditRecord.getLogRecord().affiliatedResource().objects())
+                .extracting(ResourceObjectIdentity::uuid)
+                .containsExactly(tspProfile.getUuid());
     }
 
     @Test
