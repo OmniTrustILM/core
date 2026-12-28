@@ -25,7 +25,6 @@ import com.otilm.api.model.core.settings.logging.ResourceLoggingSettingsDto;
 import com.otilm.core.api.web.TspProfileBasicCredentialControllerImpl;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.dao.entity.ApprovalProfile;
-import com.otilm.core.dao.entity.AuditLog;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.Secret;
 import com.otilm.core.dao.entity.VaultInstance;
@@ -369,18 +368,17 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
 
         // then
         assertThat(credentialRepository.existsById(created.getUuid())).isTrue();
-        AuditLog auditRecord = auditLogRepository
-                .findAll()
-                .stream()
-                .filter(auditLog -> auditLog.getOperation() == Operation.CREATE)
-                .findFirst()
-                .orElseThrow();
-        assertThat(auditRecord.getOperationResult()).isEqualTo(OperationResult.SUCCESS);
-        assertThat(auditRecord.getResource()).isEqualTo(Resource.TSP_PROFILE_BASIC_CREDENTIAL);
-        assertThat(auditRecord.getAffiliatedResource()).isEqualTo(Resource.TSP_PROFILE);
-        assertThat(auditRecord.getLogRecord().affiliatedResource().objects())
-                .extracting(ResourceObjectIdentity::uuid)
-                .containsExactly(tspProfile.getUuid());
+        assertThat(auditLogRepository.findAll())
+                .filteredOn(auditLog -> auditLog.getOperation() == Operation.CREATE)
+                .singleElement()
+                .satisfies(auditRecord -> {
+                    assertThat(auditRecord.getOperationResult()).isEqualTo(OperationResult.SUCCESS);
+                    assertThat(auditRecord.getResource()).isEqualTo(Resource.TSP_PROFILE_BASIC_CREDENTIAL);
+                    assertThat(auditRecord.getAffiliatedResource()).isEqualTo(Resource.TSP_PROFILE);
+                    assertThat(auditRecord.getLogRecord().affiliatedResource().objects())
+                            .extracting(ResourceObjectIdentity::uuid)
+                            .containsExactly(tspProfile.getUuid());
+                });
     }
 
     @Test
