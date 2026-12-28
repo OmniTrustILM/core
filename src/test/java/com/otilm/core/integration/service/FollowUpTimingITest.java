@@ -75,17 +75,13 @@ class FollowUpTimingITest extends ApprovalProfileData {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    /** The settings cache is static state that outlives the rows. */
     private final Map<SettingsSection, SettingsDto> cachedSettings = new EnumMap<>(SettingsSection.class);
     private TransactionTemplate transaction;
 
     @BeforeEach
-    void createTransactionTemplate() {
+    void createTransactionTemplateAndRememberCachedSettings() {
         transaction = new TransactionTemplate(transactionManager);
-    }
-
-    /** The settings cache is static state that outlives the rows. */
-    @BeforeEach
-    void rememberCachedSettings() {
         for (SettingsSection section : List.of(SettingsSection.PLATFORM, SettingsSection.AUTHENTICATION)) {
             cachedSettings.put(section, SettingsCache.getSettings(section));
         }
