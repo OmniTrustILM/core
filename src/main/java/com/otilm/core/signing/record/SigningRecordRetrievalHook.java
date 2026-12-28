@@ -6,6 +6,7 @@ import com.otilm.core.dao.entity.signing.SigningProfileVersion;
 import com.otilm.core.dao.entity.signing.SigningRecord;
 import com.otilm.core.dao.repository.signing.SigningProfileVersionRepository;
 import com.otilm.core.dao.repository.signing.SigningRecordRepository;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.service.writer.signingrecord.SigningRecordWriter;
 import java.time.Instant;
 import java.util.UUID;
@@ -13,8 +14,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Slf4j
 @Component
@@ -25,18 +24,20 @@ public class SigningRecordRetrievalHook {
     private final SigningRecordWriter deletionWriter;
     private final SigningRecordMetrics metrics;
     private final ClusterOperationSynchronizer clusterSynchronizer;
+    private final AfterCommit afterCommit;
     private final int batchSize;
     private final int maxBatchesPerSweep;
 
     public SigningRecordRetrievalHook(SigningRecordRepository repository,
             SigningProfileVersionRepository versionRepository, SigningRecordWriter deletionWriter,
-            SigningRecordMetrics metrics, ClusterOperationSynchronizer clusterSynchronizer,
+            SigningRecordMetrics metrics, ClusterOperationSynchronizer clusterSynchronizer, AfterCommit afterCommit,
             SigningRecordDeleteAfterRetrievalProperties properties) {
         this.repository = repository;
         this.versionRepository = versionRepository;
         this.deletionWriter = deletionWriter;
         this.metrics = metrics;
         this.clusterSynchronizer = clusterSynchronizer;
+        this.afterCommit = afterCommit;
         this.batchSize = properties.batchSize();
         this.maxBatchesPerSweep = properties.maxBatchesPerSweep();
     }
@@ -58,12 +59,7 @@ public class SigningRecordRetrievalHook {
         }
 
         UUID toDelete = r.getUuid();
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                deleteRecordInTransaction(toDelete);
-            }
-        });
+        afterCommit.run(() -> deleteAndRecordOutcome(toDelete));
     }
 
     private boolean isDeleteAfterRetrieval(SigningRecord r) {
@@ -73,7 +69,7 @@ public class SigningRecordRetrievalHook {
                 .orElse(false);
     }
 
-    private void deleteRecordInTransaction(UUID toDelete) {
+    private void deleteAndRecordOutcome(UUID toDelete) {
         try {
             deletionWriter.deleteByUuid(toDelete);
             metrics.deleted(SigningRecordMetrics.DELETE_TYPE_AFTER_RETRIEVAL).increment();

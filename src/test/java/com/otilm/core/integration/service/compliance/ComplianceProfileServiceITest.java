@@ -58,6 +58,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
@@ -507,6 +508,36 @@ class ComplianceProfileServiceITest extends BaseSpringBootTest {
         ComplianceProfileDto complianceProfileDto = complianceProfileService
                 .getComplianceProfile(SecuredUUID.fromUUID(complianceProfile.getUuid()));
         Assertions.assertEquals(2, complianceProfileDto.getRaProfiles().size());
+    }
+
+    @Test
+    void associateProfile_refusesAComplianceProfileThatDoesNotExist() {
+        // given
+        RaProfileAssociationRequestDto request = new RaProfileAssociationRequestDto();
+        request.setRaProfileUuids(List.of(unassociatedRaProfileUuid.toString()));
+        SecuredUUID missingProfileUuid = SecuredUUID.fromUUID(UUID.randomUUID());
+
+        // when
+        Executable associate = () -> complianceProfileService.associateProfile(missingProfileUuid, request);
+
+        // then
+        Assertions.assertThrows(NotFoundException.class, associate);
+    }
+
+    @Test
+    void associateProfile_acceptsAnEmptyRequestForAComplianceProfileThatDoesNotExist() {
+        // given
+        RaProfileAssociationRequestDto request = new RaProfileAssociationRequestDto();
+        request.setRaProfileUuids(List.of());
+        long before = complianceProfileAssociationRepository.count();
+        SecuredUUID missingProfileUuid = SecuredUUID.fromUUID(UUID.randomUUID());
+
+        // when
+        Executable associate = () -> complianceProfileService.associateProfile(missingProfileUuid, request);
+
+        // then
+        Assertions.assertDoesNotThrow(associate);
+        Assertions.assertEquals(before, complianceProfileAssociationRepository.count());
     }
 
     @Test

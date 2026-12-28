@@ -28,6 +28,7 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.workflows.ExecutionRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryRecordRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryRepository;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
@@ -96,6 +97,8 @@ class IlmKeyRenewalITest extends BaseSpringBootTest {
     private static final String LOCATION_PATH = "/v1/entityProvider/entities/[^/]+/locations";
     private static final long WAIT_SECONDS = 60;
 
+    @Autowired
+    private AfterCommit afterCommitPort;
     @Autowired
     private AutoRenewalSeeder seeder;
     @Autowired
@@ -658,7 +661,8 @@ class IlmKeyRenewalITest extends BaseSpringBootTest {
      * {@code beforeCommit} may then mark for rollback.
      */
     private void fireInEvent(Consumer<TransactionStatus> beforeCommit) throws Exception {
-        AutoRenewalAfterCommit afterCommit = new AutoRenewalAfterCommit(action, triggerService, transactionManager);
+        AutoRenewalAfterCommit afterCommit = new AutoRenewalAfterCommit(action, triggerService, afterCommitPort,
+                transactionManager);
         executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             seedFiring();
             entityManager.flush();

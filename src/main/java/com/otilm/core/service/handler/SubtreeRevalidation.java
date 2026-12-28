@@ -39,9 +39,7 @@ public class SubtreeRevalidation {
      * Publishes a {@link CertificateValidationEvent} for the CA and its descendants that are eligible for validation.
      *
      * <p>
-     * The caller must hold a transaction: {@code CertificateHandler} handles the event only after commit and has no
-     * fallback, so an event published outside a transaction is dropped. The CA must be attached to that transaction,
-     * since the eligibility check reads its RA profile.
+     * The CA must be attached to the caller's transaction, since the eligibility check reads its RA profile.
      *
      * @param ca the certificate authority whose trust changed
      */

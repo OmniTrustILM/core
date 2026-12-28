@@ -24,6 +24,7 @@ import com.otilm.core.dao.repository.ApprovalRepository;
 import com.otilm.core.dao.repository.ApprovalStepRepository;
 import com.otilm.core.events.handlers.ApprovalClosedEventHandler;
 import com.otilm.core.events.handlers.ApprovalRequestedEventHandler;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.messaging.jms.producers.ActionProducer;
 import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.messaging.model.ActionMessage;
@@ -63,8 +64,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service(Resource.Codes.APPROVAL)
 @Transactional
@@ -94,6 +93,8 @@ public class ApprovalServiceImpl implements ApprovalExternalService, ApprovalInt
     private ActionProducer actionProducer;
 
     private EventProducer eventProducer;
+
+    private AfterCommit afterCommit;
 
     @Override
     @ExternalAuthorization(resource = Resource.APPROVAL, action = ResourceAction.LIST)
@@ -350,14 +351,11 @@ public class ApprovalServiceImpl implements ApprovalExternalService, ApprovalInt
                 final EventMessage approvalRequestedMessage = ApprovalRequestedEventHandler
                         .constructEventMessage(approval.getUuid(), nextApprovalStep.mapToDto(),
                                 approval.getCreatorUuid());
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        eventProducer.produceMessage(approvalRequestedMessage);
-                        logger
-                                .debug("Notification message about new approvals needed for the step was sent. Approval UUID: {}",
-                                        approvalUuid);
-                    }
+                afterCommit.run(() -> {
+                    eventProducer.produceMessage(approvalRequestedMessage);
+                    logger
+                            .debug("Notification message about new approvals needed for the step was sent. Approval UUID: {}",
+                                    approvalUuid);
                 });
             }
         } else {
@@ -416,13 +414,9 @@ public class ApprovalServiceImpl implements ApprovalExternalService, ApprovalInt
         final EventMessage approvalClosedMessage = ApprovalClosedEventHandler
                 .constructEventMessage(approval.getUuid(), approvalStatus);
 
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                actionProducer.produceMessage(actionMessage);
-                eventProducer.produceMessage(approvalClosedMessage);
-            }
-        });
+        // The event is still attempted when the action message fails.
+        afterCommit.runRequired(actionMessage, () -> actionProducer.produceMessage(actionMessage));
+        afterCommit.run(() -> eventProducer.produceMessage(approvalClosedMessage));
     }
 
     private Approval findApprovalByUuid(final String uuid) throws NotFoundException {
@@ -457,6 +451,11 @@ public class ApprovalServiceImpl implements ApprovalExternalService, ApprovalInt
     }
 
     // SETTERs
+
+    @Autowired
+    public void setAfterCommit(AfterCommit afterCommit) {
+        this.afterCommit = afterCommit;
+    }
 
     @Autowired
     public void setAttributeEngine(AttributeEngine attributeEngine) {

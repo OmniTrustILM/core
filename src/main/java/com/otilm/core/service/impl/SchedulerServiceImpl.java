@@ -467,14 +467,14 @@ public class SchedulerServiceImpl implements SchedulerExternalService, Scheduler
     }
 
     /**
-     * {@code NOT_SUPPORTED}: this runs in the {@code AFTER_COMMIT} phase of the publishing transaction, which is
-     * committed but still registered, so a {@code REQUIRED} write made here would join it and be lost. Suspending it
-     * lets the writer's {@code REQUIRED} methods start transactions of their own, and keeps the deregistration call to
-     * the scheduler and the finished-job event outside any database transaction. The status commits first, then the
-     * outside is told: the order the history has to be able to vouch for.
+     * {@code NOT_SUPPORTED}: a publishing transaction that has committed is still registered here, so a
+     * {@code REQUIRED} write would join it and be lost. Suspending it lets the writer's {@code REQUIRED} methods start
+     * transactions of their own, and keeps the deregistration call to the scheduler and the finished-job event outside
+     * any database transaction. The status commits first, then the outside is told: the order the history has to be
+     * able to vouch for.
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void handleScheduledJobFinishedEvent(ScheduledJobFinishedEvent event) throws NotFoundException {
         logger.debug("ScheduledJobFinished event handler: {}", event.scheduledJobInfo().jobUuid());
         final ScheduledTaskResult result = Objects

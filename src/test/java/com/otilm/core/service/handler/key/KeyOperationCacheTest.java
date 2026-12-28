@@ -12,6 +12,7 @@ import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.events.ConnectorChangedEvent;
+import com.otilm.core.events.transaction.AfterCommitFixtures;
 import com.otilm.core.model.connector.ImmutableConnectorInfo;
 import com.otilm.core.model.crypto.KeyOperationScope;
 import com.otilm.core.util.cache.CacheManagerFixtures;
@@ -66,6 +67,7 @@ class KeyOperationCacheTest {
                         CacheConfig.TOKEN_SCOPE_ATTRIBUTES_CACHE, CacheConfig.SIGN_ATTRIBUTE_DEFINITIONS_CACHE);
         CacheEvictor cacheEvictor = new CacheEvictor();
         cacheEvictor.setCacheManager(cacheManager);
+        cacheEvictor.setAfterCommit(AfterCommitFixtures.afterCommit());
         cache = new KeyOperationCache(attributeEngine, cacheManager, cacheEvictor);
     }
 

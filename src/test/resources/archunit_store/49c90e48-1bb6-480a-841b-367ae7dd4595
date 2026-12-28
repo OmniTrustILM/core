@@ -23,7 +23,6 @@ com.otilm.core.service.writer.RenewalWindowWriterImpl.onRaProfileChanged takes C
 com.otilm.core.service.writer.RenewalWindowWriterImpl.onRaProfileChanged takes RaProfile
 com.otilm.core.service.writer.RenewalWindowWriterImpl.recomputePolicy takes RaProfile
 com.otilm.core.service.writer.TokenInstanceReferenceWriter.save returns TokenInstanceReference
-com.otilm.core.service.writer.TokenInstanceReferenceWriter.update returns TokenInstanceReference
 com.otilm.core.service.writer.TrustedCertificateWriter.insert returns TrustedCertificate
 com.otilm.core.service.writer.TrustedCertificateWriter.insert takes X509CertificateEntity
 com.otilm.core.service.writer.cbom.CbomSyncSkipWriter.recordAttempt returns CbomSyncSkip

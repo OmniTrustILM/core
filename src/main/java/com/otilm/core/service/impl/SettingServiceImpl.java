@@ -48,6 +48,7 @@ import com.otilm.core.cbom.sync.CbomSyncPolicy;
 import com.otilm.core.certificate.request.DefaultRequestAttributeSet;
 import com.otilm.core.dao.entity.Setting;
 import com.otilm.core.dao.repository.SettingRepository;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.exception.PreconditionFailedException;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.ExternalAuthorization;
@@ -96,8 +97,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service("settingService")
 @Transactional
@@ -150,6 +149,7 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
     private Validator validator;
     private TriggerExternalService triggerService;
     private TriggerInternalService triggerInternalService;
+    private AfterCommit afterCommit;
 
     /** Settings are persisted, so they keep Jackson's storage shape rather than the wire mapper's null suppression. */
     private final ObjectMapper storageMapper = ObjectMapperFactory.storage();
@@ -160,6 +160,11 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
         this.wireMapper = wireMapper;
         this.settingsCache = settingsCache;
         this.settingRepository = settingRepository;
+    }
+
+    @Autowired
+    public void setAfterCommit(AfterCommit afterCommit) {
+        this.afterCommit = afterCommit;
     }
 
     @Autowired
@@ -419,7 +424,7 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
                 .forEach((name, field) -> writeBrandingField(name, field.fromUpdate().apply(sanitized),
                         stored.get(name)));
 
-        cacheAfterCommit(() -> settingsCache.cacheSettings(SettingsSection.PLATFORM, getPlatformSettingsInternal()));
+        afterCommit.run(() -> settingsCache.cacheSettings(SettingsSection.PLATFORM, getPlatformSettingsInternal()));
     }
 
     private void writeBrandingField(String name, String value, Setting stored) {
@@ -530,7 +535,7 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
 
         // Refresh the cache only once the transaction commits; otherwise a later rollback would
         // leave the cache holding values that never reached the database.
-        cacheAfterCommit(() -> settingsCache.cacheSettings(SettingsSection.PLATFORM, getPlatformSettings()));
+        afterCommit.run(() -> settingsCache.cacheSettings(SettingsSection.PLATFORM, getPlatformSettings()));
     }
 
     // Auxiliary services: utils service and cbom repository, plus the CBOM sync policy the sync reads per run
@@ -748,19 +753,6 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
         }
     }
 
-    private void cacheAfterCommit(Runnable refresh) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    refresh.run();
-                }
-            });
-        } else {
-            refresh.run();
-        }
-    }
-
     @Override
     @ExternalAuthorization(resource = Resource.SETTINGS, action = ResourceAction.LIST)
     public EventsSettingsDto getEventsSettings() {
@@ -974,8 +966,9 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
                 persistOAuth2Provider(providerDto.getName(), providerDto);
             }
         }
-        cacheAfterCommit(
-                () -> settingsCache.cacheSettings(SettingsSection.AUTHENTICATION, getAuthenticationSettings(true)));
+        afterCommit
+                .run(() -> settingsCache
+                        .cacheSettings(SettingsSection.AUTHENTICATION, getAuthenticationSettings(true)));
     }
 
     @Override
@@ -1057,8 +1050,9 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
         validateIssuerUniqueness(providerName, settingsDto.getIssuerUrl());
 
         persistOAuth2Provider(providerName, settingsDto);
-        cacheAfterCommit(
-                () -> settingsCache.cacheSettings(SettingsSection.AUTHENTICATION, getAuthenticationSettings(true)));
+        afterCommit
+                .run(() -> settingsCache
+                        .cacheSettings(SettingsSection.AUTHENTICATION, getAuthenticationSettings(true)));
     }
 
     private void verifyOAuth2ProviderPrecondition(String providerName, String ifMatch) {
@@ -1125,8 +1119,9 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
                 .deleteBySectionAndCategoryAndName(SettingsSection.AUTHENTICATION,
                         SettingsSectionCategory.OAUTH2_PROVIDER.getCode(), providerName);
         if (deleted > 0) {
-            cacheAfterCommit(
-                    () -> settingsCache.cacheSettings(SettingsSection.AUTHENTICATION, getAuthenticationSettings(true)));
+            afterCommit
+                    .run(() -> settingsCache
+                            .cacheSettings(SettingsSection.AUTHENTICATION, getAuthenticationSettings(true)));
         }
     }
 

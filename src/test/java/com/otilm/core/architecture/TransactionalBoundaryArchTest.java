@@ -7,6 +7,7 @@ import com.otilm.core.dao.entity.Audited;
 import com.otilm.core.dao.entity.ComplianceSubject;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.Secret;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.events.transaction.TransactionHandler;
 import com.otilm.core.service.store.Store;
 import com.otilm.core.service.writer.Writer;
@@ -37,7 +38,9 @@ import com.tngtech.archunit.library.freeze.FreezingArchRule;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.MappedSuperclass;
+import java.io.IOException;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -68,12 +71,17 @@ import org.springframework.data.repository.Repository;
 import org.springframework.stereotype.Component;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.interceptor.TransactionAttribute;
+import org.springframework.transaction.interceptor.TransactionAttributeSource;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.ClassUtils;
 
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.belongToAnyOf;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
@@ -84,6 +92,7 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.Mockito.mock;
 
 /**
  * Checks that every class keeps to its transactional role, one lettered rule per section below. A frozen rule passes
@@ -190,6 +199,21 @@ public class TransactionalBoundaryArchTest {
 
     @ArchTest
     static final ArchRule writer_methods_are_transactional_required = FreezingArchRule.freeze(WRITER_PROPAGATION);
+
+    private static final TransactionAttributeSource TRANSACTION_ATTRIBUTES = new AnnotationTransactionAttributeSource();
+
+    /**
+     * {@code @Writer} rolls back on every exception, but a method's own {@code @Transactional} replaces that setting.
+     * Such a method would commit the work of a failed call.
+     */
+    static final ArchRule WRITER_ROLLBACK = classes()
+            .that()
+            .areAnnotatedWith(Writer.class)
+            .should(haveNone("method that commits on a checked exception it declares",
+                    TransactionalBoundaryArchTest::commitsOnCheckedExceptionOf));
+
+    @ArchTest
+    static final ArchRule writers_roll_back_on_checked_exceptions = WRITER_ROLLBACK;
 
     @ArchTest
     static final ArchRule store_methods_are_transactional_mandatory = methods()
@@ -360,6 +384,15 @@ public class TransactionalBoundaryArchTest {
     @ArchTest
     static final ArchRule transactional_listeners_run_without_a_transaction = FreezingArchRule
             .freeze(LISTENER_FALLBACK);
+
+    static final ArchRule SYNCHRONIZATIONS = classes()
+            .that()
+            .doNotBelongToAnyOf(AfterCommit.class)
+            .should(haveNone("transaction synchronization of its own",
+                    TransactionalBoundaryArchTest::synchronizationsRegisteredBy));
+
+    @ArchTest
+    static final ArchRule only_the_after_commit_port_registers_a_synchronization = SYNCHRONIZATIONS;
 
     // ---- Rule K: only writers and stores call entity setters ----
     // Hibernate writes a changed managed entity at the next flush. Rule H cannot see that write.
@@ -987,6 +1020,50 @@ public class TransactionalBoundaryArchTest {
         abstract void on(String event);
     }
 
+    @Writer
+    abstract static class WriterRollingBack {
+
+        public abstract void write() throws IOException;
+
+        @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+        public abstract void writeAlone() throws IOException;
+
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
+        public abstract void writeWithoutCheckedException() throws IllegalStateException;
+    }
+
+    @Writer
+    abstract static class WriterCommittingOnAFailure {
+
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
+        public abstract void write() throws IOException;
+    }
+
+    @Writer
+    abstract static class WriterInheritingAMethodThatCommits extends WriterCommittingOnAFailure {
+    }
+
+    @Writer
+    abstract static class WriterWithAJakartaTransaction {
+
+        @jakarta.transaction.Transactional
+        public abstract void write() throws IOException;
+    }
+
+    @Writer
+    abstract static class WriterExemptingAFailure {
+
+        @Transactional(rollbackFor = Exception.class, noRollbackFor = IOException.class)
+        public abstract void write() throws IOException;
+    }
+
+    abstract static class ServiceRegisteringASynchronization {
+
+        void register(TransactionSynchronization synchronization) {
+            TransactionSynchronizationManager.registerSynchronization(synchronization);
+        }
+    }
+
     @Service
     abstract static class ServiceChangingAnEntity {
 
@@ -1054,6 +1131,17 @@ public class TransactionalBoundaryArchTest {
                                 List
                                         .of(" uses TransactionTemplate", " uses PlatformTransactionManager",
                                                 " uses TransactionHandler")),
+                        arguments(named("a writer whose own annotation drops the rollback rule", WRITER_ROLLBACK),
+                                WriterCommittingOnAFailure.class, List.of(".write commits on IOException")),
+                        arguments(named("a writer that inherits a committing method", WRITER_ROLLBACK),
+                                WriterInheritingAMethodThatCommits.class, List.of(".write commits on IOException")),
+                        arguments(named("a writer on Jakarta's rollback rule", WRITER_ROLLBACK),
+                                WriterWithAJakartaTransaction.class, List.of(".write commits on IOException")),
+                        arguments(named("a writer that exempts a checked exception", WRITER_ROLLBACK),
+                                WriterExemptingAFailure.class, List.of(".write commits on IOException")),
+                        arguments(named("a synchronization a service registers", SYNCHRONIZATIONS),
+                                ServiceRegisteringASynchronization.class,
+                                List.of(" registers a transaction synchronization")),
                         arguments(named("writes from a service", WRITES), ServiceWriting.class,
                                 List
                                         .of(" writes through AWrittenRepository.save(Object)",
@@ -1097,6 +1185,9 @@ public class TransactionalBoundaryArchTest {
                         arguments(named("values crossing a writer's boundary", WRITER_SIGNATURES),
                                 WriterPassingValues.class),
                         arguments(named("a listener with a fallback", LISTENER_FALLBACK), ListenerWithFallback.class),
+                        arguments(named("a writer on the role's rollback rule", WRITER_ROLLBACK),
+                                WriterRollingBack.class),
+                        arguments(named("the after-commit port", SYNCHRONIZATIONS), AfterCommit.class),
                         arguments(named("an entity setter called from a writer", ENTITY_CHANGES),
                                 WriterChangingAnEntity.class),
                         arguments(named("a setter an entity calls on itself", ENTITY_CHANGES),
@@ -1185,6 +1276,46 @@ public class TransactionalBoundaryArchTest {
                 .filter(method -> method.isAnnotatedWith(TransactionalEventListener.class))
                 .filter(method -> !method.getAnnotationOfType(TransactionalEventListener.class).fallbackExecution())
                 .map(method -> nameOf(method) + " drops its event when no transaction is active");
+    }
+
+    private static Stream<String> synchronizationsRegisteredBy(JavaClass javaClass) {
+        return javaClass
+                .getCodeUnitAccessesFromSelf()
+                .stream()
+                .filter(access -> access.getTargetOwner().isEquivalentTo(TransactionSynchronizationManager.class)
+                        && access.getName().equals("registerSynchronization"))
+                .map(access -> namedClassOf(javaClass).getName() + " registers a transaction synchronization");
+    }
+
+    private static Stream<String> commitsOnCheckedExceptionOf(JavaClass writer) {
+        return writer
+                .getAllMethods()
+                .stream()
+                .filter(method -> method.getModifiers().contains(JavaModifier.PUBLIC))
+                .filter(method -> !method.getOwner().isEquivalentTo(Object.class))
+                .filter(method -> !isOverriddenIn(writer, method))
+                .flatMap(method -> method
+                        .getExceptionTypes()
+                        .stream()
+                        .filter(TransactionalBoundaryArchTest::isChecked)
+                        .filter(exception -> !rollsBackOn(writer, method, exception))
+                        .map(exception -> nameOf(writer, method) + " commits on " + exception.getSimpleName()));
+    }
+
+    private static boolean isOverriddenIn(JavaClass writer, JavaMethod method) {
+        Method declared = method.reflect();
+        return !ClassUtils.getMostSpecificMethod(declared, writer.reflect()).equals(declared);
+    }
+
+    private static boolean isChecked(JavaClass exception) {
+        return !exception.isAssignableTo(RuntimeException.class) && !exception.isAssignableTo(Error.class);
+    }
+
+    /** Spring itself picks the annotation and the rollback rule that win. */
+    private static boolean rollsBackOn(JavaClass writer, JavaMethod method, JavaClass exception) {
+        TransactionAttribute attribute = TRANSACTION_ATTRIBUTES
+                .getTransactionAttribute(method.reflect(), writer.reflect());
+        return attribute != null && attribute.rollbackOn((Throwable) mock(exception.reflect()));
     }
 
     private static Stream<String> entitySettersCalledBy(JavaClass javaClass) {

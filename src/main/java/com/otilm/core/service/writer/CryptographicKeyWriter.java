@@ -144,7 +144,6 @@ public class CryptographicKeyWriter {
      * @return immutable basic model of the saved parent key
      * @throws AttributeException if any item's metadata cannot be stored
      */
-    @Transactional(rollbackFor = Exception.class)
     public CryptographicKeyBasicModel createKeyWithItems(@Sensitive KeyRequestDto request,
             TokenProfileBasicModel tokenProfile, TokenInstanceBasicModel tokenInstance, List<ProviderKeyItem> items,
             boolean isDiscovered, boolean enabled) throws AttributeException {
@@ -175,7 +174,6 @@ public class CryptographicKeyWriter {
      * @throws AttributeException if storing an item's metadata, the Key Attributes or the custom attributes fails
      * @throws NotFoundException if a custom attribute's definition no longer exists
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<CryptographicKeyBasicModel> onboardUnlessImporting(String name, TokenProfileFullModel profile,
             String spkiFingerprint, List<ProviderKeyItem> items, @Sensitive List<RequestAttribute> keyAttributes,
             @Sensitive List<RequestAttribute> customAttributes, SecurityResourceFilter customAttributePermissions)
@@ -214,7 +212,6 @@ public class CryptographicKeyWriter {
      * @throws ValidationException when the record gained a token or a private key meanwhile, or is no longer active
      * @throws AttributeException if storing an item's metadata or the Key Attributes fails
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<CryptographicKeyBasicModel> onboardIntoRecordUnlessImporting(UUID recordUuid,
             TokenProfileFullModel profile, String spkiFingerprint, List<ProviderKeyItem> items,
             @Sensitive List<RequestAttribute> keyAttributes) throws AttributeException {
@@ -300,7 +297,6 @@ public class CryptographicKeyWriter {
      * told its requester may update
      * @throws NotFoundException when a group no longer exists
      */
-    @Transactional(rollbackFor = Exception.class)
     public RegisteredKey registerImportedKey(ImportedKeyRegistration registration)
             throws AttributeException, NotFoundException {
         // A lookup by a null fingerprint would match every item that has none.
@@ -817,7 +813,6 @@ public class CryptographicKeyWriter {
      * certificate uses it, in which case nothing changed
      * @throws NotFoundException if the key does not exist
      */
-    @Transactional(rollbackFor = Exception.class)
     public boolean deactivateUnusedKey(UUID keyUuid, Collection<UUID> keyItemUuids) throws NotFoundException {
         cryptographicKeyRepository
                 .findForUpdateByUuid(keyUuid)
@@ -881,7 +876,6 @@ public class CryptographicKeyWriter {
      * @return an empty optional on success, or a message identifying the item and its invalid state
      * @throws NotFoundException if the item does not exist
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<String> setKeyItemCompromised(UUID keyItemUuid, KeyCompromiseReason reason)
             throws NotFoundException {
         CryptographicKeyItem keyItem = cryptographicKeyItemRepository
@@ -914,7 +908,6 @@ public class CryptographicKeyWriter {
      * @return an empty optional on success, or a message identifying the item and its unsupported usages
      * @throws NotFoundException if the item does not exist
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<String> updateUsage(UUID keyItemUuid, List<KeyUsage> usages) throws NotFoundException {
         CryptographicKeyItem keyItem = cryptographicKeyItemRepository
                 .findForUpdateByUuid(keyItemUuid)
@@ -950,7 +943,6 @@ public class CryptographicKeyWriter {
      * @throws NotFoundException if the item no longer exists
      * @throws ValidationException when the key gained a token since the caller read it
      */
-    @Transactional(rollbackFor = NotFoundException.class)
     public void finalizeKeyItemDestruction(CryptographicKeyBasicModel keyRead, UUID keyItemUuid)
             throws NotFoundException {
         requireTokenAsRead(keyRead);
@@ -1006,7 +998,6 @@ public class CryptographicKeyWriter {
      * @return immutable full model of the key after updating its owner and group associations
      * @throws NotFoundException if the key or a required association target cannot be found
      */
-    @Transactional(rollbackFor = Exception.class)
     public CryptographicKeyFullModel updateOwnerAndGroups(CryptographicKeyBasicModel key, Set<UUID> groupUuids)
             throws NotFoundException {
         objectAssociationService.setOwnerFromProfile(Resource.CRYPTOGRAPHIC_KEY, key.uuid());
@@ -1038,7 +1029,6 @@ public class CryptographicKeyWriter {
      * @throws NotFoundException if the key or a required association target cannot be found
      * @throws AttributeException if custom attribute processing fails
      */
-    @Transactional(rollbackFor = Exception.class)
     public CryptographicKeyFullModel update(UUID uuid, @Sensitive EditKeyRequestDto request, NameAndUuidDto owner,
             SecurityResourceFilter customAttributePermissions) throws NotFoundException, AttributeException {
         CryptographicKey key = cryptographicKeyRepository
@@ -1082,7 +1072,6 @@ public class CryptographicKeyWriter {
      * @return immutable model of the updated item
      * @throws NotFoundException if the item does not exist or belongs to another key
      */
-    @Transactional(rollbackFor = Exception.class)
     public CryptographicKeyItemBasicModel editKeyItem(UUID keyUuid, UUID keyItemUuid, EditKeyItemDto request)
             throws NotFoundException {
         CryptographicKeyItem keyItem = cryptographicKeyItemRepository

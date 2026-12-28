@@ -32,7 +32,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The transactions that create and delete a discovery run.
@@ -89,10 +88,6 @@ public class DiscoveryRunWriter {
      * request, one entry per resource the run targets; empty for a v1 run, which targets certificates implicitly and
      * publishes no per-resource attribute definitions
      */
-    // rollbackFor: the writes below throw checked AttributeException and NotFoundException, which Spring does not roll
-    // back on by default -- an attribute that failed to persist would then commit the orphan run row this bean exists
-    // to prevent.
-    @Transactional(rollbackFor = Exception.class)
     public DiscoveryDetailDto createRun(Discovery discovery, @Sensitive DiscoveryDto request, UUID connectorUuid,
             Map<Resource, List<BaseAttribute>> resourceDefinitions) throws AttributeException, NotFoundException {
         Discovery saved = discoveryRepository.save(discovery);
@@ -178,7 +173,6 @@ public class DiscoveryRunWriter {
      * connector keeps none
      * @throws ValidationException when the run is a v2 run that has not ended
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<ConnectorCopyV1> deleteRun(SecuredUUID uuid) throws NotFoundException {
         Discovery run = discoveryRepository
                 .findByUuid(uuid)

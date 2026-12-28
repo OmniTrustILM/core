@@ -52,6 +52,7 @@ import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.ComplianceProfileExternalService;
 import com.otilm.core.service.ComplianceProfileInternalService;
+import com.otilm.core.service.writer.ComplianceProfileAssociationWriter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -74,6 +75,7 @@ public class ComplianceProfileServiceImpl
     private ComplianceProfileRepository complianceProfileRepository;
     private ComplianceProfileRuleRepository complianceProfileRuleRepository;
     private ComplianceProfileAssociationRepository complianceProfileAssociationRepository;
+    private ComplianceProfileAssociationWriter complianceProfileAssociationWriter;
 
     private ConnectorApiFactory connectorApiFactory;
     private AttributeEngine attributeEngine;
@@ -119,6 +121,12 @@ public class ComplianceProfileServiceImpl
     public void setComplianceProfileAssociationRepository(
             ComplianceProfileAssociationRepository complianceProfileAssociationRepository) {
         this.complianceProfileAssociationRepository = complianceProfileAssociationRepository;
+    }
+
+    @Autowired
+    public void setComplianceProfileAssociationWriter(
+            ComplianceProfileAssociationWriter complianceProfileAssociationWriter) {
+        this.complianceProfileAssociationWriter = complianceProfileAssociationWriter;
     }
 
     @Autowired
@@ -543,8 +551,14 @@ public class ComplianceProfileServiceImpl
     public void associateProfile(SecuredUUID uuid, RaProfileAssociationRequestDto raProfiles)
             throws NotFoundException, AlreadyExistException {
         List<UUID> raProfileUuids = raProfiles.getRaProfileUuids().stream().map(UUID::fromString).sorted().toList();
+        if (raProfileUuids.isEmpty()) {
+            return;
+        }
+        if (!complianceProfileRepository.existsById(uuid.getValue())) {
+            throw new NotFoundException(ComplianceProfile.class, uuid.getValue());
+        }
         for (UUID raProfileUuid : raProfileUuids) {
-            complianceProfileServiceV2.associateComplianceProfile(uuid, Resource.RA_PROFILE, raProfileUuid);
+            complianceProfileAssociationWriter.create(uuid.getValue(), Resource.RA_PROFILE, raProfileUuid);
         }
     }
 

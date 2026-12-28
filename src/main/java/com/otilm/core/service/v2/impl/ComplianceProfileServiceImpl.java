@@ -69,6 +69,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service(Resource.Codes.COMPLIANCE_PROFILE)
@@ -622,6 +623,8 @@ public class ComplianceProfileServiceImpl
 
     @Override
     @ExternalAuthorization(resource = Resource.COMPLIANCE_PROFILE, action = ResourceAction.UPDATE)
+    // The writer owns the transaction, so its checked exceptions reach the caller.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void associateComplianceProfile(SecuredUUID uuid, Resource resource, UUID associationObjectUuid)
             throws NotFoundException, AlreadyExistException {
         if (!complianceProfileRepository.existsById(uuid.getValue())) {

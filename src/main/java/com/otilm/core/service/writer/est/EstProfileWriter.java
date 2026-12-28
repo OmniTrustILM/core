@@ -8,7 +8,6 @@ import com.otilm.core.dao.repository.est.EstProfileRepository;
 import com.otilm.core.service.writer.Writer;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.transaction.annotation.Transactional;
 
 @Writer
 public class EstProfileWriter {
@@ -25,7 +24,6 @@ public class EstProfileWriter {
      * Holds the token profile against a disable or delete until the saving transaction ends, and refuses it when a
      * disable committed after the save was checked. Makes no connector call.
      */
-    @Transactional(rollbackFor = Exception.class)
     public void requireKeyRecoveryTokenProfileEnabled(UUID tokenProfileUuid) throws NotFoundException {
         TokenProfile tokenProfile = tokenProfileRepository
                 .findWithSharedLockByUuid(tokenProfileUuid)

@@ -11,7 +11,6 @@ import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Records what a token profile's connector said it imports and exports, and forgets it when something the answers
@@ -46,7 +45,6 @@ public class KeyTransferCapabilityWriter {
      * @return the profile as recorded, or empty when the answer was given for a scope the profile no longer has
      * @throws NotFoundException if the profile no longer exists
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<TokenProfileFullModel> recordAnswer(UUID profileUuid, int askedAtRevision, KeyTransfer direction,
             List<TransferableKeyType> keyTypes) throws NotFoundException {
         TokenProfile profile = current(tokenProfileRepository
@@ -67,7 +65,6 @@ public class KeyTransferCapabilityWriter {
      *
      * @param tokenUuid the token whose profiles to forget
      */
-    @Transactional(rollbackFor = Exception.class)
     public void forgetForToken(UUID tokenUuid) {
         forget(tokenProfileRepository.findWithLockByTokenInstanceReferenceUuid(tokenUuid));
     }
@@ -79,7 +76,6 @@ public class KeyTransferCapabilityWriter {
      *
      * @param connectorUuid the connector whose profiles to forget
      */
-    @Transactional(rollbackFor = Exception.class)
     public void forgetForConnector(UUID connectorUuid) {
         forget(tokenProfileRepository.findWithLockByConnectorUuid(connectorUuid));
     }

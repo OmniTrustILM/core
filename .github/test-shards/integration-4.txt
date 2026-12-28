@@ -5,6 +5,7 @@ com/otilm/core/integration/attribute/engine/NestedReferenceResolutionITest.java
 com/otilm/core/integration/cryptography/PQCITest.java
 com/otilm/core/integration/dao/repository/signing/SigningRecordOutboxRepositoryITest.java
 com/otilm/core/integration/dao/repository/signing/SigningRecordRepositoryITest.java
+com/otilm/core/integration/events/transaction/AfterCommitITest.java
 com/otilm/core/integration/messaging/jms/configuration/JmsMessageConverterITest.java
 com/otilm/core/integration/messaging/jms/configuration/JmsWireGoldenITest.java
 com/otilm/core/integration/migration/CvcCertificateColumnsMigrationITest.java
@@ -66,6 +67,7 @@ com/otilm/core/integration/service/TrustedCertificateServiceITest.java
 com/otilm/core/integration/service/TrustedCertificateServiceV2ITest.java
 com/otilm/core/integration/service/TrustedCertificateWriterITest.java
 com/otilm/core/integration/service/VaultInstanceServiceITest.java
+com/otilm/core/integration/service/WriterRollbackITest.java
 com/otilm/core/integration/service/acme/AcmeNewAccountRaProfileITest.java
 com/otilm/core/integration/service/acme/AcmeOrderLockOrderITest.java
 com/otilm/core/integration/service/acme/AcmeProfileDefaultRaProfileLockITest.java

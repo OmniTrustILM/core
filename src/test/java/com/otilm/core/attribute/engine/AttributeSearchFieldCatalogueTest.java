@@ -4,6 +4,7 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
+import com.otilm.core.events.transaction.AfterCommitFixtures;
 import com.otilm.core.model.SearchFieldObject;
 import com.otilm.core.util.cache.CacheManagerFixtures;
 import com.otilm.core.util.cache.HeldLoad;
@@ -64,6 +65,7 @@ class AttributeSearchFieldCatalogueTest {
         CacheManager cacheManager = CacheManagerFixtures.configured();
         CacheEvictor cacheEvictor = new CacheEvictor();
         cacheEvictor.setCacheManager(cacheManager);
+        cacheEvictor.setAfterCommit(AfterCommitFixtures.afterCommit());
         return new AttributeSearchFieldCatalogue(repository, cacheManager, cacheEvictor);
     }
 }

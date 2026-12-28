@@ -29,7 +29,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.transaction.annotation.Transactional;
 
 @Writer
 public class TokenProfileWriter {
@@ -65,7 +64,6 @@ public class TokenProfileWriter {
         this.referenceGuard = referenceGuard;
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public TokenProfileFullModel create(UUID tokenInstanceUuid, @Sensitive AddTokenProfileRequestDto request)
             throws NotFoundException, AttributeException {
         TokenInstanceReference parent = tokenInstanceReferenceRepository
@@ -89,7 +87,6 @@ public class TokenProfileWriter {
         return ImmutableTokenProfileFullModel.from(profile);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public TokenProfileFullModel update(UUID tokenInstanceUuid, UUID tokenProfileUuid,
             @Sensitive EditTokenProfileRequestDto request) throws NotFoundException, AttributeException {
         TokenProfile profile = findScopedLocked(tokenInstanceUuid, tokenProfileUuid);
@@ -108,22 +105,18 @@ public class TokenProfileWriter {
         return ImmutableTokenProfileFullModel.from(profile);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void setEnabled(UUID profileUuid, boolean enabled) throws NotFoundException {
         changeEnabled(findLocked(profileUuid), enabled);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void setEnabledScoped(UUID parentUuid, UUID profileUuid, boolean enabled) throws NotFoundException {
         changeEnabled(findScopedLocked(parentUuid, profileUuid), enabled);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void setUsages(UUID profileUuid, List<KeyUsage> usages) throws NotFoundException {
         changeUsages(findLocked(profileUuid), usages);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void setUsagesScoped(UUID parentUuid, UUID profileUuid, List<KeyUsage> usages) throws NotFoundException {
         changeUsages(findScopedLocked(parentUuid, profileUuid), usages);
     }
@@ -142,12 +135,10 @@ public class TokenProfileWriter {
         profile.forgetKeyTypes();
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void deleteScoped(UUID parentUuid, UUID profileUuid) throws NotFoundException {
         delete(findScopedLocked(parentUuid, profileUuid));
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void deleteUnassociated(UUID profileUuid) throws NotFoundException {
         TokenProfile profile = findLocked(profileUuid);
         if (profile.getTokenInstanceReferenceUuid() != null) {
@@ -157,7 +148,6 @@ public class TokenProfileWriter {
         delete(profile);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void deleteForBulk(UUID profileUuid) throws NotFoundException {
         delete(findLocked(profileUuid));
     }

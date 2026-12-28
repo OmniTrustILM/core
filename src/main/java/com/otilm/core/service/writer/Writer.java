@@ -9,14 +9,15 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Marks a bean whose methods each write one atomic unit, joining the caller's transaction or opening one unless the
- * method's own {@code @Transactional} says otherwise. Its orchestrator makes every external call before or after the
- * unit, so a writer depends only on stores, repositories and pure helpers.
+ * Marks a bean whose methods each write one atomic unit: each joins the caller's transaction or opens one, and rolls it
+ * back on a checked exception too, unless its own {@code @Transactional} replaces those settings. Its orchestrator
+ * makes every external call before or after the unit, so a writer depends only on stores, repositories and pure
+ * helpers.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @Component
-@Transactional
+@Transactional(rollbackFor = Exception.class)
 public @interface Writer {
 }

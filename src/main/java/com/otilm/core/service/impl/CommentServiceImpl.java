@@ -17,6 +17,7 @@ import com.otilm.core.aop.AuditOperationDataOverride;
 import com.otilm.core.dao.entity.Comment;
 import com.otilm.core.dao.repository.CommentRepository;
 import com.otilm.core.dao.repository.OwnerAssociationRepository;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.mapper.comment.CommentMapper;
 import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.messaging.model.EventMessage;
@@ -53,8 +54,6 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.RequestContextHolder;
 
 @Service
@@ -70,6 +69,12 @@ public class CommentServiceImpl implements CommentExternalService, CommentIntern
     private EventProducer eventProducer;
     private AuditOperationDataOverride auditOperationDataOverride;
     private AuditAffiliationOverride auditAffiliationOverride;
+    private AfterCommit afterCommit;
+
+    @Autowired
+    public void setAfterCommit(AfterCommit afterCommit) {
+        this.afterCommit = afterCommit;
+    }
 
     @Autowired
     public void setAuditAffiliationOverride(AuditAffiliationOverride auditAffiliationOverride) {
@@ -456,24 +461,11 @@ public class CommentServiceImpl implements CommentExternalService, CommentIntern
     }
 
     private void publishAfterCommit(EventMessage eventMessage) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    produceBestEffort(eventMessage);
-                }
-            });
-        } else {
-            produceBestEffort(eventMessage);
-        }
+        afterCommit.run(() -> produceOrLogLostEvent(eventMessage));
     }
 
-    /**
-     * The committed comment is the source of truth and the event only drives best-effort notifications, so a broker
-     * failure logs the lost event instead of failing a request whose write already succeeded and inviting a duplicating
-     * retry.
-     */
-    private void produceBestEffort(EventMessage eventMessage) {
+    /** Names the lost event in the log, since the event drives notifications that nothing sends again. */
+    private void produceOrLogLostEvent(EventMessage eventMessage) {
         try {
             eventProducer.produceMessage(eventMessage);
         } catch (Exception e) {

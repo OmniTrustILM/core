@@ -86,6 +86,7 @@ com/otilm/core/integration/service/CryptographicAssetSearchableFieldsITest.java
 com/otilm/core/integration/service/CryptographicOperationServiceITest.java
 com/otilm/core/integration/service/CustomAttributeServiceITest.java
 com/otilm/core/integration/service/DeploymentBundleSyncITest.java
+com/otilm/core/integration/service/FollowUpTimingITest.java
 com/otilm/core/integration/service/GlobalMetadataServiceITest.java
 com/otilm/core/integration/service/OAuth2LoginServiceImplITest.java
 com/otilm/core/integration/service/ProtocolRaProfileCertificateTypesITest.java

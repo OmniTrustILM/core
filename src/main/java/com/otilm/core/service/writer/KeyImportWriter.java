@@ -68,7 +68,6 @@ public class KeyImportWriter {
      * @throws org.springframework.dao.DataIntegrityViolationException while another attempt is open for the same key,
      * or for the same import of a secret key
      */
-    @Transactional(rollbackFor = Exception.class)
     public KeyImportAttempt open(KeyImportTerms terms, String idempotencyKey, String name, List<String> secretDigests) {
         KeyImport attempt = new KeyImport();
         attempt.setUuid(UUID.randomUUID());
@@ -97,7 +96,6 @@ public class KeyImportWriter {
      *
      * @return the claimed attempt, or nothing when it is no longer open
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<KeyImportAttempt> resending(UUID attemptUuid, List<String> secretDigests) {
         KeyImport attempt = locked(attemptUuid);
         if (!attempt.getState().isOpen()) {
@@ -132,7 +130,6 @@ public class KeyImportWriter {
      * @param read the attempt as the caller last left it
      * @return whether the attempt was closed
      */
-    @Transactional(rollbackFor = Exception.class)
     public boolean failUntaken(KeyImportAttempt read, String errorMessage) {
         KeyImport attempt = locked(read.uuid());
         if (!attempt.getState().isOpen() || !untakenSince(attempt, read)) {
@@ -144,7 +141,6 @@ public class KeyImportWriter {
     }
 
     /** Stores the handle of an import the connector runs asynchronously, unless the attempt has settled. */
-    @Transactional(rollbackFor = Exception.class)
     public void accept(UUID attemptUuid, List<MetadataAttribute> operationMeta) {
         KeyImport attempt = locked(attemptUuid);
         if (attempt.getState().isOpen()) {
@@ -163,7 +159,6 @@ public class KeyImportWriter {
      * @throws CryptographicKeyWriter.UncheckedRecordException when a public-key-only record now holds the public key
      * that the registration was not told its requester may update; the attempt stays open
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<ImportedKey> complete(UUID attemptUuid, ImportedKeyRegistration registration)
             throws AttributeException, NotFoundException {
         KeyImport attempt = locked(attemptUuid);
@@ -191,7 +186,6 @@ public class KeyImportWriter {
      * @param claimed the attempt as the reconciliation claimed it
      * @return whether the attempt is the reconciliation's to undo
      */
-    @Transactional(rollbackFor = Exception.class)
     public boolean compensating(KeyImportAttempt claimed) {
         KeyImport attempt = locked(claimed.uuid());
         if (!untakenSince(attempt, claimed)) {
@@ -204,7 +198,6 @@ public class KeyImportWriter {
     }
 
     /** Closes an attempt the reconciliation took, once its key is destroyed. */
-    @Transactional(rollbackFor = Exception.class)
     public void compensated(UUID attemptUuid) {
         KeyImport attempt = locked(attemptUuid);
         if (attempt.getState() == KeyImportState.COMPENSATING) {
@@ -222,7 +215,6 @@ public class KeyImportWriter {
      * @throws CryptographicKeyWriter.UncheckedRecordException when a public-key-only record holds the public key that
      * the registration was not told its requester may update; the attempt stays as it is
      */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<UUID> quarantine(UUID attemptUuid, ImportedKeyRegistration registration)
             throws AttributeException, NotFoundException {
         KeyImport attempt = locked(attemptUuid);
@@ -243,7 +235,6 @@ public class KeyImportWriter {
      * @param read the attempt as the caller read it
      * @return whether the attempt was closed
      */
-    @Transactional(rollbackFor = Exception.class)
     public boolean unresolved(KeyImportAttempt read, String errorMessage) {
         KeyImport attempt = locked(read.uuid());
         if (!attempt.getState().isUnsettled() || !untakenSince(attempt, read)) {
@@ -255,13 +246,11 @@ public class KeyImportWriter {
     }
 
     /** Sets when the reconciliation next looks at the attempt, while it is unsettled. */
-    @Transactional(rollbackFor = Exception.class)
     public void reschedule(UUID attemptUuid, OffsetDateTime nextCheckAt) {
         schedule(locked(attemptUuid), nextCheckAt);
     }
 
     /** Hands the attempt to the reconciliation's next look, while it is unsettled. */
-    @Transactional(rollbackFor = Exception.class)
     public void dueNow(UUID attemptUuid) {
         schedule(locked(attemptUuid), now());
     }
@@ -272,7 +261,6 @@ public class KeyImportWriter {
      *
      * @return the attempt as the request leaves it
      */
-    @Transactional(rollbackFor = Exception.class)
     public KeyImportAttempt resuming(UUID attemptUuid) {
         KeyImport attempt = locked(attemptUuid);
         if (attempt.getState().isOpen()) {
@@ -287,7 +275,6 @@ public class KeyImportWriter {
      *
      * @param left the attempt as the caller last left it
      */
-    @Transactional(rollbackFor = Exception.class)
     public boolean untaken(KeyImportAttempt left) {
         KeyImport attempt = locked(left.uuid());
         return attempt.getState().isOpen() && untakenSince(attempt, left);
@@ -318,7 +305,6 @@ public class KeyImportWriter {
     }
 
     /** The key as the database holds it now, while it still exists. */
-    @Transactional(rollbackFor = Exception.class)
     public Optional<CryptographicKeyFullModel> registeredKey(UUID keyUuid) {
         return current(keyUuid);
     }

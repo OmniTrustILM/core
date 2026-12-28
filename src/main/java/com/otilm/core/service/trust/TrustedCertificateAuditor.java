@@ -9,6 +9,7 @@ import com.otilm.api.model.core.logging.records.LogRecord;
 import com.otilm.api.model.core.logging.records.ResourceObjectIdentity;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.logging.LoggerWrapper;
 import com.otilm.core.logging.LoggingHelper;
 import com.otilm.core.messaging.jms.producers.AuditLogsProducer;
@@ -19,8 +20,6 @@ import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Audit records for trust changes no audited endpoint makes: an import by the comparison with the platform, which is
@@ -36,28 +35,16 @@ public class TrustedCertificateAuditor {
             Resource.TRUSTED_CERTIFICATE);
 
     private final AuditLogsProducer auditLogsProducer;
+    private final AfterCommit afterCommit;
 
     /** Sends the record under the caller once the caller's transaction commits. */
     public void recordAfterCommit(Operation operation, UUID trustUuid, String message) {
-        afterCommit(() -> writeAuditRecord(operation, trustUuid, message));
+        afterCommit.run(() -> writeAuditRecord(operation, trustUuid, message));
     }
 
     /** Sends the record of an import under Core's own actor once the import's transaction commits. */
     public void recordImportAfterCommit(Operation operation, UUID trustUuid, String message) {
-        afterCommit(() -> recordAsCore(operation, trustUuid, message));
-    }
-
-    private static void afterCommit(Runnable send) {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            send.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                send.run();
-            }
-        });
+        afterCommit.run(() -> recordAsCore(operation, trustUuid, message));
     }
 
     private void recordAsCore(Operation operation, UUID trustUuid, String message) {
