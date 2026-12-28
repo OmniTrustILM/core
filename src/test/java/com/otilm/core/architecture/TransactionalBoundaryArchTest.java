@@ -20,6 +20,7 @@ import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.domain.JavaParameter;
 import com.tngtech.archunit.core.domain.JavaType;
 import com.tngtech.archunit.core.domain.properties.HasAnnotations;
+import com.tngtech.archunit.core.domain.properties.HasParameterTypes;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
@@ -163,9 +164,10 @@ public class TransactionalBoundaryArchTest {
                             .forEach(caller -> events
                                     .add(SimpleConditionEvent
                                             .violated(method,
-                                                    caller + " calls @Modifying " + method.getOwner().getSimpleName()
-                                                            + "." + method.getName()
-                                                            + "() from neither a @Writer nor a @Store")));
+                                                    caller + " calls @Modifying "
+                                                            + withParameterTypes(method.getOwner().getSimpleName() + "."
+                                                                    + method.getName(), method)
+                                                            + " from neither a @Writer nor a @Store")));
                 }
             });
 
@@ -358,7 +360,7 @@ public class TransactionalBoundaryArchTest {
     static final ArchRule transactional_listeners_run_without_a_transaction = FreezingArchRule
             .freeze(LISTENER_FALLBACK);
 
-    // ---- Rule K: only writers and stores change an entity ----
+    // ---- Rule K: only writers and stores call entity setters ----
     // Hibernate writes a changed managed entity at the next flush. Rule H cannot see that write.
 
     private static final Pattern SETTER = Pattern.compile("set[A-Z].*");
@@ -538,7 +540,7 @@ public class TransactionalBoundaryArchTest {
 
     @ParameterizedTest
     @ValueSource(classes = {ServiceCallingAModifyingMethod.class, ServiceReferringToAModifyingMethod.class})
-    void reportsTheCallerOnce_whenAServiceCallsAModifyingMethod(Class<?> service) {
+    void reportsTheCallerOnce_whenAServiceUsesAModifyingMethod(Class<?> service) {
         // given
         JavaClasses imported = new ClassFileImporter().importClasses(service, AModifyingRepository.class);
 
@@ -547,6 +549,22 @@ public class TransactionalBoundaryArchTest {
 
         // then
         assertThat(result.getFailureReport().getDetails()).singleElement().asString().contains(service.getName());
+    }
+
+    @Test
+    void reportsEachOverload_whenAServiceCallsTwoModifyingOverloads() {
+        // given
+        JavaClasses imported = new ClassFileImporter()
+                .importClasses(ServiceCallingTwoModifyingOverloads.class, AModifyingRepository.class);
+
+        // when
+        EvaluationResult result = MODIFYING_CALLERS.evaluate(imported);
+
+        // then
+        assertThat(result.getFailureReport().getDetails())
+                .hasSize(2)
+                .anyMatch(detail -> detail.contains("AModifyingRepository.purge() "))
+                .anyMatch(detail -> detail.contains("AModifyingRepository.purge(UUID) "));
     }
 
     @Test
@@ -589,7 +607,7 @@ public class TransactionalBoundaryArchTest {
     @MethodSource("violations")
     void reportsEachViolationOnce_whenAClassBreaksTheRule(ArchRule rule, Class<?> fixture, List<String> expected) {
         // given
-        JavaClasses imported = importWithNestedClasses(fixture);
+        JavaClasses imported = withNestedClasses(fixture);
 
         // when
         EvaluationResult result = rule.evaluate(imported);
@@ -604,7 +622,7 @@ public class TransactionalBoundaryArchTest {
     @MethodSource("allowedClasses")
     void acceptsTheClass_whenItKeepsTheRule(ArchRule rule, Class<?> fixture) {
         // given
-        JavaClasses imported = importWithNestedClasses(fixture);
+        JavaClasses imported = withNestedClasses(fixture);
 
         // when
         EvaluationResult result = rule.allowEmptyShould(true).evaluate(imported);
@@ -612,6 +630,11 @@ public class TransactionalBoundaryArchTest {
         // then
         assertThat(result.getFailureReport().getDetails()).isEmpty();
     }
+
+    /** Importing a package is slow, so the parameterized tests share one import. */
+    private static final JavaClasses FIXTURE_PACKAGES = new ClassFileImporter()
+            .importPackagesOf(TransactionalBoundaryArchTest.class, Writer.class, TransactionHandler.class,
+                    Secret.class);
 
     // ── Role fixtures ─────────────────────────────────────────────────────────
     // Abstract, so component scanning in the Spring tests passes over them.
@@ -754,6 +777,10 @@ public class TransactionalBoundaryArchTest {
         @Modifying
         @Query("DELETE FROM Object")
         int purge();
+
+        @Modifying
+        @Query("DELETE FROM Object")
+        int purge(UUID uuid);
     }
 
     @Store
@@ -783,6 +810,15 @@ public class TransactionalBoundaryArchTest {
 
         public int purgeTwice() {
             return repository.purge() + repository.purge();
+        }
+    }
+
+    @Service
+    abstract static class ServiceCallingTwoModifyingOverloads {
+        AModifyingRepository repository;
+
+        public int purgeBoth(UUID uuid) {
+            return repository.purge() + repository.purge(uuid);
         }
     }
 
@@ -1001,10 +1037,8 @@ public class TransactionalBoundaryArchTest {
                                 List.of(ServiceOnAStore.class, AStore.class), AStore.class));
     }
 
-    private static JavaClasses importWithNestedClasses(Class<?> fixture) {
-        return new ClassFileImporter()
-                .importPackagesOf(fixture)
-                .that(belongToAnyOf(fixture, AModifyingRepository.class));
+    private static JavaClasses withNestedClasses(Class<?> fixture) {
+        return FIXTURE_PACKAGES.that(belongToAnyOf(fixture, AModifyingRepository.class));
     }
 
     private static Stream<Arguments> violations() {
@@ -1122,7 +1156,8 @@ public class TransactionalBoundaryArchTest {
                 .getCodeUnitAccessesFromSelf()
                 .stream()
                 .filter(TransactionalBoundaryArchTest::isWrite)
-                .map(access -> namedClassOf(javaClass).getName() + " writes through " + signatureOf(access));
+                .map(access -> namedClassOf(javaClass).getName() + " writes through "
+                        + withParameterTypes(targetOf(access), access.getTarget()));
     }
 
     private static Stream<String> entitiesInSignaturesOf(JavaClass writer) {
@@ -1201,13 +1236,12 @@ public class TransactionalBoundaryArchTest {
     }
 
     /** The parameter types tell {@code deleteAll(entities)} from {@code deleteAll()}, which empties the table. */
-    private static String signatureOf(JavaCodeUnitAccess<?> access) {
-        return access
-                .getTarget()
+    private static String withParameterTypes(String name, HasParameterTypes codeUnit) {
+        return codeUnit
                 .getRawParameterTypes()
                 .stream()
                 .map(JavaClass::getSimpleName)
-                .collect(Collectors.joining(", ", targetOf(access) + "(", ")"));
+                .collect(Collectors.joining(", ", name + "(", ")"));
     }
 
     private static String targetOf(JavaCodeUnitAccess<?> access) {
