@@ -70,7 +70,7 @@ class SigningRecordRetrievalHookITest extends BaseSpringBootTest {
     }
 
     @Test
-    void onSignedDocumentServed_keepsRecord_whenTheTransactionRollsBack() {
+    void keepsRecord_whenTheTransactionRollsBack() {
         // given
         SigningRecord signingRecord = insertRecord(insertProfileWithDeleteAfterRetrieval());
 

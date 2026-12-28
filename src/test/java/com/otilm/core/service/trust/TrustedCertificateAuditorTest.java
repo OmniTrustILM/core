@@ -64,7 +64,7 @@ class TrustedCertificateAuditorTest {
 
     @ParameterizedTest
     @MethodSource("records")
-    void sendsTheRecordOnlyOnceTheTransactionCommits(Consumer<TrustedCertificateAuditor> sendRecord) {
+    void sendsTheRecord_whenTheTransactionCommits(Consumer<TrustedCertificateAuditor> sendRecord) {
         // given
         sendRecord.accept(auditor);
         verifyNoInteractions(auditLogsProducer);

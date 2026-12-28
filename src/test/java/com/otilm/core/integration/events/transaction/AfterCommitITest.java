@@ -219,21 +219,23 @@ class AfterCommitITest extends BaseSpringBootTest {
     @Test
     void namesTheLostWorkInTheLog_whenRequiredFollowUpFails() {
         // given
+        var lostWork = "issue certificate 42";
         ListAppender<ILoggingEvent> log = startLog();
 
         // when
+        ThrowingCallable runRequired = () -> afterCommit.runRequired(lostWork, () -> {
+            throw new IllegalStateException("broker down");
+        });
+
+        // then
         try {
-            assertThatThrownBy(() -> afterCommit.runRequired("issue certificate 42", () -> {
-                throw new IllegalStateException("broker down");
-            })).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(runRequired).isInstanceOf(IllegalStateException.class);
         } finally {
             stopLog(log);
         }
-
-        // then
         assertThat(log.list)
                 .singleElement()
-                .satisfies(event -> assertThat(event.getFormattedMessage()).contains("issue certificate 42"));
+                .satisfies(event -> assertThat(event.getFormattedMessage()).contains(lostWork));
     }
 
     @Test

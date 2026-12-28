@@ -46,7 +46,7 @@ class SettingServiceMockedTest {
     private SettingServiceImpl settingService;
 
     @BeforeEach
-    void setUp() {
+    void wireSettingService() {
         settingService = new SettingServiceImpl(settingsCache, settingRepository, ObjectMapperFactory.wire());
         settingService.setAfterCommit(AfterCommitFixtures.afterCommit());
     }

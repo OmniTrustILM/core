@@ -54,14 +54,16 @@ import com.otilm.core.util.MetaDefinitions;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.function.Executable;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ComplianceProfileServiceITest extends BaseSpringBootTest {
 
@@ -511,21 +513,21 @@ class ComplianceProfileServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void associateProfile_refusesAComplianceProfileThatDoesNotExist() {
+    void refusesTheAssociation_whenTheComplianceProfileDoesNotExist() {
         // given
         RaProfileAssociationRequestDto request = new RaProfileAssociationRequestDto();
         request.setRaProfileUuids(List.of(unassociatedRaProfileUuid.toString()));
         SecuredUUID missingProfileUuid = SecuredUUID.fromUUID(UUID.randomUUID());
 
         // when
-        Executable associate = () -> complianceProfileService.associateProfile(missingProfileUuid, request);
+        ThrowingCallable associate = () -> complianceProfileService.associateProfile(missingProfileUuid, request);
 
         // then
-        Assertions.assertThrows(NotFoundException.class, associate);
+        assertThatThrownBy(associate).isInstanceOf(NotFoundException.class);
     }
 
     @Test
-    void associateProfile_acceptsAnEmptyRequestForAComplianceProfileThatDoesNotExist() {
+    void acceptsAnEmptyRequest_whenTheComplianceProfileDoesNotExist() throws Exception {
         // given
         RaProfileAssociationRequestDto request = new RaProfileAssociationRequestDto();
         request.setRaProfileUuids(List.of());
@@ -533,11 +535,10 @@ class ComplianceProfileServiceITest extends BaseSpringBootTest {
         SecuredUUID missingProfileUuid = SecuredUUID.fromUUID(UUID.randomUUID());
 
         // when
-        Executable associate = () -> complianceProfileService.associateProfile(missingProfileUuid, request);
+        complianceProfileService.associateProfile(missingProfileUuid, request);
 
         // then
-        Assertions.assertDoesNotThrow(associate);
-        Assertions.assertEquals(before, complianceProfileAssociationRepository.count());
+        assertThat(complianceProfileAssociationRepository.count()).isEqualTo(before);
     }
 
     @Test
