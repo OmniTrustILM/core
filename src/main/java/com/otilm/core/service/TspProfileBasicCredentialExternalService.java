@@ -18,6 +18,10 @@ public interface TspProfileBasicCredentialExternalService {
 
     TspBasicCredentialDto get(SecuredParentUUID tspProfileUuid, SecuredUUID uuid) throws NotFoundException;
 
+    /**
+     * Creates a credential together with the secret that holds its password. Both are committed on return, while the
+     * password may reach the vault later.
+     */
     TspBasicCredentialDto create(SecuredParentUUID tspProfileUuid, TspBasicCredentialCreateRequestDto request)
             throws AlreadyExistException, NotFoundException;
 

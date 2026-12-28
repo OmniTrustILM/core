@@ -14,15 +14,24 @@ import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.auth.UserDetailDto;
+import com.otilm.api.model.core.logging.enums.AuditLogOutput;
+import com.otilm.api.model.core.logging.enums.Operation;
+import com.otilm.api.model.core.logging.enums.OperationResult;
 import com.otilm.api.model.core.secret.SecretState;
+import com.otilm.api.model.core.settings.logging.AuditLoggingSettingsDto;
+import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
+import com.otilm.api.model.core.settings.logging.ResourceLoggingSettingsDto;
+import com.otilm.core.api.web.TspProfileBasicCredentialControllerImpl;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.dao.entity.ApprovalProfile;
+import com.otilm.core.dao.entity.AuditLog;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.Secret;
 import com.otilm.core.dao.entity.VaultInstance;
 import com.otilm.core.dao.entity.VaultProfile;
 import com.otilm.core.dao.entity.signing.TspProfile;
 import com.otilm.core.dao.entity.signing.TspProfileBasicCredential;
+import com.otilm.core.dao.repository.AuditLogRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.OwnerAssociationRepository;
 import com.otilm.core.dao.repository.SecretRepository;
@@ -38,6 +47,7 @@ import com.otilm.core.security.authn.client.UserManagementApiClient;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.service.ApprovalProfileExternalService;
 import com.otilm.core.service.SecretInternalService;
+import com.otilm.core.service.SettingExternalService;
 import com.otilm.core.service.TspProfileBasicCredentialExternalService;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
@@ -101,7 +111,11 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     @Autowired
     private TspProfileBasicCredentialExternalService service;
     @Autowired
+    private TspProfileBasicCredentialControllerImpl controller;
+    @Autowired
     private SecretInternalService secretInternalService;
+    @Autowired
+    private SettingExternalService settingService;
     @Autowired
     private ApprovalProfileExternalService approvalProfileService;
     @Autowired
@@ -126,6 +140,8 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     private VaultInstanceRepository vaultInstanceRepository;
     @Autowired
     private ConnectorRepository connectorRepository;
+    @Autowired
+    private AuditLogRepository auditLogRepository;
     @Autowired
     private SecretSeeder secretSeeder;
     @Autowired
@@ -259,7 +275,7 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     @Test
     void storesThePasswordInTheVault_whenTheCreateActionIsProcessed() throws Exception {
         // given
-        vaultConnector = startVaultConnector();
+        startVaultConnector();
         connectVaultConnector(LoopbackWireMock.url(vaultConnector));
         create(USERNAME);
 
@@ -267,13 +283,14 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         secretInternalService.processSecretAction(captureOnlyPublishedAction(), false, false);
 
         // then
-        assertThat(secretRepository.findAll())
-                .singleElement()
-                .extracting(Secret::getState)
-                .isEqualTo(SecretState.ACTIVE);
+        Secret secret = secretRepository.findAll().getFirst();
+        assertThat(secret.getState()).isEqualTo(SecretState.ACTIVE);
         vaultConnector
-                .verify(1, postRequestedFor(urlPathEqualTo(VAULT_SECRETS_PATH))
-                        .withRequestBody(matchingJsonPath("$.secret.password", equalTo(PASSWORD))));
+                .verify(1,
+                        postRequestedFor(urlPathEqualTo(VAULT_SECRETS_PATH))
+                                .withRequestBody(matchingJsonPath("$.name", equalTo(secret.getName())))
+                                .withRequestBody(matchingJsonPath("$.secret.username", equalTo(USERNAME)))
+                                .withRequestBody(matchingJsonPath("$.secret.password", equalTo(PASSWORD))));
     }
 
     @Test
@@ -336,6 +353,26 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         // then
         TspProfileBasicCredential credential = credentialRepository.findById(created.getUuid()).orElseThrow();
         assertThat(secretRepository.existsById(credential.getSecretUuid())).isTrue();
+    }
+
+    @Test
+    void createsAnAuditedCredential_whenTheBrokerIsDown() throws Exception {
+        // given
+        writeAuditLogsToTheDatabase();
+        var brokerDown = new IllegalStateException("broker down");
+        doThrow(brokerDown).when(actionProducer).produceMessage(any());
+        doThrow(brokerDown).when(auditLogsProducer).produceMessage(any());
+
+        // when
+        TspBasicCredentialDto created = controller.create(tspProfile.getUuid(), buildCreateRequest(USERNAME));
+
+        // then
+        assertThat(credentialRepository.existsById(created.getUuid())).isTrue();
+        assertThat(auditLogRepository.findAll())
+                .filteredOn(auditLog -> auditLog.getOperation() == Operation.CREATE)
+                .singleElement()
+                .extracting(AuditLog::getResource, AuditLog::getOperationResult)
+                .containsExactly(Resource.TSP_PROFILE_BASIC_CREDENTIAL, OperationResult.SUCCESS);
     }
 
     @Test
@@ -445,11 +482,26 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private TspBasicCredentialDto create(String username) throws Exception {
+        return service.create(SecuredParentUUID.fromUUID(tspProfile.getUuid()), buildCreateRequest(username));
+    }
+
+    private static TspBasicCredentialCreateRequestDto buildCreateRequest(String username) {
         var request = new TspBasicCredentialCreateRequestDto();
         request.setUsername(username);
         request.setPassword(PASSWORD);
         request.setMappedUserUuid(MAPPED_USER_UUID);
-        return service.create(SecuredParentUUID.fromUUID(tspProfile.getUuid()), request);
+        return request;
+    }
+
+    private void writeAuditLogsToTheDatabase() {
+        var auditLogs = new AuditLoggingSettingsDto();
+        auditLogs.setOutput(AuditLogOutput.DATABASE);
+        auditLogs.setLogAllModules(true);
+        auditLogs.setLogAllResources(true);
+        var settings = new LoggingSettingsDto();
+        settings.setAuditLogs(auditLogs);
+        settings.setEventLogs(new ResourceLoggingSettingsDto());
+        settingService.updateLoggingSettings(settings);
     }
 
     private static <T> Callable<T> runAsTestUser(Callable<T> call) {
@@ -494,15 +546,14 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
                         vaultProfile.getUuid());
     }
 
-    private static WireMockServer startVaultConnector() {
-        var connector = new WireMockServer(LoopbackWireMock.options());
-        connector.start();
-        connector.stubFor(get(urlPathMatching(".*/attributes")).willReturn(okJson("[]")));
-        connector.stubFor(post(urlPathMatching(".*/attributes")).willReturn(okJson("[]")));
-        connector
+    private void startVaultConnector() {
+        vaultConnector = new WireMockServer(LoopbackWireMock.options());
+        vaultConnector.start();
+        vaultConnector.stubFor(get(urlPathMatching(".*/attributes")).willReturn(okJson("[]")));
+        vaultConnector.stubFor(post(urlPathMatching(".*/attributes")).willReturn(okJson("[]")));
+        vaultConnector
                 .stubFor(post(urlPathEqualTo(VAULT_SECRETS_PATH))
                         .willReturn(okJson("{\"name\": \"stored\", \"version\": \"1\", \"metadata\": []}")));
-        return connector;
     }
 
     private Connector connectVaultConnector(String url) {

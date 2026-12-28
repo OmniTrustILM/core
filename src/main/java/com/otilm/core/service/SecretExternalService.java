@@ -34,7 +34,8 @@ public interface SecretExternalService {
 
     /**
      * Checks and encrypts a new secret for the caller's writer to save together with the object that owns it. After the
-     * commit, {@link SecretInternalService#publishOwnedSecretCreationBestEffort} sends the content to the vault.
+     * commit, the caller must call {@link SecretInternalService#publishOwnedSecretCreationBestEffort}, which tries to
+     * queue the content for the vault.
      */
     PreparedSecret prepareOwnedSecret(String name, @Sensitive SecretContent content,
             SecuredParentUUID vaultInstanceUuid, UUID sourceVaultProfileUuid)
