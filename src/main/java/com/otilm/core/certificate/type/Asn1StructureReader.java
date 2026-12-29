@@ -9,8 +9,8 @@ import java.math.BigInteger;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
 import org.bouncycastle.asn1.ASN1BMPString;
@@ -84,8 +84,8 @@ final class Asn1StructureReader {
             case ASN1Null ignored -> leaf("NULL", null);
             case ASN1BitString bits -> bitString(bits, encodedLevel);
             case ASN1OctetString octets -> octetString(octets.getOctets(), encodedLevel);
-            case ASN1UTCTime time -> leaf("UTCTime", time(time::getAdjustedDate));
-            case ASN1GeneralizedTime time -> leaf("GeneralizedTime", time(time::getDate));
+            case ASN1UTCTime time -> leaf("UTCTime", time(() -> time.getAdjustedDate().toInstant()));
+            case ASN1GeneralizedTime time -> leaf("GeneralizedTime", time(() -> time.getDate().toInstant()));
             case ASN1UTF8String text -> leaf("UTF8String", text.getString());
             case ASN1PrintableString text -> leaf("PrintableString", text.getString());
             case ASN1IA5String text -> leaf("IA5String", text.getString());
@@ -198,7 +198,7 @@ final class Asn1StructureReader {
     /** The time as ISO 8601 in UTC. */
     private static String time(ParsedTime parsed) throws IOException {
         try {
-            return parsed.get().toInstant().toString();
+            return parsed.get().toString();
         } catch (ParseException e) {
             throw new IOException("The time cannot be read", e);
         }
@@ -219,6 +219,6 @@ final class Asn1StructureReader {
 
     @FunctionalInterface
     private interface ParsedTime {
-        Date get() throws ParseException;
+        Instant get() throws ParseException;
     }
 }
