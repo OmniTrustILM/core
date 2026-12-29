@@ -1,24 +1,31 @@
 package com.otilm.core.cbom.pqc;
 
+import com.otilm.api.model.common.events.data.CryptoAssetPqcNotReadyEventData;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
 import com.otilm.core.cbom.asset.identity.AssetNormalizer;
 import com.otilm.core.cbom.asset.identity.IdentityTables;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.cbom.CryptoAssetReferenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
 import com.otilm.core.service.writer.cbom.CryptoAssetPqcVerdictWriter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -41,6 +48,7 @@ class PqcVerdictSweeperTest {
     private final CryptoAssetRepository repository = mock(CryptoAssetRepository.class);
     private final CryptoAssetPqcVerdictWriter writer = mock(CryptoAssetPqcVerdictWriter.class);
     private final ClusterOperationSynchronizer synchronizer = mock(ClusterOperationSynchronizer.class);
+    private final EventProducer eventProducer = mock(EventProducer.class);
 
     @Test
     void aDisabledSweepDoesNotEvenTakeTheLock() {
@@ -50,12 +58,12 @@ class PqcVerdictSweeperTest {
 
         assertThat(outcome.ran()).isFalse();
         assertThat(outcome.status()).isEqualTo(PqcVerdictSweeper.SweepOutcome.Status.DISABLED);
-        verify(synchronizer, never()).tryLock(any(ClusterOperationSynchronizer.Operation.class));
+        verify(synchronizer, never()).tryLock(any(ClusterOperation.class));
     }
 
     @Test
     void aContendedSweepReportsSkippedAndReadsNothing() {
-        when(synchronizer.tryLock(ClusterOperationSynchronizer.Operation.CRYPTO_ASSET_PQC_SWEEP)).thenReturn(false);
+        when(synchronizer.tryLock(ClusterOperation.CRYPTO_ASSET_PQC_SWEEP)).thenReturn(false);
         PqcVerdictSweeper sweeper = sweeper(5, 10);
 
         PqcVerdictSweeper.SweepOutcome outcome = sweeper.sweep();
@@ -145,7 +153,7 @@ class PqcVerdictSweeperTest {
             if (write.assetUuid().equals(poisoned)) {
                 throw new IllegalStateException("new row for relation violates check constraint");
             }
-            return true;
+            return Optional.of(unannounced(write));
         });
 
         PqcVerdictSweeper.SweepOutcome outcome = sweeper(3, 10).sweep();
@@ -219,15 +227,48 @@ class PqcVerdictSweeperTest {
         assertThat(outcome.refused()).isEqualTo(1);
     }
 
+    /** A retried row has left the work list, so an event still waiting when Core stops would never be sent. */
+    @Test
+    void sendsEachRetriedRowsEventBeforeWritingTheNextRow() {
+        // given
+        lockHeld();
+        List<PqcStaleVerdictRow> page = rows(2);
+        UUID first = page.get(0).uuid();
+        UUID second = page.get(1).uuid();
+        when(repository.staleVerdictRows(any(), anyInt())).thenReturn(page).thenReturn(List.of());
+        when(writer.applyStaleBatch(any())).thenThrow(new IllegalStateException("deadlock detected"));
+        when(writer.applyStaleRow(any())).thenAnswer(call -> Optional.of(notReady(call.getArgument(0))));
+
+        // when
+        sweeper(2, 10).sweep();
+
+        // then
+        InOrder order = inOrder(writer, eventProducer);
+        order.verify(writer).applyStaleRow(argThat(write -> write.assetUuid().equals(first)));
+        order.verify(eventProducer).produceOrLogLoss(argThat(event -> event.getObjectUuid().equals(first)));
+        order.verify(writer).applyStaleRow(argThat(write -> write.assetUuid().equals(second)));
+        order.verify(eventProducer).produceOrLogLoss(argThat(event -> event.getObjectUuid().equals(second)));
+    }
+
     private void lockHeld() {
-        when(synchronizer.tryLock(ClusterOperationSynchronizer.Operation.CRYPTO_ASSET_PQC_SWEEP)).thenReturn(true);
+        when(synchronizer.tryLock(ClusterOperation.CRYPTO_ASSET_PQC_SWEEP)).thenReturn(true);
     }
 
     private void everythingLands() {
         when(writer.applyStaleBatch(any())).thenAnswer(call -> {
             List<PqcVerdictWrite> batch = call.getArgument(0);
-            return batch.stream().map(PqcVerdictWrite::assetUuid).toList();
+            return batch.stream().map(PqcVerdictSweeperTest::unannounced).toList();
         });
+    }
+
+    private static PqcVerdictWriteResult unannounced(PqcVerdictWrite write) {
+        return new PqcVerdictWriteResult(write.assetUuid(), Optional.empty());
+    }
+
+    private static PqcVerdictWriteResult notReady(PqcVerdictWrite write) {
+        var eventData = new CryptoAssetPqcNotReadyEventData();
+        eventData.setCryptoAssetUuid(write.assetUuid());
+        return new PqcVerdictWriteResult(write.assetUuid(), Optional.of(eventData));
     }
 
     /** The stored payload is not JSON, so the row throws before any rule runs. */
@@ -252,7 +293,7 @@ class PqcVerdictSweeperTest {
 
     private PqcVerdictSweeper sweeper(int batchSize, int maxBatches) {
         return new PqcVerdictSweeper(repository, writer, new PqcEvaluator(new AssetNormalizer(IdentityTables.load())),
-                new PqcReferenceReader(mock(CryptoAssetReferenceRepository.class)), synchronizer,
+                new PqcReferenceReader(mock(CryptoAssetReferenceRepository.class)), synchronizer, eventProducer,
                 new SimpleMeterRegistry(), new PqcSweepProperties(batchSize, maxBatches));
     }
 }

@@ -2,6 +2,7 @@ package com.otilm.core.service.trust;
 
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.core.logging.enums.Operation;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.TrustedCertificate;
@@ -135,7 +136,7 @@ public class DeploymentBundleSync {
 
     private boolean waitForTheLock() {
         try {
-            clusterSynchronizer.lock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
+            clusterSynchronizer.lock(ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE);
             return true;
         } catch (RuntimeException e) {
             log

@@ -14,25 +14,33 @@ import com.otilm.core.cbom.pqc.PqcDecision;
 import com.otilm.core.cbom.pqc.PqcEvaluator;
 import com.otilm.core.cbom.pqc.PqcReferenceReader;
 import com.otilm.core.cbom.pqc.PqcReferences;
+import com.otilm.core.cbom.pqc.PqcVerdictWriteResult;
 import com.otilm.core.cbom.sync.CbomSyncPolicy;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.CryptoAssetConstraintTranslator;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.events.handlers.CbomSyncedEventHandler;
+import com.otilm.core.events.handlers.CryptoAssetPqcNotReadyEventHandler;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.events.transaction.TransactionHandler;
+import com.otilm.core.messaging.jms.producers.EventProducer;
+import com.otilm.core.messaging.model.EventMessage;
+import com.otilm.core.model.cbom.AssetSyncTransition;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
 import com.otilm.core.model.cbom.ResolvedAssetReference;
 import com.otilm.core.serialization.ObjectMapperFactory;
+import com.otilm.core.service.store.CbomLockKeys;
 import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
 import com.otilm.core.service.writer.cbom.CbomHeaderCountsWriter;
 import com.otilm.core.service.writer.cbom.CbomIngestFindingWriter;
-import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetReferenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
+import com.otilm.core.util.AuthHelper;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -72,30 +80,30 @@ import org.springframework.transaction.annotation.Transactional;
  * {@link CbomAssetSyncStateWriter} is {@code REQUIRED} and would otherwise enrol the state in the very transaction that
  * is failing -- the failure would then roll back the record of itself, and the operator would see a CBOM that looks
  * untouched.</li>
- * <li>Ordinary ingest writes each asset batch in its own transaction and takes {@link #assetSyncLockKey(UUID) this
+ * <li>Ordinary ingest writes each asset batch in its own transaction and takes {@link CbomLockKeys#assetSync(UUID) this
  * CBOM's asset-sync lock} inside it. That lock is transaction-scoped, so it is released at every batch commit rather
  * than held across the document: a second node can take it in the gap, and the first node then abandons the rest of the
  * document at its next batch. Safe, because every write is an idempotent upsert and the CBOM goes on owing an ingest --
  * but it is why a batch is bounded by {@code cbomSyncAssetBatchSize} rather than by the document. A partial or
  * refutable identity repair checks and writes the document's source assignments in one transaction so a refusal cannot
  * strand new contributions.</li>
- * <li>Inside a batch, {@link CryptoAssetAliasWriter#ALIAS_DECISION_LOCK} is taken <b>before the first asset row
- * lock</b>. That lock outranks every {@code crypto_asset} row lock, so a transaction that upserts a source first and
- * stamps a guard second would deadlock against one doing the reverse.</li>
+ * <li>Inside a batch, {@link CbomLockKeys#ALIAS_DECISIONS} is taken <b>before the first asset row lock</b>. That lock
+ * outranks every {@code crypto_asset} row lock, so a transaction that upserts a source first and stamps a guard second
+ * would deadlock against one doing the reverse.</li>
  * </ul>
  *
  * <p>
- * <b>Lock ranking, third rank included.</b> The asset-sync lock is taken above {@code ALIAS_DECISION_LOCK}, which is
- * above every {@code crypto_asset} row lock. On this path it is acquired with a non-blocking {@code tryLock}, so a node
- * that cannot get it abandons the batch rather than joining a wait chain.
+ * <b>Lock ranking, third rank included.</b> The asset-sync lock is taken above {@code ALIAS_DECISIONS}, which is above
+ * every {@code crypto_asset} row lock. On this path it is acquired with a non-blocking {@code tryLock}, so a node that
+ * cannot get it abandons the batch rather than joining a wait chain.
  *
  * <p>
  * It may also be acquired <b>blocking</b> -- {@link CbomAssetDetachService#withdrawWaiting(UUID, int)} does, for a
  * caller that was promised the outcome, and so does the header delete that follows it -- and what keeps that safe is
  * the ranking, not the non-blocking call: the blocking acquisition is the <b>first</b> lock of its transaction, so the
- * waiter holds nothing any holder could go on to want, and no cycle can close. A path that took
- * {@code ALIAS_DECISION_LOCK} or a {@code crypto_asset} row lock and then waited on the asset-sync lock would close
- * one; that is the thing this ranking forbids.
+ * waiter holds nothing any holder could go on to want, and no cycle can close. A path that took {@code ALIAS_DECISIONS}
+ * or a {@code crypto_asset} row lock and then waited on the asset-sync lock would close one; that is the thing this
+ * ranking forbids.
  */
 @Slf4j
 @Service
@@ -143,6 +151,8 @@ public class CbomAssetIngestService {
     private final PqcReferenceReader referenceReader;
     private final ClusterOperationSynchronizer clusterSynchronizer;
     private final TransactionHandler transactionHandler;
+    private final AfterCommit afterCommit;
+    private final EventProducer eventProducer;
     private final MeterRegistry meterRegistry;
 
     public CbomAssetIngestService(CbomAssetExtractor extractor, CryptoAssetWriter assetWriter,
@@ -151,7 +161,8 @@ public class CbomAssetIngestService {
             CbomIngestFindingWriter findingWriter, CbomHeaderCountsWriter headerCountsWriter,
             CbomRepository cbomRepository, CryptoAssetRepository assetRepository, PqcEvaluator evaluator,
             PqcReferenceReader referenceReader, ClusterOperationSynchronizer clusterSynchronizer,
-            TransactionHandler transactionHandler, MeterRegistry meterRegistry) {
+            TransactionHandler transactionHandler, AfterCommit afterCommit, EventProducer eventProducer,
+            MeterRegistry meterRegistry) {
         this.extractor = extractor;
         this.assetWriter = assetWriter;
         this.sourceWriter = sourceWriter;
@@ -166,21 +177,9 @@ public class CbomAssetIngestService {
         this.referenceReader = referenceReader;
         this.clusterSynchronizer = clusterSynchronizer;
         this.transactionHandler = transactionHandler;
+        this.afterCommit = afterCommit;
+        this.eventProducer = eventProducer;
         this.meterRegistry = meterRegistry;
-    }
-
-    /**
-     * The cluster lock this CBOM's asset writes take, one key per document.
-     *
-     * <p>
-     * Per document rather than one key for the operation, because the backlog pass claims a row before it reads the
-     * document and a single key would undo that: a node that lost a global lock would have spent the HTTP read and the
-     * extraction already, and the cluster would write at one node's rate however many nodes it has. Two nodes working
-     * different documents do not contend; two working the same one are what this excludes, which is the case the claim
-     * cannot cover on its own -- the inline pass does not claim, and a claim can expire under a long ingest.
-     */
-    public static String assetSyncLockKey(UUID cbomUuid) {
-        return "cbom-asset-sync:" + cbomUuid;
     }
 
     /** What one document's ingest did, for the run report. */
@@ -394,21 +393,25 @@ public class CbomAssetIngestService {
             return fail(cbomUuid, "storing the cryptographic assets failed: " + safeReason(e));
         }
 
-        int transitioned;
+        AssetSyncTransition transition;
         try {
             List<String> completeLocations = assetWrite.partialExtraction()
                     ? List.of()
                     : CbomScanCoverage.read(document).completeLocations();
-            transitioned = transactionHandler.runInNewTransaction(() -> {
+            UUID actingUserUuid = AuthHelper.getActingUserUuidOrNull();
+            transition = transactionHandler.runInNewTransaction(() -> {
                 boolean repairingIdentity = cbomRepository.hasPendingAssetIdentityRepair(cbomUuid);
-                boolean previouslySynced = repairingIdentity && cbomRepository.hasCompletedAssetSync(cbomUuid);
-                int updated = stateWriter.markSynced(cbomUuid, seenAt, assetWrite.written());
-                if (updated != 0) {
+                AssetSyncTransition marked = stateWriter.markSynced(cbomUuid, seenAt, assetWrite.written());
+                if (marked == AssetSyncTransition.FIRST_SYNC) {
+                    announceAfterCommit(CbomSyncedEventHandler.constructEventMessage(cbomUuid, actingUserUuid));
+                }
+                if (marked != AssetSyncTransition.UNCHANGED) {
                     if (repairingIdentity) {
                         // An already-synced revision supplies no new evidence of absence.
+                        boolean assessEarlierRevisions = marked == AssetSyncTransition.FIRST_SYNC;
                         detachService
                                 .reconcileRekeyedSources(cbomUuid, assetWrite.written(), completeLocations,
-                                        !previouslySynced,
+                                        assessEarlierRevisions,
                                         partialRekeyRefs(document, assetWrite.assets(), assetWrite.partialExtraction()),
                                         policy.assetBatchSize());
                     } else if (extraction
@@ -423,7 +426,7 @@ public class CbomAssetIngestService {
                         detachService.assessRevisionEvidence(cbomUuid, completeLocations, policy.assetBatchSize());
                     }
                 }
-                return updated;
+                return marked;
             });
         } catch (RuntimeException e) {
             log
@@ -431,10 +434,10 @@ public class CbomAssetIngestService {
                             e.getClass().getSimpleName());
             return fail(cbomUuid, "the cryptographic asset revision evidence could not be finalized");
         }
-        if (transitioned == 0 && cbomRepository.hasIngestedLaterVersion(cbomUuid)) {
+        if (transition == AssetSyncTransition.UNCHANGED && cbomRepository.hasIngestedLaterVersion(cbomUuid)) {
             return supersede(cbomUuid, entryState, policy);
         }
-        if (transitioned == 0) {
+        if (transition == AssetSyncTransition.UNCHANGED) {
             CbomAssetSyncState finalState = cbomRepository.findAssetSyncState(cbomUuid).orElse(null);
             if (finalState != CbomAssetSyncState.SYNCED) {
                 return finalState == null ? IngestOutcome.DELETED : IngestOutcome.FAILED;
@@ -653,13 +656,13 @@ public class CbomAssetIngestService {
      * @return {@code null} when the batch may proceed
      */
     private BatchOutcome claimBatch(UUID cbomUuid) {
-        if (!clusterSynchronizer.tryLock(assetSyncLockKey(cbomUuid))) {
+        if (!clusterSynchronizer.tryLock(CbomLockKeys.assetSync(cbomUuid))) {
             return BatchOutcome.LOCKED_ELSEWHERE;
         }
         // A newer revision can commit while this batch waits for the alias lock. Check supersession only after
         // both locks are held, before the first asset row lock. Newer finalization checks for earlier sources
         // under the same alias lock.
-        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        clusterSynchronizer.lock(CbomLockKeys.ALIAS_DECISIONS);
         if (cbomRepository.hasIngestedLaterVersion(cbomUuid)) {
             return BatchOutcome.SUPERSEDED;
         }
@@ -905,7 +908,11 @@ public class CbomAssetIngestService {
     private void stampVerdict(PqcStaleVerdictRow row, Map<UUID, List<PqcReferences.Reference>> references) {
         try {
             PqcReferences read = referencesForVerdict(row, references);
-            assetWriter.applyPqcVerdict(row, evaluateVerdict(row, read), read.basis());
+            assetWriter
+                    .applyPqcVerdict(row, evaluateVerdict(row, read), read.basis())
+                    .flatMap(PqcVerdictWriteResult::notReadyEventData)
+                    .map(CryptoAssetPqcNotReadyEventHandler::constructEventMessage)
+                    .ifPresent(this::announceAfterCommit);
         } catch (RuntimeException e) {
             meterRegistry.counter(VERDICT_FAILED_METRIC).increment();
             log
@@ -985,6 +992,10 @@ public class CbomAssetIngestService {
     private IngestOutcome fail(UUID cbomUuid, String reason) {
         runInOwnTransaction(() -> stateWriter.markFailed(cbomUuid, reason));
         return IngestOutcome.FAILED;
+    }
+
+    private void announceAfterCommit(EventMessage eventMessage) {
+        afterCommit.run(() -> eventProducer.produceOrLogLoss(eventMessage));
     }
 
     /** Where the state writes get their independence: the writer is {@code REQUIRED} and would otherwise join. */

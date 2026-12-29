@@ -8,6 +8,7 @@ import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.settings.logging.AuditLoggingSettingsDto;
 import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
 import com.otilm.api.model.core.settings.logging.ResourceLoggingSettingsDto;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.config.TrustedCertificatesConfig;
 import com.otilm.core.dao.entity.Certificate;
@@ -292,8 +293,7 @@ class DeploymentBundleSyncITest extends BaseSpringBootTest {
             try {
                 Future<?> holder = otherInstance
                         .submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                            clusterSynchronizer
-                                    .lock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
+                            clusterSynchronizer.lock(ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE);
                             held.countDown();
                             awaitQuietly(release);
                         }));

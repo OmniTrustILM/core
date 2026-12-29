@@ -1,4 +1,4 @@
-package com.otilm.core.service.writer.discovery;
+package com.otilm.core.service.handler.discovery;
 
 import com.otilm.core.messaging.model.DiscoveryWorkMessage;
 import com.otilm.core.model.discovery.DiscoveryWorkType;

@@ -1,6 +1,7 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.model.trust.TrustRow;
@@ -36,8 +37,7 @@ class TrustedCertificateReconcileApplierTest {
 
     @BeforeEach
     void holdTheLock() {
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE))
-                .thenReturn(true);
+        when(clusterSynchronizer.tryLock(ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE)).thenReturn(true);
     }
 
     @Test

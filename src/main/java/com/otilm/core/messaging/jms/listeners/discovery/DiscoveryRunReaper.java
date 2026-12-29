@@ -2,6 +2,7 @@ package com.otilm.core.messaging.jms.listeners.discovery;
 
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.Discovery;
 import com.otilm.core.dao.repository.ConnectorInterfaceRepository;
@@ -109,7 +110,7 @@ public class DiscoveryRunReaper {
 
     private List<UUID> selectUnderSweepLock(Supplier<List<UUID>> selection) {
         return transactionHandler.runInNewTransaction(() -> {
-            if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.DISCOVERY_WORK_SWEEP)) {
+            if (!clusterSynchronizer.tryLock(ClusterOperation.DISCOVERY_WORK_SWEEP)) {
                 return List.of();
             }
             return selection.get();

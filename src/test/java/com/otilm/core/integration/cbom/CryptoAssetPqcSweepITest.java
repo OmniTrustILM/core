@@ -3,25 +3,31 @@ package com.otilm.core.integration.cbom;
 import com.otilm.api.model.common.events.data.CryptoAssetPqcNotReadyEventData;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
+import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.core.cbom.asset.AssetRowKeys;
 import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.pqc.PqcDecision;
 import com.otilm.core.cbom.pqc.PqcVerdictSweeper;
 import com.otilm.core.cbom.pqc.PqcVerdictWrite;
+import com.otilm.core.cbom.pqc.PqcVerdictWriteResult;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.cbom.CryptoAsset;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
 import com.otilm.core.service.writer.cbom.CryptoAssetPqcVerdictWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.util.BaseSpringBootTest;
-import com.otilm.core.util.CommittedEventCapture;
+import com.otilm.core.util.RefusedCommits;
+import com.otilm.core.util.SentEvents;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -29,16 +35,25 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jms.core.JmsTemplate;
+import org.springframework.jms.core.MessagePostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 
 /**
  * The re-evaluation sweep against real PostgreSQL.
@@ -87,7 +102,7 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
-    private ConfigurableApplicationContext applicationContext;
+    private JmsTemplate jmsTemplate;
 
     private final ExecutorService lockHolderThread = Executors.newSingleThreadExecutor();
 
@@ -96,79 +111,184 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
         lockHolderThread.shutdownNow();
     }
 
+    @AfterEach
+    void removeDatabaseFaults() {
+        RefusedCommits.remove(jdbcTemplate, "crypto_asset");
+        LostLockHolder.remove(jdbcTemplate);
+    }
+
     @Test
-    void theFirstNotReadyWritePublishesOneCommittedTransitionAcrossUnknownRestamps() {
+    void reportsTheTransitionOnce_whenAnUnknownVerdictInterruptsNotReady() {
+        // given
         UUID uuid = upsert("RSA event", "rsa", "2048");
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            assetWriter.applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
-            assetWriter.applyPqcVerdict(uuid, PqcVerdict.UNKNOWN, "unresolved", "References unresolved", null);
-            assetWriter.applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
 
-            assertThat(events.messages("crypto_asset_pqc_not_ready")).singleElement().satisfies(message -> {
-                assertThat(message.getObjectUuid()).isEqualTo(uuid);
-                assertThat(message.getUserUuid()).isNull();
-            });
-        }
+        // when
+        var firstNotReady = assetWriter
+                .applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
+        var unknown = assetWriter
+                .applyPqcVerdict(uuid, PqcVerdict.UNKNOWN, "unresolved", "References unresolved", null);
+        var secondNotReady = assetWriter
+                .applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
+
+        // then
+        assertThat(firstNotReady).hasValueSatisfying(stored -> assertThat(stored.notReadyEventData()).isPresent());
+        assertThat(unknown).hasValueSatisfying(stored -> assertThat(stored.notReadyEventData()).isEmpty());
+        assertThat(secondNotReady).hasValueSatisfying(stored -> assertThat(stored.notReadyEventData()).isEmpty());
     }
 
     @Test
-    void aRolledBackSweepBatchPublishesNothingAndItsRetryPublishesOnce() {
-        UUID uuid = upsert("RSA rollback", "rsa", "2048");
-        var decision = new PqcDecision(PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", Map.of());
-        var first = new PqcVerdictWrite(verdictRow(uuid), decision);
-        var invalid = new PqcVerdictWrite(null, null);
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            assertThatThrownBy(() -> verdictWriter.applyStaleBatch(List.of(first, invalid)))
-                    .isInstanceOf(NullPointerException.class);
-            assertThat(verdictOf(uuid)).isNull();
-            assertThat(events.messages("crypto_asset_pqc_not_ready")).isEmpty();
+    void returnsTheEventData_whenADecisionFindsAnAssetNotReady() {
+        // given
+        UUID uuid = upsert("RSA decided", "rsa", "2048");
+        var notReady = new PqcDecision(PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", Map.of());
 
-            assertThat(verdictWriter.applyStaleRow(first)).isTrue();
-            assertThat(events.messages("crypto_asset_pqc_not_ready")).hasSize(1);
-        }
+        // when
+        Optional<PqcVerdictWriteResult> written = assetWriter.applyPqcVerdict(uuid, notReady, null);
+
+        // then
+        assertThat(written.flatMap(PqcVerdictWriteResult::notReadyEventData))
+                .hasValueSatisfying(data -> assertThat(data.getCryptoAssetUuid()).isEqualTo(uuid));
     }
 
     @Test
-    void aPreUpgradeNotReadyRowKeepsItsHistoryThroughUnknownWithoutPublishing() {
+    void returnsNothing_whenTheDecidedAssetIsGone() {
+        // given
+        var unknownAsset = UUID.randomUUID();
+        var notReady = new PqcDecision(PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", Map.of());
+
+        // when
+        Optional<PqcVerdictWriteResult> written = assetWriter.applyPqcVerdict(unknownAsset, notReady, null);
+
+        // then
+        assertThat(written).isEmpty();
+    }
+
+    @Test
+    void sendsOnlyTheRetriedRowsEvent_whenTheBatchRollsBack() {
+        // given
+        UUID accepted = upsert("RSA accepted", "rsa", "2048");
+        UUID refused = upsert("RSA refused", "rsa", "3072");
+        RefusedCommits.install(jdbcTemplate, "crypto_asset", "NEW.uuid = '%s'".formatted(refused));
+
+        // when
+        PqcVerdictSweeper.SweepOutcome outcome = sweeper.sweep();
+
+        // then
+        assertThat(outcome.writeFailures()).isEqualTo(1);
+        assertThat(verdictOf(accepted)).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(verdictOf(refused)).isNull();
+        assertThat(sentNotReadyEvents()).extracting(EventMessage::getObjectUuid).containsExactly(accepted);
+    }
+
+    /** The committed verdict stays on its row, so no later sweep would send the event that this one lost. */
+    @Test
+    void sendsTheEventsOfCommittedBatches_whenTheSweepsOwnTransactionRollsBack() {
+        // given
+        UUID uuid = upsert("RSA swept", "rsa", "2048");
+        LostLockHolder.install(jdbcTemplate);
+
+        // when
+        ThrowingCallable sweepWithoutItsLock = () -> sweeper.sweep();
+
+        // then
+        assertThatThrownBy(sweepWithoutItsLock).isInstanceOf(DataAccessResourceFailureException.class);
+        assertThat(verdictOf(uuid)).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(sentNotReadyEvents()).extracting(EventMessage::getObjectUuid).containsExactly(uuid);
+    }
+
+    @Test
+    void sendsTheEventAfterTheVerdictIsCommitted() {
+        // given
+        UUID uuid = upsert("RSA committed", "rsa", "2048");
+        var verdictWhenSent = new AtomicReference<PqcVerdict>();
+        doAnswer(call -> {
+            verdictWhenSent.set(committedVerdictOf(uuid));
+            return null;
+        })
+                .when(jmsTemplate)
+                .convertAndSend(nullable(String.class), any(EventMessage.class), any(MessagePostProcessor.class));
+
+        // when
+        sweeper.sweep();
+
+        // then
+        assertThat(verdictWhenSent).hasValue(PqcVerdict.NOT_READY);
+    }
+
+    @Test
+    void keepsSweeping_whenTheBrokerIsDown() {
+        // given
+        UUID uuid = upsert("RSA unannounced", "rsa", "2048");
+        doThrow(new IllegalStateException("broker is down"))
+                .when(jmsTemplate)
+                .convertAndSend(nullable(String.class), any(EventMessage.class), any(MessagePostProcessor.class));
+
+        // when
+        PqcVerdictSweeper.SweepOutcome outcome = sweeper.sweep();
+
+        // then
+        assertThat(outcome.aborted()).isFalse();
+        assertThat(verdictOf(uuid)).isEqualTo(PqcVerdict.NOT_READY);
+    }
+
+    @Test
+    void sendsNothing_whenARowWasNotReadyBeforeItsHistoryWasKept() {
+        // given
         UUID uuid = upsert("Legacy RSA", "rsa", "2048");
         jdbcTemplate
                 .update("UPDATE " + dbSchema + ".crypto_asset SET pqc_verdict = 'NOT_READY', "
                         + "pqc_last_decided_verdict = NULL WHERE uuid = ?", uuid);
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            sweeper.sweep();
-            assertThat(asset(uuid).getPqcLastDecidedVerdict()).isEqualTo(PqcVerdict.NOT_READY);
-            assertThat(events.messages("crypto_asset_pqc_not_ready")).isEmpty();
 
-            jdbcTemplate
-                    .update("UPDATE " + dbSchema + ".crypto_asset SET pqc_last_decided_verdict = NULL WHERE uuid = ?",
-                            uuid);
-            assetWriter.applyPqcVerdict(uuid, PqcVerdict.UNKNOWN, "unresolved", "References unresolved", null);
-            assertThat(asset(uuid).getPqcLastDecidedVerdict()).isEqualTo(PqcVerdict.NOT_READY);
-            assetWriter.applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
-            assertThat(events.messages("crypto_asset_pqc_not_ready")).isEmpty();
-        }
+        // when
+        sweeper.sweep();
+
+        // then
+        assertThat(asset(uuid).getPqcLastDecidedVerdict()).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(sentNotReadyEvents()).isEmpty();
     }
 
     @Test
-    void aPreviouslyUnknownAssetPublishesOnceWhenTheSweepDecidesItIsNotReady() {
+    void keepsTheNotReadyHistoryOfALegacyRow_whenItsNextVerdictIsUnknown() {
+        // given
+        UUID uuid = upsert("Legacy RSA", "rsa", "2048");
+        jdbcTemplate
+                .update("UPDATE " + dbSchema + ".crypto_asset SET pqc_verdict = 'NOT_READY', "
+                        + "pqc_last_decided_verdict = NULL WHERE uuid = ?", uuid);
+        assetWriter.applyPqcVerdict(uuid, PqcVerdict.UNKNOWN, "unresolved", "References unresolved", null);
+        assertThat(verdictOf(uuid)).isEqualTo(PqcVerdict.UNKNOWN);
+
+        // when
+        var notReadyAgain = assetWriter
+                .applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
+
+        // then
+        assertThat(notReadyAgain).hasValueSatisfying(stored -> assertThat(stored.notReadyEventData()).isEmpty());
+    }
+
+    @Test
+    void sendsTheEventOnce_whenRepeatedSweepsFindAnUnknownAssetNotReady() {
+        // given
         UUID uuid = upsert("unresolved rsa", "rsa", "2048");
         assetWriter.applyPqcVerdict(uuid, PqcVerdict.UNKNOWN, "unresolved", "References unresolved", null);
         jdbcTemplate
                 .update("UPDATE " + dbSchema + ".crypto_asset SET input_revision = input_revision + 1 WHERE uuid = ?",
                         uuid);
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            sweeper.sweep();
-            sweeper.sweep();
-            assertThat(verdictOf(uuid)).isEqualTo(PqcVerdict.NOT_READY);
-            assertThat(events.messages("crypto_asset_pqc_not_ready")).singleElement().satisfies(message -> {
-                assertThat(message.getObjectUuid()).isEqualTo(uuid);
-                var data = (CryptoAssetPqcNotReadyEventData) message.getData();
-                assertThat(data.getPreviousVerdict()).isNull();
-                assertThat(data.getName()).isEqualTo("unresolved rsa");
-                assertThat(data.getPqcRuleId()).isNotBlank();
-                assertThat(data.getPqcReason()).isNotBlank();
-            });
-        }
+
+        // when
+        sweeper.sweep();
+        sweeper.sweep();
+
+        // then
+        assertThat(verdictOf(uuid)).isEqualTo(PqcVerdict.NOT_READY);
+        assertThat(sentNotReadyEvents()).singleElement().satisfies(message -> {
+            assertThat(message.getObjectUuid()).isEqualTo(uuid);
+            assertThat(message.getUserUuid()).isNull();
+            var data = (CryptoAssetPqcNotReadyEventData) message.getData();
+            assertThat(data.getPreviousVerdict()).isNull();
+            assertThat(data.getName()).isEqualTo("unresolved rsa");
+            assertThat(data.getPqcRuleId()).isNotBlank();
+            assertThat(data.getPqcReason()).isNotBlank();
+        });
     }
 
     @Test
@@ -360,7 +480,7 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
         CountDownLatch release = new CountDownLatch(1);
         CompletableFuture<Boolean> acquired = new CompletableFuture<>();
         Future<?> holder = lockHolderThread.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-            acquired.complete(synchronizer.tryLock(ClusterOperationSynchronizer.Operation.CRYPTO_ASSET_PQC_SWEEP));
+            acquired.complete(synchronizer.tryLock(ClusterOperation.CRYPTO_ASSET_PQC_SWEEP));
             try {
                 release.await(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
@@ -442,6 +562,10 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
                         "staged-payload", 2, 1, keptUpdated, uuid);
     }
 
+    private List<EventMessage> sentNotReadyEvents() {
+        return SentEvents.of(ResourceEvent.CRYPTO_ASSET_PQC_NOT_READY, jmsTemplate);
+    }
+
     private PqcStaleVerdictRow verdictRow(UUID uuid) {
         return assetRepository.verdictRowsByUuids(List.of(uuid)).getFirst();
     }
@@ -464,7 +588,40 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
         return assetRepository.findById(uuid).orElseThrow();
     }
 
+    /** Reads in a transaction of its own, because the sweep sends while its lock transaction is still open. */
+    private PqcVerdict committedVerdictOf(UUID uuid) {
+        var separateTransaction = new TransactionTemplate(transactionManager);
+        separateTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return separateTransaction.execute(status -> verdictOf(uuid));
+    }
+
     private PqcVerdict verdictOf(UUID uuid) {
         return asset(uuid).getPqcVerdict();
+    }
+
+    /**
+     * Ends the database session that holds the sweep's lock as soon as a verdict is written, as a dropped connection
+     * would. The verdict's own transaction runs on another connection and still commits.
+     */
+    private static final class LostLockHolder {
+
+        static void install(JdbcTemplate jdbc) {
+            jdbc.execute("""
+                    CREATE OR REPLACE FUNCTION end_lock_holder() RETURNS TRIGGER AS $$
+                    BEGIN
+                        PERFORM pg_terminate_backend(pid) FROM pg_locks
+                        WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid();
+                        RETURN NULL;
+                    END
+                    $$ LANGUAGE plpgsql""");
+            jdbc.execute("""
+                    CREATE TRIGGER end_lock_holder AFTER UPDATE OF pqc_verdict ON crypto_asset
+                    FOR EACH ROW EXECUTE FUNCTION end_lock_holder()""");
+        }
+
+        static void remove(JdbcTemplate jdbc) {
+            jdbc.execute("DROP TRIGGER IF EXISTS end_lock_holder ON crypto_asset");
+            jdbc.execute("DROP FUNCTION IF EXISTS end_lock_holder()");
+        }
     }
 }

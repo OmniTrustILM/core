@@ -3,8 +3,12 @@ package com.otilm.core.cbom.pqc;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.otilm.api.model.common.events.data.CryptoAssetPqcNotReadyEventData;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.events.handlers.CryptoAssetPqcNotReadyEventHandler;
+import com.otilm.core.messaging.jms.producers.EventProducer;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.writer.cbom.CryptoAssetPqcVerdictWriter;
@@ -13,8 +17,10 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -54,19 +60,21 @@ public class PqcVerdictSweeper {
     private final PqcEvaluator evaluator;
     private final PqcReferenceReader referenceReader;
     private final ClusterOperationSynchronizer clusterSynchronizer;
+    private final EventProducer eventProducer;
     private final MeterRegistry meterRegistry;
     private final int batchSize;
     private final int maxBatchesPerSweep;
 
     public PqcVerdictSweeper(CryptoAssetRepository assetRepository, CryptoAssetPqcVerdictWriter verdictWriter,
             PqcEvaluator evaluator, PqcReferenceReader referenceReader,
-            ClusterOperationSynchronizer clusterSynchronizer, MeterRegistry meterRegistry,
+            ClusterOperationSynchronizer clusterSynchronizer, EventProducer eventProducer, MeterRegistry meterRegistry,
             PqcSweepProperties properties) {
         this.assetRepository = assetRepository;
         this.verdictWriter = verdictWriter;
         this.evaluator = evaluator;
         this.referenceReader = referenceReader;
         this.clusterSynchronizer = clusterSynchronizer;
+        this.eventProducer = eventProducer;
         this.meterRegistry = meterRegistry;
         this.batchSize = properties.batchSize();
         this.maxBatchesPerSweep = properties.maxBatchesPerSweep();
@@ -79,7 +87,7 @@ public class PqcVerdictSweeper {
             log.debug("PQC verdict sweep disabled: max-batches-per-sweep is {}", maxBatchesPerSweep);
             return SweepOutcome.disabled();
         }
-        if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.CRYPTO_ASSET_PQC_SWEEP)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.CRYPTO_ASSET_PQC_SWEEP)) {
             log.debug("PQC verdict sweep skipped: another instance holds the lock");
             return SweepOutcome.contended();
         }
@@ -133,12 +141,13 @@ public class PqcVerdictSweeper {
         tally.read += rows.size();
         tally.batches++;
 
-        for (UUID landed : write(writes, tally)) {
+        write(writes, tally, result -> {
+            result.notReadyEventData().ifPresent(this::announceNotReady);
             tally.written++;
-            if (unevaluable.contains(landed)) {
+            if (unevaluable.contains(result.assetUuid())) {
                 tally.unevaluated++;
             }
-        }
+        });
     }
 
     /**
@@ -146,33 +155,49 @@ public class PqcVerdictSweeper {
      * database refuses takes the whole page with it -- and the cursor restarts at the nil uuid every sweep, so a
      * persistent refusal would be reached first on every run and nothing behind it would ever be written.
      *
-     * @return which rows landed
+     * @param onCommitted receives each written row as soon as the transaction that wrote it has committed
      */
-    private List<UUID> write(List<PqcVerdictWrite> writes, Tally tally) {
+    private void write(List<PqcVerdictWrite> writes, Tally tally, Consumer<PqcVerdictWriteResult> onCommitted) {
+        Optional<List<PqcVerdictWriteResult>> batch = writeBatch(writes);
+        if (batch.isPresent()) {
+            batch.get().forEach(onCommitted);
+            return;
+        }
+        for (PqcVerdictWrite write : writes) {
+            writeRow(write, tally).ifPresent(onCommitted);
+        }
+    }
+
+    /** @return empty when the batch rolled back */
+    private Optional<List<PqcVerdictWriteResult>> writeBatch(List<PqcVerdictWrite> writes) {
         try {
-            return verdictWriter.applyStaleBatch(writes);
+            return Optional.of(verdictWriter.applyStaleBatch(writes));
         } catch (RuntimeException e) {
             meterRegistry.counter("crypto_asset.pqc_sweep.batch_retried").increment();
             log
                     .warn("PQC verdict batch write rolled back; retrying its {} row(s) one transaction at a time",
                             writes.size(), e);
+            return Optional.empty();
         }
-        List<UUID> landed = new ArrayList<>(writes.size());
-        for (PqcVerdictWrite write : writes) {
-            try {
-                if (verdictWriter.applyStaleRow(write)) {
-                    landed.add(write.assetUuid());
-                }
-            } catch (RuntimeException e) {
-                tally.writeFailures++;
-                meterRegistry.counter("crypto_asset.pqc_sweep.write_failed").increment();
-                // The uuid, never the identity key: this line reaches an operator's log aggregator.
-                log
-                        .warn("PQC verdict write failed for cryptographic asset {}; it stays on the work list",
-                                write.assetUuid(), e);
-            }
+    }
+
+    private Optional<PqcVerdictWriteResult> writeRow(PqcVerdictWrite write, Tally tally) {
+        try {
+            return verdictWriter.applyStaleRow(write);
+        } catch (RuntimeException e) {
+            tally.writeFailures++;
+            meterRegistry.counter("crypto_asset.pqc_sweep.write_failed").increment();
+            // The uuid, never the identity key: this line reaches an operator's log aggregator.
+            log
+                    .warn("PQC verdict write failed for cryptographic asset {}; it stays on the work list",
+                            write.assetUuid(), e);
+            return Optional.empty();
         }
-        return landed;
+    }
+
+    /** Called once the verdict's own transaction has committed, while this sweep's lock transaction is still open. */
+    private void announceNotReady(CryptoAssetPqcNotReadyEventData event) {
+        eventProducer.produceOrLogLoss(CryptoAssetPqcNotReadyEventHandler.constructEventMessage(event));
     }
 
     /**

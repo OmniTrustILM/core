@@ -4,6 +4,7 @@ import com.otilm.api.model.common.events.data.CryptoAssetPqcNotReadyEventData;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
 import com.otilm.core.cbom.asset.ServedAssetType;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
+import java.util.Optional;
 
 /** Keeps the last decided verdict across inconclusive evaluations. */
 public record PqcVerdictTransition(PqcVerdict previousVerdict, PqcVerdict lastDecidedVerdict, boolean shouldPublish) {
@@ -21,7 +22,12 @@ public record PqcVerdictTransition(PqcVerdict previousVerdict, PqcVerdict lastDe
         return verdict == PqcVerdict.READY || verdict == PqcVerdict.NOT_READY || verdict == PqcVerdict.NOT_APPLICABLE;
     }
 
-    public CryptoAssetPqcNotReadyEventData eventData(PqcStaleVerdictRow row, String ruleId, String reason) {
+    public PqcVerdictWriteResult toWriteResult(PqcStaleVerdictRow row, String ruleId, String reason) {
+        return new PqcVerdictWriteResult(row.uuid(),
+                shouldPublish ? Optional.of(notReadyEventData(row, ruleId, reason)) : Optional.empty());
+    }
+
+    private CryptoAssetPqcNotReadyEventData notReadyEventData(PqcStaleVerdictRow row, String ruleId, String reason) {
         CryptoAssetPqcNotReadyEventData data = new CryptoAssetPqcNotReadyEventData();
         data.setCryptoAssetUuid(row.uuid());
         data.setAssetType(ServedAssetType.of(row.assetType()));

@@ -5,7 +5,7 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
-import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
+import com.otilm.core.service.store.CbomLockKeys;
 import com.otilm.core.service.writer.cbom.CryptoAssetRevisionEvidenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
@@ -83,7 +83,7 @@ class CbomAssetDetachServiceTest {
         service().withdraw(CBOM, 100);
 
         InOrder order = inOrder(synchronizer, sourceWriter);
-        order.verify(synchronizer).lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        order.verify(synchronizer).lock(CbomLockKeys.ALIAS_DECISIONS);
         order.verify(sourceWriter).detachCbom(asset, CBOM);
     }
 
@@ -121,7 +121,7 @@ class CbomAssetDetachServiceTest {
         verify(sourceWriter, times(3)).detachCbom(any(), any());
         // One lock acquisition per batch transaction: three links at a batch size of two is two transactions, and the
         // second page is short, so no third pass is needed to learn that the list is empty.
-        verify(synchronizer, times(2)).tryLock(CbomAssetIngestService.assetSyncLockKey(CBOM));
+        verify(synchronizer, times(2)).tryLock(CbomLockKeys.assetSync(CBOM));
 
         // And the orphan question is asked about each batch's own assets: over the whole list, or over the wrong
         // slice, it would settle assets this transaction has not detached.
@@ -221,15 +221,15 @@ class CbomAssetDetachServiceTest {
 
         service().withdrawWaiting(CBOM, 100);
 
-        verify(synchronizer).lock(CbomAssetIngestService.assetSyncLockKey(CBOM));
+        verify(synchronizer).lock(CbomLockKeys.assetSync(CBOM));
         verify(synchronizer, never()).tryLock(anyString());
         verify(sourceWriter).detachCbom(asset, CBOM);
         // The blocking acquisition must be the FIRST lock of the transaction: a waiter that already held
-        // ALIAS_DECISION_LOCK would close a cycle against any ingest holding the asset-sync lock. Verifying only that
+        // ALIAS_DECISIONS would close a cycle against any ingest holding the asset-sync lock. Verifying only that
         // the wait happens would not fail if someone moved the alias lock above it.
         InOrder ranked = inOrder(synchronizer);
-        ranked.verify(synchronizer).lock(CbomAssetIngestService.assetSyncLockKey(CBOM));
-        ranked.verify(synchronizer).lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        ranked.verify(synchronizer).lock(CbomLockKeys.assetSync(CBOM));
+        ranked.verify(synchronizer).lock(CbomLockKeys.ALIAS_DECISIONS);
     }
 
     /**
@@ -248,7 +248,7 @@ class CbomAssetDetachServiceTest {
 
         assertThat(withdrawal).isEqualTo(new CbomAssetDetachService.Withdrawal(0, 0, 0, true));
         InOrder ranked = inOrder(synchronizer, sourceRepository);
-        ranked.verify(synchronizer).lock(CbomAssetIngestService.assetSyncLockKey(CBOM));
+        ranked.verify(synchronizer).lock(CbomLockKeys.assetSync(CBOM));
         ranked.verify(sourceRepository).findAssetUuidsByCbomUuid(CBOM, Limit.of(100));
     }
 

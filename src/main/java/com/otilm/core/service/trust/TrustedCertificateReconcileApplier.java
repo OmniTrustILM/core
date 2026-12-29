@@ -1,6 +1,7 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.client.trustedcertificate.TrustedCertificatePlatformState;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.TrustedCertificateRepository;
 import com.otilm.core.service.writer.TrustedCertificateWriter;
@@ -35,7 +36,7 @@ public class TrustedCertificateReconcileApplier {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ReconcileOutcome apply(List<PlatformRecord> platformRecords, OffsetDateTime now) {
-        if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE)) {
             return ReconcileOutcome.lockedElsewhere();
         }
         ReconciliationPlan plan = ReconciliationPlan

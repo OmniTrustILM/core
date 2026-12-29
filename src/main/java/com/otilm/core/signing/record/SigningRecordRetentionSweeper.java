@@ -1,5 +1,6 @@
 package com.otilm.core.signing.record;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.service.writer.signingrecord.SigningRecordWriter;
 import lombok.extern.slf4j.Slf4j;
@@ -41,7 +42,7 @@ public class SigningRecordRetentionSweeper {
             log.debug("Retention sweep disabled: max-batches-per-sweep is {}", maxBatchesPerSweep);
             return;
         }
-        if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.SIGNING_RECORD_RETENTION)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.SIGNING_RECORD_RETENTION)) {
             log.debug("Retention sweep skipped: another instance holds the lock");
             return;
         }

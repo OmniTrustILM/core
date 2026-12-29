@@ -6,6 +6,7 @@ com/otilm/core/integration/api/web/SchedulerCronExpressionHttpITest.java
 com/otilm/core/integration/attribute/AttributeSchemaVersionUpgradeITest.java
 com/otilm/core/integration/attribute/CvcRequestAttributesRegistrationITest.java
 com/otilm/core/integration/auth/oauth2/OAuth2LoginControllerITest.java
+com/otilm/core/integration/cbom/CbomIngestEventsITest.java
 com/otilm/core/integration/cbom/CbomSyncSkipRetentionSweeperITest.java
 com/otilm/core/integration/cbom/CryptoAssetInventoryITest.java
 com/otilm/core/integration/cbom/CryptoAssetListQueryITest.java
@@ -20,6 +21,7 @@ com/otilm/core/integration/discovery/CheckpointedSliceCapITest.java
 com/otilm/core/integration/discovery/CheckpointedStopITest.java
 com/otilm/core/integration/discovery/DiscoveryDeliveryModeITest.java
 com/otilm/core/integration/discovery/DiscoveryDetailCountsITest.java
+com/otilm/core/integration/discovery/DiscoveryDetailReaderITest.java
 com/otilm/core/integration/discovery/DiscoveryDrainTickWorkerITest.java
 com/otilm/core/integration/discovery/DiscoveryEventIngestorITest.java
 com/otilm/core/integration/discovery/DiscoveryKeyImportITest.java

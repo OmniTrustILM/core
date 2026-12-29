@@ -195,7 +195,6 @@ final class IdentityKeyExposureFence {
                     storedValue("src/main/java/com/otilm/core/dao/repository/cbom/CryptoAssetRepository.java"),
                     storedValue("src/main/java/com/otilm/core/dao/repository/cbom/CryptoAssetAliasRepository.java"),
                     storedValue("src/main/java/com/otilm/core/service/writer/cbom/CryptoAssetWriter.java"),
-                    storedValue("src/main/java/com/otilm/core/service/writer/cbom/CryptoAssetAliasWriter.java"),
                     storedValue("src/main/java/com/otilm/core/dao/CryptoAssetConstraintTranslator.java"),
                     // The extractor hands the keyed asset to the persistence path, so it names the stored value
                     // for the same reason the entity does. Allowlisted rather than dodged: the record component was

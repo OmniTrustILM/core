@@ -1,5 +1,6 @@
 package com.otilm.core.signing.record;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.signing.SigningRecord;
 import com.otilm.core.dao.entity.signing.SigningRecordOutbox;
@@ -67,8 +68,7 @@ class SigningRecordOutboxDrainerUnitTest {
         writer = mock(SigningRecordWriter.class);
         clusterSynchronizer = mock(ClusterOperationSynchronizer.class);
         claimableRows = new HashMap<>();
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.SIGNING_RECORD_OUTBOX_DRAIN))
-                .thenReturn(true);
+        when(clusterSynchronizer.tryLock(ClusterOperation.SIGNING_RECORD_OUTBOX_DRAIN)).thenReturn(true);
     }
 
     @Test
@@ -105,8 +105,7 @@ class SigningRecordOutboxDrainerUnitTest {
     @Test
     void drainOnce_skipsEntirely_whenAnotherInstanceHoldsTheLock() {
         // given
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.SIGNING_RECORD_OUTBOX_DRAIN))
-                .thenReturn(false);
+        when(clusterSynchronizer.tryLock(ClusterOperation.SIGNING_RECORD_OUTBOX_DRAIN)).thenReturn(false);
 
         // when
         createDrainer().drainOnce();

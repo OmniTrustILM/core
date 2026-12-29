@@ -11,7 +11,6 @@ import com.otilm.core.events.EventContext;
 import com.otilm.core.events.EventHandler;
 import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.security.authz.SecuredUUID;
-import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 @Component(ResourceEvent.Codes.CRYPTO_ASSET_PQC_NOT_READY)
@@ -41,8 +40,9 @@ public class CryptoAssetPqcNotReadyEventHandler extends EventHandler<CryptoAsset
         return objectMapper.convertValue(snapshot, CryptoAssetPqcNotReadyEventData.class);
     }
 
-    public static EventMessage constructEventMessage(CryptoAssetPqcNotReadyEventData snapshot, UUID userUuid) {
+    /** The message is Core's own, because Core evaluates the verdicts. */
+    public static EventMessage constructEventMessage(CryptoAssetPqcNotReadyEventData snapshot) {
         return new EventMessage(ResourceEvent.CRYPTO_ASSET_PQC_NOT_READY, Resource.CRYPTO_ASSET,
-                snapshot.getCryptoAssetUuid(), null, null, snapshot, userUuid, null);
+                snapshot.getCryptoAssetUuid(), snapshot);
     }
 }

@@ -1,16 +1,12 @@
 package com.otilm.core.service.writer;
 
-import com.otilm.api.model.client.discovery.DiscoveryDetailDto;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
 import com.otilm.core.dao.repository.DiscoveryCertificateRepository;
 import com.otilm.core.dao.repository.DiscoveryRepository;
-import com.otilm.core.mapper.discovery.DiscoveryDtoMapper;
 import com.otilm.core.model.discovery.DiscoveryRunLifecycle;
-import com.otilm.core.service.handler.discovery.DiscoveryDetailCounts;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -28,13 +24,11 @@ public class DiscoveryWriter {
 
     private final DiscoveryCertificateRepository discoveryCertificateRepository;
     private final DiscoveryRepository discoveryRepository;
-    private final DiscoveryDetailCounts detailCounts;
 
     public DiscoveryWriter(DiscoveryCertificateRepository discoveryCertificateRepository,
-            DiscoveryRepository discoveryRepository, DiscoveryDetailCounts detailCounts) {
+            DiscoveryRepository discoveryRepository) {
         this.discoveryCertificateRepository = discoveryCertificateRepository;
         this.discoveryRepository = discoveryRepository;
-        this.detailCounts = detailCounts;
     }
 
     /**
@@ -83,23 +77,18 @@ public class DiscoveryWriter {
 
     /**
      * Ends a run that was refused before dispatch — terminal FAILED on both statuses, the given user-visible message,
-     * the end timestamp — and returns the terminal detail. Empty for an unknown uuid: the refusal path only fires for a
-     * loaded run.
+     * the end timestamp.
      *
-     * <p>
-     * The detail is mapped in here, inside this write's transaction, so the caller need not re-read a row it has just
-     * changed. A caller in a {@code NOT_SUPPORTED} scope must not: that scope shares one first-level cache across every
-     * read, so a re-read of a run it had already loaded answers with the stale, pre-refusal entity.
-     * </p>
+     * @return whether the run exists
      */
-    public Optional<DiscoveryDetailDto> markDispatchRefused(UUID discoveryUuid, String message) {
+    public boolean markDispatchRefused(UUID discoveryUuid, String message) {
         return discoveryRepository.findByUuid(discoveryUuid).map(discovery -> {
             discovery.setStatus(DiscoveryStatus.FAILED);
             discovery.setConnectorStatus(DiscoveryStatus.FAILED);
             discovery.setMessage(message);
             discovery.setEndTime(OffsetDateTime.now(ZoneOffset.UTC));
-            return DiscoveryDtoMapper.toDetailDto(discovery, detailCounts.forRun(discovery));
-        });
+            return true;
+        }).orElse(false);
     }
 
     /**

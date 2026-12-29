@@ -106,8 +106,7 @@ public class CryptoAsset extends UniquelyIdentifiedAndAudited {
     @Column(name = "variant", columnDefinition = "TEXT")
     private String variant;
 
-    // The safety rule that forced this row to stay separate; null = none. CryptoAssetAliasWriter refuses to absorb a
-    // guarded row or to point one at another, because the split was deliberate.
+    // The safety rule that forced this row to stay separate; null = none.
     @Enumerated(EnumType.STRING)
     @Column(name = "identity_guard", columnDefinition = "TEXT")
     private CryptoAssetIdentityGuard identityGuard;

@@ -7,7 +7,7 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRevisionEvidenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
-import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
+import com.otilm.core.service.store.CbomLockKeys;
 import com.otilm.core.service.writer.cbom.CryptoAssetRevisionEvidenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
@@ -50,11 +50,11 @@ import static com.otilm.core.cbom.ingest.CbomAssetIngestService.DATABASE_UUID_OR
  * work on core#2073.
  *
  * <p>
- * <b>Why a batch may be abandoned, and what survives it.</b> Every batch takes
- * {@link CbomAssetIngestService#assetSyncLockKey(UUID) the withdrawn CBOM's asset-sync lock}, exactly as ingest does --
- * the two paths write the same rows, and the lock is what keeps one node at a time on them. The key is the document's,
- * not the operation's, so a withdrawal and an unrelated document's ingest do not contend; the pair that must exclude
- * each other is this withdrawal and an ingest of the same CBOM, which share the key.
+ * <b>Why a batch may be abandoned, and what survives it.</b> Every batch takes {@link CbomLockKeys#assetSync(UUID) the
+ * withdrawn CBOM's asset-sync lock}, exactly as ingest does -- the two paths write the same rows, and the lock is what
+ * keeps one node at a time on them. The key is the document's, not the operation's, so a withdrawal and an unrelated
+ * document's ingest do not contend; the pair that must exclude each other is this withdrawal and an ingest of the same
+ * CBOM, which share the key.
  *
  * <p>
  * What a batch does when another node holds that key depends on what its caller was promised. A housekeeping withdrawal
@@ -160,7 +160,7 @@ public class CbomAssetDetachService {
      *
      * <p>
      * Blocking on that key carries a ranking obligation, and this is the only path that takes it blocking: the wait
-     * must be the <b>first</b> lock of its transaction, above {@code ALIAS_DECISION_LOCK} and above every
+     * must be the <b>first</b> lock of its transaction, above {@code ALIAS_DECISIONS} and above every
      * {@code crypto_asset} row lock, so that a waiter holds nothing a holder could go on to want. See the lock ranking
      * on {@link CbomAssetIngestService}.
      *
@@ -183,7 +183,7 @@ public class CbomAssetDetachService {
     /** Finalize evidence in the same transaction that marks the assessing revision synced. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void assessRevisionEvidence(UUID cbomUuid, List<String> completeLocations, int batchSize) {
-        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        clusterSynchronizer.lock(CbomLockKeys.ALIAS_DECISIONS);
         assessRevisionEvidence(cbomUuid, completeLocations, batchSize, List.of(), true);
     }
 
@@ -262,7 +262,7 @@ public class CbomAssetDetachService {
     /** An explicit deletion withdraws the selected document's observations. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void removeRevisionEvidence(UUID cbomUuid, int batchSize) {
-        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        clusterSynchronizer.lock(CbomLockKeys.ALIAS_DECISIONS);
         List<UUID> candidates = revisionEvidence.unverifiedAssetsObservedBy(cbomUuid);
         revisionEvidenceWriter.removeForCbom(cbomUuid);
         collectOrphans(candidates, batchSize);
@@ -316,11 +316,11 @@ public class CbomAssetDetachService {
 
     /** One batch, inside the transaction that holds the cluster lock. Null when another node holds it. */
     private Batch withdrawBatchUnderClusterLock(UUID cbomUuid, Contention contention, int batchSize, UUID newer) {
-        if (newer != null && (!clusterSynchronizer.tryLock(CbomAssetIngestService.assetSyncLockKey(newer))
+        if (newer != null && (!clusterSynchronizer.tryLock(CbomLockKeys.assetSync(newer))
                 || !revisionEvidence.existsCbom(newer))) {
             return null;
         }
-        final String lockKey = CbomAssetIngestService.assetSyncLockKey(cbomUuid);
+        final String lockKey = CbomLockKeys.assetSync(cbomUuid);
         if (contention == Contention.WAIT) {
             clusterSynchronizer.lock(lockKey);
         } else if (!clusterSynchronizer.tryLock(lockKey)) {
@@ -334,7 +334,7 @@ public class CbomAssetDetachService {
         }
         // Before the first crypto_asset row lock, as on the ingest path: deleting an orphan deletes its aliases by
         // cascade, so this transaction may decide about aliases as well as rows.
-        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        clusterSynchronizer.lock(CbomLockKeys.ALIAS_DECISIONS);
 
         if (newer != null) {
             try {
@@ -351,7 +351,7 @@ public class CbomAssetDetachService {
             detached += sourceWriter.detachCbom(assetUuid, cbomUuid);
         }
         // Once for the batch, after every detach: both questions are set-shaped, and asking them per asset would put
-        // two more round trips per asset inside the transaction holding the cluster-wide ALIAS_DECISION_LOCK.
+        // two more round trips per asset inside the transaction holding the cluster-wide ALIAS_DECISIONS.
         int deleted = 0;
         int kept = 0;
         for (CryptoAssetRepository.OrphanRow orphan : assetRepository.orphansAmong(assets)) {

@@ -24,6 +24,7 @@ import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
@@ -810,8 +811,7 @@ class KeyImportReconciliationITest extends BaseSpringBootTest {
         try (ExecutorService node = Executors.newSingleThreadExecutor()) {
             // when
             Optional<KeyImportCheck> claimed = otherNode.execute(status -> {
-                assertThat(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.KEY_IMPORT_SWEEP))
-                        .isTrue();
+                assertThat(clusterSynchronizer.tryLock(ClusterOperation.KEY_IMPORT_SWEEP)).isTrue();
                 return answer(node.submit(() -> claimer.claimNext()));
             });
 

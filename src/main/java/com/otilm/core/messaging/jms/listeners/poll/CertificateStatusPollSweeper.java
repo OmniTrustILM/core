@@ -1,6 +1,6 @@
 package com.otilm.core.messaging.jms.listeners.poll;
 
-import com.otilm.core.cluster.ClusterOperationSynchronizer;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.messaging.jms.producers.CertificateStatusPollProducer;
 import com.otilm.core.messaging.model.CertificateStatusPollMessage;
 import java.util.List;
@@ -12,8 +12,7 @@ import org.springframework.stereotype.Component;
 /**
  * Drives the async-operation polling cadence off the {@code certificate_status_poll} due-time table. Every node
  * triggers this on its own timer (see {@link CertificateStatusPollSweepScheduler}); a cluster-wide advisory lock
- * ({@link ClusterOperationSynchronizer.Operation#PROVIDER_STATUS_POLL_SWEEP}) keeps exactly one node sweeping at a
- * time.
+ * ({@link ClusterOperation#PROVIDER_STATUS_POLL_SWEEP}) keeps exactly one node sweeping at a time.
  *
  * <p>
  * Each round {@link CertificateStatusPollClaimer#claimDueBatch} reads the due rows and advances their

@@ -7,7 +7,6 @@ import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.cbom.CbomAssetSyncState;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
 import com.otilm.api.model.core.cryptoasset.PqcVerdict;
-import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.core.cbom.asset.AssetRowKeys;
@@ -25,7 +24,6 @@ import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.cbom.CbomIngestFinding;
 import com.otilm.core.dao.entity.cbom.CbomTombstone;
 import com.otilm.core.dao.entity.cbom.CryptoAsset;
-import com.otilm.core.dao.entity.cbom.CryptoAssetAlias;
 import com.otilm.core.dao.entity.cbom.CryptoAssetSource;
 import com.otilm.core.dao.entity.workflows.ConditionItem;
 import com.otilm.core.dao.repository.CbomRepository;
@@ -36,19 +34,17 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.evaluator.CryptoAssetTriggerEvaluator;
+import com.otilm.core.model.cbom.AssetSyncTransition;
 import com.otilm.core.model.cbom.CbomIngestFindingKind;
 import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.service.CbomExternalService;
 import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
 import com.otilm.core.service.writer.cbom.CbomTombstoneWriter;
-import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
-import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
-import com.otilm.core.util.CommittedEventCapture;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -65,12 +61,12 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import static com.otilm.core.util.builders.CryptoAssetAliasBuilder.aCryptoAssetAlias;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
@@ -123,9 +119,6 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     private CbomAssetExtractor assetExtractor;
 
     @Autowired
-    private CryptoAssetAliasWriter aliasWriter;
-
-    @Autowired
     private CbomAssetSyncStateWriter syncStateWriter;
 
     @Autowired
@@ -142,9 +135,6 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
-
-    @Autowired
-    private ConfigurableApplicationContext applicationContext;
 
     private Cbom leanCbom;
     private Cbom richCbom;
@@ -167,20 +157,41 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     }
 
     @Test
-    void onlyTheFirstSyncedStateTransitionCanPublishTheCbomEvent() {
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            assertThat(syncStateWriter.markSynced(UUID.randomUUID(), NOW, Set.of())).isZero();
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isEqualTo(1);
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW.plusMinutes(1), Set.of())).isZero();
+    void refusesToMarkSynced_whenTheCbomDoesNotExist() {
+        // given
+        UUID unknownCbom = UUID.randomUUID();
 
-            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).singleElement().satisfies(message -> {
-                assertThat(message.getResource()).isEqualTo(Resource.CBOM);
-                assertThat(message.getObjectUuid()).isEqualTo(leanCbom.getUuid());
-                assertThat(message.getData()).isNull();
-                assertThat(message.getUserUuid()).isEqualTo(AuthHelper.getActingUserUuidOrNull());
-            });
-            assertThat(cbomRepository.findById(leanCbom.getUuid()).orElseThrow().getAssetsSyncedAt()).isEqualTo(NOW);
-        }
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(unknownCbom, NOW, Set.of());
+
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.UNCHANGED);
+    }
+
+    @Test
+    void reportsTheFirstSync_whenTheCbomHasNeverSynced() {
+        // given
+        UUID neverSynced = leanCbom.getUuid();
+
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(neverSynced, NOW, Set.of());
+
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.FIRST_SYNC);
+        assertThat(cbom(neverSynced).getAssetsSyncedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void refusesToMarkSynced_whenTheCbomIsAlreadySynced() {
+        // given
+        syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of());
+
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(leanCbom.getUuid(), NOW.plusMinutes(1), Set.of());
+
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.UNCHANGED);
+        assertThat(cbom(leanCbom.getUuid()).getAssetsSyncedAt()).isEqualTo(NOW);
     }
 
     @Test
@@ -210,68 +221,57 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         sourceWriter.upsertSource(written, richCbom.getUuid(), Map.of(), List.of(), NOW);
         syncStateWriter.markInProgress(leanCbom.getUuid());
 
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            // when
-            int transitioned = syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of(written));
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of(written));
 
-            // then
-            assertThat(transitioned).isZero();
-            assertThat(cbom(leanCbom.getUuid()).getAssetSyncState()).isEqualTo(CbomAssetSyncState.IN_PROGRESS);
-            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
-        }
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.UNCHANGED);
+        assertThat(cbom(leanCbom.getUuid()).getAssetSyncState()).isEqualTo(CbomAssetSyncState.IN_PROGRESS);
     }
 
     @Test
-    void aVersionCannotAnnounceSyncAfterANewerVersionAlreadySynced() {
+    void refusesToMarkSynced_whenANewerVersionAlreadySynced() {
+        // given
         Cbom newer = cbom(leanCbom.getSerialNumber(), leanCbom.getVersion() + 1);
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            assertThat(syncStateWriter.markSynced(newer.getUuid(), NOW, Set.of())).isEqualTo(1);
+        syncStateWriter.markSynced(newer.getUuid(), NOW, Set.of());
 
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isZero();
-            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
-                    .extracting(message -> message.getObjectUuid())
-                    .containsExactly(newer.getUuid());
-            assertThat(cbomRepository.findById(leanCbom.getUuid()).orElseThrow().getAssetSyncState())
-                    .isEqualTo(CbomAssetSyncState.PENDING);
-        }
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of());
+
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.UNCHANGED);
+        assertThat(cbom(leanCbom.getUuid()).getAssetSyncState()).isEqualTo(CbomAssetSyncState.PENDING);
     }
 
     @Test
-    void aRolledBackCbomSyncCanPublishOnlyWhenItsRetryCommits() {
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isEqualTo(1);
-                assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
-                status.setRollbackOnly();
-            });
+    void reportsTheFirstSyncAgain_whenTheEarlierAttemptRolledBack() {
+        // given
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of());
+            status.setRollbackOnly();
+        });
 
-            assertThat(cbomRepository.findById(leanCbom.getUuid()).orElseThrow().getAssetSyncState())
-                    .isEqualTo(CbomAssetSyncState.PENDING);
-            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of());
 
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isEqualTo(1);
-            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
-                    .extracting(message -> message.getObjectUuid())
-                    .containsExactly(leanCbom.getUuid());
-        }
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.FIRST_SYNC);
     }
 
     @Test
-    void concurrentVersionsSerializeTheirFirstSyncAndPublication() throws Exception {
+    void concurrentVersionsSerializeTheirFirstSync() throws Exception {
         Cbom newer = cbom(leanCbom.getSerialNumber(), leanCbom.getVersion() + 1);
         CountDownLatch newerWritten = new CountDownLatch(1);
         CountDownLatch commitNewer = new CountDownLatch(1);
-        try (var events = new CommittedEventCapture(applicationContext);
-                var workers = Executors.newFixedThreadPool(2)) {
+        try (var workers = Executors.newFixedThreadPool(2)) {
             var newerResult = workers.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-                int transitioned = syncStateWriter.markSynced(newer.getUuid(), NOW, Set.of());
+                AssetSyncTransition transition = syncStateWriter.markSynced(newer.getUuid(), NOW, Set.of());
                 newerWritten.countDown();
                 await().atMost(10, TimeUnit.SECONDS).until(() -> commitNewer.getCount() == 0);
-                return transitioned;
+                return transition;
             }));
             try {
                 assertThat(newerWritten.await(10, TimeUnit.SECONDS)).isTrue();
-                assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
                 var olderResult = workers
                         .submit(() -> new TransactionTemplate(transactionManager)
                                 .execute(status -> syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())));
@@ -286,48 +286,56 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                         .as("the older transition waits for the newer version to commit")
                         .isFalse();
                 commitNewer.countDown();
-                assertThat(newerResult.get(10, TimeUnit.SECONDS)).isEqualTo(1);
-                assertThat(olderResult.get(10, TimeUnit.SECONDS)).isZero();
+                assertThat(newerResult.get(10, TimeUnit.SECONDS)).isEqualTo(AssetSyncTransition.FIRST_SYNC);
+                assertThat(olderResult.get(10, TimeUnit.SECONDS)).isEqualTo(AssetSyncTransition.UNCHANGED);
             } finally {
                 commitNewer.countDown();
             }
-            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
-                    .extracting(message -> message.getObjectUuid())
-                    .containsExactly(newer.getUuid());
             assertThat(cbomRepository.findById(leanCbom.getUuid()).orElseThrow().getAssetsSyncedAt()).isNull();
         }
     }
 
     @Test
-    void supersededAndWithdrawnCbomsDoNotAnnounceAnIngest() {
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            assertThat(syncStateWriter.markSuperseded(leanCbom.getUuid())).isEqualTo(1);
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isZero();
-            assertThat(syncStateWriter.markInProgress(richCbom.getUuid())).isEqualTo(1);
-            assertThat(syncStateWriter.markWithdrawnButNotDeleted(richCbom.getUuid())).isEqualTo(1);
-            assertThat(syncStateWriter.markSynced(richCbom.getUuid(), NOW, Set.of())).isZero();
+    void refusesToMarkSynced_whenTheCbomIsSuperseded() {
+        // given
+        syncStateWriter.markSuperseded(leanCbom.getUuid());
 
-            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
-        }
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of());
+
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.UNCHANGED);
     }
 
     @Test
-    void recoveryAfterWithdrawalDoesNotPublishASecondCbomSync() {
-        try (var events = new CommittedEventCapture(applicationContext)) {
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of())).isEqualTo(1);
-            assertThat(syncStateWriter.markWithdrawnButNotDeleted(leanCbom.getUuid())).isEqualTo(1);
-            assertThat(syncStateWriter.markInProgress(leanCbom.getUuid())).isEqualTo(1);
+    void refusesToMarkSynced_whenADeletionWithdrewTheAssets() {
+        // given
+        syncStateWriter.markInProgress(leanCbom.getUuid());
+        assertThat(syncStateWriter.markWithdrawnButNotDeleted(leanCbom.getUuid())).isEqualTo(1);
 
-            OffsetDateTime recoveredAt = NOW.plusMinutes(1);
-            assertThat(syncStateWriter.markSynced(leanCbom.getUuid(), recoveredAt, Set.of())).isEqualTo(1);
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of());
 
-            assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
-                    .extracting(message -> message.getObjectUuid())
-                    .containsExactly(leanCbom.getUuid());
-            Cbom recovered = cbomRepository.findById(leanCbom.getUuid()).orElseThrow();
-            assertThat(recovered.getAssetSyncState()).isEqualTo(CbomAssetSyncState.SYNCED);
-            assertThat(recovered.getAssetsSyncedAt()).isEqualTo(recoveredAt);
-        }
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.UNCHANGED);
+    }
+
+    @Test
+    void reportsARepeatedSync_whenTheCbomRecoversFromAWithdrawal() {
+        // given
+        syncStateWriter.markSynced(leanCbom.getUuid(), NOW, Set.of());
+        assertThat(syncStateWriter.markWithdrawnButNotDeleted(leanCbom.getUuid())).isEqualTo(1);
+        assertThat(syncStateWriter.markInProgress(leanCbom.getUuid())).isEqualTo(1);
+        OffsetDateTime recoveredAt = NOW.plusMinutes(1);
+
+        // when
+        AssetSyncTransition transition = syncStateWriter.markSynced(leanCbom.getUuid(), recoveredAt, Set.of());
+
+        // then
+        assertThat(transition).isEqualTo(AssetSyncTransition.REPEATED_SYNC);
+        Cbom recovered = cbom(leanCbom.getUuid());
+        assertThat(recovered.getAssetSyncState()).isEqualTo(CbomAssetSyncState.SYNCED);
+        assertThat(recovered.getAssetsSyncedAt()).isEqualTo(recoveredAt);
     }
 
     @Test
@@ -697,9 +705,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         sourceWriter
                 .upsertSource(canonicalUuid, leanCbom.getUuid(), Map.of("primitive", "signature"), List.of(),
                         OffsetDateTime.now());
-        aliasWriter
-                .record(asset(absorbedUuid).getIdentityKey(), asset(canonicalUuid).getIdentityKey(), "typo",
-                        "operator");
+        mergeByAlias(absorbedUuid, canonicalUuid);
         assertThat(aliasRepository.count()).isEqualTo(1);
 
         assetRepository.deleteById(canonicalUuid);
@@ -807,35 +813,6 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                 .isEqualTo(source(assetUuid, richCbom.getUuid()).getUuid());
     }
 
-    // ---- the alias table is invisible to identity ----
-
-    @Test
-    void addingRemovingAndRePointingAnAliasChangesNoIdentityKey() {
-        UUID absorbedUuid = upsert(algorithm("RSA", "2048"), null);
-        UUID canonicalUuid = upsert(algorithm("RSA", "4096"), null);
-        UUID otherUuid = upsert(algorithm("ECDSA", "P-256"), null);
-        Map<UUID, String> keysBefore = Map
-                .of(absorbedUuid, asset(absorbedUuid).getIdentityKey(), canonicalUuid,
-                        asset(canonicalUuid).getIdentityKey(), otherUuid, asset(otherUuid).getIdentityKey());
-
-        aliasWriter.record(keysBefore.get(absorbedUuid), keysBefore.get(canonicalUuid), "duplicate", "operator");
-        assertKeysUnchanged(keysBefore);
-
-        aliasWriter.record(keysBefore.get(absorbedUuid), keysBefore.get(otherUuid), "re-pointed", "operator");
-        assertThat(aliasRepository.count())
-                .describedAs("re-pointing replaces the decision, it does not add one")
-                .isEqualTo(1);
-        assertThat(aliasRepository.resolveCanonicalKey(keysBefore.get(absorbedUuid)))
-                .contains(keysBefore.get(otherUuid));
-        assertKeysUnchanged(keysBefore);
-
-        assertThat(aliasWriter.remove(keysBefore.get(absorbedUuid))).isEqualTo(1);
-        assertKeysUnchanged(keysBefore);
-
-        // And keying is unaffected: the same fields still land on the same row, alias or no alias.
-        assertThat(upsert(algorithm("RSA", "2048"), null)).isEqualTo(absorbedUuid);
-    }
-
     /**
      * A re-sync that arrives out of order must not invert the window. Keeping {@code first_seen_at} and assigning
      * {@code last_seen_at} looks equivalent only while events arrive in order; a retry or a replayed document can
@@ -916,67 +893,32 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                 .containsEntry("primitive", "keyAgree");
     }
 
-    /**
-     * A guard is a safety refusal, not a field: {@link CryptoAssetAliasWriter} reads the guard that is on the row now
-     * to decide whether a merge is allowed. If ordinary re-ingest could clear it, the refusal would evaporate on the
-     * next unguarded report of the same normalized identity.
-     */
+    /** A guard is a safety refusal, so the next unguarded report of the same normalized identity must leave it. */
     @Test
-    void aLaterUnguardedReportDoesNotClearASafetyGuard() {
-        CryptoAssetIdentityFields bareCnFields = new CryptoAssetIdentityFields(CryptographicAssetType.CERTIFICATE,
-                "example.com", null, null, null, null, null, null, null, null);
-        UUID bareCn = upsert(bareCnFields, CryptoAssetIdentityGuard.BARE_CN_SUBJECT);
+    void keepsTheSafetyGuard_whenALaterReportCarriesNone() {
+        // given
+        var bareCommonName = new CryptoAssetIdentityFields(CryptographicAssetType.CERTIFICATE, "example.com", null,
+                null, null, null, null, null, null, null);
+        UUID guarded = upsert(bareCommonName, CryptoAssetIdentityGuard.BARE_CN_SUBJECT);
 
-        assertThat(upsert(bareCnFields, null))
-                .describedAs("the same normalized identity lands on the same row")
-                .isEqualTo(bareCn);
-        assertThat(asset(bareCn).getIdentityGuard())
-                .describedAs("re-ingest without a guard must not lift one that was set")
-                .isEqualTo(CryptoAssetIdentityGuard.BARE_CN_SUBJECT);
+        // when
+        UUID reported = upsert(bareCommonName, null);
 
-        UUID fullDn = upsert(new CryptoAssetIdentityFields(CryptographicAssetType.CERTIFICATE,
-                "CN=example.com,O=Example,C=CZ", null, null, null, null, null, null, null, null), null);
-        String bareCnKey = asset(bareCn).getIdentityKey();
-        String fullDnKey = asset(fullDn).getIdentityKey();
-
-        assertThatThrownBy(() -> aliasWriter.record(bareCnKey, fullDnKey, "still looks the same", "operator"))
-                .describedAs("the refusal survives the re-ingest that would otherwise have cleared the guard")
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("BARE_CN_SUBJECT");
-    }
-
-    @Test
-    void anAliasIsRefusedWhereASafetyRuleCausedTheSplit() {
-        UUID bareCn = upsert(new CryptoAssetIdentityFields(CryptographicAssetType.CERTIFICATE, "example.com", null,
-                null, null, null, null, null, null, null), CryptoAssetIdentityGuard.BARE_CN_SUBJECT);
-        UUID fullDn = upsert(new CryptoAssetIdentityFields(CryptographicAssetType.CERTIFICATE,
-                "CN=example.com,O=Example,C=CZ", null, null, null, null, null, null, null, null), null);
-        String bareCnKey = asset(bareCn).getIdentityKey();
-        String fullDnKey = asset(fullDn).getIdentityKey();
-
-        assertThatThrownBy(
-                () -> aliasWriter.record(bareCnKey, fullDnKey, "looks like the same certificate", "operator"))
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("BARE_CN_SUBJECT");
-        assertThat(aliasRepository.count()).isZero();
-
-        assertThatThrownBy(() -> aliasWriter.record(fullDnKey, bareCnKey, "the other way round", "operator"))
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("BARE_CN_SUBJECT");
-        assertThat(aliasRepository.count()).isZero();
+        // then
+        assertThat(reported).isEqualTo(guarded);
+        assertThat(asset(guarded).getIdentityGuard()).isEqualTo(CryptoAssetIdentityGuard.BARE_CN_SUBJECT);
     }
 
     /**
-     * The other half of the guard rule. An alias says this key <em>is</em> another one; a guard says a safety rule
-     * requires it to stand alone. Whichever arrives second has to fail, or the inventory ends up holding both
-     * statements and neither operator learns they disagreed.
+     * An alias says this key <em>is</em> another one; a guard says a safety rule requires it to stand alone. Accepting
+     * the guard would leave the inventory holding both statements.
      */
     @Test
     void aGuardIsRefusedWhenAnAliasAlreadyMergesTheKey() {
         CryptoAssetIdentityFields absorbedFields = algorithm("RSA", "2048");
         UUID absorbed = upsert(absorbedFields, null);
         UUID canonical = upsert(algorithm("RSA", "4096"), null);
-        aliasWriter.record(asset(absorbed).getIdentityKey(), asset(canonical).getIdentityKey(), "same key", "operator");
+        mergeByAlias(absorbed, canonical);
 
         assertThatThrownBy(() -> upsert(absorbedFields, CryptoAssetIdentityGuard.REFUTED_OID))
                 .isInstanceOf(ValidationException.class)
@@ -989,7 +931,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         UUID absorbed = upsert(algorithm("RSA", "2048"), null);
         CryptoAssetIdentityFields canonicalFields = algorithm("RSA", "4096");
         UUID canonical = upsert(canonicalFields, null);
-        aliasWriter.record(asset(absorbed).getIdentityKey(), asset(canonical).getIdentityKey(), "same key", "operator");
+        mergeByAlias(absorbed, canonical);
 
         assertThatThrownBy(() -> upsert(canonicalFields, CryptoAssetIdentityGuard.REFUTED_CERTIFICATE_DIGEST))
                 .isInstanceOf(ValidationException.class)
@@ -1002,7 +944,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         CryptoAssetIdentityFields absorbedFields = algorithm("RSA", "2048");
         UUID absorbed = upsert(absorbedFields, null);
         UUID canonical = upsert(algorithm("RSA", "4096"), null);
-        aliasWriter.record(asset(absorbed).getIdentityKey(), asset(canonical).getIdentityKey(), "same key", "operator");
+        mergeByAlias(absorbed, canonical);
 
         assertThat(upsert(absorbedFields, null))
                 .describedAs("only a guard contradicts an alias; ordinary re-ingest does not")
@@ -1102,72 +1044,6 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
         assertThat(upsert(atLimit, null)).isNotNull();
     }
 
-    /**
-     * A wrong canonical key used to reach the foreign key as an untranslated {@code DataIntegrityViolationException},
-     * which the generic handler logs with the driver's DETAIL -- and that DETAIL quotes the missing identity key. The
-     * refusal has to come from us, with a sentence we wrote, so the driver never writes one.
-     */
-    @Test
-    void anAliasIsRefusedWhenTheCanonicalAssetDoesNotExist() {
-        UUID absorbed = upsert(algorithm("RSA", "2048"), null);
-        String absorbedKey = asset(absorbed).getIdentityKey();
-
-        assertThatThrownBy(() -> aliasWriter.record(absorbedKey, "0".repeat(64), "typo", "operator"))
-                .isInstanceOf(ValidationException.class)
-                .isNotInstanceOf(DataIntegrityViolationException.class);
-        assertThat(aliasRepository.count()).isZero();
-    }
-
-    @Test
-    void anAliasIsRefusedWhenItWouldFormAChainOrPointAtItself() {
-        UUID first = upsert(algorithm("RSA", "2048"), null);
-        UUID second = upsert(algorithm("RSA", "4096"), null);
-        UUID third = upsert(algorithm("RSA", "8192"), null);
-        String firstKey = asset(first).getIdentityKey();
-        String secondKey = asset(second).getIdentityKey();
-        String thirdKey = asset(third).getIdentityKey();
-
-        aliasWriter.record(firstKey, secondKey, "duplicate", "operator");
-
-        assertThatThrownBy(() -> aliasWriter.record(secondKey, thirdKey, "chained", "operator"))
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("chains");
-        assertThatThrownBy(() -> aliasWriter.record(thirdKey, thirdKey, "itself", "operator"))
-                .isInstanceOf(ValidationException.class);
-
-        // The other direction, which only requireNoChain's second branch can refuse: pointing at a key that is itself
-        // absorbed. The case above is caught by the first branch, so without this one that branch could be deleted
-        // and the whole build would stay green while the chain C -> A -> B became recordable.
-        assertThatThrownBy(() -> aliasWriter.record(thirdKey, firstKey, "pointing at an absorbed key", "operator"))
-                .describedAs("the acceptance criterion promises refusal in either direction")
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("itself absorbed");
-
-        assertThat(aliasRepository.findAll()).extracting(CryptoAssetAlias::getAbsorbedKey).containsExactly(firstKey);
-    }
-
-    @Test
-    void anAliasIsRefusedWhenThereIsNothingToDecideAboutOrAKeyIsMissing() {
-        String existing = asset(upsert(rsa2048(), null)).getIdentityKey();
-
-        assertThatThrownBy(() -> aliasWriter.record("never-ingested", existing, "typo", "operator"))
-                .describedAs("a redirect from a key no asset and no alias carries is one no ingest can follow")
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("no cryptographic asset to absorb");
-        assertThatThrownBy(() -> aliasWriter.record(null, existing, "typo", "operator"))
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("two distinct asset keys");
-        assertThatThrownBy(() -> aliasWriter.record(existing, null, "typo", "operator"))
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("two distinct asset keys");
-        assertThat(aliasRepository.count()).isZero();
-    }
-
-    @Test
-    void removingAnAliasThatIsNotThereChangesNothing() {
-        assertThat(aliasWriter.remove("never-recorded")).isZero();
-    }
-
     // ---- CBOM-level asset bookkeeping ----
 
     @Test
@@ -1264,9 +1140,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     void anOrphanAnAliasPointsAtIsKeptAndTheAbsorbedSideIsCollected() {
         UUID absorbedUuid = upsert(algorithm("RSA", "2048"), null);
         UUID canonicalUuid = upsert(algorithm("RSA", "4096"), null);
-        aliasWriter
-                .record(asset(absorbedUuid).getIdentityKey(), asset(canonicalUuid).getIdentityKey(), "duplicate",
-                        "operator");
+        mergeByAlias(absorbedUuid, canonicalUuid);
         sourceWriter.upsertSource(absorbedUuid, leanCbom.getUuid(), Map.of("assetType", "algorithm"), List.of(), NOW);
         sourceWriter.upsertSource(canonicalUuid, leanCbom.getUuid(), Map.of("assetType", "algorithm"), List.of(), NOW);
 
@@ -1292,9 +1166,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     void anUnrelatedAliasDoesNotSaveAnOrphanFromCollection() {
         UUID absorbedUuid = upsert(algorithm("RSA", "2048"), null);
         UUID canonicalUuid = upsert(algorithm("RSA", "4096"), null);
-        aliasWriter
-                .record(asset(absorbedUuid).getIdentityKey(), asset(canonicalUuid).getIdentityKey(), "duplicate",
-                        "operator");
+        mergeByAlias(absorbedUuid, canonicalUuid);
         UUID unrelated = upsert(algorithm("AES", "256"), null);
         sourceWriter.upsertSource(canonicalUuid, leanCbom.getUuid(), Map.of("assetType", "algorithm"), List.of(), NOW);
         sourceWriter.upsertSource(unrelated, leanCbom.getUuid(), Map.of("assetType", "algorithm"), List.of(), NOW);
@@ -1831,11 +1703,10 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
                 """.formatted(dbSchema), String.class, sourceUuid);
     }
 
-    private void assertKeysUnchanged(Map<UUID, String> keysBefore) {
-        keysBefore
-                .forEach((uuid, key) -> assertThat(asset(uuid).getIdentityKey())
-                        .describedAs("no alias operation may move an asset's identity")
-                        .isEqualTo(key));
+    private void mergeByAlias(UUID absorbedUuid, UUID canonicalUuid) {
+        String absorbedKey = asset(absorbedUuid).getIdentityKey();
+        String canonicalKey = asset(canonicalUuid).getIdentityKey();
+        aliasRepository.save(aCryptoAssetAlias().withAbsorbedKey(absorbedKey).withCanonicalKey(canonicalKey).build());
     }
 
     private static CryptoAssetIdentityFields rsa2048() {
@@ -1880,9 +1751,9 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
 
     /**
      * The orphan read and the delete are two statements. Nothing can attach a source between them today -- the
-     * withdrawal and the ingest both write under {@code ALIAS_DECISION_LOCK} -- but that is a property of the callers,
-     * and it is the statement that destroys the row. So the statement carries the condition: an asset a source came
-     * back to is left alone, and the caller is told 0 rather than losing a row an ingest is about to source.
+     * withdrawal and the ingest both write under {@code ALIAS_DECISIONS} -- but that is a property of the callers, and
+     * it is the statement that destroys the row. So the statement carries the condition: an asset a source came back to
+     * is left alone, and the caller is told 0 rather than losing a row an ingest is about to source.
      */
     @Test
     void anAssetASourceCameBackToIsNotCollected() {
@@ -1904,9 +1775,7 @@ class CryptoAssetInventoryITest extends BaseSpringBootTest {
     void anAssetAnAliasWasPointedAtIsNotCollected() {
         UUID canonicalUuid = upsert(rsa2048(), null);
         UUID absorbedUuid = upsert(algorithm("AES", "256"), null);
-        aliasWriter
-                .record(asset(absorbedUuid).getIdentityKey(), asset(canonicalUuid).getIdentityKey(), "duplicate",
-                        "operator");
+        mergeByAlias(absorbedUuid, canonicalUuid);
 
         assertThat(assetWriter.delete(canonicalUuid))
                 .describedAs("an operator's merge decision is not a sweep's to discard")

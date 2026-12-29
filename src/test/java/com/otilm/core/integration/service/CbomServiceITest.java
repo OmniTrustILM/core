@@ -65,6 +65,7 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.messaging.model.EventMessage;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.model.cbom.AssetSyncTransition;
 import com.otilm.core.model.cbom.BomEntryDto;
 import com.otilm.core.model.cbom.BomVersionDto;
 import com.otilm.core.model.cbom.CryptoAssetCountDto;
@@ -77,15 +78,14 @@ import com.otilm.core.service.CbomExternalService;
 import com.otilm.core.service.CbomInternalService;
 import com.otilm.core.service.CryptographicAssetExternalService;
 import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
-import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.tasks.CbomSyncTask;
 import com.otilm.core.util.BaseSpringBootTest;
-import com.otilm.core.util.CommittedEventCapture;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.SearchHelper;
+import com.otilm.core.util.SentEvents;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -113,14 +113,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
+import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.AopTestUtils;
 
+import static com.otilm.core.util.builders.CryptoAssetAliasBuilder.aCryptoAssetAlias;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
@@ -204,9 +205,6 @@ class CbomServiceITest extends BaseSpringBootTest {
     private CryptoAssetAliasRepository cryptoAssetAliasRepository;
 
     @Autowired
-    private CryptoAssetAliasWriter cryptoAssetAliasWriter;
-
-    @Autowired
     private CryptographicAssetExternalService cryptographicAssetService;
 
     @Autowired
@@ -219,7 +217,7 @@ class CbomServiceITest extends BaseSpringBootTest {
     private CbomRevisionEvidenceReader revisionEvidenceReader;
 
     @Autowired
-    private ConfigurableApplicationContext applicationContext;
+    private JmsTemplate jmsTemplate;
 
     @Autowired
     private ScheduledJobHistoryRepository scheduledJobHistoryRepository;
@@ -2355,7 +2353,8 @@ class CbomServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(1, syncStateWriter.markWithdrawnButNotDeleted(savedUuid));
 
         Assertions
-                .assertEquals(0, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), Set.of()),
+                .assertEquals(AssetSyncTransition.UNCHANGED,
+                        syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), Set.of()),
                         "the ingest's claim is stale: the inventory it synced has since been withdrawn");
 
         Cbom stillOwing = cbomRepository.findById(savedUuid).orElseThrow();
@@ -2365,7 +2364,9 @@ class CbomServiceITest extends BaseSpringBootTest {
         // And it is not a trap: the next backlog pass claims the row, which clears the error, and its ingest records
         // success normally.
         syncStateWriter.markInProgress(savedUuid);
-        Assertions.assertEquals(1, syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), Set.of()));
+        Assertions
+                .assertEquals(AssetSyncTransition.FIRST_SYNC,
+                        syncStateWriter.markSynced(savedUuid, OffsetDateTime.now(), Set.of()));
         Assertions
                 .assertEquals(CbomAssetSyncState.SYNCED,
                         cbomRepository.findById(savedUuid).orElseThrow().getAssetSyncState());
@@ -2542,7 +2543,11 @@ class CbomServiceITest extends BaseSpringBootTest {
         CryptoAsset obsolete = cryptoAssetRepository.findAll().getFirst();
         UUID absorbed = cryptoAssetWriter.upsertIdentity(AssetRowKeys.forFields(anAlgorithm()), anAlgorithm(), null);
         String absorbedKey = cryptoAssetRepository.findById(absorbed).orElseThrow().getIdentityKey();
-        cryptoAssetAliasWriter.record(absorbedKey, obsolete.getIdentityKey(), "operator decision", "operator");
+        cryptoAssetAliasRepository
+                .save(aCryptoAssetAlias()
+                        .withAbsorbedKey(absorbedKey)
+                        .withCanonicalKey(obsolete.getIdentityKey())
+                        .build());
         applyIdentityRepairMigration();
 
         // when
@@ -2554,7 +2559,8 @@ class CbomServiceITest extends BaseSpringBootTest {
                 .isNotEqualTo(obsolete.getUuid());
         assertThat(cryptoAssetRepository.findById(obsolete.getUuid()))
                 .hasValueSatisfying(retained -> assertThat(retained.getSourceCount()).isZero());
-        assertThat(cryptoAssetAliasRepository.resolveCanonicalKey(absorbedKey)).contains(obsolete.getIdentityKey());
+        assertThat(cryptoAssetAliasRepository.findByAbsorbedKey(absorbedKey))
+                .hasValueSatisfying(alias -> assertThat(alias.getCanonicalKey()).isEqualTo(obsolete.getIdentityKey()));
     }
 
     @Test
@@ -2578,7 +2584,8 @@ class CbomServiceITest extends BaseSpringBootTest {
                         CbomSyncPolicy.DEFAULTS))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
         // Establish the completed legacy revision without changing the existing assessment.
-        assertThat(syncStateWriter.markSynced(current.getUuid(), OffsetDateTime.now(), Set.of(obsolete))).isEqualTo(1);
+        assertThat(syncStateWriter.markSynced(current.getUuid(), OffsetDateTime.now(), Set.of(obsolete)))
+                .isEqualTo(AssetSyncTransition.FIRST_SYNC);
         var retained = revisionEvidenceReader.forCbom(observed.getUuid()).items();
         assertThat(retained).hasSize(2).allSatisfy(row -> {
             assertThat(row.status()).isEqualTo(CbomRevisionEvidenceStatus.UNVERIFIED);
@@ -3230,8 +3237,7 @@ class CbomServiceITest extends BaseSpringBootTest {
         pauseFinalization(older.getUuid(), olderFinalizing, resumeOlder);
         pauseFinalization(newer.getUuid(), newerFinalizing, resumeNewer);
 
-        try (var workers = Executors.newFixedThreadPool(2);
-                var events = new CommittedEventCapture(applicationContext)) {
+        try (var workers = Executors.newFixedThreadPool(2)) {
             try {
                 // when
                 var olderRun = workers
@@ -3256,15 +3262,17 @@ class CbomServiceITest extends BaseSpringBootTest {
                 assertThat(revisionEvidenceReader.forCbom(observed.getUuid()).items())
                         .singleElement()
                         .satisfies(row -> assertThat(row.status()).isEqualTo(CbomRevisionEvidenceStatus.UNVERIFIED));
-                assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED)).isEmpty();
+                assertThat(SentEvents.of(ResourceEvent.CBOM_SYNCED, jmsTemplate))
+                        .extracting(EventMessage::getObjectUuid)
+                        .containsExactly(observed.getUuid());
 
                 resumeNewer.countDown();
                 assertThat(newerRun.get(10, TimeUnit.SECONDS)).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
                 assertThat(cbomRepository.findById(newer.getUuid()).orElseThrow().getAssetSyncState())
                         .isEqualTo(CbomAssetSyncState.SYNCED);
-                assertThat(events.messages(ResourceEvent.Codes.CBOM_SYNCED))
+                assertThat(SentEvents.of(ResourceEvent.CBOM_SYNCED, jmsTemplate))
                         .extracting(EventMessage::getObjectUuid)
-                        .containsExactly(newer.getUuid());
+                        .containsExactly(observed.getUuid(), newer.getUuid());
             } finally {
                 resumeOlder.countDown();
                 resumeNewer.countDown();
