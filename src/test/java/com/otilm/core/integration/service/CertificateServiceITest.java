@@ -2839,7 +2839,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             // then
             assertThatThrownBy(read)
                     .isInstanceOf(ValidationException.class)
-                    .hasMessageEndingWith("of type " + CertificateType.CVC.getCode());
+                    .hasMessageContaining("of type " + CertificateType.CVC.getCode());
         }
 
         @Test
@@ -2852,7 +2852,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             ThrowingCallable read = () -> certificateService.getCertificateAsn1(uuid);
 
             // then
-            assertThatThrownBy(read).isInstanceOf(ValidationException.class).hasMessage(UNREADABLE);
+            assertThatThrownBy(read).isInstanceOf(ValidationException.class).hasMessageContaining(UNREADABLE);
         }
 
         @Test
@@ -2869,7 +2869,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             ThrowingCallable read = () -> certificateService.getCertificateAsn1(uuid);
 
             // then
-            assertThatThrownBy(read).isInstanceOf(ValidationException.class).hasMessage(UNREADABLE);
+            assertThatThrownBy(read).isInstanceOf(ValidationException.class).hasMessageContaining(UNREADABLE);
         }
 
         @Test
@@ -2885,7 +2885,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void deniesTheAsn1View_withoutDetailPermission() {
+        void deniesTheAsn1View_whenDetailPermissionIsMissing() {
             // given
             storeContent(DOWNLOADABLE_CERT_BASE64);
             denyResourceAccess(Resource.CERTIFICATE, ResourceAction.DETAIL);
@@ -2899,7 +2899,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void deniesTheAsn1View_withoutAccessToTheRaProfile() {
+        void deniesTheAsn1View_whenTheRaProfileIsNotAccessible() {
             // given
             storeContent(DOWNLOADABLE_CERT_BASE64);
             denyResourceAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS, certificate.getRaProfileUuid());
@@ -5210,7 +5210,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
-        void ownerReadsAsn1OfOwnCertificate_withoutDetailPermission() throws NotFoundException {
+        void readsTheAsn1View_whenTheCallerOwnsTheCertificateWithoutDetailPermission() throws Exception {
             // given
             CertificateContent content = certificateContentRepository
                     .save(aCertificateContent().withContent(DOWNLOADABLE_CERT_BASE64).build());

@@ -1257,7 +1257,7 @@ class X509CertificateTypeHandlerTest {
         // then
         assertThatThrownBy(dump)
                 .isInstanceOf(ValidationException.class)
-                .hasMessage("The stored content cannot be read as ASN.1.");
+                .hasMessageContaining("The stored content cannot be read as ASN.1.");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

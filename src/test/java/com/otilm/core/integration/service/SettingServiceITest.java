@@ -134,13 +134,14 @@ class SettingServiceITest extends BaseSpringBootTest {
 
     @Test
     void updatePlatformSettings() {
+        // given
         String cbomRepositoryUrl = "http://cbom-repository:8080";
 
         PlatformSettingsDto platformSettings = settingService.getPlatformSettings();
-        Assertions.assertNull(platformSettings.getUtils().getCbomRepositoryUrl());
-        Assertions.assertNotNull(platformSettings.getCertificates());
-        Assertions.assertTrue(platformSettings.getCertificates().getValidation().getEnabled());
-        Assertions.assertEquals(1, platformSettings.getCertificates().getValidation().getFrequency());
+        assertThat(platformSettings.getUtils().getCbomRepositoryUrl()).isNull();
+        assertThat(platformSettings.getCertificates()).isNotNull();
+        assertThat(platformSettings.getCertificates().getValidation().getEnabled()).isTrue();
+        assertThat(platformSettings.getCertificates().getValidation().getFrequency()).isEqualTo(1);
 
         PlatformSettingsUpdateDto platformSettingsUpdateDto = new PlatformSettingsUpdateDto();
         UtilsSettingsDto utilsSettingsDto = new UtilsSettingsDto();
@@ -151,11 +152,14 @@ class SettingServiceITest extends BaseSpringBootTest {
         certificateValidationSettingsUpdateDto.setFrequency(5);
         certificateSettingsUpdateDto.setValidation(certificateValidationSettingsUpdateDto);
         platformSettingsUpdateDto.setCertificates(certificateSettingsUpdateDto);
+
+        // when
         settingService.updatePlatformSettings(platformSettingsUpdateDto);
 
+        // then
         platformSettings = settingService.getPlatformSettings();
-        Assertions.assertEquals(cbomRepositoryUrl, platformSettings.getUtils().getCbomRepositoryUrl());
-        Assertions.assertEquals(5, platformSettings.getCertificates().getValidation().getFrequency());
+        assertThat(platformSettings.getUtils().getCbomRepositoryUrl()).isEqualTo(cbomRepositoryUrl);
+        assertThat(platformSettings.getCertificates().getValidation().getFrequency()).isEqualTo(5);
     }
 
     @Test

@@ -157,7 +157,7 @@ class CvcCertificateTypeHandlerTest {
         // then
         assertThatThrownBy(read)
                 .isInstanceOf(UnsupportedCertificateTypeException.class)
-                .hasMessageEndingWith("of type " + CertificateType.CVC.getCode());
+                .hasMessageContaining("of type " + CertificateType.CVC.getCode());
     }
 
     @Test

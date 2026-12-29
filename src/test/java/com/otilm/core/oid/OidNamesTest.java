@@ -3,6 +3,7 @@ package com.otilm.core.oid;
 import com.otilm.api.model.core.oid.OidCategory;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,29 +35,52 @@ class OidNamesTest {
             "2.16.840.1.101.3.4.3.18, ML-DSA-65",
             "1.2.840.10045.3.1.7, prime256v1"})
     void namesAStandardIdentifier(String oid, String name) {
-        assertThat(OidNames.find(oid)).contains(name);
+        // given — an identifier nobody registered
+
+        // when
+        Optional<String> found = OidNames.find(oid);
+
+        // then
+        assertThat(found).contains(name);
     }
 
     @Test
-    void namesACustomIdentifier_onceItIsRegistered() {
+    void namesACustomIdentifier_whenItIsRegistered() {
         // given
-        assertThat(OidNames.find(CUSTOM)).isEmpty();
-
-        // when
         register(CUSTOM, "My Custom Attribute");
 
+        // when
+        Optional<String> found = OidNames.find(CUSTOM);
+
         // then
-        assertThat(OidNames.find(CUSTOM)).contains("My Custom Attribute");
+        assertThat(found).contains("My Custom Attribute");
     }
 
     @Test
-    void prefersTheRegisteredName() {
+    void namesNothing_whenACustomIdentifierIsNotRegistered() {
+        // given — no registration of the custom identifier
+
         // when
-        register("2.5.29.35", "Registered name");
+        Optional<String> found = OidNames.find(CUSTOM);
 
         // then
-        assertThat(OidNames.find("2.5.29.35")).contains("Registered name");
+        assertThat(found).isEmpty();
     }
+
+    @Test
+    void prefersTheRegisteredName_whenTheIdentifierIsAlsoStandard() {
+        // given
+        var standard = "2.5.29.35";
+        register(standard, "Registered name");
+
+        // when
+        Optional<String> found = OidNames.find(standard);
+
+        // then
+        assertThat(found).contains("Registered name");
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private void register(String oid, String name) {
         Map<String, OidRecord> entries = new HashMap<>(before == null ? Map.of() : before);

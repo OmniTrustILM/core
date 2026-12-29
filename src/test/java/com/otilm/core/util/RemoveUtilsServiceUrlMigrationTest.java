@@ -41,7 +41,8 @@ class RemoveUtilsServiceUrlMigrationTest {
     }
 
     @Test
-    void deletesOnlyTheStoredUtilsServiceUrl() throws SQLException {
+    void deletesOnlyTheStoredUtilsServiceUrl() throws Exception {
+        // given
         flyway(SETTINGS_TABLE).migrate();
         execute("""
                 INSERT INTO setting (uuid, i_author, i_cre, i_upd, section, category, name, value)
@@ -50,10 +51,14 @@ class RemoveUtilsServiceUrlMigrationTest {
                              ('certificates', 'utilsServiceUrl')) AS entry(category, name);
                 """);
 
+        // when
         flyway(REMOVAL).migrate();
 
+        // then
         assertThat(storedSettings()).containsExactly("certificates/utilsServiceUrl", "utils/cbomRepositoryUrl");
     }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private Flyway flyway(String target) {
         return Flyway

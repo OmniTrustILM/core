@@ -60,15 +60,18 @@ class LogRedactionTest {
     }
 
     @Test
-    void json_redactsTheAsn1StructureOfACertificate() {
+    void redactsTheAsn1StructureOfACertificate() {
+        // given
         CertificateAsn1Dto asn1 = new CertificateAsn1Dto();
         Asn1NodeDto structure = new Asn1NodeDto();
         structure.setValue("certificate-value");
         asn1.setCertificate(structure);
         asn1.setCertificateRequest(structure);
 
+        // when
         String json = LogRedaction.json(asn1);
 
+        // then
         assertThat(json).isEqualTo("{\"certificate\":\"***\",\"certificateRequest\":\"***\"}");
     }
 
