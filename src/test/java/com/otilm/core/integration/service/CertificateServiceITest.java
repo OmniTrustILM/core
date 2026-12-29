@@ -2787,8 +2787,10 @@ class CertificateServiceITest extends BaseSpringBootTest {
             CertificateAsn1Dto asn1 = certificateService.getCertificateAsn1(certificate.getSecuredUuid());
 
             // then
-            assertThat(asn1.getCertificate()).usingRecursiveComparison().isEqualTo(structure(DOWNLOADABLE_CERT_BASE64));
-            assertThat(asn1.getCertificateRequest()).usingRecursiveComparison().isEqualTo(structure(SAMPLE_PKCS10));
+            assertThat(asn1.getCertificate())
+                    .usingRecursiveComparison()
+                    .isEqualTo(readStructure(DOWNLOADABLE_CERT_BASE64));
+            assertThat(asn1.getCertificateRequest()).usingRecursiveComparison().isEqualTo(readStructure(SAMPLE_PKCS10));
         }
 
         @Test
@@ -2804,7 +2806,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
             // then
             assertThat(asn1.getCertificate()).isNull();
-            assertThat(asn1.getCertificateRequest()).usingRecursiveComparison().isEqualTo(structure(SAMPLE_PKCS10));
+            assertThat(asn1.getCertificateRequest()).usingRecursiveComparison().isEqualTo(readStructure(SAMPLE_PKCS10));
         }
 
         @Test
@@ -2816,7 +2818,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
             CertificateAsn1Dto asn1 = certificateService.getCertificateAsn1(certificate.getSecuredUuid());
 
             // then
-            assertThat(asn1.getCertificate()).usingRecursiveComparison().isEqualTo(structure(DOWNLOADABLE_CERT_BASE64));
+            assertThat(asn1.getCertificate())
+                    .usingRecursiveComparison()
+                    .isEqualTo(readStructure(DOWNLOADABLE_CERT_BASE64));
             assertThat(asn1.getCertificateRequest()).isNull();
         }
 
@@ -2928,7 +2932,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             certificateRepository.save(certificate);
         }
 
-        private Asn1NodeDto structure(String base64) {
+        private Asn1NodeDto readStructure(String base64) {
             return typeHandlerRegistry
                     .require(CertificateType.X509.getCode())
                     .asn1Structure(Base64.getDecoder().decode(base64));

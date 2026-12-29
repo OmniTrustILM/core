@@ -67,7 +67,7 @@ class Asn1StructureReaderTest {
     @Test
     void readsTheElementsOfASequenceAndASetInTheirOrder() throws Exception {
         // given
-        var setThenEmptySequence = sequence(new DERSet(new ASN1Integer(1)), new DERSequence());
+        var setThenEmptySequence = createSequence(new DERSet(new ASN1Integer(1)), new DERSequence());
 
         // when
         Asn1NodeDto node = read(setThenEmptySequence);
@@ -196,7 +196,7 @@ class Asn1StructureReaderTest {
     @Test
     void readsTheSequenceEncodedInABitString() throws Exception {
         // given
-        byte[] rsaKey = sequence(new ASN1Integer(65537)).getEncoded();
+        byte[] rsaKey = createSequence(new ASN1Integer(65537)).getEncoded();
 
         // when
         Asn1NodeDto node = read(new DERBitString(rsaKey));
@@ -223,7 +223,7 @@ class Asn1StructureReaderTest {
     @Test
     void leavesABitStringAsBytes_whenItHasUnusedBits() throws Exception {
         // given — unused bits belong to no structure
-        var sequenceWithUnusedBit = new DERBitString(sequence(new ASN1Integer(65536)).getEncoded(), 1);
+        var sequenceWithUnusedBit = new DERBitString(createSequence(new ASN1Integer(65536)).getEncoded(), 1);
 
         // when
         Asn1NodeDto node = read(sequenceWithUnusedBit);
@@ -237,7 +237,7 @@ class Asn1StructureReaderTest {
         // given
         ASN1Encodable element = new ASN1Integer(1);
         for (int level = 0; level < 10; level++) {
-            element = sequence(new DEROctetString(element.toASN1Primitive().getEncoded()));
+            element = createSequence(new DEROctetString(element.toASN1Primitive().getEncoded()));
         }
 
         // when
@@ -266,7 +266,8 @@ class Asn1StructureReaderTest {
     @Test
     void leavesAnEncodedStructureAsBytes_whenItHasTooManyElements() throws Exception {
         // given
-        var holder = sequence(new DEROctetString(createSequenceOfTooManyElements().getEncoded()), new ASN1Integer(1));
+        var holder = createSequence(new DEROctetString(createSequenceOfTooManyElements().getEncoded()),
+                new ASN1Integer(1));
 
         // when
         Asn1NodeDto node = read(holder);
@@ -349,7 +350,7 @@ class Asn1StructureReaderTest {
         return Stream
                 .of(Arguments.of(named("explicit", new DERTaggedObject(true, 0, one)), "[0]", List.of("1")),
                         Arguments
-                                .of(named("implicit sequence", new DERTaggedObject(false, 3, sequence(one, one))),
+                                .of(named("implicit sequence", new DERTaggedObject(false, 3, createSequence(one, one))),
                                         "[3]", List.of("1", "1")),
                         Arguments
                                 .of(named("application", new DERTaggedObject(true, BERTags.APPLICATION, 1, one)),
@@ -371,14 +372,14 @@ class Asn1StructureReaderTest {
     private static DERSequence createSequenceOfTooManyElements() {
         ASN1Encodable[] elements = new ASN1Encodable[10_000];
         Arrays.fill(elements, DERNull.INSTANCE);
-        return sequence(elements);
+        return createSequence(elements);
     }
 
     private static Asn1NodeDto read(ASN1Encodable element) throws IOException {
         return Asn1StructureReader.read(element.toASN1Primitive().getEncoded());
     }
 
-    private static DERSequence sequence(ASN1Encodable... elements) {
+    private static DERSequence createSequence(ASN1Encodable... elements) {
         return new DERSequence(elements);
     }
 
@@ -386,12 +387,12 @@ class Asn1StructureReaderTest {
     private static byte[] nestSequences(int depth) {
         byte[] encoded = new byte[0];
         for (int level = 0; level < depth; level++) {
-            encoded = encodeSequence(encoded);
+            encoded = createSequence(encoded);
         }
         return encoded;
     }
 
-    private static byte[] encodeSequence(byte[] content) {
+    private static byte[] createSequence(byte[] content) {
         return ByteBuffer
                 .allocate(content.length + 4)
                 .put((byte) 0x30)
