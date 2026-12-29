@@ -70,52 +70,45 @@ class AttributeContentStoreITest extends BaseSpringBootTest {
                 .orElseThrow();
     }
 
-    static Stream<StorageFormat> otherFormats() {
-        return Stream
-                .of(new StorageFormat(2, AttributeContentType.STRING, false),
-                        new StorageFormat(3, AttributeContentType.INTEGER, false),
-                        new StorageFormat(3, AttributeContentType.STRING, true));
-    }
-
     @ParameterizedTest
     @MethodSource("otherFormats")
     void refusesTheSetAndKeepsStoredContent_whenTheDefinitionHasAnotherFormat(StorageFormat expected) {
         // given
-        persist(content(definitionUuid, STORED_FORMAT, "stored"));
+        persist(prepareContent(definitionUuid, STORED_FORMAT, "stored"));
 
         // when
-        ThrowingCallable persist = () -> persist(content(definitionUuid, expected, "new"));
+        ThrowingCallable persist = () -> persist(prepareContent(definitionUuid, expected, "new"));
 
         // then
         assertThatThrownBy(persist).isInstanceOf(OptimisticLockingFailureException.class);
-        assertThat(storedValues()).containsExactly("stored");
+        assertThat(readStoredValues()).containsExactly("stored");
     }
 
     @Test
     void refusesTheWholeSet_whenOneDefinitionWasDeleted() {
         // given
-        persist(content(definitionUuid, STORED_FORMAT, "stored"));
+        persist(prepareContent(definitionUuid, STORED_FORMAT, "stored"));
         UUID deletedDefinition = UUID.randomUUID();
 
         // when
-        ThrowingCallable persist = () -> persist(content(definitionUuid, STORED_FORMAT, "new"),
-                content(deletedDefinition, STORED_FORMAT, "new"));
+        ThrowingCallable persist = () -> persist(prepareContent(definitionUuid, STORED_FORMAT, "new"),
+                prepareContent(deletedDefinition, STORED_FORMAT, "new"));
 
         // then
         assertThatThrownBy(persist).isInstanceOf(OptimisticLockingFailureException.class);
-        assertThat(storedValues()).containsExactly("stored");
+        assertThat(readStoredValues()).containsExactly("stored");
     }
 
     @Test
     void replacesStoredContent_whenTheDefinitionHasTheExpectedFormat() {
         // given
-        persist(content(definitionUuid, STORED_FORMAT, "stored"));
+        persist(prepareContent(definitionUuid, STORED_FORMAT, "stored"));
 
         // when
-        persist(content(definitionUuid, STORED_FORMAT, "first", "second"));
+        persist(prepareContent(definitionUuid, STORED_FORMAT, "first", "second"));
 
         // then
-        assertThat(storedValues()).containsExactly("first", "second");
+        assertThat(readStoredValues()).containsExactly("first", "second");
     }
 
     @Test
@@ -124,7 +117,8 @@ class AttributeContentStoreITest extends BaseSpringBootTest {
         StorageFormat outdated = new StorageFormat(2, AttributeContentType.STRING, false);
 
         // when
-        inTransaction(() -> store.storePlaintextWithoutObject(content(definitionUuid, outdated, "discovered")));
+        runInTransaction(
+                () -> store.storePlaintextWithoutObject(prepareContent(definitionUuid, outdated, "discovered")));
 
         // then
         assertThat(attributeContentItemRepository.findByAttributeDefinitionUuid(definitionUuid)).isEmpty();
@@ -139,7 +133,8 @@ class AttributeContentStoreITest extends BaseSpringBootTest {
         StorageFormat encrypted = new StorageFormat(3, AttributeContentType.STRING, true);
 
         // when
-        inTransaction(() -> store.storePlaintextWithoutObject(content(definitionUuid, encrypted, "discovered")));
+        runInTransaction(
+                () -> store.storePlaintextWithoutObject(prepareContent(definitionUuid, encrypted, "discovered")));
 
         // then
         assertThat(attributeContentItemRepository.findByAttributeDefinitionUuid(definitionUuid)).isEmpty();
@@ -159,7 +154,14 @@ class AttributeContentStoreITest extends BaseSpringBootTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static PreparedContent content(UUID definitionUuid, StorageFormat expected, String... values) {
+    private static Stream<StorageFormat> otherFormats() {
+        return Stream
+                .of(new StorageFormat(2, AttributeContentType.STRING, false),
+                        new StorageFormat(3, AttributeContentType.INTEGER, false),
+                        new StorageFormat(3, AttributeContentType.STRING, true));
+    }
+
+    private static PreparedContent prepareContent(UUID definitionUuid, StorageFormat expected, String... values) {
         List<PreparedValue> prepared = Stream
                 .of(values)
                 .map(value -> new PreparedValue(new StringAttributeContentV3(value),
@@ -169,10 +171,10 @@ class AttributeContentStoreITest extends BaseSpringBootTest {
     }
 
     private void persist(PreparedContent... contents) {
-        inTransaction(() -> store.persist(target, new AttributeWriteSet(ALL_DATA, List.of(contents))));
+        runInTransaction(() -> store.persist(target, new AttributeWriteSet(ALL_DATA, List.of(contents))));
     }
 
-    private List<Object> storedValues() {
+    private List<Object> readStoredValues() {
         return attributeEngine
                 .getRequestObjectDataAttributesContent(target)
                 .stream()
@@ -181,7 +183,7 @@ class AttributeContentStoreITest extends BaseSpringBootTest {
                 .toList();
     }
 
-    private void inTransaction(Runnable work) {
+    private void runInTransaction(Runnable work) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> work.run());
     }
 }

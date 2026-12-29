@@ -89,7 +89,9 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -127,6 +129,10 @@ public class AttributeEngine {
 
     private static final ObjectMapper ATTRIBUTES_OBJECT_MAPPER = ObjectMapperFactory.attributeContent();
 
+    /** The order of the database's {@code COLLATE "C"}, in which statements lock definitions by name. */
+    private static final Comparator<String> NAME_ORDER = Comparator
+            .comparing(name -> name.getBytes(StandardCharsets.UTF_8), Arrays::compareUnsigned);
+
     /**
      * The order metadata is written in, so two writes of the same definitions lock them and their new values alike.
      * Name first, then UUID, whatever the scope: a global definition is unique by name, while a global and a
@@ -134,7 +140,7 @@ public class AttributeEngine {
      * are global still take them in one order.
      */
     public static final Comparator<MetadataAttribute> METADATA_WRITE_ORDER = Comparator
-            .comparing(MetadataAttribute::getName, Comparator.nullsLast(Comparator.<String>naturalOrder()))
+            .comparing(MetadataAttribute::getName, Comparator.nullsLast(NAME_ORDER))
             .thenComparing(AttributeEngine::uuidKey, Comparator.nullsLast(Comparator.naturalOrder()));
 
     /**
@@ -144,7 +150,7 @@ public class AttributeEngine {
     static final Comparator<BaseAttribute> DEFINITION_WRITE_ORDER = Comparator
             .comparing(BaseAttribute::getType, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(AttributeEngine::uuidKey, Comparator.nullsLast(Comparator.naturalOrder()))
-            .thenComparing(BaseAttribute::getName, Comparator.nullsLast(Comparator.naturalOrder()));
+            .thenComparing(BaseAttribute::getName, Comparator.nullsLast(NAME_ORDER));
 
     /** A UUID as the database compares it, whatever case the caller wrote it in. */
     private static String uuidKey(BaseAttribute attribute) {
@@ -1331,28 +1337,43 @@ public class AttributeEngine {
 
     /**
      * Registers data definitions in the given order, up to the first refused one. When one of them is new or changed,
-     * all are locked, because the transaction may go on to write content of an unchanged one and would then lock that
-     * definition out of order.
+     * all are locked before any is updated: an update may convert stored content, and the transaction may go on to
+     * write content of an unchanged one. Both need the definition locks first.
      */
     private void registerDataDefinitions(UUID connectorUuid, String operation, List<DataAttribute> dataAttributes)
             throws AttributeException {
         CheckedDeclarations checked = checkDeclarations(connectorUuid, operation, dataAttributes);
-        boolean lockAll = checked.accepted().stream().anyMatch(DataDeclaration::newOrChanged);
-        Set<UUID> locked = new HashSet<>();
+        if (checked.accepted().stream().anyMatch(DataDeclaration::newOrChanged)) {
+            checked = storeAndLock(connectorUuid, operation, checked);
+        }
+        for (DataDeclaration declaration : checked.accepted()) {
+            updateDataAttributeDefinition(declaration.stored(), connectorUuid, operation, declaration.attribute());
+        }
+        if (checked.refusal() != null) {
+            throw checked.refusal();
+        }
+    }
+
+    /**
+     * Stores the new definitions and locks all of them, up to the first one whose reloaded definition refuses its
+     * declaration.
+     */
+    private CheckedDeclarations storeAndLock(UUID connectorUuid, String operation, CheckedDeclarations checked) {
+        List<DataDeclaration> locked = new ArrayList<>();
         for (DataDeclaration declaration : checked.accepted()) {
             DataAttribute dataAttribute = declaration.attribute();
             AttributeDefinition definition = declaration.stored() == null
                     ? registerNewDataDefinition(connectorUuid, operation, dataAttribute)
                     : declaration.stored();
-            // Locking reloads the definition, so a second lock would discard what a repeated declaration changed.
-            if (lockAll && locked.add(definition.getUuid())) {
-                lockForUpdate(definition);
+            lockForUpdate(definition);
+            try {
+                refuseIncompatibleDeclaration(definition, dataAttribute, connectorUuid);
+            } catch (AttributeException e) {
+                return new CheckedDeclarations(locked, e);
             }
-            updateDataAttributeDefinition(definition, connectorUuid, operation, dataAttribute);
+            locked.add(new DataDeclaration(dataAttribute, definition, declaration.newOrChanged()));
         }
-        if (checked.refusal() != null) {
-            throw checked.refusal();
-        }
+        return new CheckedDeclarations(locked, checked.refusal());
     }
 
     /** Compares the declarations with their stored definitions, up to the first refused one. */
@@ -1439,23 +1460,11 @@ public class AttributeEngine {
 
     private void updateDataAttributeDefinition(AttributeDefinition attributeDefinition, UUID connectorUuid,
             String operation, DataAttribute dataAttribute) throws AttributeException {
-        // update definition when it was migrated from RequestAttribute
-        if (attributeDefinition.getLabel().isEmpty() && attributeDefinition
-                .getDefinition()
-                .getDescription()
-                .equals(ATTRIBUTE_DEFINITION_FORCE_UPDATE_LABEL)) {
+        refuseIncompatibleDeclaration(attributeDefinition, dataAttribute, connectorUuid);
+        if (isMigratedFromRequestAttribute(attributeDefinition)) {
             attributeDefinition.setContentType(dataAttribute.getContentType());
             attributeDefinition.setAttributeUuid(UUID.fromString(dataAttribute.getUuid()));
         }
-        // check for change of content type
-        else if (attributeDefinition.getContentType() != dataAttribute.getContentType()) {
-            throw new AttributeException(String
-                    .format("Connector attribute content type changed to %s while stored attribute definition have content type %s",
-                            dataAttribute.getContentType().getLabel(), attributeDefinition.getContentType().getLabel()),
-                    dataAttribute.getUuid(), dataAttribute.getName(), dataAttribute.getType(),
-                    connectorUuid == null ? null : connectorUuid.toString());
-        }
-        refuseVersionDowngrade(attributeDefinition, dataAttribute, connectorUuid);
         claimUnknownOperation(attributeDefinition, operation);
 
         convertStoredContentVersion(attributeDefinition, dataAttribute.getVersion());
@@ -1485,6 +1494,25 @@ public class AttributeEngine {
             attributeDefinition.setDefinition(dataAttribute);
         }
         attributeDefinitionRepository.save(attributeDefinition);
+    }
+
+    private static void refuseIncompatibleDeclaration(AttributeDefinition attributeDefinition,
+            DataAttribute dataAttribute, UUID connectorUuid) throws AttributeException {
+        if (!isMigratedFromRequestAttribute(attributeDefinition)
+                && attributeDefinition.getContentType() != dataAttribute.getContentType()) {
+            throw new AttributeException(String
+                    .format("Connector attribute content type changed to %s while stored attribute definition have content type %s",
+                            dataAttribute.getContentType().getLabel(), attributeDefinition.getContentType().getLabel()),
+                    dataAttribute.getUuid(), dataAttribute.getName(), dataAttribute.getType(),
+                    connectorUuid == null ? null : connectorUuid.toString());
+        }
+        refuseVersionDowngrade(attributeDefinition, dataAttribute, connectorUuid);
+    }
+
+    /** A migrated definition takes its content type from its first declaration. */
+    private static boolean isMigratedFromRequestAttribute(AttributeDefinition attributeDefinition) {
+        return attributeDefinition.getLabel().isEmpty()
+                && attributeDefinition.getDefinition().getDescription().equals(ATTRIBUTE_DEFINITION_FORCE_UPDATE_LABEL);
     }
 
     /**

@@ -44,7 +44,7 @@ public class AttributeContentStore {
      */
     private static final String LOCK_DEFINITIONS = """
             SELECT uuid, version, content_type, protection_level FROM {h-schema}attribute_definition
-            WHERE uuid IN (:uuids) ORDER BY attribute_uuid, name FOR SHARE
+            WHERE uuid IN (:uuids) ORDER BY attribute_uuid, name COLLATE "C" FOR SHARE
             """;
 
     private final EntityManager entityManager;

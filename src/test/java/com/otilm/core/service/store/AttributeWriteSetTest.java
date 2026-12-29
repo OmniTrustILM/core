@@ -16,7 +16,9 @@ class AttributeWriteSetTest {
     @Test
     void hidesTheValues_whenPrinted() {
         // given
-        PreparedValue value = new PreparedValue(new StringAttributeContentV3("s3cret"), "c1pher");
+        String plaintext = "s3cret";
+        String ciphertext = "c1pher";
+        PreparedValue value = new PreparedValue(new StringAttributeContentV3(plaintext), ciphertext);
         StorageFormat state = new StorageFormat(3, AttributeContentType.STRING, true);
         PreparedContent content = new PreparedContent(UUID.randomUUID(), "pin", state, List.of(value));
         AttributeWriteSet writeSet = new AttributeWriteSet(new AttributeContentScope.Nothing(), List.of(content));
@@ -25,6 +27,6 @@ class AttributeWriteSetTest {
         String printed = writeSet.toString();
 
         // then
-        assertThat(printed).contains("pin").doesNotContain("s3cret", "c1pher");
+        assertThat(printed).contains("pin").doesNotContain(plaintext, ciphertext);
     }
 }

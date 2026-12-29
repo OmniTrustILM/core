@@ -1,6 +1,8 @@
 package com.otilm.core.service.writer;
 
 import com.otilm.api.model.common.attribute.common.AttributeType;
+import com.otilm.core.dao.entity.AttributeContent2Object;
+import com.otilm.core.dao.entity.AttributeContentItem;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
@@ -27,10 +29,19 @@ public class AttributeDefinitionWriter {
             ON CONFLICT DO NOTHING
             """;
 
-    /** Metadata is locked in the order it is written in, and other definitions in the order they are registered in. */
+    /**
+     * Finds the connector's definitions and those of the content it reported, such as another connector's global
+     * metadata. Metadata is locked in the order it is written in, and other definitions in the order they are
+     * registered in.
+     */
     private static final String LOCK_DEFINITIONS_OF_CONNECTOR = """
-            SELECT uuid FROM {h-schema}attribute_definition WHERE connector_uuid = :connectorUuid
-            ORDER BY type, CASE WHEN type = 'META' THEN name END COLLATE "C", attribute_uuid, name FOR UPDATE
+            SELECT uuid FROM {h-schema}attribute_definition
+            WHERE connector_uuid = :connectorUuid OR uuid IN (
+                SELECT item.attribute_definition_uuid FROM {h-schema}attribute_content_item item
+                JOIN {h-schema}attribute_content_2_object mapping ON mapping.attribute_content_item_uuid = item.uuid
+                WHERE mapping.connector_uuid = :connectorUuid)
+            ORDER BY type, CASE WHEN type = 'META' THEN name END COLLATE "C", attribute_uuid, name COLLATE "C"
+            FOR UPDATE
             """;
 
     private final AttributeDefinitionRepository attributeDefinitionRepository;
@@ -111,6 +122,8 @@ public class AttributeDefinitionWriter {
                 .createNativeQuery(LOCK_DEFINITIONS_OF_CONNECTOR)
                 .unwrap(NativeQuery.class)
                 .addSynchronizedEntityClass(AttributeDefinition.class)
+                .addSynchronizedEntityClass(AttributeContentItem.class)
+                .addSynchronizedEntityClass(AttributeContent2Object.class)
                 .setParameter("connectorUuid", connectorUuid, StandardBasicTypes.UUID)
                 .getResultList();
     }

@@ -16,9 +16,13 @@ class SecurityResourceFilterTest {
         // given
         SecurityResourceFilter filter = new SecurityResourceFilter(List.of(LISTED.toString()), List.of(), true);
 
+        // when
+        boolean listedAllowed = filter.allowsObject(LISTED);
+        boolean unlistedAllowed = filter.allowsObject(UNLISTED);
+
         // then
-        assertThat(filter.allowsObject(LISTED)).isTrue();
-        assertThat(filter.allowsObject(UNLISTED)).isFalse();
+        assertThat(listedAllowed).isTrue();
+        assertThat(unlistedAllowed).isFalse();
     }
 
     @Test
@@ -26,8 +30,12 @@ class SecurityResourceFilterTest {
         // given
         SecurityResourceFilter filter = new SecurityResourceFilter(List.of(), List.of(LISTED.toString()), false);
 
+        // when
+        boolean listedAllowed = filter.allowsObject(LISTED);
+        boolean unlistedAllowed = filter.allowsObject(UNLISTED);
+
         // then
-        assertThat(filter.allowsObject(LISTED)).isFalse();
-        assertThat(filter.allowsObject(UNLISTED)).isTrue();
+        assertThat(listedAllowed).isFalse();
+        assertThat(unlistedAllowed).isTrue();
     }
 }

@@ -74,27 +74,27 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     void refusesTheWrite_whenTheDefinitionBecameEncryptedAfterItWasRead() {
         // given
         UUID definitionUuid = saveCustomAttribute(UUID.randomUUID(), ProtectionLevel.NONE);
-        UUID certificateUuid = newCertificate();
+        UUID certificateUuid = createCertificate();
         writeCustomValue(certificateUuid, definitionUuid, "stored");
 
         // when
-        ThrowingCallable write = () -> inTransaction(() -> {
+        ThrowingCallable write = () -> runInTransaction(() -> {
             attributeDefinitionRepository.findByUuid(definitionUuid).orElseThrow();
-            inOwnTransaction(() -> saveCustomAttribute(definitionUuid, ProtectionLevel.ENCRYPTED));
+            runInOwnTransaction(() -> saveCustomAttribute(definitionUuid, ProtectionLevel.ENCRYPTED));
             writeCustomValue(certificateUuid, definitionUuid, "new");
         });
 
         // then
         assertThatThrownBy(write).isInstanceOf(OptimisticLockingFailureException.class);
-        assertThat(customValues(certificateUuid)).containsExactly("stored");
-        assertThat(plaintextRows(definitionUuid)).isZero();
+        assertThat(readCustomValues(certificateUuid)).containsExactly("stored");
+        assertThat(countPlaintextRows(definitionUuid)).isZero();
     }
 
     @Test
     void encryptsTheValue_whenProtectionIsSwitchedOnDuringAnOpenWrite() throws Exception {
         // given
         UUID definitionUuid = saveCustomAttribute(UUID.randomUUID(), ProtectionLevel.NONE);
-        UUID certificateUuid = newCertificate();
+        UUID certificateUuid = createCertificate();
 
         // when
         try (ExecutorService executor = new DelegatingSecurityContextExecutorService(
@@ -106,36 +106,36 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                 await()
                         .atMost(Duration.ofSeconds(30))
                         .pollInterval(Duration.ofMillis(50))
-                        .until(() -> submitted.isDone() || aStatementOnDefinitionsWaitsOnALock());
+                        .until(() -> submitted.isDone() || isAStatementOnDefinitionsWaitingForALock());
                 return submitted;
             });
             protectionSwitch.get(30, TimeUnit.SECONDS);
         }
 
         // then
-        assertThat(plaintextRows(definitionUuid)).isZero();
-        assertThat(customValues(certificateUuid)).containsExactly("written");
+        assertThat(countPlaintextRows(definitionUuid)).isZero();
+        assertThat(readCustomValues(certificateUuid)).containsExactly("written");
     }
 
     @Test
     void storesTheValue_whenAnotherWriteOfTheSameDefinitionIsOpen() {
         // given
         UUID definitionUuid = saveCustomAttribute(UUID.randomUUID(), ProtectionLevel.NONE);
-        UUID first = newCertificate();
-        UUID second = newCertificate();
+        UUID first = createCertificate();
+        UUID second = createCertificate();
 
         // when
-        inTransaction(() -> {
+        runInTransaction(() -> {
             writeCustomValue(first, definitionUuid, "first");
-            inOwnTransaction(() -> {
+            runInOwnTransaction(() -> {
                 failWhenWaitingOnALock();
                 writeCustomValue(second, definitionUuid, "second");
             });
         });
 
         // then
-        assertThat(customValues(first)).containsExactly("first");
-        assertThat(customValues(second)).containsExactly("second");
+        assertThat(readCustomValues(first)).containsExactly("first");
+        assertThat(readCustomValues(second)).containsExactly("second");
     }
 
     @Test
@@ -143,19 +143,19 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         // given
         DataAttributeV3 definition = aDataAttribute().withName("profile").build();
         attributeEngine.updateDataAttributeDefinitions(null, null, List.of(definition));
-        var info = ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, newCertificate()).build();
-        attributeEngine.updateObjectDataAttributesContent(info, List.of(dataValue(definition, "stored")));
+        var info = ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, createCertificate()).build();
+        attributeEngine.updateObjectDataAttributesContent(info, List.of(buildDataValue(definition, "stored")));
         String malformedWithoutData = null;
 
         // when
         ThrowingCallable update = () -> attributeEngine
-                .updateObjectDataAttributesContent(info, List.of(dataValue(definition, malformedWithoutData)));
+                .updateObjectDataAttributesContent(info, List.of(buildDataValue(definition, malformedWithoutData)));
 
         // then
         assertThatThrownBy(update).isInstanceOf(AttributeException.class);
         assertThat(attributeEngine.getRequestObjectDataAttributesContent(info))
                 .singleElement()
-                .satisfies(attribute -> assertThat(valuesOf(attribute.getContent())).containsExactly("stored"));
+                .satisfies(attribute -> assertThat(extractValues(attribute.getContent())).containsExactly("stored"));
     }
 
     @Test
@@ -182,27 +182,27 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     void encryptsStoredContent_whenAnEditorReadTheDefinitionBeforeProtectionWasSwitchedOff() {
         // given
         UUID definitionUuid = saveCustomAttribute(UUID.randomUUID(), ProtectionLevel.ENCRYPTED);
-        UUID certificateUuid = newCertificate();
+        UUID certificateUuid = createCertificate();
         writeCustomValue(certificateUuid, definitionUuid, "stored");
 
         // when
-        inTransaction(() -> {
+        runInTransaction(() -> {
             attributeDefinitionRepository.findByUuid(definitionUuid).orElseThrow();
-            inOwnTransaction(() -> saveCustomAttribute(definitionUuid, ProtectionLevel.NONE));
+            runInOwnTransaction(() -> saveCustomAttribute(definitionUuid, ProtectionLevel.NONE));
             saveCustomAttribute(definitionUuid, ProtectionLevel.ENCRYPTED);
         });
 
         // then
-        assertThat(plaintextRows(definitionUuid)).isZero();
-        assertThat(customValues(certificateUuid)).containsExactly("stored");
+        assertThat(countPlaintextRows(definitionUuid)).isZero();
+        assertThat(readCustomValues(certificateUuid)).containsExactly("stored");
     }
 
     @Test
     void deletesTheDefinition_whenAnOpenTransactionReplacesItsContent() throws Exception {
         // given
         UUID definitionUuid = saveCustomAttribute(UUID.randomUUID(), ProtectionLevel.NONE);
-        UUID certificateUuid = newCertificate();
-        UUID otherCertificateUuid = newCertificate();
+        UUID certificateUuid = createCertificate();
+        UUID otherCertificateUuid = createCertificate();
         writeCustomValue(certificateUuid, definitionUuid, "stored");
 
         // when
@@ -215,7 +215,7 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
 
         // then
         assertThat(attributeDefinitionRepository.findByUuid(definitionUuid)).isEmpty();
-        assertThat(customValues(certificateUuid)).isEmpty();
+        assertThat(readCustomValues(certificateUuid)).isEmpty();
     }
 
     @Test
@@ -239,21 +239,21 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         // given
         UUID firstUuid = UUID.fromString("00000000-0000-4000-8000-000000000001");
         UUID secondUuid = UUID.fromString("00000000-0000-4000-8000-000000000002");
-        registerDataAttributes(null, dataAttribute(firstUuid, "first"), dataAttribute(secondUuid, "second"));
-        var info = ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, newCertificate()).build();
+        registerDataAttributes(null, buildDataAttribute(firstUuid, "first"), buildDataAttribute(secondUuid, "second"));
+        var info = ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, createCertificate()).build();
 
         // when
         Future<Void> otherBatch = lockContention
-                .callBlockedBy(() -> registerDataAttributes(null, dataAttribute(firstUuid, "first"),
-                        dataAttribute(secondUuid, "second, relabelled")), () -> {
-                            registerDataAttributes(null, dataAttribute(firstUuid, "first, relabelled"),
-                                    dataAttribute(secondUuid, "second, relabelled again"));
+                .callBlockedBy(() -> registerDataAttributes(null, buildDataAttribute(firstUuid, "first"),
+                        buildDataAttribute(secondUuid, "second, relabelled")), () -> {
+                            registerDataAttributes(null, buildDataAttribute(firstUuid, "first, relabelled"),
+                                    buildDataAttribute(secondUuid, "second, relabelled again"));
                             return null;
-                        }, () -> writeDataValue(info, dataAttribute(firstUuid, "first"), "written"));
+                        }, () -> writeDataValue(info, buildDataAttribute(firstUuid, "first"), "written"));
         otherBatch.get(30, TimeUnit.SECONDS);
 
         // then
-        assertThat(dataValues(info)).containsExactly("written");
+        assertThat(readDataValues(info)).containsExactly("written");
         assertThat(attributeDefinitionRepository.findAll())
                 .extracting(AttributeDefinition::getLabel)
                 .containsExactlyInAnyOrder("first, relabelled", "second, relabelled again");
@@ -263,31 +263,31 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     void encryptsStoredContentOnce_whenABatchDeclaresTheAttributeTwice() {
         // given
         UUID attributeUuid = UUID.randomUUID();
-        DataAttributeV3 plaintext = dataAttribute(attributeUuid, "token");
+        DataAttributeV3 plaintext = buildDataAttribute(attributeUuid, "token");
         registerDataAttributes(null, plaintext);
-        var info = ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, newCertificate()).build();
+        var info = ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, createCertificate()).build();
         writeDataValue(info, plaintext, "stored");
-        DataAttributeV3 encrypted = dataAttribute(attributeUuid, "token");
+        DataAttributeV3 encrypted = buildDataAttribute(attributeUuid, "token");
         encrypted.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
-        DataAttributeV3 encryptedAgain = dataAttribute(attributeUuid, "token");
+        DataAttributeV3 encryptedAgain = buildDataAttribute(attributeUuid, "token");
         encryptedAgain.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
 
         // when
         registerDataAttributes(null, encrypted, encryptedAgain);
 
         // then
-        assertThat(dataValues(info)).containsExactly("stored");
-        assertThat(storedJson()).singleElement().asString().doesNotContain("\"stored\"");
+        assertThat(readDataValues(info)).containsExactly("stored");
+        assertThat(readStoredJson()).singleElement().asString().doesNotContain("\"stored\"");
     }
 
     @Test
     void removesAConnector_whenAnOpenTransactionReplacesItsDataContent() throws Exception {
         // given
-        UUID connectorUuid = newConnector();
-        DataAttributeV3 definition = dataAttribute(UUID.randomUUID(), "profile");
+        UUID connectorUuid = createConnector();
+        DataAttributeV3 definition = buildDataAttribute(UUID.randomUUID(), "profile");
         registerDataAttributes(connectorUuid, definition);
-        var info = contentOf(connectorUuid);
-        var otherInfo = contentOf(connectorUuid);
+        var info = targetNewCertificate(connectorUuid);
+        var otherInfo = targetNewCertificate(connectorUuid);
         writeDataValue(info, definition, "stored");
 
         // when
@@ -300,16 +300,16 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
 
         // then
         assertThat(attributeDefinitionRepository.findAll()).isEmpty();
-        assertThat(dataValues(info)).isEmpty();
+        assertThat(readDataValues(info)).isEmpty();
     }
 
     @Test
     void removesAConnector_whenAnOpenTransactionOverwritesGlobalMetadataItReported() throws Exception {
         // given
-        UUID removedConnector = newConnector();
-        UUID otherConnector = newConnector();
-        UUID certificateUuid = newCertificate();
-        UUID otherCertificateUuid = newCertificate();
+        UUID removedConnector = createConnector();
+        UUID otherConnector = createConnector();
+        UUID certificateUuid = createCertificate();
+        UUID otherCertificateUuid = createCertificate();
         overwriteGlobalMetadata(removedConnector, certificateUuid, "stored");
 
         // when
@@ -325,12 +325,94 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                 .singleElement()
                 .extracting(AttributeDefinition::getConnectorUuid)
                 .isNull();
-        assertThat(storedJson()).hasSize(3).anyMatch(json -> json.contains("replaced"));
+        assertThat(readStoredJson()).hasSize(3).anyMatch(json -> json.contains("replaced"));
+    }
+
+    @Test
+    void convertsStoredContent_whenAnOpenTransactionDropsItAndKeepsALaterDefinition() throws Exception {
+        // given
+        UUID convertedUuid = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        DataAttributeV3 kept = buildDataAttribute(UUID.fromString("00000000-0000-4000-8000-000000000002"), "kept");
+        DataAttributeV3 encrypted = buildDataAttribute(convertedUuid, "converted");
+        encrypted.getProperties().setProtectionLevel(ProtectionLevel.ENCRYPTED);
+        registerDataAttributes(null, encrypted, kept);
+        var first = targetNewCertificate(null);
+        var second = targetNewCertificate(null);
+        writeDataValue(first, encrypted, "same");
+        writeDataValue(second, encrypted, "same");
+
+        // when
+        Future<Void> conversion = lockContention
+                .callBlockedBy(() -> writeDataValue(targetNewCertificate(null), kept, "other"), () -> {
+                    registerDataAttributes(null, buildDataAttribute(convertedUuid, "converted"), kept);
+                    return null;
+                }, () -> {
+                    writeDataValue(first, kept, "first");
+                    writeDataValue(second, kept, "second");
+                });
+        conversion.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(readDataValues(first)).containsExactly("first");
+        assertThat(readDataValues(second)).containsExactly("second");
+        assertThat(attributeDefinitionRepository.findAll())
+                .extracting(AttributeDefinition::getProtectionLevel)
+                .doesNotContain(ProtectionLevel.ENCRYPTED);
+    }
+
+    @Test
+    void registersOnlyTheDefinitionsBeforeTheRefusedOne_whenItsContentTypeChanged() throws Exception {
+        // given
+        UUID beforeUuid = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID refusedUuid = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        UUID afterUuid = UUID.fromString("00000000-0000-4000-8000-000000000003");
+        DataAttributeV3 refused = buildDataAttribute(refusedUuid, "refused");
+        registerDataAttributes(null, refused);
+        refused.setContentType(AttributeContentType.INTEGER);
+
+        // when
+        ThrowingCallable registration = () -> attributeEngine
+                .updateDataAttributeDefinitions(null, null, List
+                        .of(buildDataAttribute(beforeUuid, "before"), refused, buildDataAttribute(afterUuid, "after")));
+
+        // then
+        assertThatThrownBy(registration).isInstanceOf(AttributeException.class);
+        assertThat(attributeDefinitionRepository.findAll())
+                .extracting(AttributeDefinition::getAttributeUuid)
+                .containsExactlyInAnyOrder(beforeUuid, refusedUuid);
+    }
+
+    @Test
+    void removesAConnector_whenAnOpenTransactionReplacesItsValueOfGlobalMetadataAnotherConnectorOwns()
+            throws Exception {
+        // given
+        UUID removedConnector = createConnector();
+        UUID owner = createConnector();
+        UUID certificateUuid = createCertificate();
+        overwriteGlobalMetadata(owner, createCertificate(), "owner's");
+        overwriteGlobalMetadata(removedConnector, certificateUuid, "stored");
+        writeOwnMetadata(removedConnector, certificateUuid, "stored");
+
+        // when
+        Future<Void> removal = lockContention
+                .callBlockedBy(() -> overwriteGlobalMetadata(removedConnector, certificateUuid, "replaced"), () -> {
+                    attributeEngine.deleteConnectorAttributeDefinitionsContent(removedConnector);
+                    return null;
+                }, () -> writeOwnMetadata(removedConnector, certificateUuid, "written"));
+        removal.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(attributeDefinitionRepository.findAll())
+                .extracting(AttributeDefinition::getConnectorUuid)
+                .containsExactlyInAnyOrder(owner, null);
+        assertThat(readStoredJson())
+                .anyMatch(json -> json.contains("replaced"))
+                .anyMatch(json -> json.contains("written"));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static DataAttributeV3 dataAttribute(UUID uuid, String label) {
+    private static DataAttributeV3 buildDataAttribute(UUID uuid, String label) {
         return aDataAttribute().withUuid(uuid).withName("data-" + uuid).withLabel(label).build();
     }
 
@@ -344,32 +426,33 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
 
     private void writeDataValue(ObjectAttributeContentInfo info, DataAttributeV3 definition, String value) {
         try {
-            attributeEngine.updateObjectDataAttributesContent(info, List.of(dataValue(definition, value)));
+            attributeEngine.updateObjectDataAttributesContent(info, List.of(buildDataValue(definition, value)));
         } catch (AttributeException e) {
             throw new IllegalStateException(e);
         }
     }
 
-    private List<Object> dataValues(ObjectAttributeContentInfo info) {
+    private List<Object> readDataValues(ObjectAttributeContentInfo info) {
         return attributeEngine
                 .getRequestObjectDataAttributesContent(info)
                 .stream()
-                .flatMap(attribute -> valuesOf(attribute.getContent()).stream())
+                .flatMap(attribute -> extractValues(attribute.getContent()).stream())
                 .toList();
     }
 
     private void overwriteGlobalMetadata(UUID connectorUuid, UUID certificateUuid, String value) {
-        MetadataAttributeV3 metadata = new MetadataAttributeV3();
-        metadata.setUuid("00000000-0000-4000-8000-000000000003");
-        metadata.setName("origin");
-        metadata.setType(AttributeType.META);
-        metadata.setContentType(AttributeContentType.STRING);
-        metadata.setContent(List.of(new StringAttributeContentV3(value)));
-        MetadataAttributeProperties properties = new MetadataAttributeProperties();
-        properties.setLabel("Origin");
-        properties.setGlobal(true);
-        properties.setOverwrite(true);
-        metadata.setProperties(properties);
+        MetadataAttributeV3 metadata = buildMetadata("00000000-0000-4000-8000-000000000003", "origin", value);
+        metadata.getProperties().setGlobal(true);
+        writeMetadata(connectorUuid, certificateUuid, metadata);
+    }
+
+    /** Writes metadata only this connector declares. Its definition is locked after the global one, by name. */
+    private void writeOwnMetadata(UUID connectorUuid, UUID certificateUuid, String value) {
+        writeMetadata(connectorUuid, certificateUuid,
+                buildMetadata("00000000-0000-4000-8000-000000000004", "zone", value));
+    }
+
+    private void writeMetadata(UUID connectorUuid, UUID certificateUuid, MetadataAttributeV3 metadata) {
         var info = ObjectAttributeContentInfo
                 .builder(Resource.CERTIFICATE, certificateUuid)
                 .connector(connectorUuid)
@@ -381,21 +464,35 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         }
     }
 
-    private ObjectAttributeContentInfo contentOf(UUID connectorUuid) {
+    private static MetadataAttributeV3 buildMetadata(String uuid, String name, String value) {
+        MetadataAttributeV3 metadata = new MetadataAttributeV3();
+        metadata.setUuid(uuid);
+        metadata.setName(name);
+        metadata.setType(AttributeType.META);
+        metadata.setContentType(AttributeContentType.STRING);
+        metadata.setContent(List.of(new StringAttributeContentV3(value)));
+        MetadataAttributeProperties properties = new MetadataAttributeProperties();
+        properties.setLabel(name);
+        properties.setOverwrite(true);
+        metadata.setProperties(properties);
+        return metadata;
+    }
+
+    private ObjectAttributeContentInfo targetNewCertificate(UUID connectorUuid) {
         return ObjectAttributeContentInfo
-                .builder(Resource.CERTIFICATE, newCertificate())
+                .builder(Resource.CERTIFICATE, createCertificate())
                 .connector(connectorUuid)
                 .build();
     }
 
-    private UUID newConnector() {
+    private UUID createConnector() {
         String name = "connector-" + UUID.randomUUID();
         return connectorRepository
                 .saveAndFlush(aConnector().withName(name).withUrl("http://" + name).build())
                 .getUuid();
     }
 
-    private static RequestAttribute dataValue(DataAttributeV3 definition, String value) {
+    private static RequestAttribute buildDataValue(DataAttributeV3 definition, String value) {
         return aCustomAttribute()
                 .withUuid(UUID.fromString(definition.getUuid()))
                 .withName(definition.getName())
@@ -403,11 +500,11 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                 .build();
     }
 
-    private static List<Object> valuesOf(List<? extends AttributeContent> content) {
+    private static List<Object> extractValues(List<? extends AttributeContent> content) {
         return content.stream().<Object>map(AttributeContent::getData).toList();
     }
 
-    private UUID newCertificate() {
+    private UUID createCertificate() {
         return certificateRepository.saveAndFlush(aCertificate().build()).getUuid();
     }
 
@@ -448,20 +545,20 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         }
     }
 
-    private List<Object> customValues(UUID certificateUuid) {
+    private List<Object> readCustomValues(UUID certificateUuid) {
         return attributeEngine
                 .getObjectCustomAttributesContentForSystemContext(Resource.CERTIFICATE, certificateUuid)
                 .stream()
-                .flatMap(attribute -> valuesOf(attribute.getContent()).stream())
+                .flatMap(attribute -> extractValues(attribute.getContent()).stream())
                 .toList();
     }
 
-    private List<String> storedJson() {
+    private List<String> readStoredJson() {
         return new JdbcTemplate(dataSource)
                 .queryForList("SELECT CAST(json AS text) FROM attribute_content_item", String.class);
     }
 
-    private int plaintextRows(UUID definitionUuid) {
+    private int countPlaintextRows(UUID definitionUuid) {
         return new JdbcTemplate(dataSource)
                 .queryForObject(
                         "SELECT count(*) FROM attribute_content_item"
@@ -469,7 +566,7 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                         Integer.class, definitionUuid);
     }
 
-    private boolean aStatementOnDefinitionsWaitsOnALock() {
+    private boolean isAStatementOnDefinitionsWaitingForALock() {
         return new JdbcTemplate(dataSource)
                 .queryForObject(
                         "SELECT count(*) FROM pg_stat_activity"
@@ -481,11 +578,11 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         new JdbcTemplate(dataSource).execute("SET LOCAL lock_timeout = '3s'");
     }
 
-    private void inTransaction(Runnable work) {
+    private void runInTransaction(Runnable work) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> work.run());
     }
 
-    private void inOwnTransaction(Runnable work) {
+    private void runInOwnTransaction(Runnable work) {
         TransactionTemplate own = new TransactionTemplate(transactionManager);
         own.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         own.executeWithoutResult(status -> work.run());
