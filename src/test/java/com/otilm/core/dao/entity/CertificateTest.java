@@ -48,15 +48,16 @@ class CertificateTest {
     @Test
     void namesTheCertificateByItsCommonName_whenItHasOne() {
         // given
+        var commonName = "example.com";
         Certificate certificate = aCertificate().build();
-        certificate.setCommonName("example.com");
+        certificate.setCommonName(commonName);
         certificate.setSerialNumber("AB12CD");
 
         // when
         String name = certificate.nameLabel();
 
         // then
-        assertThat(name).isEqualTo("example.com");
+        assertThat(name).isEqualTo(commonName);
     }
 
     @ParameterizedTest

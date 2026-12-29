@@ -27,6 +27,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static com.otilm.core.util.builders.CryptographicKeyItemBuilder.aKeyItem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
@@ -108,7 +109,7 @@ class CertificateKeyWriterTest {
     @Test
     void recordsNothing_whenTheKeyIsAlreadyHeld() throws Exception {
         // given
-        var held = new CryptographicKeyItem();
+        var held = aKeyItem().build();
         held.setKeyUuid(UUID.randomUUID());
         when(itemRepository.insertWithFingerprintConflictResolve(any())).thenReturn(0);
         when(itemRepository.findByFingerprint("fingerprint")).thenReturn(Optional.of(held));

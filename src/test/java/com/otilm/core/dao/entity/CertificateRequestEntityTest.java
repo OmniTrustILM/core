@@ -13,15 +13,16 @@ class CertificateRequestEntityTest {
     @Test
     void namesTheRequestByItsCommonName_whenItHasOne() {
         // given
+        var commonName = "example.com";
         CertificateRequestEntity request = aCertificateRequest().build();
-        request.setCommonName("example.com");
+        request.setCommonName(commonName);
         request.setFingerprint("3f5a");
 
         // when
         String name = request.nameLabel();
 
         // then
-        assertThat(name).isEqualTo("example.com");
+        assertThat(name).isEqualTo(commonName);
     }
 
     @ParameterizedTest

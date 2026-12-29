@@ -4696,8 +4696,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
             // given
             Certificate registered = certificateRepository
                     .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
+            var requestCommonName = "requested";
             var issueRequest = new ClientCertificateIssueRequestDto();
-            issueRequest.setRequest(hybridRequest("CN=requested"));
+            issueRequest.setRequest(hybridRequest("CN=" + requestCommonName));
             issueRequest.setFormat(CertificateRequestFormat.PKCS10);
 
             // when
@@ -4708,28 +4709,31 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .findByUuid(requestUuid)
                     .orElseThrow();
             assertThat(stored.getAltKeyUuid()).isNotEqualTo(stored.getKeyUuid());
-            assertCreatedFrom(stored.getKeyUuid(), "Key Registered from Certificate Request requested");
-            assertCreatedFrom(stored.getAltKeyUuid(), "Key Registered from Certificate Request requested");
+            assertCreatedFrom(stored.getKeyUuid(), "Key Registered from Certificate Request " + requestCommonName);
+            assertCreatedFrom(stored.getAltKeyUuid(), "Key Registered from Certificate Request " + requestCommonName);
         }
 
         @Test
         void keepsTheHistoryUnchanged_whenAnotherCertificateCarriesTheSameKey() throws Exception {
             // given
+            var registeringCommonName = "first";
+            var reusingCommonName = "second";
             KeyPair sharedKey = PkiFixtures.keyPair();
             Certificate first = certificateService
-                    .createCertificate(certificateFor(sharedKey, "CN=first"), CertificateType.X509);
+                    .createCertificate(certificateFor(sharedKey, "CN=" + registeringCommonName), CertificateType.X509);
             UUID originalEntryUuid = historyOf(first.getKeyUuid()).getFirst().getUuid();
 
             // when
             Certificate second = certificateService
-                    .createCertificate(certificateFor(sharedKey, "CN=second"), CertificateType.X509);
+                    .createCertificate(certificateFor(sharedKey, "CN=" + reusingCommonName), CertificateType.X509);
 
             // then
             assertThat(second.getUuid()).isNotEqualTo(first.getUuid());
             assertThat(second.getKeyUuid()).isEqualTo(first.getKeyUuid());
             assertThat(historyOf(second.getKeyUuid()))
                     .extracting(CryptographicKeyEventHistory::getUuid, CryptographicKeyEventHistory::getMessage)
-                    .containsExactly(tuple(originalEntryUuid, "Key Registered from Certificate first"));
+                    .containsExactly(
+                            tuple(originalEntryUuid, "Key Registered from Certificate " + registeringCommonName));
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────────

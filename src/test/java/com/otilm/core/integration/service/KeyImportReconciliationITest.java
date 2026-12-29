@@ -589,7 +589,7 @@ class KeyImportReconciliationITest extends BaseSpringBootTest {
 
     /** The platform holds the key in a token already, so the key the connector would not destroy is not registered. */
     @Test
-    void sweep_leavesUnresolvedAKeyItCannotQuarantine() throws Exception {
+    void leavesTheAttemptUnresolved_whenItsKeyCannotBeQuarantined() throws Exception {
         // given
         KeyImportAttempt attempt = dueAttempt();
         UUID holderUuid = certificateKeyWriter

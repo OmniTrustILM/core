@@ -278,7 +278,8 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
     }
 
     @Test
-    void keyTheInventoryAlreadyHolds_isNotStagedAsNewlyDiscovered() throws Exception {
+    void marksTheItemNotNewlyDiscovered_whenTheInventoryAlreadyHoldsItsKey() throws Exception {
+        // given
         PublicKey material = rsaPublicKey();
         // The record a certificate carrying this key would have left behind, under the identity that path computes.
         certificateKeyWriter
@@ -286,12 +287,14 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
                         KeyRegistrationSource.certificate("example.com"));
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
 
+        // when
         // The connector reports its own fingerprint, computed however it likes. Staging has to reach the same
         // conclusion the import will: this key is already in the inventory.
         ingestor
                 .applyDrainPage(run.getUuid(), page(1L, false, keyWithMaterial(1, "ssh://host-a:22", material)), 0L,
                         run.getDeliveryMode());
 
+        // then
         assertThat(stagedItems(run)).singleElement().satisfies(item -> assertThat(item.isNewlyDiscovered()).isFalse());
     }
 

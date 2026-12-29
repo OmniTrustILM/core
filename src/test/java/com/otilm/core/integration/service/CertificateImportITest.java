@@ -654,7 +654,7 @@ class CertificateImportITest extends BaseSpringBootTest {
     }
 
     @Test
-    void importCertificates_adoptsAPublicKeyTheInventoryHoldsWithoutItsCertificate() throws Exception {
+    void adoptsThePublicKey_whenTheInventoryHoldsItWithoutItsCertificate() throws Exception {
         // given
         UUID recordUuid = certificateKeyWriter
                 .uploadCertificatePublicKey("certKey_public", chain.leafKey().getPublic(), 2048,

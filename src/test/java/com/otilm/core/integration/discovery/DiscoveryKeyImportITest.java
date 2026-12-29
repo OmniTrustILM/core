@@ -384,18 +384,21 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
     }
 
     @Test
-    void theKeyACertificateAlreadyBrought_isTheOneTheStagedItemLandsOn() {
+    void landsOnTheCertificatesKey_whenACertificateAlreadyBroughtIt() {
+        // given
         // The certificate pipeline computes its own identity for a certificate's public key, and the v2 contract
         // never says how a connector computes the fingerprint it reports. Trusting the connector's string here
         // would file the same key twice: once as a key, once as the key of a certificate carrying it.
         UUID fromCertificate = certificateKeyWriter
                 .uploadCertificatePublicKey("certKey_example", PUBLIC_KEY, 2048, certificatePathFingerprint(),
                         KeyRegistrationSource.certificate("example.com"));
-
         Discovery run = processingRun();
         stageKey(run, "tls://host-c:443", SPKI_BASE64, "a-fingerprint-of-the-connectors-own-devising");
+
+        // when
         handler.importBatch(run, pendingKeys(run));
 
+        // then
         assertThat(pendingOrImported(run).getInventoryUuid()).isEqualTo(fromCertificate);
         assertThat(keyRepository.findWithKeyItemsAndTokenByUuid(fromCertificate).orElseThrow().getItems()).hasSize(1);
     }
@@ -414,21 +417,24 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
     }
 
     @Test
-    void anEcKeyStagedFirst_keepsTheAlgorithmTheCertificateWouldHaveGivenIt() throws Exception {
+    void keepsTheAlgorithm_whenACertificateBringsAnEcKeyDiscoveryStagedFirst() throws Exception {
+        // given
         PublicKey ecKey = ecPublicKey();
         Discovery run = processingRun();
         stageKey(run, "tls://host-j:443", spkiBase64(ecKey), "connector-j");
         handler.importBatch(run, pendingKeys(run));
         UUID fromDiscovery = itemOf(run, "tls://host-j:443").getInventoryUuid();
-
         // The certificate path adopts the record discovery wrote, so whatever discovery named the key is what stays.
         PublicKey asTheCertificateReadsIt = BouncyCastleProvider
                 .getPublicKey(SubjectPublicKeyInfo.getInstance(ecKey.getEncoded()));
+
+        // when
         UUID fromCertificate = certificateKeyWriter
                 .uploadCertificatePublicKey("certKey_ec", asTheCertificateReadsIt, 256,
                         DiscoveredKeyIdentity.fingerprintOf(asTheCertificateReadsIt),
                         KeyRegistrationSource.certificate("example.com"));
 
+        // then
         assertThat(fromCertificate).isEqualTo(fromDiscovery);
         assertThat(storedItem(fromDiscovery).getKeyAlgorithm()).isEqualTo(KeyAlgorithm.ECDSA);
     }
@@ -460,22 +466,26 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
     }
 
     @Test
-    void theKeyAStagedItemBroughtFirst_isTheOneTheCertificateLandsOn() {
+    void returnsTheDiscoveredKey_whenACertificateBringsTheSameKey() {
+        // given
         Discovery run = processingRun();
         stageKey(run, "tls://host-c:443", SPKI_BASE64, "a-fingerprint-of-the-connectors-own-devising");
         handler.importBatch(run, pendingKeys(run));
         UUID fromDiscovery = itemOf(run, "tls://host-c:443").getInventoryUuid();
 
+        // when
         UUID fromCertificate = certificateKeyWriter
                 .uploadCertificatePublicKey("certKey_example", PUBLIC_KEY, 2048, certificatePathFingerprint(),
                         KeyRegistrationSource.certificate("example.com"));
 
+        // then
         assertThat(fromCertificate).isEqualTo(fromDiscovery);
         assertThat(keyRepository.findWithKeyItemsAndTokenByUuid(fromDiscovery).orElseThrow().getItems()).hasSize(1);
     }
 
     @Test
-    void aKeyThatCommitted_outlivesTheCallerRollingBack() {
+    void keepsTheCommittedKey_whenTheCallerRollsBack() {
+        // given
         Discovery run = processingRun();
         stageKey(run, "ssh://host-a:22", SPKI_BASE64, "connector-a");
         stageKey(run, "vault://unreachable", OTHER_SPKI_BASE64, "connector-c");
@@ -496,12 +506,14 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
                 transactionHandler, attributeEngine);
         List<DiscoveryItem> page = List.of(itemOf(run, "ssh://host-a:22"), itemOf(run, "vault://unreachable"));
 
+        // when
         KeyDiscoveredHandler.KeyImportOutcome outcome = new TransactionTemplate(transactionManager).execute(status -> {
             KeyDiscoveredHandler.KeyImportOutcome result = perKey.importBatch(run, page);
             status.setRollbackOnly();
             return result;
         });
 
+        // then
         assertThat(outcome.deferred()).isEqualTo(1);
         assertThat(itemOf(run, "ssh://host-a:22").getInventoryUuid())
                 .as("imported in its own transaction, so the caller's rollback cannot take it back")
