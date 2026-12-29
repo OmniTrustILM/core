@@ -3213,8 +3213,20 @@ public class AttributeEngine {
      * again: the target takes over what the source was given.
      */
     public void copyObjectAttributeContent(Resource objectType, UUID sourceObjectUuid, UUID targetObjectUuid) {
-        List<AttributeContent2Object> copies = attributeContent2ObjectRepository
-                .findByObjectTypeAndObjectUuid(objectType, sourceObjectUuid)
+        copyMappings(attributeContent2ObjectRepository.findByObjectTypeAndObjectUuid(objectType, sourceObjectUuid),
+                targetObjectUuid);
+    }
+
+    /** Copies stored custom mappings without resolving their values or applying caller visibility. */
+    public void copyObjectCustomAttributeContent(Resource objectType, UUID sourceObjectUuid, UUID targetObjectUuid) {
+        copyMappings(attributeContent2ObjectRepository
+                .findByObjectTypeAndObjectUuidAndAttributeContentItemAttributeDefinitionType(objectType,
+                        sourceObjectUuid, AttributeType.CUSTOM),
+                targetObjectUuid);
+    }
+
+    private void copyMappings(List<AttributeContent2Object> mappings, UUID targetObjectUuid) {
+        List<AttributeContent2Object> copies = mappings
                 .stream()
                 .map(mapping -> copyMapping(mapping, targetObjectUuid))
                 .toList();

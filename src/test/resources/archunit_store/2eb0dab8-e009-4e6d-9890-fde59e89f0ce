@@ -1,0 +1,5 @@
+com.otilm.core.messaging.jms.producers.TimeQualityMonitorInitializer.onConfigChanged drops its event when no transaction is active
+com.otilm.core.service.handler.CertificateHandler.handleCertificateValidationEvent drops its event when no transaction is active
+com.otilm.core.service.impl.CertificateEventHistoryServiceImpl.handleUpdateCertificateHistoryEvent drops its event when no transaction is active
+com.otilm.core.service.impl.SchedulerServiceImpl.handleScheduledJobFinishedEvent drops its event when no transaction is active
+com.otilm.core.signing.tsa.timequality.TimeQualityRegisterImpl.onConfigDeleted drops its event when no transaction is active

@@ -13,6 +13,7 @@ import com.otilm.api.exception.ConnectorServerException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.approval.ApprovalStatusEnum;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.certificate.CancelPendingCertificateRequestDto;
 import com.otilm.api.model.client.certificate.ManuallyIssueCertificateRequestDto;
@@ -118,6 +119,7 @@ import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.ApprovalInternalService;
 import com.otilm.core.service.CertificateEventHistoryInternalService;
 import com.otilm.core.service.CertificateInternalService;
+import com.otilm.core.service.CertificateInternalService.SuccessorSource;
 import com.otilm.core.service.ComplianceInternalService;
 import com.otilm.core.service.CryptographicKeyExternalService;
 import com.otilm.core.service.CryptographicKeyInternalService;
@@ -217,6 +219,9 @@ import static com.otilm.core.certificate.request.NonCompliantCertificateRequestE
 @Transactional(rollbackFor = Exception.class)
 public class ClientOperationServiceImpl implements ClientOperationExternalService, ClientOperationInternalService {
     private static final String RA_PROFILE_UUID = "raProfileUuid";
+    private static final String RENEW_OPERATION_NAME = "renew";
+    private static final String REKEY_OPERATION_NAME = "rekey";
+    private static final String REQUIRED_APPROVAL_UNAVAILABLE = "The RA profile has no approval policy that holds this request for manual approval.";
     private static final Logger logger = LoggerFactory.getLogger(ClientOperationServiceImpl.class);
 
     /**
@@ -596,7 +601,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     public CertificateDetail submitCertificateRequest(ClientCertificateRequestDto request,
             CertificateProtocolInfo protocolInfo) throws ConnectorException, CertificateException,
             NoSuchAlgorithmException, AttributeException, CertificateRequestException, NotFoundException {
-        return submitCertificateRequestInternal(request, protocolInfo, null, false).certificate();
+        return submitCertificateRequestInternal(request, protocolInfo, null, null).certificate();
     }
 
     /**
@@ -604,11 +609,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * / renew / rekey responses can carry them. Those three reach this by self-invocation, as they do the public
      * method, so the authorization probe below stays load-bearing.
      *
-     * @param inheritsSourceAttribution whether a request submitted without a protocol is attributed to the protocol and
-     * protocol profile of the certificate it names as its source, as the successor of a renewal or rekey is
+     * @param successorSource verified source of a renew or rekey request, if applicable
      */
     private SubmittedRequest submitCertificateRequestInternal(ClientCertificateRequestDto request,
-            CertificateProtocolInfo protocolInfo, CertificateType certificateType, boolean inheritsSourceAttribution)
+            CertificateProtocolInfo protocolInfo, CertificateType certificateType, SuccessorSource successorSource)
             throws ConnectorException, CertificateException, NoSuchAlgorithmException, AttributeException,
             CertificateRequestException, NotFoundException {
         // Issue/renew/rekey reach this body by self-invocation, bypassing the annotation above, so without this probe
@@ -616,7 +620,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         certificateService.checkCreatePermissions();
         requireEnrollmentSupport(certificateType, protocolInfo);
         request.setFormat(requestFormatResolver.resolve(request.getFormat(), certificateType));
-        boolean createCustomAttributes = !AuthHelper.isLoggedProtocolUser();
+        boolean createCustomAttributes = successorSource == null && !AuthHelper.isLoggedProtocolUser();
         if (createCustomAttributes) {
             attributeEngine.validateCustomAttributesContent(Resource.CERTIFICATE, request.getCustomAttributes());
         }
@@ -636,6 +640,15 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                             raProfile.getName()));
         }
 
+        boolean scepSuccessor = successorSource != null && protocolInfo != null
+                && protocolInfo.getProtocol() == CertificateProtocol.SCEP;
+        if (scepSuccessor && protocolInfo.isManualApprovalRequired()
+                && approvalProfileRelationRepository
+                        .findHoldingApprovalVersion(request.getRaProfileUuid(), Resource.RA_PROFILE)
+                        .isEmpty()) {
+            throw new ValidationException(REQUIRED_APPROVAL_UNAVAILABLE);
+        }
+
         // Build the CSR and merge/validate the issue-attributes before opening the persistence transaction, so no
         // database transaction stays open across the connector round-trips unless the caller brought its own (SCEP
         // manual approval). Ordering constraint: the uploaded-CSR attribute validation inside prepareRequest
@@ -648,9 +661,19 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         String certificateRequest = prepared.csr();
         checkAgainstAuthorityChain(handler, certificateRequest, request.getFormat(), issuerChain);
         claimSignAttributeSchemas(certificateRequest, request.getFormat(), signingOf(request), certificateType);
-        if (raProfile != null) {
+        // Both SCEP replacement operations have already validated the connector's renew schema.
+        if (raProfile != null && !scepSuccessor) {
             extendedAttributeService.mergeAndValidateIssueAttributes(raProfile, request.getIssueAttributes());
         }
+        CertificateDetail certificate = storePreparedCertificate(request, protocolInfo, certificateType,
+                successorSource, certificateRequest, createCustomAttributes);
+        return new SubmittedRequest(certificate, prepared.requestAttributeWarnings());
+    }
+
+    private CertificateDetail storePreparedCertificate(ClientCertificateRequestDto request,
+            CertificateProtocolInfo protocolInfo, CertificateType certificateType, SuccessorSource successorSource,
+            String certificateRequest, boolean createCustomAttributes) throws ConnectorException,
+            NoSuchAlgorithmException, AttributeException, CertificateRequestException, NotFoundException {
         // Loaded before the transaction: the filter may ask the policy service, which must not be awaited while the
         // request holds its key lock.
         SecurityResourceFilter customAttributesFilter = createCustomAttributes
@@ -660,21 +683,28 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         TransactionStatus status = transactionManager.getTransaction(new DefaultTransactionDefinition());
         CertificateDetail certificate;
         try {
-            certificate = certificateService
-                    .submitCertificateRequest(certificateRequest, request.getFormat(), request.getSignatureAttributes(),
-                            request.getAltSignatureAttributes(), request.getCsrAttributes(),
-                            request.getIssueAttributes(), request.getKeyUuid(), request.getAltKeyUuid(),
-                            request.getRaProfileUuid(), request.getSourceCertificateUuid(), protocolInfo,
-                            certificateType);
+            if (successorSource == null) {
+                certificate = certificateService
+                        .submitCertificateRequest(certificateRequest, request.getFormat(),
+                                request.getSignatureAttributes(), request.getAltSignatureAttributes(),
+                                request.getCsrAttributes(), request.getIssueAttributes(), request.getKeyUuid(),
+                                request.getAltKeyUuid(), request.getRaProfileUuid(), request.getSourceCertificateUuid(),
+                                protocolInfo, certificateType);
+            } else {
+                certificate = certificateService
+                        .submitSuccessorRequest(certificateRequest, request, successorSource, protocolInfo,
+                                certificateType);
+                if (protocolInfo == null) {
+                    inheritProtocolAssociation(successorSource.predecessorUuid(),
+                            UUID.fromString(certificate.getUuid()));
+                }
+            }
             if (createCustomAttributes) {
                 certificate
                         .setCustomAttributes(attributeEngine
                                 .updateObjectCustomAttributesContent(Resource.CERTIFICATE,
                                         UUID.fromString(certificate.getUuid()), request.getCustomAttributes(),
                                         customAttributesFilter));
-            }
-            if (inheritsSourceAttribution && protocolInfo == null) {
-                inheritProtocolAssociation(request.getSourceCertificateUuid(), UUID.fromString(certificate.getUuid()));
             }
             if (protocolInfo != null && protocolInfo.getOnStored() != null) {
                 protocolInfo.getOnStored().accept(UUID.fromString(certificate.getUuid()));
@@ -688,7 +718,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
             }
             throw e;
         }
-        return new SubmittedRequest(certificate, prepared.requestAttributeWarnings());
+        return certificate;
     }
 
     /**
@@ -749,13 +779,13 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * connector exception relaying upstream text — contributes no message, keeping SQL fragments, internal identifiers
      * and upstream error detail off the wire.
      *
-     * @param inheritsSourceAttribution as for {@link #submitCertificateRequestInternal}
+     * @param successorSource as for {@link #submitCertificateRequestInternal}
      */
     private SubmittedRequest submitAndShapeFailure(ClientCertificateRequestDto request,
-            CertificateProtocolInfo protocolInfo, CertificateType certificateType, boolean inheritsSourceAttribution,
+            CertificateProtocolInfo protocolInfo, CertificateType certificateType, SuccessorSource successorSource,
             String failureMessage) throws CertificateOperationException {
         try {
-            return submitCertificateRequestInternal(request, protocolInfo, certificateType, inheritsSourceAttribution);
+            return submitCertificateRequestInternal(request, protocolInfo, certificateType, successorSource);
         } catch (RequestAttributePolicyViolationException e) {
             throw e;
         } catch (Exception e) {
@@ -890,7 +920,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         certificateRequestDto.setSourceCertificateUuid(predecessorUuid);
 
         SubmittedRequest submitted = submitAndShapeFailure(certificateRequestDto, protocolInfo,
-                request.getCertificateType(), false, "Failed to submit certificate request");
+                request.getCertificateType(), null, "Failed to submit certificate request");
         CertificateDetail certificate = submitted.certificate();
 
         final ClientCertificateDataResponseDto response = new ClientCertificateDataResponseDto();
@@ -941,16 +971,24 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      * @param name how the operation is called in a failure's reason and in the log
      * @param predecessorUuid the certificate renewed or rekeyed, or null for an issue
      */
-    private record Issuance(ResourceAction action, CertificateEvent event, String name, UUID predecessorUuid) {
+    private record Issuance(ResourceAction action, CertificateEvent event, String name, UUID predecessorUuid,
+            boolean manualApprovalRequired) {
 
-        private static final Issuance ISSUE = new Issuance(ResourceAction.ISSUE, CertificateEvent.ISSUE, "issue", null);
+        private static final Issuance ISSUE = new Issuance(ResourceAction.ISSUE, CertificateEvent.ISSUE, "issue", null,
+                false);
 
-        private static Issuance renewalOf(UUID predecessorUuid) {
-            return new Issuance(ResourceAction.RENEW, CertificateEvent.RENEW, "renewal", predecessorUuid);
+        private static Issuance renewalOf(UUID predecessorUuid, CertificateProtocolInfo protocolInfo) {
+            return new Issuance(ResourceAction.RENEW, CertificateEvent.RENEW, "renewal", predecessorUuid,
+                    requiresManualApproval(protocolInfo));
         }
 
-        private static Issuance rekeyOf(UUID predecessorUuid) {
-            return new Issuance(ResourceAction.REKEY, CertificateEvent.REKEY, "rekey", predecessorUuid);
+        private static Issuance rekeyOf(UUID predecessorUuid, CertificateProtocolInfo protocolInfo) {
+            return new Issuance(ResourceAction.REKEY, CertificateEvent.REKEY, REKEY_OPERATION_NAME, predecessorUuid,
+                    requiresManualApproval(protocolInfo));
+        }
+
+        private static boolean requiresManualApproval(CertificateProtocolInfo protocolInfo) {
+            return protocolInfo != null && protocolInfo.isManualApprovalRequired();
         }
 
         /** The details a failure of the certificate records besides its reason. */
@@ -983,7 +1021,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
     /** Queues the issue of the certificate on behalf of the caller, subject to the RA profile's approval profile. */
     private void queueIssue(UUID raProfileUuid, UUID certificateUuid, UUID certificateRequestUuid) {
-        queueAction(raProfileUuid, certificateUuid, ResourceAction.ISSUE, new IssueActionData(certificateRequestUuid));
+        queueAction(raProfileUuid, certificateUuid, ResourceAction.ISSUE, new IssueActionData(certificateRequestUuid),
+                false);
     }
 
     /**
@@ -991,8 +1030,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      *
      * @param data what the action needs besides the certificate, as its listener reads it
      */
-    private void queueAction(UUID raProfileUuid, UUID certificateUuid, ResourceAction action, Object data) {
+    private void queueAction(UUID raProfileUuid, UUID certificateUuid, ResourceAction action, Object data,
+            boolean manualApprovalRequired) {
         final ActionMessage actionMessage = new ActionMessage();
+        actionMessage.setManualApprovalRequired(manualApprovalRequired);
         actionMessage.setApprovalProfileResource(Resource.RA_PROFILE);
         actionMessage.setApprovalProfileResourceUuid(raProfileUuid);
         actionMessage.setUserUuid(UUID.fromString(AuthHelper.getUserIdentification().getUuid()));
@@ -1656,9 +1697,41 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
                             certificateUuid);
             return;
         }
-        final Approval approval = approvalService
+        createCertificateApproval(approvalProfileVersion, actionMessage);
+    }
+
+    @Override
+    public void requestRequiredApproval(ActionMessage actionMessage) throws NotFoundException {
+        UUID successorUuid = actionMessage.getResourceUuid();
+        Certificate successor = certificateRepository
+                .findAndLockWithAssociationsByUuid(successorUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, successorUuid));
+        if (successor.getState() != CertificateState.REQUESTED) {
+            return;
+        }
+
+        ApprovalProfileVersion version = approvalProfileRelationRepository
+                .findHoldingApprovalVersion(successor.getRaProfileUuid(), Resource.RA_PROFILE)
+                .orElse(null);
+        if (version == null) {
+            handleFailedOrRejectedEvent(successor, null, CertificateState.REJECTED, null, null,
+                    REQUIRED_APPROVAL_UNAVAILABLE);
+            return;
+        }
+        createCertificateApproval(version, actionMessage);
+    }
+
+    private void createCertificateApproval(ApprovalProfileVersion approvalProfileVersion, ActionMessage actionMessage)
+            throws NotFoundException {
+        UUID certificateUuid = actionMessage.getResourceUuid();
+        Approval approval = approvalService
                 .createApproval(approvalProfileVersion, Resource.CERTIFICATE, actionMessage.getResourceAction(),
                         certificateUuid, actionMessage.getUserUuid(), actionMessage.getData());
+        if (actionMessage.isManualApprovalRequired() && approval.getStatus() != ApprovalStatusEnum.PENDING) {
+            // The profile can be edited between selecting it and creating the first step. Roll back so an automatic
+            // decision cannot publish its issuance action after commit. Redelivery rechecks the current policy.
+            throw new ValidationException(REQUIRED_APPROVAL_UNAVAILABLE);
+        }
         logger.info("Created new Approval {} for object {}", approval.getUuid(), certificateUuid);
         approvalCreatedAction(certificateUuid);
     }
@@ -2193,7 +2266,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
     private void replaceRenewedInLocations(Certificate oldCertificate, Certificate certificate)
             throws CertificateOperationException {
         try {
-            replaceInLocations(oldCertificate, certificate, "renew");
+            replaceInLocations(oldCertificate, certificate, RENEW_OPERATION_NAME);
         } catch (CertificateOperationException e) {
             locationReplacementFailureRecorder
                     .recordFailure(oldCertificate.getUuid(), certificate.getUuid(), e.getMessage());
@@ -3069,11 +3142,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         // Self-service gate: a certificate with a live registration authorization renews only against its
         // challenge; a wrong or missing secret is denied before any successor exists. A verified challenge
-        // lets the authorization follow the successor (copied below). A certificate with no authorization
-        // row, or a CLOSED one, renews without challenge verification.
-        boolean challengeAuthorized = registrationChallengeGate
-                .verify(oldCertificate.getUuid(), request != null ? request.getAuthorizationSecret() : null,
-                        CertificateEvent.RENEW);
+        // lets the authorization follow the successor (copied below). Protocols that need the challenge to
+        // deliver the successor also require an active authorization.
+        boolean challengeAuthorized = verifySuccessorRegistrationChallenge(oldCertificate.getUuid(),
+                request != null ? request.getAuthorizationSecret() : null, CertificateEvent.RENEW, protocolInfo);
 
         // Validate the connector's renew-operation attributes against the schema before any successor exists —
         // always, so a required renew attribute is enforced even when the client sends none — mirroring
@@ -3090,14 +3162,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         certificateRequestDto.setRequest(Base64.getEncoder().encodeToString(certificateRequest.encoded()));
         certificateRequestDto.setFormat(certificateRequest.format());
         certificateRequestDto.setKeyUuid(oldCertificate.getKeyUuid());
-        certificateRequestDto.setSourceCertificateUuid(oldCertificate.getUuid());
-        certificateRequestDto
-                .setCustomAttributes(AttributeDefinitionUtils
-                        .getClientAttributes(attributeEngine
-                                .getObjectCustomAttributesContent(Resource.CERTIFICATE, oldCertificate.getUuid())));
 
         SubmittedRequest submitted = submitAndShapeFailure(certificateRequestDto, protocolInfo,
-                oldCertificate.getCertificateType(), true,
+                oldCertificate.getCertificateType(),
+                new SuccessorSource(oldCertificate.getUuid(), authorityUuid.getValue()),
                 "Failed to submit certificate request for certificate renewal");
         CertificateDetail newCertificate = submitted.certificate();
 
@@ -3106,9 +3174,19 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         response.setUuid(newCertificate.getUuid());
         response.setRequestAttributeWarnings(submitted.requestAttributeWarnings());
 
-        queueSuccessor(oldCertificate.getRaProfile(), newCertificate, Issuance.renewalOf(oldCertificate.getUuid()),
-                request.getAttributes(), challengeAuthorized, beforeDispatch, request);
+        queueSuccessor(oldCertificate.getRaProfile(), newCertificate,
+                Issuance.renewalOf(oldCertificate.getUuid(), protocolInfo), request.getAttributes(),
+                challengeAuthorized, beforeDispatch, request);
         return response;
+    }
+
+    private boolean verifySuccessorRegistrationChallenge(UUID predecessorUuid, String secret, CertificateEvent event,
+            CertificateProtocolInfo protocolInfo) {
+        if (protocolInfo != null && protocolInfo.isRegistrationChallengeRequired()) {
+            registrationChallengeGate.require(predecessorUuid, secret, event);
+            return true;
+        }
+        return registrationChallengeGate.verify(predecessorUuid, secret, event);
     }
 
     /**
@@ -3154,7 +3232,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      */
     private void publishSuccessorAction(UUID raProfileUuid, UUID successorUuid, Issuance issuance, Object actionData) {
         try {
-            queueAction(raProfileUuid, successorUuid, issuance.action(), actionData);
+            queueAction(raProfileUuid, successorUuid, issuance.action(), actionData, issuance.manualApprovalRequired());
         } catch (RuntimeException e) {
             boolean pickedUp = failUnlessPickedUp(successorUuid, issuance, e);
             if (!pickedUp) {
@@ -3180,6 +3258,28 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
     }
 
+    private AuthorityInstanceReference renewalAuthority(Certificate successor, RaProfile raProfile)
+            throws CertificateOperationException {
+        // Both adapters use this same authority association on the successor's RA profile.
+        AuthorityInstanceReference authority = raProfile.getAuthorityInstanceReference();
+        CertificateProtocolAssociation association = certificateProtocolAssociationRepository
+                .findByCertificateUuid(successor.getUuid())
+                .orElse(null);
+        if (association == null || !association.hasScepRenewalRoute()) {
+            return authority;
+        }
+        UUID boundRaProfile = association.getScepRenewalRaProfileUuid();
+        UUID boundAuthority = association.getScepRenewalAuthorityUuid();
+        if (!raProfile.getUuid().equals(boundRaProfile) || authority == null
+                || !authority.getUuid().equals(boundAuthority)
+                || !raProfileRepository
+                        .hasAuthorityBinding(boundRaProfile, boundAuthority,
+                                association.getScepRenewalAuthorityRevision())) {
+            throw new CertificateOperationException("The SCEP renewal authority binding changed before submission.");
+        }
+        return authority;
+    }
+
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void renewCertificateAction(final UUID certificateUuid, ClientCertificateRenewRequestDto request,
@@ -3187,7 +3287,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!isApproved) {
             certificateService.checkRenewPermissions();
         }
-        if (!claimSuccessor(certificateUuid, CertificateEvent.RENEW, "renew")) {
+        if (!claimSuccessor(certificateUuid, CertificateEvent.RENEW, RENEW_OPERATION_NAME)) {
             return;
         }
         Certificate certificate = certificateRepository
@@ -3211,7 +3311,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         additionalInformation.put(NEW_CERTIFICATE_UUID_DETAIL, certificate.getUuid());
         boolean connectorAccepted = false;
         try {
-            AuthorityProviderAdapter adapter = adapterFactory.forAuthority(raProfile.getAuthorityInstanceReference());
+            AuthorityProviderAdapter adapter = adapterFactory.forAuthority(renewalAuthority(certificate, raProfile));
             AdapterOperationResult renewResult = adapter.renew(oldCertificate, certificate, request);
             connectorAccepted = true;
 
@@ -3349,9 +3449,8 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
 
         // Self-service gate, symmetric with renew: a certificate with a live registration authorization rekeys
         // only against its challenge, and a verified challenge lets the authorization follow the successor.
-        boolean challengeAuthorized = registrationChallengeGate
-                .verify(oldCertificate.getUuid(), request != null ? request.getAuthorizationSecret() : null,
-                        CertificateEvent.REKEY);
+        boolean challengeAuthorized = verifySuccessorRegistrationChallenge(oldCertificate.getUuid(),
+                request != null ? request.getAuthorizationSecret() : null, CertificateEvent.REKEY, protocolInfo);
 
         // Rekey is a renew at the authority — no separate connector operation — so its values validate against
         // the renew schema, before any successor exists, mirroring revokeCertificate.
@@ -3371,14 +3470,10 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
 
         certificateRequestDto.setRaProfileUuid(raProfileUuid.getValue());
-        certificateRequestDto.setSourceCertificateUuid(oldCertificate.getUuid());
-        certificateRequestDto
-                .setCustomAttributes(AttributeDefinitionUtils
-                        .getClientAttributes(attributeEngine
-                                .getObjectCustomAttributesContent(Resource.CERTIFICATE, oldCertificate.getUuid())));
 
         SubmittedRequest submitted = submitAndShapeFailure(certificateRequestDto, protocolInfo,
-                oldCertificate.getCertificateType(), true,
+                oldCertificate.getCertificateType(),
+                new SuccessorSource(oldCertificate.getUuid(), authorityUuid.getValue()),
                 "Failed to submit certificate request for certificate rekey");
         CertificateDetail newCertificate = submitted.certificate();
 
@@ -3387,8 +3482,9 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         response.setUuid(newCertificate.getUuid());
         response.setRequestAttributeWarnings(submitted.requestAttributeWarnings());
 
-        queueSuccessor(oldCertificate.getRaProfile(), newCertificate, Issuance.rekeyOf(oldCertificate.getUuid()),
-                request.getAttributes(), challengeAuthorized, beforeDispatch, request);
+        queueSuccessor(oldCertificate.getRaProfile(), newCertificate,
+                Issuance.rekeyOf(oldCertificate.getUuid(), protocolInfo), request.getAttributes(), challengeAuthorized,
+                beforeDispatch, request);
         return response;
     }
 
@@ -3455,7 +3551,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         if (!isApproved) {
             certificateService.checkRenewPermissions();
         }
-        if (!claimSuccessor(certificateUuid, CertificateEvent.REKEY, "rekey")) {
+        if (!claimSuccessor(certificateUuid, CertificateEvent.REKEY, REKEY_OPERATION_NAME)) {
             return;
         }
         Certificate certificate = certificateRepository
@@ -3479,7 +3575,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         additionalInformation.put(NEW_CERTIFICATE_UUID_DETAIL, certificate.getUuid());
         boolean connectorAccepted = false;
         try {
-            AuthorityProviderAdapter adapter = adapterFactory.forAuthority(raProfile.getAuthorityInstanceReference());
+            AuthorityProviderAdapter adapter = adapterFactory.forAuthority(renewalAuthority(certificate, raProfile));
             // Rekey reaches the connector as a renew. An uploaded CSR is the operator's own statement of identity,
             // so it has to travel with the call; a CSR regenerated from the predecessor carries none.
             ClientCertificateRenewRequestDto renewEquivalent = ClientCertificateRenewRequestDto
@@ -3541,7 +3637,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
         }
 
         if (request.isReplaceInLocations()) {
-            replaceInLocations(oldCertificate, certificate, "rekey");
+            replaceInLocations(oldCertificate, certificate, REKEY_OPERATION_NAME);
         } else {
             pushRenewedToLocations(certificate);
         }
