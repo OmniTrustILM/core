@@ -1,6 +1,8 @@
 package com.otilm.core.certificate.type;
 
 import com.otilm.api.model.core.certificate.Asn1NodeDto;
+import com.otilm.core.key.normalization.KeyNormalizer;
+import com.otilm.core.key.normalization.NestingDepth;
 import com.otilm.core.oid.OidNames;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -50,10 +52,20 @@ final class Asn1StructureReader {
     }
 
     /**
-     * @throws IOException when the content is not one complete ASN.1 structure, or has too many elements
+     * @throws IOException when the content is not one complete ASN.1 structure, is nested too deeply, or has too many
+     * elements
      */
     static Asn1NodeDto read(byte[] der) throws IOException {
-        return new Asn1StructureReader().node(ASN1Primitive.fromByteArray(der), 0);
+        return new Asn1StructureReader().node(parse(der), 0);
+    }
+
+    /** Parses content whose nesting is within the limit, since every level is read by a further call. */
+    private static ASN1Primitive parse(byte[] der) throws IOException {
+        if (!NestingDepth.within(der, KeyNormalizer.MAXIMUM_NESTING_DEPTH)) {
+            throw new IOException(
+                    "The structure is nested deeper than " + KeyNormalizer.MAXIMUM_NESTING_DEPTH + " levels");
+        }
+        return ASN1Primitive.fromByteArray(der);
     }
 
     private Asn1NodeDto node(ASN1Encodable element, int encodedLevel) throws IOException {
@@ -87,10 +99,10 @@ final class Asn1StructureReader {
         };
     }
 
-    private Asn1NodeDto parent(String type, Iterable<ASN1Encodable> elements, int encodedLevel) throws IOException {
+    private Asn1NodeDto parent(String type, Iterable<ASN1Encodable> contents, int encodedLevel) throws IOException {
         Asn1NodeDto node = leaf(type, null);
         List<Asn1NodeDto> children = new ArrayList<>();
-        for (ASN1Encodable element : elements) {
+        for (ASN1Encodable element : contents) {
             children.add(node(element, encodedLevel));
         }
         node.setChildren(children);
@@ -107,8 +119,8 @@ final class Asn1StructureReader {
         if (tagged.isExplicit()) {
             return parent(type, List.of(content), encodedLevel);
         }
-        if (content instanceof ASN1Sequence elements) {
-            return parent(type, elements, encodedLevel);
+        if (content instanceof ASN1Sequence sequence) {
+            return parent(type, sequence, encodedLevel);
         }
         // An implicit tag hides the type, so the content is known only as bytes.
         byte[] bytes = ASN1OctetString.getInstance(content).getOctets();
@@ -156,12 +168,12 @@ final class Asn1StructureReader {
         }
         int before = elements;
         try {
-            ASN1Primitive content = ASN1Primitive.fromByteArray(bytes);
+            ASN1Primitive content = parse(bytes);
             if (anyElement || content instanceof ASN1Sequence) {
                 node.setChildren(List.of(node(content, encodedLevel + 1)));
             }
         } catch (IOException | RuntimeException e) {
-            // plain bytes or too many elements; the node already shows the bytes
+            // plain bytes, nested too deeply or too many elements; the node already shows the bytes
             elements = before;
         }
     }

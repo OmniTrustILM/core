@@ -35,7 +35,7 @@ class OidNamesTest {
             "2.16.840.1.101.3.4.3.18, ML-DSA-65",
             "1.2.840.10045.3.1.7, prime256v1"})
     void namesAStandardIdentifier(String oid, String name) {
-        // given — an identifier nobody registered
+        // given — no registration shadows the standard identifier
 
         // when
         Optional<String> found = OidNames.find(oid);

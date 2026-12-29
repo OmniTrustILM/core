@@ -1228,13 +1228,13 @@ class X509CertificateTypeHandlerTest {
         assertThat(structure.getChildren())
                 .extracting(Asn1NodeDto::getType)
                 .containsExactly("SEQUENCE", "SEQUENCE", "BIT STRING");
-        assertThat(elements(structure)).extracting(Asn1NodeDto::getValue).contains("2.5.4.3");
+        assertThat(collectElements(structure)).extracting(Asn1NodeDto::getValue).contains("2.5.4.3");
     }
 
     @Test
     void readsTheStructure_whenTheJdkRefusesTheCertificate() throws Exception {
         // given
-        byte[] der = certificateNamedOnlyByANonCriticalAlternativeName();
+        byte[] der = createCertificateNamedOnlyByANonCriticalAlternativeName();
         CertificateFactory jdkFactory = CertificateFactory.getInstance("X.509", "SUN");
         assertThatThrownBy(() -> jdkFactory.generateCertificate(new ByteArrayInputStream(der)))
                 .isInstanceOf(CertificateException.class);
@@ -1243,7 +1243,9 @@ class X509CertificateTypeHandlerTest {
         Asn1NodeDto structure = handler.asn1Structure(der);
 
         // then
-        assertThat(elements(structure)).extracting(Asn1NodeDto::getValue).contains("2.5.29.17", "device.example.com");
+        assertThat(collectElements(structure))
+                .extracting(Asn1NodeDto::getValue)
+                .contains("2.5.29.17", "device.example.com");
     }
 
     @ParameterizedTest
@@ -1263,10 +1265,10 @@ class X509CertificateTypeHandlerTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /** The element and every element below it. */
-    private static List<Asn1NodeDto> elements(Asn1NodeDto node) {
+    private static List<Asn1NodeDto> collectElements(Asn1NodeDto node) {
         List<Asn1NodeDto> elements = new ArrayList<>(List.of(node));
         if (node.getChildren() != null) {
-            node.getChildren().forEach(child -> elements.addAll(elements(child)));
+            node.getChildren().forEach(child -> elements.addAll(collectElements(child)));
         }
         return elements;
     }
@@ -1280,7 +1282,7 @@ class X509CertificateTypeHandlerTest {
     }
 
     /** RFC 5280 requires the alternative name to be critical when the subject is empty, and the JDK enforces it. */
-    private static byte[] certificateNamedOnlyByANonCriticalAlternativeName() throws Exception {
+    private static byte[] createCertificateNamedOnlyByANonCriticalAlternativeName() throws Exception {
         var template = new X509CertificateHolder(chain.getEndEntityCertificate().getEncoded());
         return new X509v3CertificateBuilder(template.getIssuer(), BigInteger.ONE, template.getNotBefore(),
                 template.getNotAfter(), new X500Name(new RDN[0]), template.getSubjectPublicKeyInfo())

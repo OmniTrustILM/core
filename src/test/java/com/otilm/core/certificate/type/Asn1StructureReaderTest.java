@@ -3,6 +3,7 @@ package com.otilm.core.certificate.type;
 import com.otilm.api.model.core.certificate.Asn1NodeDto;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -252,7 +254,7 @@ class Asn1StructureReaderTest {
     @Test
     void refusesAStructure_whenItHasTooManyElements() {
         // given
-        var tooMany = sequenceOfTooManyElements();
+        var tooMany = createSequenceOfTooManyElements();
 
         // when
         ThrowingCallable read = () -> read(tooMany);
@@ -264,7 +266,7 @@ class Asn1StructureReaderTest {
     @Test
     void leavesAnEncodedStructureAsBytes_whenItHasTooManyElements() throws Exception {
         // given
-        var holder = sequence(new DEROctetString(sequenceOfTooManyElements().getEncoded()), new ASN1Integer(1));
+        var holder = sequence(new DEROctetString(createSequenceOfTooManyElements().getEncoded()), new ASN1Integer(1));
 
         // when
         Asn1NodeDto node = read(holder);
@@ -272,6 +274,45 @@ class Asn1StructureReaderTest {
         // then
         assertThat(node.getChildren()).extracting(Asn1NodeDto::getType).containsExactly("OCTET STRING", "INTEGER");
         assertThat(node.getChildren().getFirst().getChildren()).isNull();
+    }
+
+    @Test
+    void readsAStructure_whenItIsNestedToTheLimit() throws Exception {
+        // given
+        byte[] atTheLimit = nestSequences(32);
+
+        // when
+        Asn1NodeDto node = Asn1StructureReader.read(atTheLimit);
+
+        // then
+        assertThat(node.getType()).isEqualTo("SEQUENCE");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {33, 9_000})
+    void refusesAStructure_whenItIsNestedTooDeeply(int depth) {
+        // given
+        byte[] tooDeep = nestSequences(depth);
+
+        // when
+        ThrowingCallable read = () -> Asn1StructureReader.read(tooDeep);
+
+        // then
+        assertThatThrownBy(read).isInstanceOf(IOException.class).hasMessageContaining("nested deeper than 32");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {33, 9_000})
+    void leavesAnEncodedStructureAsBytes_whenItIsNestedTooDeeply(int depth) throws Exception {
+        // given
+        byte[] tooDeep = nestSequences(depth);
+
+        // when
+        Asn1NodeDto node = read(new DEROctetString(tooDeep));
+
+        // then
+        assertThat(node.getHex()).isEqualTo(HexFormat.of().formatHex(tooDeep));
+        assertThat(node.getChildren()).isNull();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -327,7 +368,7 @@ class Asn1StructureReaderTest {
                         Arguments.of(named("empty", DERNull.INSTANCE), "", null));
     }
 
-    private static DERSequence sequenceOfTooManyElements() {
+    private static DERSequence createSequenceOfTooManyElements() {
         ASN1Encodable[] elements = new ASN1Encodable[10_000];
         Arrays.fill(elements, DERNull.INSTANCE);
         return sequence(elements);
@@ -339,5 +380,24 @@ class Asn1StructureReaderTest {
 
     private static DERSequence sequence(ASN1Encodable... elements) {
         return new DERSequence(elements);
+    }
+
+    /** Sequences of definite length, each in the one before; their content is parsed only when it is read. */
+    private static byte[] nestSequences(int depth) {
+        byte[] encoded = new byte[0];
+        for (int level = 0; level < depth; level++) {
+            encoded = encodeSequence(encoded);
+        }
+        return encoded;
+    }
+
+    private static byte[] encodeSequence(byte[] content) {
+        return ByteBuffer
+                .allocate(content.length + 4)
+                .put((byte) 0x30)
+                .put((byte) 0x82)
+                .putShort((short) content.length)
+                .put(content)
+                .array();
     }
 }

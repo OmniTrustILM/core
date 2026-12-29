@@ -48,6 +48,7 @@ class SettingControllerUtilsITest extends BaseSpringBootTest {
                 .doesNotContainKey("utilsServiceUrl");
         assertThat(settingRepository.findBySection(SettingsSection.PLATFORM))
                 .extracting(Setting::getName)
+                .contains("cbomRepositoryUrl")
                 .doesNotContain("utilsServiceUrl");
     }
 }

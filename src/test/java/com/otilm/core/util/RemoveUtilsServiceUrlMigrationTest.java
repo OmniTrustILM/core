@@ -43,7 +43,7 @@ class RemoveUtilsServiceUrlMigrationTest {
     @Test
     void deletesOnlyTheStoredUtilsServiceUrl() throws Exception {
         // given
-        flyway(SETTINGS_TABLE).migrate();
+        configureFlyway(SETTINGS_TABLE).migrate();
         execute("""
                 INSERT INTO setting (uuid, i_author, i_cre, i_upd, section, category, name, value)
                 SELECT gen_random_uuid(), 'test', now(), now(), 'PLATFORM', entry.category, entry.name, 'http://stored'
@@ -52,15 +52,15 @@ class RemoveUtilsServiceUrlMigrationTest {
                 """);
 
         // when
-        flyway(REMOVAL).migrate();
+        configureFlyway(REMOVAL).migrate();
 
         // then
-        assertThat(storedSettings()).containsExactly("certificates/utilsServiceUrl", "utils/cbomRepositoryUrl");
+        assertThat(readStoredSettings()).containsExactly("certificates/utilsServiceUrl", "utils/cbomRepositoryUrl");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private Flyway flyway(String target) {
+    private Flyway configureFlyway(String target) {
         return Flyway
                 .configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
@@ -77,7 +77,7 @@ class RemoveUtilsServiceUrlMigrationTest {
         }
     }
 
-    private static List<String> storedSettings() throws SQLException {
+    private static List<String> readStoredSettings() throws SQLException {
         try (var connection = DriverManager
                 .getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
                 var statement = connection.createStatement();
