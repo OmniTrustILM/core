@@ -13,7 +13,6 @@ Hand-curated catalog of repositories in the OmniTrustILM GitHub organization, gr
 - **auth** — Authentication service for the platform. (C#, public)
 - **auth-opa-policies** — OPA policies for evaluating access control permissions. (Open Policy Agent / Rego, public)
 - **scheduler** — Scheduler of activities and tasks. (Java, public)
-- **utils-service** — Utils service to support various certificate and key handling. (Java, public)
 - **csc-api** — ILM CSC API — component implementing the Cloud Signature Consortium API. (Java, public)
 - **provisioning-rabbitmq** — Provisioning service for RabbitMQ. (Java, public)
 - **cert-manager-issuer** — ILM cert-manager external issuer (Kubernetes cert-manager integration). (Go, public)
