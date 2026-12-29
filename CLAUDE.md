@@ -33,7 +33,7 @@ Reserve "won't fix" / "accept" markings for findings that are genuinely false po
 
 ## Coverage measurement parity
 
-Replicate the CI's coverage measurement locally before pushing. Read the project's `sonar.coverage.exclusions` from the build config (e.g. `pom.xml`) and apply the same exclusions when computing new-lines coverage against `git diff origin/main...HEAD`. The fast feedback avoids "passes locally but fails the gate" cycles.
+Replicate the CI's coverage measurement locally before pushing. Read the project's `sonar.coverage.exclusions` from `sonar-project.properties` and apply the same exclusions when computing new-lines coverage against `git diff origin/main...HEAD`. The fast feedback avoids "passes locally but fails the gate" cycles.
 
 SonarCloud's `new_coverage` metric counts both line coverage AND branch coverage:
 
