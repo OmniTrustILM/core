@@ -105,6 +105,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -139,9 +140,7 @@ public class AttributeEngine {
      * connector's own definition can collide on the connector's key, so two writers that disagree on which definitions
      * are global still take them in one order.
      */
-    public static final Comparator<MetadataAttribute> METADATA_WRITE_ORDER = Comparator
-            .comparing(MetadataAttribute::getName, Comparator.nullsLast(NAME_ORDER))
-            .thenComparing(AttributeEngine::uuidKey, Comparator.nullsLast(Comparator.naturalOrder()));
+    static final Comparator<MetadataAttribute> METADATA_WRITE_ORDER = metadataWriteOrder(AttributeEngine::uuidKey);
 
     /**
      * The order connector and platform definitions are registered in, so two registrations of the same new definitions
@@ -151,6 +150,12 @@ public class AttributeEngine {
             .comparing(BaseAttribute::getType, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(AttributeEngine::uuidKey, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(BaseAttribute::getName, Comparator.nullsLast(NAME_ORDER));
+
+    private static Comparator<MetadataAttribute> metadataWriteOrder(Function<MetadataAttribute, String> uuidKey) {
+        return Comparator
+                .comparing(MetadataAttribute::getName, Comparator.nullsLast(NAME_ORDER))
+                .thenComparing(uuidKey, Comparator.nullsLast(Comparator.naturalOrder()));
+    }
 
     /** A UUID as the database compares it, whatever case the caller wrote it in. */
     private static String uuidKey(BaseAttribute attribute) {
@@ -946,12 +951,12 @@ public class AttributeEngine {
     /**
      * Content stored in a newer schema version cannot be read in an older one, so a data definition never moves back.
      */
-    private static void refuseVersionDowngrade(AttributeDefinition attributeDefinition, DataAttribute dataAttribute,
-            UUID connectorUuid) throws AttributeException {
-        if (dataAttribute.getVersion() < attributeDefinition.getVersion()) {
+    private static void refuseVersionDowngrade(int storedVersion, DataAttribute dataAttribute, UUID connectorUuid)
+            throws AttributeException {
+        if (dataAttribute.getVersion() < storedVersion) {
             throw new AttributeException(String
                     .format("Connector attribute version changed to %d while stored attribute definition has version %d",
-                            dataAttribute.getVersion(), attributeDefinition.getVersion()),
+                            dataAttribute.getVersion(), storedVersion),
                     dataAttribute.getUuid(), dataAttribute.getName(), dataAttribute.getType(),
                     connectorUuid == null ? null : connectorUuid.toString());
         }
@@ -1355,11 +1360,12 @@ public class AttributeEngine {
     }
 
     /**
-     * Stores the new definitions and locks all of them, up to the first one whose reloaded definition refuses its
-     * declaration.
+     * Stores the new definitions and locks all of them, up to the first refused declaration. A repeated declaration is
+     * compared with the one before it, which the definition will hold by then.
      */
     private CheckedDeclarations storeAndLock(UUID connectorUuid, String operation, CheckedDeclarations checked) {
         List<DataDeclaration> locked = new ArrayList<>();
+        Map<UUID, DataAttribute> lastDeclarations = new HashMap<>();
         for (DataDeclaration declaration : checked.accepted()) {
             DataAttribute dataAttribute = declaration.attribute();
             AttributeDefinition definition = declaration.stored() == null
@@ -1367,7 +1373,13 @@ public class AttributeEngine {
                     : declaration.stored();
             lockForUpdate(definition);
             try {
-                refuseIncompatibleDeclaration(definition, dataAttribute, connectorUuid);
+                DataAttribute previous = lastDeclarations.put(definition.getUuid(), dataAttribute);
+                if (previous == null) {
+                    refuseIncompatibleDeclaration(definition, dataAttribute, connectorUuid);
+                } else {
+                    refuseContentTypeChange(previous.getContentType(), dataAttribute, connectorUuid);
+                    refuseVersionDowngrade(previous.getVersion(), dataAttribute, connectorUuid);
+                }
             } catch (AttributeException e) {
                 return new CheckedDeclarations(locked, e);
             }
@@ -1498,15 +1510,21 @@ public class AttributeEngine {
 
     private static void refuseIncompatibleDeclaration(AttributeDefinition attributeDefinition,
             DataAttribute dataAttribute, UUID connectorUuid) throws AttributeException {
-        if (!isMigratedFromRequestAttribute(attributeDefinition)
-                && attributeDefinition.getContentType() != dataAttribute.getContentType()) {
+        if (!isMigratedFromRequestAttribute(attributeDefinition)) {
+            refuseContentTypeChange(attributeDefinition.getContentType(), dataAttribute, connectorUuid);
+        }
+        refuseVersionDowngrade(attributeDefinition.getVersion(), dataAttribute, connectorUuid);
+    }
+
+    private static void refuseContentTypeChange(AttributeContentType storedType, DataAttribute dataAttribute,
+            UUID connectorUuid) throws AttributeException {
+        if (storedType != dataAttribute.getContentType()) {
             throw new AttributeException(String
                     .format("Connector attribute content type changed to %s while stored attribute definition have content type %s",
-                            dataAttribute.getContentType().getLabel(), attributeDefinition.getContentType().getLabel()),
+                            dataAttribute.getContentType().getLabel(), storedType.getLabel()),
                     dataAttribute.getUuid(), dataAttribute.getName(), dataAttribute.getType(),
                     connectorUuid == null ? null : connectorUuid.toString());
         }
-        refuseVersionDowngrade(attributeDefinition, dataAttribute, connectorUuid);
     }
 
     /** A migrated definition takes its content type from its first declaration. */
@@ -1691,6 +1709,11 @@ public class AttributeEngine {
      */
     public AttributeDefinition updateMetadataAttributeDefinition(MetadataAttribute metadataAttribute,
             UUID connectorUuid) throws AttributeException {
+        return updateMetadataAttributeDefinition(metadataAttribute, connectorUuid, false);
+    }
+
+    private AttributeDefinition updateMetadataAttributeDefinition(MetadataAttribute metadataAttribute,
+            UUID connectorUuid, boolean lockUnchanged) throws AttributeException {
         var isGlobal = metadataAttribute.getProperties().isGlobal();
         if (connectorUuid == null && !isGlobal) {
             throw new AttributeException("Cannot update metadata without specifying connector UUID.",
@@ -1708,8 +1731,7 @@ public class AttributeEngine {
         // after this call (e.g. it is serialized into the register->issue binding as replay meta) —
         // strip content on a copy, never on the caller's instance. The entity holds a live object
         // reference serialized at flush time, so the copy must be a distinct instance.
-        MetadataAttribute definitionCopy = metadataAttribute.copy();
-        definitionCopy.setContent(List.of());
+        MetadataAttribute definitionCopy = withoutContent(metadataAttribute);
         applyNormalizedProtectionLevel(definitionCopy, protectionLevel);
 
         Supplier<Optional<AttributeDefinition>> lookup = () -> findMetadataDefinition(metadataAttribute, connectorUuid);
@@ -1736,7 +1758,7 @@ public class AttributeEngine {
         // Skip the write when nothing changed. The entity's protection level is compared explicitly:
         // rows written before the level was persisted have it unset even though the serialized
         // definition already declares it, and those must fall through to be reconciled below.
-        if (declarationChangesNothing(attributeDefinition, label, protectionLevel, definitionCopy)) {
+        if (!lockUnchanged && declarationChangesNothing(attributeDefinition, label, protectionLevel, definitionCopy)) {
             return attributeDefinition;
         }
         lockForUpdate(attributeDefinition);
@@ -1855,21 +1877,80 @@ public class AttributeEngine {
             return;
         }
 
-        List<MetadataAttribute> ordered = attributes.stream().sorted(METADATA_WRITE_ORDER).toList();
+        List<MetadataAttribute> ordered = inWriteOrder(
+                attributes.stream().filter(attribute -> attribute.getType() == AttributeType.META).toList());
+        Set<String> redeclaredNames = redeclaredNames(ordered);
         for (MetadataAttribute metadataAttribute : ordered) {
-            if (metadataAttribute.getType() != AttributeType.META) {
-                continue;
-            }
-
-            updateMetadataAttribute(metadataAttribute, objectAttributeContentInfo);
+            updateMetadataAttribute(metadataAttribute, objectAttributeContentInfo,
+                    redeclaredNames.contains(metadataAttribute.getName()));
         }
+    }
+
+    /**
+     * Sorts metadata by {@link #METADATA_WRITE_ORDER}, with a global definition placed by its stored UUID. A connector
+     * may report it under another one, while the removal of a connector locks definitions by their stored UUIDs. The
+     * UUID decides only between declarations of one name, so only those are looked up.
+     */
+    public List<MetadataAttribute> inWriteOrder(List<MetadataAttribute> attributes) {
+        Map<String, List<MetadataAttribute>> byName = attributes
+                .stream()
+                .filter(attribute -> attribute.getName() != null)
+                .collect(Collectors.groupingBy(MetadataAttribute::getName));
+        Map<String, String> storedGlobalUuids = new HashMap<>();
+        byName.forEach((name, declarations) -> {
+            if (declarations.size() > 1 && declarations.stream().anyMatch(AttributeEngine::isGlobal)) {
+                attributeDefinitionRepository
+                        .findByTypeAndNameAndGlobal(AttributeType.META, name, true)
+                        .ifPresent(stored -> storedGlobalUuids.put(name, stored.getAttributeUuid().toString()));
+            }
+        });
+        return attributes
+                .stream()
+                .sorted(metadataWriteOrder(attribute -> isGlobal(attribute)
+                        ? storedGlobalUuids.getOrDefault(attribute.getName(), uuidKey(attribute))
+                        : uuidKey(attribute)))
+                .toList();
+    }
+
+    private static boolean isGlobal(MetadataAttribute attribute) {
+        return attribute.getProperties() != null && attribute.getProperties().isGlobal();
+    }
+
+    /**
+     * The names a batch declares in more than one way. Writing content share-locks its definition, so a definition that
+     * a later declaration changes is locked for update before its first content: two batches would otherwise each hold
+     * the share lock the other waits on.
+     */
+    private static Set<String> redeclaredNames(List<MetadataAttribute> attributes) {
+        Map<String, MetadataAttribute> firstDeclarations = new HashMap<>();
+        Set<String> redeclared = new HashSet<>();
+        for (MetadataAttribute attribute : attributes) {
+            MetadataAttribute first = firstDeclarations.putIfAbsent(attribute.getName(), attribute);
+            if (first != null
+                    && !AttributeDefinitionValues.sameValue(withoutContent(first), withoutContent(attribute))) {
+                redeclared.add(attribute.getName());
+            }
+        }
+        return redeclared;
+    }
+
+    private static MetadataAttribute withoutContent(MetadataAttribute attribute) {
+        MetadataAttribute copy = attribute.copy();
+        copy.setContent(List.of());
+        return copy;
     }
 
     public void updateMetadataAttribute(MetadataAttribute metadataAttribute,
             ObjectAttributeContentInfo objectAttributeContentInfo) throws AttributeException {
+        updateMetadataAttribute(metadataAttribute, objectAttributeContentInfo, false);
+    }
+
+    private void updateMetadataAttribute(MetadataAttribute metadataAttribute,
+            ObjectAttributeContentInfo objectAttributeContentInfo, boolean lockUnchanged) throws AttributeException {
         UUID connectorUuid = objectAttributeContentInfo.connectorUuid();
         List<AttributeContent> contentItems = metadataAttribute.getContent();
-        AttributeDefinition attributeDefinition = updateMetadataAttributeDefinition(metadataAttribute, connectorUuid);
+        AttributeDefinition attributeDefinition = updateMetadataAttributeDefinition(metadataAttribute, connectorUuid,
+                lockUnchanged);
 
         if (objectAttributeContentInfo.connectorUuid() == null) {
             throw new AttributeException("Cannot update metadata content without specifying connector UUID.");

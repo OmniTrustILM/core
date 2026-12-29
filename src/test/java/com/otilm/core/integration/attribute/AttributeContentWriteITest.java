@@ -5,10 +5,14 @@ import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.AttributeType;
+import com.otilm.api.model.common.attribute.common.DataAttribute;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.content.data.ProtectionLevel;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
+import com.otilm.api.model.common.attribute.common.properties.DataAttributeProperties;
 import com.otilm.api.model.common.attribute.common.properties.MetadataAttributeProperties;
+import com.otilm.api.model.common.attribute.v2.DataAttributeV2;
+import com.otilm.api.model.common.attribute.v2.MetadataAttributeV2;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
@@ -239,15 +243,18 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         // given
         UUID firstUuid = UUID.fromString("00000000-0000-4000-8000-000000000001");
         UUID secondUuid = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        String changedFirstLabel = "first, relabelled";
+        String changedSecondLabel = "second, relabelled";
+        String lastSecondLabel = "second, relabelled again";
         registerDataAttributes(null, buildDataAttribute(firstUuid, "first"), buildDataAttribute(secondUuid, "second"));
         var info = ObjectAttributeContentInfo.builder(Resource.CERTIFICATE, createCertificate()).build();
 
         // when
         Future<Void> otherBatch = lockContention
                 .callBlockedBy(() -> registerDataAttributes(null, buildDataAttribute(firstUuid, "first"),
-                        buildDataAttribute(secondUuid, "second, relabelled")), () -> {
-                            registerDataAttributes(null, buildDataAttribute(firstUuid, "first, relabelled"),
-                                    buildDataAttribute(secondUuid, "second, relabelled again"));
+                        buildDataAttribute(secondUuid, changedSecondLabel)), () -> {
+                            registerDataAttributes(null, buildDataAttribute(firstUuid, changedFirstLabel),
+                                    buildDataAttribute(secondUuid, lastSecondLabel));
                             return null;
                         }, () -> writeDataValue(info, buildDataAttribute(firstUuid, "first"), "written"));
         otherBatch.get(30, TimeUnit.SECONDS);
@@ -256,7 +263,7 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         assertThat(readDataValues(info)).containsExactly("written");
         assertThat(attributeDefinitionRepository.findAll())
                 .extracting(AttributeDefinition::getLabel)
-                .containsExactlyInAnyOrder("first, relabelled", "second, relabelled again");
+                .containsExactlyInAnyOrder(changedFirstLabel, lastSecondLabel);
     }
 
     @Test
@@ -361,7 +368,7 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     }
 
     @Test
-    void registersOnlyTheDefinitionsBeforeTheRefusedOne_whenItsContentTypeChanged() throws Exception {
+    void registersOnlyTheDefinitionsBeforeTheRefusedOne_whenItsContentTypeChanged() {
         // given
         UUID beforeUuid = UUID.fromString("00000000-0000-4000-8000-000000000001");
         UUID refusedUuid = UUID.fromString("00000000-0000-4000-8000-000000000002");
@@ -380,6 +387,106 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         assertThat(attributeDefinitionRepository.findAll())
                 .extracting(AttributeDefinition::getAttributeUuid)
                 .containsExactlyInAnyOrder(beforeUuid, refusedUuid);
+    }
+
+    @Test
+    void registersNoLaterDefinition_whenARepeatedDeclarationIsOlderThanTheOneBeforeIt() {
+        // given
+        UUID repeatedUuid = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID laterUuid = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        DataAttributeV2 older = buildOlderDataAttribute(repeatedUuid, "repeated");
+        registerDataAttributes(null, older);
+
+        // when
+        ThrowingCallable registration = () -> attributeEngine
+                .updateDataAttributeDefinitions(null, null,
+                        List
+                                .of(buildDataAttribute(repeatedUuid, "repeated"), older,
+                                        buildDataAttribute(laterUuid, "later")));
+
+        // then
+        assertThatThrownBy(registration).isInstanceOf(AttributeException.class);
+        assertThat(attributeDefinitionRepository.findAll())
+                .singleElement()
+                .returns(repeatedUuid, AttributeDefinition::getAttributeUuid)
+                .returns(3, AttributeDefinition::getVersion);
+    }
+
+    @Test
+    void writesMetadataDeclaredTwice_whenAnOpenTransactionChangesItsDefinitionAfterWritingContent() throws Exception {
+        // given
+        String changedLabel = "renamed";
+        UUID connectorUuid = createConnector();
+        writeOwnMetadata(connectorUuid, createCertificate(), "stored");
+        var target = targetNewCertificate(connectorUuid);
+        UUID otherCertificateUuid = createCertificate();
+
+        // when
+        Future<Void> write = lockContention
+                .callBlockedBy(() -> writeOwnMetadata(connectorUuid, otherCertificateUuid, "other"), () -> {
+                    attributeEngine
+                            .updateMetadataAttributes(List
+                                    .of(buildOwnMetadata("zone", "first"), buildOwnMetadata(changedLabel, "second")),
+                                    target);
+                    return null;
+                }, () -> writeMetadata(connectorUuid, otherCertificateUuid, buildOwnMetadata(changedLabel, "changed")));
+        write.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(attributeDefinitionRepository.findAll())
+                .singleElement()
+                .returns(changedLabel, AttributeDefinition::getLabel);
+        assertThat(readStoredJson())
+                .anyMatch(json -> json.contains("second"))
+                .anyMatch(json -> json.contains("changed"));
+    }
+
+    @Test
+    void writesGlobalMetadataReportedUnderAnotherUuid_whenAnOpenTransactionRemovesTheConnector() throws Exception {
+        // given
+        UUID removedConnector = createConnector();
+        UUID owner = createConnector();
+        String storedUuidBeforeOwn = "00000000-0000-4000-8000-000000000003";
+        String reportedUuidAfterOwn = "00000000-0000-4000-8000-000000000005";
+        writeMetadata(owner, createCertificate(), buildGlobalZone(storedUuidBeforeOwn, "zone", "owner's"));
+        var target = targetNewCertificate(removedConnector);
+        writeOwnMetadata(removedConnector, target.objectUuid(), "stored");
+
+        // when
+        Future<Void> write = lockContention
+                .callBlockedBy(() -> writeMetadata(owner, createCertificate(),
+                        buildGlobalZone(storedUuidBeforeOwn, "relabelled", "owner's")), () -> {
+                            attributeEngine
+                                    .updateMetadataAttributes(
+                                            List
+                                                    .of(buildOwnMetadata("zone", "local"),
+                                                            buildGlobalZone(reportedUuidAfterOwn, "zone", "global")),
+                                            target);
+                            return null;
+                        }, () -> attributeEngine.deleteConnectorAttributeDefinitionsContent(removedConnector));
+        write.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(attributeDefinitionRepository.findAll())
+                .extracting(AttributeDefinition::getConnectorUuid)
+                .containsExactlyInAnyOrder(owner, null, removedConnector);
+        assertThat(readStoredJson()).anyMatch(json -> json.contains("local")).anyMatch(json -> json.contains("global"));
+    }
+
+    @Test
+    void keepsTheNewestMetadataVersion_whenOneBatchDeclaresItInTwoVersions() throws Exception {
+        // given
+        var target = targetNewCertificate(createConnector());
+        MetadataAttributeV2 older = buildOlderOwnMetadata("zone");
+        MetadataAttributeV3 newer = buildOwnMetadata("zone", "newer");
+        newer.setContent(null);
+        attributeEngine.updateMetadataAttributes(List.of(older), target);
+
+        // when
+        attributeEngine.updateMetadataAttributes(List.of(newer, older), target);
+
+        // then
+        assertThat(attributeDefinitionRepository.findAll()).singleElement().returns(3, AttributeDefinition::getVersion);
     }
 
     @Test
@@ -416,7 +523,18 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         return aDataAttribute().withUuid(uuid).withName("data-" + uuid).withLabel(label).build();
     }
 
-    private void registerDataAttributes(UUID connectorUuid, DataAttributeV3... attributes) {
+    private static DataAttributeV2 buildOlderDataAttribute(UUID uuid, String label) {
+        DataAttributeV2 attribute = new DataAttributeV2();
+        attribute.setUuid(uuid.toString());
+        attribute.setName("data-" + uuid);
+        attribute.setContentType(AttributeContentType.STRING);
+        DataAttributeProperties properties = new DataAttributeProperties();
+        properties.setLabel(label);
+        attribute.setProperties(properties);
+        return attribute;
+    }
+
+    private void registerDataAttributes(UUID connectorUuid, DataAttribute... attributes) {
         try {
             attributeEngine.updateDataAttributeDefinitions(connectorUuid, null, List.of(attributes));
         } catch (AttributeException e) {
@@ -448,8 +566,13 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
 
     /** Writes metadata only this connector declares. Its definition is locked after the global one, by name. */
     private void writeOwnMetadata(UUID connectorUuid, UUID certificateUuid, String value) {
-        writeMetadata(connectorUuid, certificateUuid,
-                buildMetadata("00000000-0000-4000-8000-000000000004", "zone", value));
+        writeMetadata(connectorUuid, certificateUuid, buildOwnMetadata("zone", value));
+    }
+
+    private static MetadataAttributeV3 buildOwnMetadata(String label, String value) {
+        MetadataAttributeV3 metadata = buildMetadata("00000000-0000-4000-8000-000000000004", "zone", value);
+        metadata.getProperties().setLabel(label);
+        return metadata;
     }
 
     private void writeMetadata(UUID connectorUuid, UUID certificateUuid, MetadataAttributeV3 metadata) {
@@ -475,6 +598,25 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         properties.setLabel(name);
         properties.setOverwrite(true);
         metadata.setProperties(properties);
+        return metadata;
+    }
+
+    /** Builds global metadata named like the connector's own, so only their UUIDs order the two. */
+    private static MetadataAttributeV3 buildGlobalZone(String uuid, String label, String value) {
+        MetadataAttributeV3 metadata = buildMetadata(uuid, "zone", value);
+        metadata.getProperties().setLabel(label);
+        metadata.getProperties().setGlobal(true);
+        return metadata;
+    }
+
+    private static MetadataAttributeV2 buildOlderOwnMetadata(String label) {
+        MetadataAttributeV3 newer = buildOwnMetadata(label, "unused");
+        MetadataAttributeV2 metadata = new MetadataAttributeV2();
+        metadata.setUuid(newer.getUuid());
+        metadata.setName(newer.getName());
+        metadata.setType(newer.getType());
+        metadata.setContentType(newer.getContentType());
+        metadata.setProperties(newer.getProperties());
         return metadata;
     }
 
