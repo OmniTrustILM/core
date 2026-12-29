@@ -114,14 +114,14 @@ class CertificateAsn1HttpITest extends BaseSpringBootTest {
         assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
         ArgumentCaptor<AuditLogMessage> message = ArgumentCaptor.forClass(AuditLogMessage.class);
         verify(auditLogsProducer).produceMessage(message.capture());
-        LogRecord record = message.getValue().getLogRecord();
-        assertThat(record.operation()).isEqualTo(Operation.GET_CONTENT);
-        assertThat(record.resource().type()).isEqualTo(Resource.CERTIFICATE);
-        assertThat(record.resource().objects())
+        LogRecord logRecord = message.getValue().getLogRecord();
+        assertThat(logRecord.operation()).isEqualTo(Operation.GET_CONTENT);
+        assertThat(logRecord.resource().type()).isEqualTo(Resource.CERTIFICATE);
+        assertThat(logRecord.resource().objects())
                 .extracting(ResourceObjectIdentity::uuid)
                 .containsExactly(certificate.getUuid());
-        assertThat(record.operationData()).isNull();
-        assertThat(record.additionalData()).isEqualTo(Map.of("uuid", certificate.getUuid().toString()));
+        assertThat(logRecord.operationData()).isNull();
+        assertThat(logRecord.additionalData()).isEqualTo(Map.of("uuid", certificate.getUuid().toString()));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
