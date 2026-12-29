@@ -31,6 +31,11 @@ public class UnsupportedCertificateTypeException extends ValidationException {
         return new UnsupportedCertificateTypeException("Certificates of type " + typeCode + " cannot be stored");
     }
 
+    public static UnsupportedCertificateTypeException noAsn1View(String typeCode) {
+        return new UnsupportedCertificateTypeException(
+                "The ASN.1 structure is not available for certificates of type " + typeCode);
+    }
+
     public static UnsupportedCertificateTypeException notIssuedByAuthority(String typeCode, String raProfileName) {
         return new UnsupportedCertificateTypeException("The authority of the RA profile " + raProfileName
                 + " does not issue certificates of type " + typeCode);

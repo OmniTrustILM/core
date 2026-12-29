@@ -9,6 +9,7 @@ import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
+import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
@@ -143,6 +144,20 @@ class CvcCertificateTypeHandlerTest {
 
         // then
         assertThat(certificate).isInstanceOf(CvcCertificateEntity.class);
+    }
+
+    @Test
+    void offersNoAsn1View() {
+        // given
+        byte[] certificate = read(TERMINAL);
+
+        // when
+        ThrowingCallable read = () -> handler.asn1Structure(certificate);
+
+        // then
+        assertThatThrownBy(read)
+                .isInstanceOf(UnsupportedCertificateTypeException.class)
+                .hasMessageEndingWith("of type " + CertificateType.CVC.getCode());
     }
 
     @Test
