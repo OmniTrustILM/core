@@ -1,0 +1,25 @@
+name: Sonar
+run-name: "Sonar: ${{ github.event.workflow_run.head_branch }}, ${{ github.event.workflow_run.display_title }}"
+
+on:
+  workflow_run:
+    workflows: ["Build PR", "Build"] # each workflow that hands over files
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  sonar:
+    uses: OmniTrustILM/.github/.github/workflows/sonar.yml@main
+    with:
+      java-version: "21"
+      # Build PR fails on purpose while the pull request waits for an unmerged interfaces pull request.
+      after-job: Package
+    permissions:
+      actions: read # download the handed-over files
+      contents: read
+      pull-requests: read # find the pull request
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_GH_APP_ID: ${{ secrets.SONAR_GH_APP_ID }}
+      SONAR_GH_APP_PRIVATE_KEY: ${{ secrets.SONAR_GH_APP_PRIVATE_KEY }}

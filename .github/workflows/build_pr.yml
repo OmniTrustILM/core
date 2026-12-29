@@ -258,14 +258,6 @@ jobs:
             exit 1
           fi
           printf 'mvnarg=-Dinterfaces.version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          printf -- '-Dinterfaces.version=%s\n' "$version" > "$RUNNER_TEMP/mvnarg.txt"
-
-      - name: Upload the compiled Interfaces version for Sonar
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: interfaces-mvnarg
-          path: ${{ runner.temp }}/mvnarg.txt
-          if-no-files-found: error
 
       - name: Package compiled output
         run: tar -czf compiled.tar.gz target/classes target/test-classes
@@ -373,33 +365,17 @@ jobs:
         run: >-
           mvn -B -U -ntp -Pmerge-coverage
           jar:jar@default-jar spring-boot:repackage@repackage
-          jacoco:merge@merge-results jacoco:report@report "$MVNARG"
+          jacoco:merge@merge-results jacoco:report@report
+          dependency:copy-dependencies -DincludeScope=test "$MVNARG"
 
-      # Write PR number to file
-      - name: Write PR number to file
-        run: echo "${{ github.event.pull_request.number }}" > pr-number.txt
-
-      # Upload PR number artifact
-      - name: Upload PR number artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Hand over the analysis inputs
+        uses: OmniTrustILM/.github/.github/actions/sonar-inputs@main
         with:
-          name: pr-number
-          path: pr-number.txt
-
-      # Upload compiled classes
-      - name: Upload Compiled Classes
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: compiled-classes
-          path: target/classes
-
-      # Upload Jacoco XML report(s)
-      - name: Upload Coverage Reports
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-reports
-          path: target/site/jacoco/jacoco.xml
-          if-no-files-found: error
+          paths: |
+            target/classes
+            target/test-classes
+            target/dependency/*.jar
+            target/site/jacoco/jacoco.xml
 
   generated:
     name: Generated artifacts
