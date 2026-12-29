@@ -193,6 +193,7 @@ import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -4675,6 +4676,7 @@ public class ClientOperationServiceImpl implements ClientOperationExternalServic
      */
     private CertificateDetail readDetailInNewTransaction(UUID certificateUuid) throws NotFoundException {
         TransactionTemplate readOnlyTransaction = new TransactionTemplate(transactionManager);
+        readOnlyTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         readOnlyTransaction.setReadOnly(true);
         CertificateDetail detail = readOnlyTransaction
                 .execute(status -> certificateRepository.findByUuid(certificateUuid).map(Certificate::mapToDto))
