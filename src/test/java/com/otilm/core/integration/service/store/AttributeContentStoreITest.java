@@ -72,7 +72,7 @@ class AttributeContentStoreITest extends BaseSpringBootTest {
 
     @ParameterizedTest
     @MethodSource("otherFormats")
-    void refusesTheSetAndKeepsStoredContent_whenTheDefinitionHasAnotherFormat(StorageFormat expected) {
+    void refusesTheSet_whenTheDefinitionHasAnotherFormat(StorageFormat expected) {
         // given
         persist(prepareContent(definitionUuid, STORED_FORMAT, "stored"));
 
