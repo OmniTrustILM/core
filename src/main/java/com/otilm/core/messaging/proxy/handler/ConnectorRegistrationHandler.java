@@ -37,6 +37,8 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
 
     private static final String MESSAGE_TYPE = "connector.register";
 
+    private static final String REGISTRATION_FAILED = "Failed to register connector: name={} error={}";
+
     private static final TypeReference<List<RequestAttribute>> REQUEST_ATTRIBUTES = new TypeReference<>() {
     };
 
@@ -72,7 +74,7 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
         try {
             dto = toConnectorRequestDto(regReq);
         } catch (ValidationException | IllegalArgumentException e) {
-            log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage());
+            log.error(REGISTRATION_FAILED, regReq.getName(), e.getMessage());
             return;
         }
 
@@ -80,10 +82,10 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
             var result = connectorRegistrationService.registerConnector(dto);
             log.info("Connector registered successfully: name={} uuid={}", regReq.getName(), result.getUuid());
         } catch (AlreadyExistException | NotFoundException e) {
-            log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage());
+            log.error(REGISTRATION_FAILED, regReq.getName(), e.getMessage());
         } catch (Exception e) {
             if (dto.getAuthAttributes().isEmpty() && dto.getCustomAttributes().isEmpty()) {
-                log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage(), e);
+                log.error(REGISTRATION_FAILED, regReq.getName(), e.getMessage(), e);
             } else {
                 // the messages are left out because validation, JSON and database errors can quote attribute values
                 log
@@ -110,6 +112,7 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
                 .stream()
                 .filter(ValidationErrorWithProblemCause.class::isInstance)
                 .map(error -> ((ValidationErrorWithProblemCause) error).cause().getName())
+                .filter(Objects::nonNull)
                 .toList();
     }
 

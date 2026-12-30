@@ -13,6 +13,7 @@ import com.otilm.api.model.common.UuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.content.data.FileAttributeContentData;
+import com.otilm.api.model.common.error.ProblemCauseDto;
 import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.ConnectorRegistrationExternalService;
@@ -260,6 +261,24 @@ class ConnectorRegistrationHandlerTest {
         }
     }
 
+    @Test
+    void leavesOutRefusedAttribute_whenItsNameIsNotKnown() throws Exception {
+        // given
+        var unnamedProblem = new ProblemCauseDto(null, "The attribute is refused");
+        ProxyMessage message = parseMessageWith("customAttributes",
+                createStringAttribute("description", "v3", SENT_VALUE));
+        when(connectorRegistrationService.registerConnector(any()))
+                .thenThrow(new ValidationException(new ValidationErrorWithProblemCause(unnamedProblem)));
+
+        try (SecretLeakProbe probe = SecretLeakProbe.capture()) {
+            // when
+            handler.handleResponse(message);
+
+            // then
+            assertThat(probe.logged()).anySatisfy(line -> assertThat(line).contains("refusedAttributes=[]"));
+        }
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static Stream<Arguments> failuresQuotingTheValue() {
@@ -305,6 +324,7 @@ class ConnectorRegistrationHandlerTest {
                      "proxyCode": "proxy-001", "%s": [%s]}}""".formatted(listName, attribute));
     }
 
+    @SuppressWarnings("removal")
     private static ProxyMessage parse(String json) throws JsonProcessingException {
         return ObjectMapperFactory.jmsMessage(new Jackson2ObjectMapperBuilder()).readValue(json, ProxyMessage.class);
     }
