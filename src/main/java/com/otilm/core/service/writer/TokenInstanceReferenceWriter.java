@@ -6,6 +6,7 @@ import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.TokenInstanceReference;
@@ -18,10 +19,9 @@ import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-@Service
+@Writer
 public class TokenInstanceReferenceWriter {
 
     private static final Logger logger = LoggerFactory.getLogger(TokenInstanceReferenceWriter.class);
@@ -42,13 +42,11 @@ public class TokenInstanceReferenceWriter {
         this.keyOperationCache = keyOperationCache;
     }
 
-    @Transactional
     public TokenInstanceReference save(TokenInstanceBasicModel model) {
         logger.debug("Creating token instance reference: {}", model == null ? null : model.toIdentifierString());
         return tokenInstanceReferenceRepository.save(toEntity(model));
     }
 
-    @Transactional
     public TokenInstanceReference update(TokenInstanceBasicModel model) throws NotFoundException {
         Objects.requireNonNull(model, "Token instance model is required.");
         logger.atDebug().addArgument(model::toIdentifierString).log("Updating token instance reference: {}");
@@ -59,7 +57,6 @@ public class TokenInstanceReferenceWriter {
         return tokenInstanceReference;
     }
 
-    @Transactional
     public void updateStatus(UUID uuid, TokenInstanceStatus status) {
         logger.debug("Updating token instance status: {} -> {}", uuid, status);
         TokenInstanceReference tokenInstanceReference = tokenInstanceReferenceRepository
@@ -73,8 +70,8 @@ public class TokenInstanceReferenceWriter {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void updateAttributes(UUID tokenUuid, UUID connectorUuid, List<RequestAttribute> customAttributes,
-            List<RequestAttribute> dataAttributes, List<MetadataAttribute> metadataAttributes)
+    public void updateAttributes(UUID tokenUuid, UUID connectorUuid, @Sensitive List<RequestAttribute> customAttributes,
+            @Sensitive List<RequestAttribute> dataAttributes, List<MetadataAttribute> metadataAttributes)
             throws NotFoundException, AttributeException {
         logger.debug("Updating token instance attributes: {}", tokenUuid);
         attributeEngine
@@ -90,7 +87,6 @@ public class TokenInstanceReferenceWriter {
         keyOperationCache.forgetAttributesOf(Resource.TOKEN, tokenUuid, connectorUuid);
     }
 
-    @Transactional
     public void delete(TokenInstanceBasicModel model) {
         Objects.requireNonNull(model, "Token instance model is required.");
         logger.atDebug().addArgument(model::toIdentifierString).log("Deleting token instance reference: {}");

@@ -7,8 +7,6 @@ import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer half of the notification listener's orchestrator/writer pair. Writes the suppression rows: records a
@@ -17,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
  * the object is reset or deleted. REQUIRED propagation so it composes: joins an ambient transaction when present,
  * starts a short one otherwise.
  */
-@Service
+@Writer
 public class PendingNotificationWriter {
 
     private final PendingNotificationRepository pendingNotificationRepository;
@@ -31,7 +29,6 @@ public class PendingNotificationWriter {
      * @param eventCreated when the event the recorded notification stems from was created
      * @param eventRead when the notification listener read the notification message from its queue
      */
-    @Transactional
     public void recordSent(UUID notificationProfileUuid, Resource resource, UUID objectUuid, ResourceEvent event,
             int pinnedVersion, OffsetDateTime eventCreated, OffsetDateTime eventRead) {
         // Application clock, not database time: the frequency check compares last_sent_at, for a row without
@@ -41,17 +38,14 @@ public class PendingNotificationWriter {
                         pinnedVersion, OffsetDateTime.now(), eventCreated, eventRead);
     }
 
-    @Transactional
     public void deleteForObjectAndEvent(Resource resource, UUID objectUuid, ResourceEvent event) {
         pendingNotificationRepository.deleteForObjectAndEvent(resource, objectUuid, event);
     }
 
-    @Transactional
     public void deleteForObject(Resource resource, UUID objectUuid) {
         pendingNotificationRepository.deleteForObject(resource, objectUuid);
     }
 
-    @Transactional
     public void deleteForObjects(Resource resource, Collection<UUID> objectUuids) {
         if (!objectUuids.isEmpty()) {
             pendingNotificationRepository.deleteForObjects(resource, objectUuids);

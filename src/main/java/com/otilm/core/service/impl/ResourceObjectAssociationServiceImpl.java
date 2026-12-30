@@ -177,6 +177,19 @@ public class ResourceObjectAssociationServiceImpl implements ResourceObjectAssoc
     }
 
     @Override
+    @Transactional(rollbackFor = NotFoundException.class)
+    public void copyObjectAssociations(Resource resource, UUID sourceObjectUuid, UUID targetObjectUuid)
+            throws NotFoundException {
+        OwnerAssociation owner = ownerAssociationRepository.findByResourceAndObjectUuid(resource, sourceObjectUuid);
+        if (owner != null) {
+            createOwnerAssociation(resource, targetObjectUuid, owner.getOwnerUuid(), owner.getOwnerUsername());
+        }
+        for (UUID groupUuid : getGroupUuids(resource, sourceObjectUuid)) {
+            createGroupAssociation(resource, targetObjectUuid, groupUuid);
+        }
+    }
+
+    @Override
     public void removeOwnerAssociations(UUID ownerUuid) {
         if (ownerUuid != null) {
             Long associationsDeleted = ownerAssociationRepository.deleteByOwnerUuid(ownerUuid);
@@ -225,7 +238,7 @@ public class ResourceObjectAssociationServiceImpl implements ResourceObjectAssoc
     }
 
     private void removeGroups(Resource resource, List<UUID> objectUuids) {
-        Long associationsDeleted = groupAssociationRepository.deleteByResourceAndObjectUuidIn(resource, objectUuids);
+        int associationsDeleted = groupAssociationRepository.deleteByResourceAndObjectUuidIn(resource, objectUuids);
         logger.debug("Removed {} groups from {} with UUIDs {}", associationsDeleted, resource.getLabel(), objectUuids);
     }
 

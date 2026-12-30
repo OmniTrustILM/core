@@ -5,11 +5,9 @@ import com.otilm.core.dao.entity.ComplianceSubject;
 import com.otilm.core.dao.repository.ComplianceSubjectRepository;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /** Writer bean for the results of compliance checks, stored on the subjects they checked. */
-@Service
+@Writer
 public class ComplianceSubjectWriter {
 
     /**
@@ -18,7 +16,6 @@ public class ComplianceSubjectWriter {
      *
      * @param repository the repository of the subject's kind
      */
-    @Transactional
     public <T extends ComplianceSubject> void storeComplianceResult(ComplianceSubjectRepository<T> repository,
             UUID subjectUuid, ComplianceStatus status, ComplianceResultDto result) {
         repository.updateComplianceResult(subjectUuid, status, result);

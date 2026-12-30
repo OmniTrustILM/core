@@ -3,11 +3,11 @@ package com.otilm.core.service.writer.est;
 import com.otilm.core.dao.entity.est.EstRequestClaim;
 import com.otilm.core.dao.repository.est.EstRequestClaimRepository;
 import com.otilm.core.dao.repository.est.EstRequestClaimRepository.ClaimLink;
+import com.otilm.core.service.writer.Writer;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
  * call.
  */
 @Slf4j
-@Service
+@Writer
 public class EstRequestClaimWriter {
 
     static final Duration EXPIRY = Duration.ofMinutes(2);
@@ -34,7 +34,6 @@ public class EstRequestClaimWriter {
     /**
      * Returns the new claim's UUID when this caller won the claim, empty when a live claim already exists.
      */
-    @Transactional
     public Optional<UUID> claim(UUID estProfileUuid, UUID raProfileUuid, EstRequestClaim.Operation operation,
             String requestKey) {
         UUID claimUuid = UUID.randomUUID();
@@ -52,7 +51,6 @@ public class EstRequestClaimWriter {
      *
      * @throws EstRequestClaimLostException when the claim was taken over, so that the store is rolled back
      */
-    @Transactional
     public void link(UUID claimUuid, UUID certificateUuid) {
         if (repository.link(claimUuid, certificateUuid) == 0) {
             log
@@ -77,7 +75,6 @@ public class EstRequestClaimWriter {
      * in place, and a linked one stays to lead identical requests to its certificate until the next attempt replaces
      * it.
      */
-    @Transactional
     public void release(UUID claimUuid) {
         int deleted = repository.release(claimUuid);
         log.debug("EST request claim {} {}", claimUuid, deleted == 1 ? "released" : "kept");

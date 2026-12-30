@@ -3,11 +3,10 @@ package com.otilm.core.service.writer.cbom;
 import com.otilm.core.dao.repository.cbom.CryptoAssetReferenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.model.cbom.ResolvedAssetReference;
+import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Replaces the references one source recorded.
@@ -17,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
  * asset row, then what hangs off it -- and it advances {@code input_revision}, so a verdict taken before the references
  * changed is stale to the sweep even if the ingest's own restamp never lands.
  */
-@Service
+@Writer
 public class CryptoAssetReferenceWriter {
 
     private final CryptoAssetReferenceRepository referenceRepository;
@@ -29,7 +28,6 @@ public class CryptoAssetReferenceWriter {
         this.assetRepository = assetRepository;
     }
 
-    @Transactional
     /** @param seenAt the observation the source was upserted with; an older one leaves the references alone */
     public void replaceReferences(UUID assetUuid, UUID cbomUuid, OffsetDateTime seenAt,
             List<ResolvedAssetReference> references) {

@@ -2,9 +2,8 @@ package com.otilm.core.service.writer.cbom;
 
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.model.cbom.CbomHeaderCounts;
+import com.otilm.core.service.writer.Writer;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Replaces a CBOM row's header counts with the ones the asset ingest recounted from the document.
@@ -14,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
  * nothing on the wire says which kind a count is. The recount is the value that stands once an ingest has read the
  * document.
  */
-@Service
+@Writer
 public class CbomHeaderCountsWriter {
 
     private final CbomRepository cbomRepository;
@@ -24,7 +23,6 @@ public class CbomHeaderCountsWriter {
     }
 
     /** @return 1 if the counts were written, 0 if the row no longer exists */
-    @Transactional
     public int replace(UUID cbomUuid, CbomHeaderCounts counts) {
         return cbomRepository
                 .updateHeaderCounts(cbomUuid, counts.algorithms(), counts.certificates(), counts.protocols(),

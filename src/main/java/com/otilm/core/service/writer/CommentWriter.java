@@ -3,58 +3,50 @@ package com.otilm.core.service.writer;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.auth.Resource;
-import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.Comment;
 import com.otilm.core.dao.repository.CommentRepository;
-import com.otilm.core.service.ResourceInternalService;
+import com.otilm.core.service.store.AdvisoryLocks;
+import com.otilm.core.service.store.ObjectExistenceStore;
+import com.otilm.core.service.store.ObjectLockKeys;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-@Service
+@Writer
 public class CommentWriter {
 
     private final CommentRepository commentRepository;
-    private final ResourceInternalService resourceService;
-    private final ClusterOperationSynchronizer synchronizer;
+    private final AdvisoryLocks advisoryLocks;
+    private final ObjectExistenceStore existenceStore;
 
     @Autowired
-    public CommentWriter(CommentRepository commentRepository, ResourceInternalService resourceService,
-            ClusterOperationSynchronizer synchronizer) {
+    public CommentWriter(CommentRepository commentRepository, AdvisoryLocks advisoryLocks,
+            ObjectExistenceStore existenceStore) {
         this.commentRepository = commentRepository;
-        this.resourceService = resourceService;
-        this.synchronizer = synchronizer;
+        this.advisoryLocks = advisoryLocks;
+        this.existenceStore = existenceStore;
     }
 
     /**
-     * No foreign key can hold on the polymorphic key, so orphan prevention is transactional: the advisory lock
-     * serializes this insert against {@link #deleteAllForObject}, and the host lookup inside the same transaction turns
-     * a host deletion committed meanwhile into a rollback instead of an orphan. The plain lookup alone would not be
-     * enough — it cannot block a concurrent purge whose snapshot predates this insert.
+     * The advisory lock serializes this insert against {@link #deleteAllForObject}. The host is looked up only once the
+     * lock is held, so a host deleted meanwhile is seen as missing and no comment to it is saved.
      */
-    @Transactional
     public Comment create(Comment comment) throws NotFoundException {
-        synchronizer.lock(hostLockKey(comment.getResource(), comment.getObjectUuid()));
-        Comment saved = commentRepository.save(comment);
-        resourceService.getResourceObjectInternal(comment.getResource(), comment.getObjectUuid());
-        return saved;
+        advisoryLocks.lock(ObjectLockKeys.comments(comment.getResource(), comment.getObjectUuid()));
+        existenceStore.requireExisting(comment.getResource(), comment.getObjectUuid());
+        return commentRepository.save(comment);
     }
 
-    @Transactional
     public int resolve(UUID uuid, OffsetDateTime resolvedAt, UUID actorUuid, String actorUsername) {
         return commentRepository.resolve(uuid, resolvedAt, actorUuid, actorUsername);
     }
 
-    @Transactional
     public int unresolve(UUID uuid) {
         return commentRepository.unresolve(uuid);
     }
 
-    @Transactional
     public int delete(UUID uuid) {
         return commentRepository.deleteCommentByUuid(uuid);
     }
@@ -68,7 +60,6 @@ public class CommentWriter {
      *
      * @return the replies removed along with the root, read and locked in the same transaction
      */
-    @Transactional
     public List<Comment> deleteRoot(UUID uuid, UUID soleAuthor) throws NotFoundException {
         commentRepository.findWithLockByUuid(uuid).orElseThrow(() -> new NotFoundException(Comment.class, uuid));
         List<Comment> replies = commentRepository.findRepliesWithLockByParentUuid(uuid);
@@ -83,11 +74,10 @@ public class CommentWriter {
     /**
      * Takes the same advisory lock as {@link #create}, joining the host's own delete transaction: a racing comment
      * insert either commits first — the purge statement's fresh snapshot then sees and removes it — or waits until the
-     * host delete commits and rolls back on its host lookup.
+     * host delete commits and then finds the host missing.
      */
-    @Transactional
     public int deleteAllForObject(Resource resource, UUID objectUuid) {
-        synchronizer.lock(hostLockKey(resource, objectUuid));
+        advisoryLocks.lock(ObjectLockKeys.comments(resource, objectUuid));
         return commentRepository.deleteAllByResourceAndObjectUuid(resource, objectUuid);
     }
 
@@ -96,16 +86,13 @@ public class CommentWriter {
      * statement. The locks are taken in a fixed order, so two bulk deletions of overlapping hosts cannot deadlock on
      * each other.
      */
-    @Transactional
     public int deleteAllForObjects(Resource resource, Collection<UUID> objectUuids) {
         if (objectUuids.isEmpty()) {
             return 0;
         }
-        synchronizer.lockAll(objectUuids.stream().map(objectUuid -> hostLockKey(resource, objectUuid)).toList());
+        advisoryLocks
+                .lockAll(
+                        objectUuids.stream().map(objectUuid -> ObjectLockKeys.comments(resource, objectUuid)).toList());
         return commentRepository.deleteAllByResourceAndObjectUuidIn(resource, objectUuids);
-    }
-
-    private static String hostLockKey(Resource resource, UUID objectUuid) {
-        return "comment-host:" + resource.getCode() + ":" + objectUuid;
     }
 }

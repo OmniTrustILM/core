@@ -2,9 +2,9 @@ package com.otilm.core.service.writer.discovery;
 
 import com.otilm.core.dao.repository.DiscoveryWorkRepository;
 import com.otilm.core.model.discovery.DiscoveryWorkType;
+import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.UUID;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
  * publishes, so the sweep leaves the row alone while the tick runs and claims it if the publish never lands.
  * </p>
  */
-@Component
+@Writer
 public class DiscoveryWorkWriter {
 
     private final DiscoveryWorkRepository workRepository;
@@ -38,7 +38,6 @@ public class DiscoveryWorkWriter {
      * Schedules the run's pending row for {@code workType}, due at {@code nextDueAt}, or re-arms an existing one — a
      * fresh start, counter and lease included.
      */
-    @Transactional
     public void schedule(UUID discoveryUuid, DiscoveryWorkType workType, OffsetDateTime nextDueAt) {
         workRepository.schedule(UUID.randomUUID(), discoveryUuid, workType.name(), nextDueAt);
     }
@@ -47,7 +46,6 @@ public class DiscoveryWorkWriter {
      * Schedules the run's pending row for {@code workType}, or re-arms an existing one, already leased to
      * {@code leaseToken} until {@code leasedUntil} — for a caller that publishes the row's tick itself.
      */
-    @Transactional
     public void scheduleLeased(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken,
             OffsetDateTime leasedUntil) {
         workRepository.scheduleLeased(UUID.randomUUID(), discoveryUuid, workType.name(), leaseToken, leasedUntil);
@@ -57,7 +55,6 @@ public class DiscoveryWorkWriter {
      * Brings the run's {@code workType} work forward to {@code nextDueAt} without refreshing what it has already spent,
      * and frees the row from any tick that holds it.
      */
-    @Transactional
     public void expedite(UUID discoveryUuid, DiscoveryWorkType workType, OffsetDateTime nextDueAt) {
         workRepository.expedite(UUID.randomUUID(), discoveryUuid, workType.name(), nextDueAt);
     }
@@ -69,7 +66,6 @@ public class DiscoveryWorkWriter {
      *
      * @return whether the row was claimed
      */
-    @Transactional
     public boolean claim(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken, int attempt,
             OffsetDateTime dueCutoff, OffsetDateTime now, OffsetDateTime leasedUntil) {
         return workRepository.claim(discoveryUuid, workType, leaseToken, attempt, dueCutoff, now, leasedUntil) > 0;
@@ -80,7 +76,6 @@ public class DiscoveryWorkWriter {
      *
      * @return whether the row still held {@code leaseToken}
      */
-    @Transactional
     public boolean swapLease(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken, UUID tickToken,
             OffsetDateTime leasedUntil) {
         return workRepository.swapLease(discoveryUuid, workType, leaseToken, tickToken, leasedUntil) > 0;
@@ -91,7 +86,6 @@ public class DiscoveryWorkWriter {
      *
      * @return whether the row still held the token
      */
-    @Transactional
     public boolean renewLease(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken,
             OffsetDateTime leasedUntil) {
         return workRepository.renewLease(discoveryUuid, workType, leaseToken, leasedUntil) > 0;
@@ -102,7 +96,6 @@ public class DiscoveryWorkWriter {
      *
      * @return whether the row is now leased to the token
      */
-    @Transactional
     public boolean leaseIfFree(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken,
             OffsetDateTime leasedUntil, OffsetDateTime now) {
         return workRepository.leaseIfFree(discoveryUuid, workType, leaseToken, leasedUntil, now) > 0;
@@ -111,7 +104,6 @@ public class DiscoveryWorkWriter {
     /**
      * Schedules the row's next tick and frees it, if the tick holding {@code leaseToken} still holds it.
      */
-    @Transactional
     public void rescheduleLeased(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken, int attempt,
             OffsetDateTime nextDueAt) {
         workRepository.rescheduleLeased(discoveryUuid, workType, leaseToken, attempt, nextDueAt);
@@ -121,20 +113,17 @@ public class DiscoveryWorkWriter {
      * Schedules the row's next tick at {@code attempt} without charging the budget, and frees it, if the tick holding
      * {@code leaseToken} still holds it; starts the busy clock at {@code now} unless it is already running.
      */
-    @Transactional
     public void deferBusyLeased(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken, int attempt,
             OffsetDateTime nextDueAt, OffsetDateTime now) {
         workRepository.deferBusyLeased(discoveryUuid, workType, leaseToken, attempt, nextDueAt, now);
     }
 
     /** Whether the row is still leased to {@code leaseToken}. Joins the caller's transaction. */
-    @Transactional
     public boolean isLeasedTo(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken) {
         return workRepository.existsByDiscoveryUuidAndWorkTypeAndLeaseToken(discoveryUuid, workType, leaseToken);
     }
 
     /** Stops the busy clock on the run's {@code workType} row. */
-    @Transactional
     public void clearBusySince(UUID discoveryUuid, DiscoveryWorkType workType) {
         workRepository.clearBusySince(discoveryUuid, workType);
     }
@@ -142,7 +131,6 @@ public class DiscoveryWorkWriter {
     /**
      * Frees the row, due no later than {@code now}, if the tick holding {@code leaseToken} still holds it.
      */
-    @Transactional
     public void releaseLease(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken, OffsetDateTime now) {
         workRepository.releaseLease(discoveryUuid, workType, leaseToken, now);
     }
@@ -152,7 +140,6 @@ public class DiscoveryWorkWriter {
      *
      * @return whether the tick still held the row, and so handed it over
      */
-    @Transactional
     public boolean handOverLease(UUID discoveryUuid, DiscoveryWorkType workType, UUID leaseToken, UUID nextToken,
             OffsetDateTime leasedUntil) {
         return workRepository.handOverLease(discoveryUuid, workType, leaseToken, nextToken, leasedUntil) > 0;
@@ -161,7 +148,6 @@ public class DiscoveryWorkWriter {
     /**
      * Advances an agenda row's {@code attempt}/{@code next_due_at}.
      */
-    @Transactional
     public void reschedule(UUID discoveryUuid, DiscoveryWorkType workType, int attempt, OffsetDateTime nextDueAt) {
         workRepository.reschedule(discoveryUuid, workType, attempt, nextDueAt);
     }
@@ -178,7 +164,6 @@ public class DiscoveryWorkWriter {
     /**
      * Drops every agenda row of a run — the terminal-transition cleanup.
      */
-    @Transactional
     public void deleteForRun(UUID discoveryUuid) {
         workRepository.deleteByDiscoveryUuid(discoveryUuid);
     }
@@ -192,7 +177,6 @@ public class DiscoveryWorkWriter {
      * the agenda with it: deleting the {@code PROCESS} row there would strand the run's import and leave the reaper
      * reading a live run as work-lost.
      */
-    @Transactional
     public void deleteForRun(UUID discoveryUuid, DiscoveryWorkType workType) {
         workRepository.deleteByDiscoveryUuidAndWorkType(discoveryUuid, workType);
     }

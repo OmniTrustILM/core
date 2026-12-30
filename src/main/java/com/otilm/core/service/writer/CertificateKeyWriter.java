@@ -15,10 +15,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Base64;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-@Service
+@Writer
 public class CertificateKeyWriter {
 
     private final CryptographicKeyRepository keyRepository;
@@ -42,7 +40,6 @@ public class CertificateKeyWriter {
      * @return UUID of the parent containing the public-key item
      * @throws IllegalStateException if a conflicting fingerprint no longer identifies an existing item
      */
-    @Transactional
     public UUID uploadCertificatePublicKey(String name, PublicKey publicKey, int keyLength, String fingerprint) {
         CryptographicKey parent = new CryptographicKey();
         parent.setName(name);

@@ -26,15 +26,11 @@ import javax.crypto.NoSuchPaddingException;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
 public class SecretsUtil {
-
-    private static final Logger logger = LoggerFactory.getLogger(SecretsUtil.class);
 
     private static String encryptionKey;
 
@@ -202,10 +198,6 @@ public class SecretsUtil {
         encoded.append(Base64.getEncoder().encodeToString(salt));
         encoded.append("|");
         encoded.append(count);
-
-        if (logger.isTraceEnabled()) {
-            logger.trace("Encoded data: " + encoded);
-        }
 
         return encoded.toString();
     }

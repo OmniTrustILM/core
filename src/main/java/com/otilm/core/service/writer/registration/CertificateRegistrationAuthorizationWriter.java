@@ -3,15 +3,14 @@ package com.otilm.core.service.writer.registration;
 import com.otilm.core.dao.entity.CertificateRegistrationAuthorization;
 import com.otilm.core.dao.entity.RegistrationState;
 import com.otilm.core.dao.repository.CertificateRegistrationAuthorizationRepository;
+import com.otilm.core.service.writer.Writer;
 import java.util.UUID;
-import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Short transactional writes against {@code certificate_registration_authorization} (repositories carry no
  * {@code @Transactional}). Methods are {@code REQUIRED} so they join an ambient transaction or open their own.
  */
-@Component
+@Writer
 public class CertificateRegistrationAuthorizationWriter {
 
     private final CertificateRegistrationAuthorizationRepository authorizationRepository;
@@ -22,7 +21,6 @@ public class CertificateRegistrationAuthorizationWriter {
     }
 
     /** Removes the authorization for a certificate (idempotent) — used when a registration never became effective. */
-    @Transactional
     public void deleteByCertificateUuid(UUID certificateUuid) {
         authorizationRepository.deleteByCertificateUuid(certificateUuid);
     }
@@ -31,7 +29,6 @@ public class CertificateRegistrationAuthorizationWriter {
      * Retires the authorization (state → CLOSED) when its certificate reaches a terminal FAILED/REJECTED verdict, so a
      * dead placeholder no longer carries an ACTIVE registration. Idempotent (no-op when no row exists).
      */
-    @Transactional
     public void close(UUID certificateUuid) {
         authorizationRepository.updateStateByCertificateUuid(certificateUuid, RegistrationState.CLOSED);
     }
@@ -42,7 +39,6 @@ public class CertificateRegistrationAuthorizationWriter {
      * deadline — a passed window must never flip a still-live authorization to EXPIRED. State is left unchanged.
      * Idempotent (no-op when no row exists).
      */
-    @Transactional
     public void clearIssuanceWindow(UUID certificateUuid) {
         authorizationRepository.clearIssuanceWindowByCertificateUuid(certificateUuid);
     }
@@ -63,7 +59,6 @@ public class CertificateRegistrationAuthorizationWriter {
      * let a copy silently replace an operator-supplied credential.
      * </p>
      */
-    @Transactional
     public void copyToSuccessor(UUID predecessorCertificateUuid, UUID successorCertificateUuid) {
         authorizationRepository
                 .findByCertificateUuid(predecessorCertificateUuid)

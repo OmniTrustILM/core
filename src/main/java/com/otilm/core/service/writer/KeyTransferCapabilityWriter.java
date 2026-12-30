@@ -11,7 +11,6 @@ import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -25,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
  * order, so two of them cannot deadlock each other.
  * </p>
  */
-@Service
+@Writer
 public class KeyTransferCapabilityWriter {
 
     private final TokenProfileRepository tokenProfileRepository;

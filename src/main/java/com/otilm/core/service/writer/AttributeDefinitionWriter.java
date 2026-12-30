@@ -12,10 +12,8 @@ import java.util.UUID;
 import org.hibernate.query.NativeQuery;
 import org.hibernate.type.StandardBasicTypes;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-@Service
+@Writer
 public class AttributeDefinitionWriter {
 
     private static final String INSERT_IF_ABSENT = """
@@ -38,7 +36,6 @@ public class AttributeDefinitionWriter {
     }
 
     /** Returns whether this call set the operation of a definition that had none. */
-    @Transactional
     public boolean claimOperation(UUID definitionUuid, String operation) {
         return attributeDefinitionRepository.claimOperation(definitionUuid, operation) == 1;
     }
@@ -55,7 +52,6 @@ public class AttributeDefinitionWriter {
      *
      * @return whether this call stored the definition
      */
-    @Transactional
     public boolean insertIfAbsent(AttributeDefinition definition) {
         LocalDateTime now = LocalDateTime.now(ZoneId.systemDefault());
         NativeQuery<?> insert = entityManager.createNativeQuery(INSERT_IF_ABSENT).unwrap(NativeQuery.class);

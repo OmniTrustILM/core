@@ -7,42 +7,35 @@ import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.data.domain.AuditorAware;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer bean for RA Profile changes.
  */
-@Service
+@Writer
 public class RaProfileWriter {
 
     private final RaProfileRepository raProfileRepository;
-    private final AuditorAware<String> auditorAware;
     private final AttributeEngine attributeEngine;
     private final ObjectMapper objectMapper;
 
-    public RaProfileWriter(RaProfileRepository raProfileRepository, AuditorAware<String> auditorAware,
-            AttributeEngine attributeEngine, ObjectMapper objectMapper) {
+    public RaProfileWriter(RaProfileRepository raProfileRepository, AttributeEngine attributeEngine,
+            ObjectMapper objectMapper) {
         this.raProfileRepository = raProfileRepository;
-        this.auditorAware = auditorAware;
         this.attributeEngine = attributeEngine;
         this.objectMapper = objectMapper;
     }
 
     /**
-     * Deactivates ACME on the RA Profiles that still use the ACME Profile, recording the caller as their author.
+     * Deactivates ACME on the RA Profiles that still use the ACME Profile, recording the given author on them.
      */
-    @Transactional
-    public void removeAcmeProfile(UUID acmeProfileUuid) {
-        raProfileRepository.removeAcmeProfile(acmeProfileUuid, auditorAware.getCurrentAuditor().orElse(null));
+    public void removeAcmeProfile(UUID acmeProfileUuid, String author) {
+        raProfileRepository.removeAcmeProfile(acmeProfileUuid, author);
     }
 
     /**
      * Links the RA Profile to the certificate, or clears the link for null, unless the RA Profile changed since its CA
      * chain was fetched.
      */
-    @Transactional
     public void linkAuthorityCertificate(ObjectAttributeContentInfo raProfileAttributes, UUID fetchedFromAuthorityUuid,
             List<RequestAttribute> fetchedWith, UUID authorityCertificateUuid) {
         raProfileRepository.findWithLockByUuid(raProfileAttributes.objectUuid()).ifPresent(raProfile -> {
