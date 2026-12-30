@@ -115,7 +115,7 @@ public class KeyDiscoveredHandler {
         // and a refusal further down the page must not take it back out.
         transactionHandler
                 .runInNewTransaction(() -> keyWriter
-                        .importKey(item, publicKey, fingerprint, run.getName())
+                        .importKey(item, publicKey, fingerprint, run.nameLabel())
                         .ifPresent(keyItemUuid -> recordWhereFound(run, keyItemUuid,
                                 StagedMetadata.unseal(item.getMeta(), item.getProtectedMeta()))));
         return true;

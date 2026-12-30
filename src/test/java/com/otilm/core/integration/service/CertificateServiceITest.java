@@ -4887,6 +4887,49 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
 
         @Test
+        void namesBothKeysByTheSerialNumber_whenAHybridCertificateHasNoCommonName() throws Exception {
+            // given
+            var subjectWithoutCommonName = "O=Example";
+            X509Certificate hybrid = CertificateTestUtil.createHybridCertificate(subjectWithoutCommonName);
+            var serialNumber = hybrid.getSerialNumber().toString(16);
+
+            // when
+            Certificate created = certificateService
+                    .createCertificate(Base64.getEncoder().encodeToString(hybrid.getEncoded()), CertificateType.X509);
+
+            // then
+            assertThat(keyNameOf(created.getKeyUuid())).isEqualTo("certKey_" + serialNumber);
+            assertThat(keyNameOf(created.getAltKeyUuid())).isEqualTo("altCertKey_" + serialNumber);
+            assertCreatedFrom(created.getKeyUuid(), "Key Registered from Certificate " + serialNumber);
+            assertCreatedFrom(created.getAltKeyUuid(), "Key Registered from Certificate " + serialNumber);
+        }
+
+        @Test
+        void namesBothKeysByTheRequestFingerprint_whenAHybridRequestHasNoCommonName() throws Exception {
+            // given
+            Certificate registered = certificateRepository
+                    .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
+            var subjectWithoutCommonName = "O=Example";
+            var issueRequest = new ClientCertificateIssueRequestDto();
+            issueRequest.setRequest(hybridRequest(subjectWithoutCommonName));
+            issueRequest.setFormat(CertificateRequestFormat.PKCS10);
+            var requestFingerprint = CertificateUtil
+                    .getThumbprint(Base64.getDecoder().decode(issueRequest.getRequest()));
+
+            // when
+            UUID requestUuid = certificateService.addCertificateRequestToExisting(registered.getUuid(), issueRequest);
+
+            // then
+            X509CertificateRequestEntity stored = (X509CertificateRequestEntity) certificateRequestRepository
+                    .findByUuid(requestUuid)
+                    .orElseThrow();
+            assertThat(keyNameOf(stored.getKeyUuid())).isEqualTo("certKey_" + requestFingerprint);
+            assertThat(keyNameOf(stored.getAltKeyUuid())).isEqualTo("altCertKey_" + requestFingerprint);
+            assertCreatedFrom(stored.getKeyUuid(), "Key Registered from Certificate Request " + requestFingerprint);
+            assertCreatedFrom(stored.getAltKeyUuid(), "Key Registered from Certificate Request " + requestFingerprint);
+        }
+
+        @Test
         void keepsTheHistoryUnchanged_whenAnotherCertificateCarriesTheSameKey() throws Exception {
             // given
             var registeringCommonName = "first";
@@ -4916,6 +4959,10 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .extracting(CryptographicKeyEventHistory::getEvent, CryptographicKeyEventHistory::getStatus,
                             CryptographicKeyEventHistory::getMessage)
                     .containsExactly(tuple(KeyEvent.CREATE, KeyEventStatus.SUCCESS, expectedMessage));
+        }
+
+        private String keyNameOf(UUID keyUuid) {
+            return cryptographicKeyRepository.findByUuid(keyUuid).orElseThrow().getName();
         }
 
         private List<CryptographicKeyEventHistory> historyOf(UUID keyUuid) {

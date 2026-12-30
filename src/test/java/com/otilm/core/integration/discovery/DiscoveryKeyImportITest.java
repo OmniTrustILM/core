@@ -173,6 +173,25 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
     }
 
     @Test
+    void recordsTheCreationNamingTheDiscoveryByItsUuid_whenItsNameIsBlank() {
+        // given
+        var blankName = "  ";
+        Discovery run = processingRun();
+        run.setName(blankName);
+        discoveryRepository.saveAndFlush(run);
+        stageKey(run, "ssh://host-a:22", SPKI_BASE64, "connector-a");
+
+        // when
+        handler.importBatch(run, pendingKeys(run));
+
+        // then
+        UUID keyUuid = itemOf(run, "ssh://host-a:22").getInventoryUuid();
+        assertThat(historyOf(keyUuid))
+                .extracting(CryptographicKeyEventHistory::getMessage)
+                .containsExactly("Key Discovered by Discovery " + run.getUuid());
+    }
+
+    @Test
     void keepsTheHistoryUnchanged_whenAnotherRunFindsTheSameKey() {
         // given
         Discovery first = processingRun();

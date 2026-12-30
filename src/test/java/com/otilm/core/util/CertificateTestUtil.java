@@ -63,6 +63,12 @@ public class CertificateTestUtil {
     public static X509Certificate createHybridCertificate()
             throws NoSuchAlgorithmException, InvalidAlgorithmParameterException, IOException, InvalidKeyException,
             SignatureException, OperatorCreationException, CertificateException {
+        return createHybridCertificate("CN=subject");
+    }
+
+    public static X509Certificate createHybridCertificate(String subjectDn)
+            throws NoSuchAlgorithmException, InvalidAlgorithmParameterException, IOException, InvalidKeyException,
+            SignatureException, OperatorCreationException, CertificateException {
         Provider provider = Security.getProvider(BouncyCastleProvider.PROVIDER_NAME);
         if (provider == null) {
             provider = new BouncyCastleProvider();
@@ -75,7 +81,7 @@ public class CertificateTestUtil {
         Date notBefore = new Date();
         Date notAfter = Date.from(Instant.parse("9999-12-31T23:59:59Z"));
         X509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(new X500Name("CN=issuer"),
-                BigInteger.ONE, notBefore, notAfter, new X500Name("CN=subject"), defaultKeyPair.getPublic());
+                BigInteger.ONE, notBefore, notAfter, new X500Name(subjectDn), defaultKeyPair.getPublic());
 
         KeyPairGenerator altKeyGen = KeyPairGenerator.getInstance("ML-DSA", provider);
         altKeyGen.initialize(MLDSAParameterSpec.ml_dsa_44);
@@ -97,7 +103,7 @@ public class CertificateTestUtil {
         tbsCertificateGenerator.setSerialNumber(new ASN1Integer(BigInteger.ONE));
         tbsCertificateGenerator.setEndDate(new Time(notAfter));
         tbsCertificateGenerator.setStartDate(new Time(notBefore));
-        tbsCertificateGenerator.setSubject(new X500Name("CN=subject"));
+        tbsCertificateGenerator.setSubject(new X500Name(subjectDn));
         tbsCertificateGenerator
                 .setSubjectPublicKeyInfo(SubjectPublicKeyInfo.getInstance(defaultKeyPair.getPublic().getEncoded()));
         tbsCertificateGenerator.setSignature(new AlgorithmIdentifier(PKCSObjectIdentifiers.sha256WithRSAEncryption));

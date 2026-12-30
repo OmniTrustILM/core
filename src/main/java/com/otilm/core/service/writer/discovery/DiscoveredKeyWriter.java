@@ -46,7 +46,7 @@ public class DiscoveredKeyWriter {
      * certificate public-key insert, and stamps the item with that record. The claim comes first so a tick that lost
      * the row to another one, or to the run's ending, touches nothing.
      *
-     * @param discoveryName name of the run that found the key, for the history of a new record
+     * @param discoveryName what the history of a new record names the run that found the key by
      * @return the key item the public key is filed as, or empty when the item was no longer pending
      */
     public Optional<UUID> importKey(DiscoveryItem item, PublicKey publicKey, String fingerprint, String discoveryName) {

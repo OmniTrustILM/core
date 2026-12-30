@@ -41,6 +41,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
+import org.apache.commons.lang3.StringUtils;
 import org.hibernate.annotations.Formula;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.Mutability;
@@ -241,6 +242,11 @@ public class Discovery extends UniquelyIdentifiedAndAudited implements Serializa
     public void setConnectorInterface(ConnectorInterfaceEntity connectorInterface) {
         this.connectorInterface = connectorInterface;
         this.connectorInterfaceUuid = connectorInterface == null ? null : connectorInterface.getUuid();
+    }
+
+    /** What the history of a key the run found names it by: its name, or its UUID when that is blank. */
+    public String nameLabel() {
+        return StringUtils.defaultIfBlank(name, String.valueOf(uuid));
     }
 
     @Override
