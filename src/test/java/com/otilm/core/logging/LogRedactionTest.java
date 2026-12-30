@@ -13,6 +13,8 @@ import com.otilm.api.model.common.attribute.v2.content.SecretAttributeContentV2;
 import com.otilm.api.model.connector.secrets.content.BasicAuthSecretContent;
 import com.otilm.api.model.connector.secrets.content.KeyValueSecretContent;
 import com.otilm.api.model.connector.secrets.content.SecretContent;
+import com.otilm.api.model.core.certificate.Asn1NodeDto;
+import com.otilm.api.model.core.certificate.CertificateAsn1Dto;
 import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.api.model.core.secret.Passphrase;
 import com.otilm.api.model.core.secret.SecretRequestDto;
@@ -55,6 +57,22 @@ class LogRedactionTest {
         String json = LogRedaction.json(Map.of("attributes", List.of(attribute)));
 
         assertThat(json).contains("\"secret\":\"***\"").doesNotContain("attribute-secret");
+    }
+
+    @Test
+    void redactsTheAsn1StructureOfACertificate() {
+        // given
+        CertificateAsn1Dto asn1 = new CertificateAsn1Dto();
+        Asn1NodeDto structure = new Asn1NodeDto();
+        structure.setValue("certificate-value");
+        asn1.setCertificate(structure);
+        asn1.setCertificateRequest(structure);
+
+        // when
+        String json = LogRedaction.json(asn1);
+
+        // then
+        assertThat(json).isEqualTo("{\"certificate\":\"***\",\"certificateRequest\":\"***\"}");
     }
 
     @Test

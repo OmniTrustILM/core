@@ -1,5 +1,6 @@
 com/otilm/core/integration/aop/AuditLogAspectITest.java
 com/otilm/core/integration/api/web/CbomContributedAssetsHttpITest.java
+com/otilm/core/integration/api/web/CertificateAsn1HttpITest.java
 com/otilm/core/integration/api/web/CertificateListingPageSizeHttpITest.java
 com/otilm/core/integration/api/web/CommentControllerAuditITest.java
 com/otilm/core/integration/api/web/CommentSortDirectionBindingITest.java
@@ -17,6 +18,7 @@ com/otilm/core/integration/api/web/RequestLoggingSecretsITest.java
 com/otilm/core/integration/api/web/SecretDeleteReferenceGuardHttpITest.java
 com/otilm/core/integration/api/web/SettingControllerBrandingITest.java
 com/otilm/core/integration/api/web/SettingControllerSigningITest.java
+com/otilm/core/integration/api/web/SettingControllerUtilsITest.java
 com/otilm/core/integration/api/web/SigningProfileFormattingDiscoveryITest.java
 com/otilm/core/integration/api/web/SigningRecordStatisticsControllerITest.java
 com/otilm/core/integration/api/web/TokenKeyListingPageHttpITest.java
