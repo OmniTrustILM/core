@@ -42,6 +42,11 @@ public final class ConnectorBuilder {
         return this;
     }
 
+    public ConnectorBuilder withStatus(ConnectorStatus status) {
+        this.connectorStatus = status;
+        return this;
+    }
+
     public ConnectorBuilder withGeneratedUuid() {
         this.connectorUuid = null;
         return this;

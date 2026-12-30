@@ -26,7 +26,6 @@ import com.otilm.core.logging.LogResource;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.ConnectorExternalService;
-import com.otilm.core.util.converter.ConnectorStatusConverter;
 import com.otilm.core.util.converter.FunctionGroupCodeConverter;
 import com.otilm.core.util.converter.OptionalEnumConverter;
 import java.net.URI;
@@ -46,6 +45,9 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 @RestController("connectorControllerV1")
 public class ConnectorControllerImpl implements ConnectorController {
 
+    private static final String FUNCTION_GROUP_PARAM = "functionGroup";
+    private static final String STATUS_PARAM = "status";
+
     private ConnectorExternalService connectorService;
 
     @Autowired
@@ -56,14 +58,24 @@ public class ConnectorControllerImpl implements ConnectorController {
     @InitBinder
     public void initBinder(final WebDataBinder webdataBinder) {
         webdataBinder.registerCustomEditor(FunctionGroupCode.class, new FunctionGroupCodeConverter());
-        webdataBinder.registerCustomEditor(ConnectorStatusConverter.class, new ConnectorStatusConverter());
-        webdataBinder.registerCustomEditor(Optional.class, new OptionalEnumConverter());
+    }
+
+    // All three list filters have the type Optional.class, so each editor is limited to its filter by parameter name.
+    @InitBinder(FUNCTION_GROUP_PARAM)
+    public void initFunctionGroupFilterBinder(final WebDataBinder webdataBinder) {
+        webdataBinder.registerCustomEditor(Optional.class, new OptionalEnumConverter<>(FunctionGroupCode::findByCode));
+    }
+
+    @InitBinder(STATUS_PARAM)
+    public void initStatusFilterBinder(final WebDataBinder webdataBinder) {
+        webdataBinder.registerCustomEditor(Optional.class, new OptionalEnumConverter<>(ConnectorStatus::findByCode));
     }
 
     @Override
     @AuditLogged(module = Module.CORE, resource = Resource.CONNECTOR, operation = Operation.LIST)
-    public List<ConnectorDto> listConnectors(@RequestParam Optional<FunctionGroupCode> functionGroup,
-            @RequestParam Optional<String> kind, @RequestParam Optional<ConnectorStatus> status)
+    public List<ConnectorDto> listConnectors(
+            @RequestParam(name = FUNCTION_GROUP_PARAM) Optional<FunctionGroupCode> functionGroup,
+            @RequestParam Optional<String> kind, @RequestParam(name = STATUS_PARAM) Optional<ConnectorStatus> status)
             throws NotFoundException {
         return connectorService.listConnectors(SecurityFilter.create(), functionGroup, kind, status);
     }
