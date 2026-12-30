@@ -1,11 +1,24 @@
 package com.otilm.core.messaging.proxy.handler;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.api.clients.mq.model.ConnectorRegistrationRequest;
 import com.otilm.api.clients.mq.model.ProxyMessage;
+import com.otilm.api.exception.AlreadyExistException;
+import com.otilm.api.exception.AttributeException;
+import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.ValidationError;
+import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.connector.ConnectorRequestDto;
 import com.otilm.api.model.core.connector.AuthType;
 import com.otilm.core.service.ConnectorRegistrationExternalService;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -24,10 +37,16 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
 
     private static final String MESSAGE_TYPE = "connector.register";
 
-    private final ConnectorRegistrationExternalService connectorRegistrationService;
+    private static final TypeReference<List<RequestAttribute>> REQUEST_ATTRIBUTES = new TypeReference<>() {
+    };
 
-    public ConnectorRegistrationHandler(ConnectorRegistrationExternalService connectorRegistrationService) {
+    private final ConnectorRegistrationExternalService connectorRegistrationService;
+    private final ObjectMapper objectMapper;
+
+    public ConnectorRegistrationHandler(ConnectorRegistrationExternalService connectorRegistrationService,
+            @Qualifier("jacksonObjectMapper") ObjectMapper objectMapper) {
         this.connectorRegistrationService = connectorRegistrationService;
+        this.objectMapper = objectMapper;
     }
 
     @Override
@@ -53,9 +72,24 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
             ConnectorRequestDto dto = toConnectorRequestDto(regReq);
             var result = connectorRegistrationService.registerConnector(dto);
             log.info("Connector registered successfully: name={} uuid={}", regReq.getName(), result.getUuid());
+        } catch (ValidationException | AttributeException | AlreadyExistException | NotFoundException e) {
+            log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage());
         } catch (Exception e) {
-            log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage(), e);
+            if (regReq.getAuthAttributes() == null && regReq.getCustomAttributes() == null) {
+                log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage(), e);
+            } else {
+                // the messages are left out because a JSON or database error quotes the attribute values it failed on
+                log.error("Failed to register connector: name={} error={}", regReq.getName(), describeTypes(e));
+            }
         }
+    }
+
+    private static String describeTypes(Exception e) {
+        return ExceptionUtils
+                .getThrowableList(e)
+                .stream()
+                .map(cause -> cause.getClass().getSimpleName())
+                .collect(Collectors.joining(" caused by "));
     }
 
     private ConnectorRequestDto toConnectorRequestDto(ConnectorRegistrationRequest regReq) {
@@ -64,6 +98,29 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
         dto.setUrl(regReq.getUrl());
         dto.setAuthType(AuthType.findByCode(regReq.getAuthType()));
         dto.setProxyCode(regReq.getProxyCode());
+        dto.setAuthAttributes(toRequestAttributes("authAttributes", regReq.getAuthAttributes()));
+        dto.setCustomAttributes(toRequestAttributes("customAttributes", regReq.getCustomAttributes()));
         return dto;
+    }
+
+    private List<RequestAttribute> toRequestAttributes(String listName, List<Object> attributes) {
+        if (attributes == null) {
+            return List.of();
+        }
+        List<RequestAttribute> converted;
+        try {
+            converted = objectMapper.convertValue(attributes, REQUEST_ATTRIBUTES);
+        } catch (IllegalArgumentException e) {
+            // the cause is left out because its message quotes the attribute value, which can be a secret
+            throw malformed(listName);
+        }
+        if (converted.stream().anyMatch(Objects::isNull)) {
+            throw malformed(listName);
+        }
+        return converted;
+    }
+
+    private static ValidationException malformed(String listName) {
+        return new ValidationException(ValidationError.create("The registration has malformed {}", listName));
     }
 }

@@ -36,6 +36,7 @@ com/otilm/core/integration/messaging/jms/listeners/CertificateUploadMessagingITe
 com/otilm/core/integration/messaging/jms/listeners/JmsListenerITest.java
 com/otilm/core/integration/messaging/jms/listeners/SchedulerListenerITest.java
 com/otilm/core/integration/messaging/jms/listeners/poll/PendingIssueReaperITest.java
+com/otilm/core/integration/messaging/proxy/ConnectorRegistrationHandlerITest.java
 com/otilm/core/integration/messaging/proxy/ProxyClientITest.java
 com/otilm/core/integration/messaging/proxy/ProxyMessageCorrelatorITest.java
 com/otilm/core/integration/messaging/proxy/ProxyRequestExpiryITest.java
