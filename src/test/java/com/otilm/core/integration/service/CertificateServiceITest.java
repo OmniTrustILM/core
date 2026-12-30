@@ -35,6 +35,8 @@ import com.otilm.api.model.common.error.ProblemDetailExtended;
 import com.otilm.api.model.common.events.data.InternalNotificationEventData;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.Asn1NodeDto;
+import com.otilm.api.model.core.certificate.CertificateAsn1Dto;
 import com.otilm.api.model.core.certificate.CertificateChainResponseDto;
 import com.otilm.api.model.core.certificate.CertificateContentDto;
 import com.otilm.api.model.core.certificate.CertificateDetail;
@@ -106,6 +108,7 @@ import com.otilm.core.dao.entity.Crl;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyEventHistory;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
+import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.EntityInstanceReference;
 import com.otilm.core.dao.entity.FunctionGroup;
 import com.otilm.core.dao.entity.Group;
@@ -183,6 +186,7 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateTestData;
 import com.otilm.core.util.CertificateTestUtil;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.CvcFixtures;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
 import com.otilm.core.util.PkiFixtures;
@@ -2775,6 +2779,175 @@ class CertificateServiceITest extends BaseSpringBootTest {
         }
     }
 
+    // ── Asn1View ─────────────────────────────────────────────────────────────
+    @Nested
+    class Asn1View {
+
+        private static final String UNREADABLE = "The stored content cannot be read as ASN.1.";
+        private static final String NOT_BASE64 = "not Base64!";
+
+        @Test
+        void readsTheAsn1OfCertificateAndRequest() throws Exception {
+            // given
+            storeContent(DOWNLOADABLE_CERT_BASE64);
+            storeRequest(aCertificateRequest().withContent(SAMPLE_PKCS10).build());
+
+            // when
+            CertificateAsn1Dto asn1 = certificateService.getCertificateAsn1(certificate.getSecuredUuid());
+
+            // then
+            assertThat(asn1.getCertificate())
+                    .usingRecursiveComparison()
+                    .isEqualTo(readStructure(DOWNLOADABLE_CERT_BASE64));
+            assertThat(asn1.getCertificateRequest()).usingRecursiveComparison().isEqualTo(readStructure(SAMPLE_PKCS10));
+        }
+
+        @Test
+        void readsOnlyTheRequestAsn1_whenTheCertificateIsNotIssued() throws Exception {
+            // given
+            certificate.setCertificateContent(null);
+            certificate.setCertificateContentId(null);
+            certificate.setState(CertificateState.REQUESTED);
+            storeRequest(aCertificateRequest().withContent(SAMPLE_PKCS10).build());
+
+            // when
+            CertificateAsn1Dto asn1 = certificateService.getCertificateAsn1(certificate.getSecuredUuid());
+
+            // then
+            assertThat(asn1.getCertificate()).isNull();
+            assertThat(asn1.getCertificateRequest()).usingRecursiveComparison().isEqualTo(readStructure(SAMPLE_PKCS10));
+        }
+
+        @Test
+        void readsOnlyTheCertificateAsn1_whenNoRequestIsStored() throws Exception {
+            // given
+            storeContent(DOWNLOADABLE_CERT_BASE64);
+
+            // when
+            CertificateAsn1Dto asn1 = certificateService.getCertificateAsn1(certificate.getSecuredUuid());
+
+            // then
+            assertThat(asn1.getCertificate())
+                    .usingRecursiveComparison()
+                    .isEqualTo(readStructure(DOWNLOADABLE_CERT_BASE64));
+            assertThat(asn1.getCertificateRequest()).isNull();
+        }
+
+        @Test
+        void refusesTheAsn1View_whenTheTypeHasNone() {
+            // given
+            CertificateContent content = certificateContentRepository
+                    .save(aCertificateContent()
+                            .withContent(Base64.getEncoder().encodeToString(CvcFixtures.read("cvca.cvc-der")))
+                            .build());
+            CvcCertificateEntity cvc = new CvcCertificateEntity();
+            cvc.setCertificateContent(content);
+            cvc.setState(CertificateState.ISSUED);
+            cvc.setValidationStatus(CertificateValidationStatus.NOT_CHECKED);
+            SecuredUUID uuid = certificateRepository.save(cvc).getSecuredUuid();
+
+            // when
+            ThrowingCallable read = () -> certificateService.getCertificateAsn1(uuid);
+
+            // then
+            assertThatThrownBy(read)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("of type " + CertificateType.CVC.getCode());
+        }
+
+        @Test
+        void refusesTheAsn1View_whenTheCertificateContentIsNotBase64() {
+            // given
+            storeContent(NOT_BASE64);
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable read = () -> certificateService.getCertificateAsn1(uuid);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(ValidationException.class).hasMessageContaining(UNREADABLE);
+        }
+
+        @Test
+        void refusesTheAsn1View_whenTheRequestContentIsNotBase64() throws Exception {
+            // given
+            storeContent(DOWNLOADABLE_CERT_BASE64);
+            CertificateRequestEntity request = aCertificateRequest().build();
+            request.setFingerprint("request-that-is-not-base64");
+            request.setContent(NOT_BASE64);
+            storeRequest(request);
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable read = () -> certificateService.getCertificateAsn1(uuid);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(ValidationException.class).hasMessageContaining(UNREADABLE);
+        }
+
+        @Test
+        void refusesTheAsn1View_whenTheCertificateIsUnknown() {
+            // given
+            SecuredUUID unknown = SecuredUUID.fromUUID(UUID.randomUUID());
+
+            // when
+            ThrowingCallable read = () -> certificateService.getCertificateAsn1(unknown);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(NotFoundException.class);
+        }
+
+        @Test
+        void deniesTheAsn1View_whenDetailPermissionIsMissing() {
+            // given
+            storeContent(DOWNLOADABLE_CERT_BASE64);
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.DETAIL);
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable read = () -> certificateService.getCertificateAsn1(uuid);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(AccessDeniedException.class);
+        }
+
+        @Test
+        void deniesTheAsn1View_whenTheRaProfileIsNotAccessible() {
+            // given
+            storeContent(DOWNLOADABLE_CERT_BASE64);
+            denyResourceAccess(Resource.RA_PROFILE, ResourceAction.MEMBERS, certificate.getRaProfileUuid());
+            SecuredUUID uuid = certificate.getSecuredUuid();
+
+            // when
+            ThrowingCallable read = () -> certificateService.getCertificateAsn1(uuid);
+
+            // then
+            assertThatThrownBy(read).isInstanceOf(AccessDeniedException.class);
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+
+        private void storeContent(String base64) {
+            certificate
+                    .setCertificateContent(
+                            certificateContentRepository.save(aCertificateContent().withContent(base64).build()));
+            certificateRepository.save(certificate);
+        }
+
+        private void storeRequest(CertificateRequestEntity request) {
+            certificateRequestRepository.save(request);
+            certificate.setCertificateRequest(request);
+            certificate.setCertificateRequestUuid(request.getUuid());
+            certificateRepository.save(certificate);
+        }
+
+        private Asn1NodeDto readStructure(String base64) {
+            return typeHandlerRegistry
+                    .require(CertificateType.X509.getCode())
+                    .asn1Structure(Base64.getDecoder().decode(base64));
+        }
+    }
+
     // ── TrustedCertificateGuards ─────────────────────────────────────────────
     @Nested
     class TrustedCertificateGuards {
@@ -5151,6 +5324,23 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
             // then
             assertThat(download.getContent()).isNotBlank();
+        }
+
+        @Test
+        void readsTheAsn1View_whenTheCallerOwnsTheCertificateWithoutDetailPermission() throws Exception {
+            // given
+            CertificateContent content = certificateContentRepository
+                    .save(aCertificateContent().withContent(DOWNLOADABLE_CERT_BASE64).build());
+            certificate.setCertificateContent(content);
+            certificateRepository.save(certificate);
+            makeCallerOwnerOf(certificate);
+            denyResourceAccess(Resource.CERTIFICATE, ResourceAction.DETAIL);
+
+            // when
+            CertificateAsn1Dto asn1 = certificateService.getCertificateAsn1(certificate.getSecuredUuid());
+
+            // then
+            assertThat(asn1.getCertificate().getChildren()).isNotEmpty();
         }
 
         @Test

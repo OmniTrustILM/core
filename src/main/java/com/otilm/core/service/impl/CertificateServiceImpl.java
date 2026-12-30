@@ -34,6 +34,8 @@ import com.otilm.api.model.common.attribute.v3.content.data.ResourceObjectConten
 import com.otilm.api.model.common.events.data.InternalNotificationEventData;
 import com.otilm.api.model.connector.v3.certificate.X509RequestContent;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.Asn1NodeDto;
+import com.otilm.api.model.core.certificate.CertificateAsn1Dto;
 import com.otilm.api.model.core.certificate.CertificateChainDownloadResponseDto;
 import com.otilm.api.model.core.certificate.CertificateChainResponseDto;
 import com.otilm.api.model.core.certificate.CertificateComplianceResultDto;
@@ -88,6 +90,7 @@ import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.request.IssuanceDefinitionResolver;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
+import com.otilm.core.certificate.type.CertificateTypeHandlerException;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
 import com.otilm.core.certificate.type.ParsedCertificate;
@@ -1625,6 +1628,36 @@ public class CertificateServiceImpl
                 .setContent(getDownloadedContent(certificate.getCertificateType(), List.of(certificate),
                         certificateFormat, encoding, false));
         return certificateDownloadResponseDto;
+    }
+
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
+    public CertificateAsn1Dto getCertificateAsn1(SecuredUUID uuid) throws NotFoundException {
+        Certificate certificate = getCertificateEntityWithAssociations(uuid);
+        CertificateTypeHandler handler = typeHandlerRegistry.require(certificate.getCertificateType().getCode());
+        CertificateContent content = certificate.getCertificateContent();
+        CertificateRequestEntity request = certificate.getCertificateRequest();
+        CertificateAsn1Dto asn1 = new CertificateAsn1Dto();
+        if (content != null) {
+            asn1
+                    .setCertificate(asn1StructureOf(handler,
+                            () -> CertificateUtil.decodeCertificateContent(content.getContent())));
+        }
+        if (request != null) {
+            asn1.setCertificateRequest(asn1StructureOf(handler, request::getContentDecoded));
+        }
+        return asn1;
+    }
+
+    private static Asn1NodeDto asn1StructureOf(CertificateTypeHandler handler, Supplier<byte[]> storedContent) {
+        byte[] der;
+        try {
+            der = storedContent.get();
+        } catch (IllegalArgumentException e) {
+            // the stored text is not Base64
+            throw CertificateTypeHandlerException.unreadableAsn1();
+        }
+        return handler.asn1Structure(der);
     }
 
     private String getDownloadedContent(CertificateType certificateType, List<CertificateDetail> certificates,

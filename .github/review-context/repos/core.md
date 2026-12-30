@@ -6,9 +6,11 @@ Controllers reach services only through `*ExternalService` interfaces, each
 with one implementation, and every implementing method carries exactly one
 authorization annotation; an architecture test enforces the shape. Most name a
 resource and action (`@ExternalAuthorization` and its dynamic and programmatic
-forms). The rest declare that the caller is authenticated another way:
-`@ProtocolEndpoint` for ACME, SCEP and CMP, `@SelfPrincipalEndpoint`,
-`@AnyPrincipalEndpoint` and `@UnauthenticatedEndpoint`. A new or changed
+forms). `@ProtocolEndpoint` delegates authentication to ACME, SCEP or CMP.
+`@SelfPrincipalEndpoint` scopes the operation to the caller and
+`@AnyPrincipalEndpoint` accepts any authenticated principal.
+`@UnauthenticatedEndpoint` means the endpoint expects no Spring Security
+principal. The public branding endpoint is one example. A new or changed
 endpoint with no annotation, with a resource and action that do not match what
 the operation does, or with a marker that skips a permission the operation
 needs, is a Security finding.
