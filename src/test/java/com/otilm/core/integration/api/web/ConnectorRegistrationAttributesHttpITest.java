@@ -241,6 +241,8 @@ class ConnectorRegistrationAttributesHttpITest extends BaseSpringBootTest {
     @ValueSource(strings = {"""
             {"name": "description", "version": "v3", "contentType": "integer",
              "content": [{"contentType": "string", "data": "hello"}]}""", """
+            {"name": "description", "version": "v3", "contentType": "string",
+             "content": [{"contentType": "integer", "data": 5}]}""", """
             {"name": "description", "version": "v3", "content": [null]}"""})
     void refusesCustomAttribute_whenItsTypeIsContradictoryOrMissing(String customAttribute) throws Exception {
         // given
