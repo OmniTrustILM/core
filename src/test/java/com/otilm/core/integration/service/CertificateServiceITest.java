@@ -4871,7 +4871,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
             var requestCommonName = "requested";
             var issueRequest = new ClientCertificateIssueRequestDto();
-            issueRequest.setRequest(hybridRequest("CN=" + requestCommonName));
+            issueRequest.setRequest(createHybridRequest("CN=" + requestCommonName));
             issueRequest.setFormat(CertificateRequestFormat.PKCS10);
 
             // when
@@ -4898,8 +4898,8 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .createCertificate(Base64.getEncoder().encodeToString(hybrid.getEncoded()), CertificateType.X509);
 
             // then
-            assertThat(keyNameOf(created.getKeyUuid())).isEqualTo("certKey_" + serialNumber);
-            assertThat(keyNameOf(created.getAltKeyUuid())).isEqualTo("altCertKey_" + serialNumber);
+            assertThat(readKeyName(created.getKeyUuid())).isEqualTo("certKey_" + serialNumber);
+            assertThat(readKeyName(created.getAltKeyUuid())).isEqualTo("altCertKey_" + serialNumber);
             assertCreatedFrom(created.getKeyUuid(), "Key Registered from Certificate " + serialNumber);
             assertCreatedFrom(created.getAltKeyUuid(), "Key Registered from Certificate " + serialNumber);
         }
@@ -4911,7 +4911,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
                     .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
             var subjectWithoutCommonName = "O=Example";
             var issueRequest = new ClientCertificateIssueRequestDto();
-            issueRequest.setRequest(hybridRequest(subjectWithoutCommonName));
+            issueRequest.setRequest(createHybridRequest(subjectWithoutCommonName));
             issueRequest.setFormat(CertificateRequestFormat.PKCS10);
             var requestFingerprint = CertificateUtil
                     .getThumbprint(Base64.getDecoder().decode(issueRequest.getRequest()));
@@ -4923,8 +4923,8 @@ class CertificateServiceITest extends BaseSpringBootTest {
             X509CertificateRequestEntity stored = (X509CertificateRequestEntity) certificateRequestRepository
                     .findByUuid(requestUuid)
                     .orElseThrow();
-            assertThat(keyNameOf(stored.getKeyUuid())).isEqualTo("certKey_" + requestFingerprint);
-            assertThat(keyNameOf(stored.getAltKeyUuid())).isEqualTo("altCertKey_" + requestFingerprint);
+            assertThat(readKeyName(stored.getKeyUuid())).isEqualTo("certKey_" + requestFingerprint);
+            assertThat(readKeyName(stored.getAltKeyUuid())).isEqualTo("altCertKey_" + requestFingerprint);
             assertCreatedFrom(stored.getKeyUuid(), "Key Registered from Certificate Request " + requestFingerprint);
             assertCreatedFrom(stored.getAltKeyUuid(), "Key Registered from Certificate Request " + requestFingerprint);
         }
@@ -4936,17 +4936,18 @@ class CertificateServiceITest extends BaseSpringBootTest {
             var reusingCommonName = "second";
             KeyPair sharedKey = PkiFixtures.keyPair();
             Certificate first = certificateService
-                    .createCertificate(certificateFor(sharedKey, "CN=" + registeringCommonName), CertificateType.X509);
-            UUID originalEntryUuid = historyOf(first.getKeyUuid()).getFirst().getUuid();
+                    .createCertificate(issueCertificate(sharedKey, "CN=" + registeringCommonName),
+                            CertificateType.X509);
+            UUID originalEntryUuid = readHistory(first.getKeyUuid()).getFirst().getUuid();
 
             // when
             Certificate second = certificateService
-                    .createCertificate(certificateFor(sharedKey, "CN=" + reusingCommonName), CertificateType.X509);
+                    .createCertificate(issueCertificate(sharedKey, "CN=" + reusingCommonName), CertificateType.X509);
 
             // then
             assertThat(second.getUuid()).isNotEqualTo(first.getUuid());
             assertThat(second.getKeyUuid()).isEqualTo(first.getKeyUuid());
-            assertThat(historyOf(second.getKeyUuid()))
+            assertThat(readHistory(second.getKeyUuid()))
                     .extracting(CryptographicKeyEventHistory::getUuid, CryptographicKeyEventHistory::getMessage)
                     .containsExactly(
                             tuple(originalEntryUuid, "Key Registered from Certificate " + registeringCommonName));
@@ -4955,22 +4956,22 @@ class CertificateServiceITest extends BaseSpringBootTest {
         // ── Helpers ───────────────────────────────────────────────────────────────
 
         private void assertCreatedFrom(UUID keyUuid, String expectedMessage) {
-            assertThat(historyOf(keyUuid))
+            assertThat(readHistory(keyUuid))
                     .extracting(CryptographicKeyEventHistory::getEvent, CryptographicKeyEventHistory::getStatus,
                             CryptographicKeyEventHistory::getMessage)
                     .containsExactly(tuple(KeyEvent.CREATE, KeyEventStatus.SUCCESS, expectedMessage));
         }
 
-        private String keyNameOf(UUID keyUuid) {
+        private String readKeyName(UUID keyUuid) {
             return cryptographicKeyRepository.findByUuid(keyUuid).orElseThrow().getName();
         }
 
-        private List<CryptographicKeyEventHistory> historyOf(UUID keyUuid) {
+        private List<CryptographicKeyEventHistory> readHistory(UUID keyUuid) {
             CryptographicKeyItem item = cryptographicKeyItemRepository.findByKeyUuidIn(List.of(keyUuid)).getFirst();
             return keyEventHistoryRepository.findByKeyOrderByCreatedDesc(item);
         }
 
-        private static String certificateFor(KeyPair keyPair, String subjectDn) throws Exception {
+        private static String issueCertificate(KeyPair keyPair, String subjectDn) throws Exception {
             Instant now = Instant.now();
             X509Certificate issued = PkiFixtures
                     .clientCertificateFor(PkiFixtures.rootCa("CN=issuer of a shared key"), keyPair,
@@ -4978,7 +4979,7 @@ class CertificateServiceITest extends BaseSpringBootTest {
             return Base64.getEncoder().encodeToString(issued.getEncoded());
         }
 
-        private static String hybridRequest(String subjectDn) throws Exception {
+        private static String createHybridRequest(String subjectDn) throws Exception {
             var provider = new BouncyCastleProvider();
             KeyPair keyPair = PkiFixtures.keyPair();
             var generator = KeyPairGenerator.getInstance("ML-DSA", provider);

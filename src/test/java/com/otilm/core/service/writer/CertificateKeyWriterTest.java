@@ -96,7 +96,7 @@ class CertificateKeyWriterTest {
         writer.uploadCertificatePublicKey("key", publicKey, 2048, "fingerprint", source);
 
         // then
-        CryptographicKeyEventHistory entry = recordedEntry();
+        CryptographicKeyEventHistory entry = captureRecordedEntry();
         assertThat(entry.getKeyUuid()).isEqualTo(insertedItem().getUuid());
         assertThat(entry.getEvent()).isEqualTo(KeyEvent.CREATE);
         assertThat(entry.getStatus()).isEqualTo(KeyEventStatus.SUCCESS);
@@ -133,7 +133,7 @@ class CertificateKeyWriterTest {
         return inserted.getValue();
     }
 
-    private CryptographicKeyEventHistory recordedEntry() {
+    private CryptographicKeyEventHistory captureRecordedEntry() {
         var recorded = ArgumentCaptor.forClass(CryptographicKeyEventHistory.class);
         verify(eventHistoryRepository).save(recorded.capture());
         return recorded.getValue();

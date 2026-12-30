@@ -165,7 +165,7 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
 
         // then
         UUID keyUuid = itemOf(run, "ssh://host-a:22").getInventoryUuid();
-        assertThat(historyOf(keyUuid))
+        assertThat(readHistory(keyUuid))
                 .extracting(CryptographicKeyEventHistory::getEvent, CryptographicKeyEventHistory::getStatus,
                         CryptographicKeyEventHistory::getMessage)
                 .containsExactly(
@@ -186,7 +186,7 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
 
         // then
         UUID keyUuid = itemOf(run, "ssh://host-a:22").getInventoryUuid();
-        assertThat(historyOf(keyUuid))
+        assertThat(readHistory(keyUuid))
                 .extracting(CryptographicKeyEventHistory::getMessage)
                 .containsExactly("Key Discovered by Discovery " + run.getUuid());
     }
@@ -205,7 +205,7 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
 
         // then
         UUID keyUuid = itemOf(second, "tls://host-b:443").getInventoryUuid();
-        assertThat(historyOf(keyUuid))
+        assertThat(readHistory(keyUuid))
                 .extracting(CryptographicKeyEventHistory::getMessage)
                 .containsExactly("Key Discovered by Discovery " + first.getName());
     }
@@ -580,7 +580,7 @@ class DiscoveryKeyImportITest extends BaseSpringBootTest {
         return keyRepository.findWithKeyItemsAndTokenByUuid(keyUuid).orElseThrow().getItems().iterator().next();
     }
 
-    private List<CryptographicKeyEventHistory> historyOf(UUID keyUuid) {
+    private List<CryptographicKeyEventHistory> readHistory(UUID keyUuid) {
         return keyEventHistoryRepository.findByKeyOrderByCreatedDesc(storedItem(keyUuid));
     }
 
