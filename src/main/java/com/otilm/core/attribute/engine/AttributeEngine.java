@@ -105,6 +105,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -3029,7 +3030,7 @@ public class AttributeEngine {
         validateCustomAttributesContent(resource, requestedAttributes, securityResourceFilter);
     }
 
-    private void validateCustomAttributesContent(Resource resource, List<RequestAttribute> attributes,
+    public void validateCustomAttributesContent(Resource resource, List<RequestAttribute> attributes,
             SecurityResourceFilter securityResourceFilter) throws ValidationException {
         if (attributes == null) {
             attributes = new ArrayList<>();
@@ -3112,6 +3113,63 @@ public class AttributeEngine {
         }
         if (!errors.isEmpty()) {
             throw new ValidationException(errors);
+        }
+    }
+
+    /**
+     * A filter that allows only the custom attributes of the resource that the request names, for a caller without
+     * attribute permissions. Refuses content of another type than its attribute declares.
+     */
+    public SecurityResourceFilter createFilterOfSentCustomAttributes(Resource resource,
+            List<RequestAttribute> attributes) throws ValidationException {
+        List<String> sentDefinitionUuids = new ArrayList<>();
+        List<ValidationError> errors = new ArrayList<>();
+        if (attributes != null && !attributes.isEmpty()) {
+            Map<String, AttributeDefinition> definitions = attributeRelationRepository
+                    .findByResourceAndAttributeDefinitionType(resource, AttributeType.CUSTOM)
+                    .stream()
+                    .map(AttributeRelation::getAttributeDefinition)
+                    .collect(Collectors.toMap(AttributeDefinition::getName, Function.identity()));
+            // the content validation refuses the attributes that the resource does not have
+            for (RequestAttribute attribute : attributes) {
+                AttributeDefinition definition = definitions.get(attribute.getName());
+                if (definition != null) {
+                    sentDefinitionUuids.add(definition.getUuid().toString());
+                    if (!isContentOfType(definition.getContentType(), attribute)) {
+                        errors
+                                .add(ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Content for custom attribute {} is not of type {}",
+                                                attribute.getName(), definition.getContentType().getLabel()));
+                    }
+                }
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new ValidationException(errors);
+        }
+        return new SecurityResourceFilter(sentDefinitionUuids, List.of(), true);
+    }
+
+    private static boolean isContentOfType(AttributeContentType declaredType, RequestAttribute attribute) {
+        if (attribute.getContentType() != null && attribute.getContentType() != declaredType) {
+            return false;
+        }
+        List<? extends AttributeContent> content = attribute.getContent();
+        return content == null || content.stream().allMatch(item -> isItemOfType(declaredType, item));
+    }
+
+    private static boolean isItemOfType(AttributeContentType declaredType, AttributeContent item) {
+        // a v2 item does not name its type
+        if (item == null || (item.getContentType() != declaredType && !(item instanceof BaseAttributeContentV2<?>))) {
+            return false;
+        }
+        try {
+            Object data = item.getData();
+            ATTRIBUTES_OBJECT_MAPPER.convertValue(data, declaredType.getContentDataClass());
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 
