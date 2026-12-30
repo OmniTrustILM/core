@@ -1712,7 +1712,12 @@ public class AttributeEngine {
         return updateMetadataAttributeDefinition(metadataAttribute, connectorUuid, false);
     }
 
-    private AttributeDefinition updateMetadataAttributeDefinition(MetadataAttribute metadataAttribute,
+    /**
+     * Registers metadata as {@link #updateMetadataAttributeDefinition(MetadataAttribute, UUID)} does. With
+     * {@code lockUnchanged}, the definition is locked for update even when this declaration leaves it as it is, for a
+     * batch that changes it later ({@link #redeclaredNames}).
+     */
+    public AttributeDefinition updateMetadataAttributeDefinition(MetadataAttribute metadataAttribute,
             UUID connectorUuid, boolean lockUnchanged) throws AttributeException {
         var isGlobal = metadataAttribute.getProperties().isGlobal();
         if (connectorUuid == null && !isGlobal) {
@@ -1921,7 +1926,7 @@ public class AttributeEngine {
      * a later declaration changes is locked for update before its first content: two batches would otherwise each hold
      * the share lock the other waits on.
      */
-    private static Set<String> redeclaredNames(List<MetadataAttribute> attributes) {
+    public static Set<String> redeclaredNames(List<MetadataAttribute> attributes) {
         Map<String, MetadataAttribute> firstDeclarations = new HashMap<>();
         Set<String> redeclared = new HashSet<>();
         for (MetadataAttribute attribute : attributes) {

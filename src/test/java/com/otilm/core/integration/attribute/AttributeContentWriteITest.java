@@ -25,11 +25,14 @@ import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
+import com.otilm.core.service.handler.CertificateHandler;
 import com.otilm.core.service.store.AttributeWriteSet;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LockContention;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,6 +66,8 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     private AttributeContentPreparer attributeContentPreparer;
     @Autowired
     private AttributeDefinitionRepository attributeDefinitionRepository;
+    @Autowired
+    private CertificateHandler certificateHandler;
     @Autowired
     private CertificateRepository certificateRepository;
     @Autowired
@@ -437,6 +442,43 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                 .singleElement()
                 .returns(changedLabel, AttributeDefinition::getLabel);
         assertThat(readStoredJson())
+                .anyMatch(json -> json.contains("second"))
+                .anyMatch(json -> json.contains("changed"));
+    }
+
+    @Test
+    void registersDiscoveredMetadataReportedUnderTwoUuids_whenAnOpenTransactionChangesItsDefinitionAfterWritingContent()
+            throws Exception {
+        // given
+        String changedLabel = "renamed";
+        String storedUuid = "00000000-0000-4000-8000-000000000003";
+        UUID connectorUuid = createConnector();
+        UUID certificateUuid = createCertificate();
+        writeMetadata(connectorUuid, createCertificate(), buildGlobalZone(storedUuid, "zone", "stored"));
+        var first = buildGlobalZone(storedUuid, "zone", "first");
+        var second = buildGlobalZone("00000000-0000-4000-8000-000000000005", changedLabel, "second");
+
+        // when
+        Future<Void> registration = lockContention
+                .callBlockedBy(() -> writeMetadata(connectorUuid, certificateUuid,
+                        buildGlobalZone(storedUuid, "zone", "other")), () -> {
+                            certificateHandler
+                                    .updateMetadataDefinition(List.of(first, second),
+                                            Map
+                                                    .of(first.getUuid(), new HashSet<>(first.getContent()),
+                                                            second.getUuid(), new HashSet<>(second.getContent())),
+                                            connectorUuid, "discovery");
+                            return null;
+                        }, () -> writeMetadata(connectorUuid, certificateUuid,
+                                buildGlobalZone(storedUuid, changedLabel, "changed")));
+        registration.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(attributeDefinitionRepository.findAll())
+                .singleElement()
+                .returns(changedLabel, AttributeDefinition::getLabel);
+        assertThat(readStoredJson())
+                .anyMatch(json -> json.contains("first"))
                 .anyMatch(json -> json.contains("second"))
                 .anyMatch(json -> json.contains("changed"));
     }
