@@ -1,0 +1,162 @@
+suite: post-start scripts
+release:
+  name: my-ilm
+  namespace: ilm
+tests:
+  - it: only the administrator script is in the ConfigMap by default
+    template: templates/core-scripts-configmap.yaml
+    asserts:
+      - exists: {path: 'data["register-admin.sh"]'}
+      - notExists: {path: 'data["register-internal-keycloak.sh"]'}
+
+  - it: Core runs only the administrator script by default
+    template: templates/core-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "core")].lifecycle.postStart.exec.command
+          value:
+            - sh
+            - -c
+            - |
+              /opt/ilm/scripts/register-admin.sh;
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].volumeMounts
+          content: {mountPath: /opt/ilm/scripts, name: core-scripts}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: core-scripts
+            configMap: {name: core-scripts-configmap, defaultMode: 0777}
+
+  - it: both scripts are in the ConfigMap with Keycloak enabled
+    template: templates/core-scripts-configmap.yaml
+    set: &keycloak
+      global.keycloak.enabled: true
+      global.keycloak.clientSecret: test-secret
+      global.hostName: ilm.example.com
+    asserts:
+      - exists: {path: 'data["register-admin.sh"]'}
+      - exists: {path: 'data["register-internal-keycloak.sh"]'}
+
+  - it: Core runs both scripts with Keycloak enabled
+    template: templates/core-deployment.yaml
+    set: *keycloak
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "core")].lifecycle.postStart.exec.command[2]
+          value: |
+            /opt/ilm/scripts/register-admin.sh;
+            /opt/ilm/scripts/register-internal-keycloak.sh $INTERNAL_OAUTH_SECRET;
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: INTERNAL_OAUTH_SECRET, value: test-secret}
+
+  - it: only the Keycloak script is in the ConfigMap when the administrator is not registered
+    template: templates/core-scripts-configmap.yaml
+    set: &keycloakOnly
+      <<: *keycloak
+      registerAdmin.enabled: false
+    asserts:
+      - notExists: {path: 'data["register-admin.sh"]'}
+      - exists: {path: 'data["register-internal-keycloak.sh"]'}
+
+  - it: Core runs only the Keycloak script when the administrator is not registered
+    template: templates/core-deployment.yaml
+    set: *keycloakOnly
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "core")].lifecycle.postStart.exec.command[2]
+          value: |
+            /opt/ilm/scripts/register-internal-keycloak.sh $INTERNAL_OAUTH_SECRET;
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: ADMIN_CERT}
+          any: true
+
+  - it: the Keycloak script is left out when its registration is off
+    template: templates/core-scripts-configmap.yaml
+    set:
+      <<: *keycloak
+      registerInternalKeycloak: false
+    asserts:
+      - exists: {path: 'data["register-admin.sh"]'}
+      - notExists: {path: 'data["register-internal-keycloak.sh"]'}
+
+  - it: the chart creates no scripts ConfigMap when both registrations are off
+    template: templates/core-scripts-configmap.yaml
+    set: &noScripts
+      <<: *keycloak
+      registerAdmin.enabled: false
+      registerInternalKeycloak: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: Core has no post-start hook and no scripts volume when both registrations are off
+    template: templates/core-deployment.yaml
+    set: *noScripts
+    asserts:
+      - notExists: {path: 'spec.template.spec.containers[?(@.name == "core")].lifecycle'}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "core")].volumeMounts
+          content: {name: core-scripts}
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content: {name: core-scripts}
+          any: true
+
+  - it: the Keycloak script registers the public issuer and the in-cluster token address
+    template: templates/core-scripts-configmap.yaml
+    set: *keycloak
+    asserts:
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"issuerUrl":\s*"https://ilm\.example\.com/kc/realms/ILM"'
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"tokenUrl":\s*"http://keycloak-internal-service\.ilm\.svc\.cluster\.local:8080/kc/realms/ILM/protocol/openid-connect/token"'
+
+  - it: the Keycloak script follows the host name, the cluster domain and the Keycloak port
+    template: templates/core-scripts-configmap.yaml
+    set:
+      <<: *keycloak
+      global.hostName: other.example.com
+      clustering.domain: my.cluster
+      platform.keycloakInternal.port: 9090
+    asserts:
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"issuerUrl":\s*"https://other\.example\.com/kc/realms/ILM"'
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"tokenUrl":\s*"http://keycloak-internal-service\.ilm\.svc\.my\.cluster:9090/kc/'
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"jwkSetUrl":\s*"http://keycloak-internal-service\.ilm\.svc\.my\.cluster:9090/kc/'
+
+  - it: the Keycloak script names the MCP server as a delegate when MCP uses the bundled Keycloak
+    template: templates/core-scripts-configmap.yaml
+    set:
+      <<: *keycloak
+      global.mcp.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"allowedDelegates": \["ilm-mcp"\],\n\s*"delegateClaim": "client_id",'
+
+  - it: the Keycloak script names no delegate without MCP
+    template: templates/core-scripts-configmap.yaml
+    set: *keycloak
+    asserts:
+      - notMatchRegex: &delegate
+          path: data["register-internal-keycloak.sh"]
+          pattern: allowedDelegates|delegateClaim
+
+  - it: the Keycloak script names no delegate when MCP uses an external provider
+    template: templates/core-scripts-configmap.yaml
+    set:
+      <<: *keycloak
+      global.mcp.enabled: true
+      global.mcp.identity.mode: external
+    asserts:
+      - notMatchRegex: *delegate

@@ -1,0 +1,127 @@
+suite: platform addresses
+release:
+  name: my-ilm
+  namespace: ilm
+templates:
+  - templates/core-deployment.yaml
+tests:
+  - it: Core reaches the platform services on their default ports
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: AUTH_SERVICE_BASE_URL, value: "http://auth-service:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: SCHEDULER_BASE_URL, value: "http://scheduler-service-service:8080"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "auth-opa")].args
+          content: --set=services.nginx.url=http://auth-opa-policies-service:8080
+
+  - it: each platform service address follows its own port
+    set: &ports
+      platform.authService.port: 8101
+      platform.schedulerService.port: 8102
+      platform.authOpaPolicies.port: 8103
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: AUTH_SERVICE_BASE_URL, value: "http://auth-service:8101"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: SCHEDULER_BASE_URL, value: "http://scheduler-service-service:8102"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "auth-opa")].args
+          content: --set=services.nginx.url=http://auth-opa-policies-service:8103
+
+  - it: the init container waits for the platform services on the same ports
+    set: *ports
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-auth-service")].command[2]
+          pattern: nc -z auth-service 8101;
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-auth-service")].command[2]
+          pattern: nc -z scheduler-service-service 8102;
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-auth-service")].command[2]
+          pattern: nc -z auth-opa-policies-service 8103;
+
+  - it: Core has no provisioning address or API key by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: PROVISIONING_API_URL, value: ""}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: PROVISIONING_API_KEY, value: ""}
+
+  - it: the provisioning address uses the port of the bundled provisioning service, without an API key
+    set:
+      global.provisioning.rabbitMq.enabled: true
+      platform.provisioningRabbitMq.port: 8104
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: PROVISIONING_API_URL, value: "http://provisioning-rabbitmq-service:8104"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: PROVISIONING_API_KEY, value: ""}
+
+  - it: Core reads the API key from the provisioning Secret when the bundled service asks for one
+    set:
+      global.provisioning.rabbitMq.enabled: true
+      platform.provisioningRabbitMq.securityEnabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: &apiKey
+            name: PROVISIONING_API_KEY
+            valueFrom:
+              secretKeyRef: {name: provisioning-rabbitmq-secret, key: securityApiKey}
+
+  - it: the security switch alone gives Core no API key
+    set:
+      platform.provisioningRabbitMq.securityEnabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: PROVISIONING_API_KEY, value: ""}
+
+  - it: the queue provisioning container uses the same address and API key as Core
+    set:
+      global.proxy.enabled: true
+      global.provisioning.rabbitMq.enabled: true
+      platform.provisioningRabbitMq.port: 8104
+      platform.provisioningRabbitMq.securityEnabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "provision-instance-queue")].env
+          content: {name: PROVISIONING_API_URL, value: "http://provisioning-rabbitmq-service:8104"}
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "provision-instance-queue")].env
+          content: *apiKey
+
+  - it: the queue provisioning container has no API key when the bundled service asks for none
+    set:
+      global.proxy.enabled: true
+      global.provisioning.rabbitMq.enabled: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "provision-instance-queue")].env
+          content: {name: PROVISIONING_API_KEY}
+          any: true
+
+  - it: the init container does not wait for the provisioning service by default
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-auth-service")].command[2]
+          pattern: provisioning-rabbitmq-service
+
+  - it: the init container waits for the bundled provisioning service on its port
+    set:
+      global.provisioning.rabbitMq.enabled: true
+      platform.provisioningRabbitMq.port: 9077
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-auth-service")].command[2]
+          pattern: nc -z provisioning-rabbitmq-service 9077;

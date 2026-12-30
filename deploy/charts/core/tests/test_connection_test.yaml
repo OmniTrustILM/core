@@ -1,0 +1,11 @@
+suite: the helm test pod
+templates:
+  - templates/tests/test-connection.yaml
+tests:
+  - it: the helm test fails when Core's liveness address answers with an HTTP error
+    set:
+      service.port: 9090
+    asserts:
+      - matchRegex:
+          path: spec.containers[0].command[2]
+          pattern: curl .*--fail .*core-service:9090/api/v1/health/liveness
