@@ -5,12 +5,15 @@ import com.otilm.api.clients.mq.model.ConnectorRegistrationRequest;
 import com.otilm.api.clients.mq.model.ProxyMessage;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.ConnectorException;
+import com.otilm.api.exception.ValidationError;
+import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.connector.ConnectorRequestDto;
 import com.otilm.api.model.common.UuidDto;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.content.data.FileAttributeContentData;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.ConnectorRegistrationExternalService;
 import com.otilm.core.util.SecretLeakProbe;
@@ -31,6 +34,7 @@ import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
@@ -52,7 +56,7 @@ class ConnectorRegistrationHandlerTest {
     private ConnectorRegistrationHandler handler;
 
     @BeforeEach
-    void setUp() {
+    void wireHandler() {
         handler = new ConnectorRegistrationHandler(connectorRegistrationService, ObjectMapperFactory.wire());
     }
 
@@ -138,13 +142,13 @@ class ConnectorRegistrationHandlerTest {
         // given
         acceptRegistrations();
         var username = "admin";
-        ProxyMessage message = messageWith("authAttributes", stringAttribute("username", version, username));
+        ProxyMessage message = parseMessageWith("authAttributes", createStringAttribute("username", version, username));
 
         // when
         handler.handleResponse(message);
 
         // then
-        assertSingleStringAttribute(registeredConnector().getAuthAttributes(), "username", version, username);
+        assertSingleStringAttribute(captureRegisteredConnector().getAuthAttributes(), "username", version, username);
     }
 
     @ParameterizedTest
@@ -153,13 +157,15 @@ class ConnectorRegistrationHandlerTest {
         // given
         acceptRegistrations();
         var environment = "production";
-        ProxyMessage message = messageWith("customAttributes", stringAttribute("environment", version, environment));
+        ProxyMessage message = parseMessageWith("customAttributes",
+                createStringAttribute("environment", version, environment));
 
         // when
         handler.handleResponse(message);
 
         // then
-        assertSingleStringAttribute(registeredConnector().getCustomAttributes(), "environment", version, environment);
+        assertSingleStringAttribute(captureRegisteredConnector().getCustomAttributes(), "environment", version,
+                environment);
     }
 
     @Test
@@ -172,7 +178,7 @@ class ConnectorRegistrationHandlerTest {
         handler.handleResponse(message);
 
         // then
-        ConnectorRequestDto registered = registeredConnector();
+        ConnectorRequestDto registered = captureRegisteredConnector();
         assertThat(registered.getAuthAttributes()).isEmpty();
         assertThat(registered.getCustomAttributes()).isEmpty();
     }
@@ -181,7 +187,7 @@ class ConnectorRegistrationHandlerTest {
     @MethodSource("malformedAttributes")
     void refusesRegistration_whenAttributesAreMalformed(String listName, String malformedAttribute) throws Exception {
         // given
-        ProxyMessage message = messageWith(listName, malformedAttribute);
+        ProxyMessage message = parseMessageWith(listName, malformedAttribute);
 
         try (SecretLeakProbe probe = SecretLeakProbe.capture()) {
             // when
@@ -212,16 +218,13 @@ class ConnectorRegistrationHandlerTest {
         }
     }
 
-    @Test
-    void hidesAttributeValue_whenRegistrationCannotReadIt() throws Exception {
+    @ParameterizedTest
+    @MethodSource("failuresQuotingTheValue")
+    void hidesAttributeValue_whenRegistrationFailsWithIt(String listName, Exception failure) throws Exception {
         // given
-        ProxyMessage message = messageWith("authAttributes", stringAttribute("keyStore", "v2", SENT_VALUE));
+        ProxyMessage message = parseMessageWith(listName, createStringAttribute("description", "v3", SENT_VALUE));
         when(connectorRegistrationService.registerConnector(any())).thenAnswer(invocation -> {
-            try {
-                return ObjectMapperFactory.attributeContent().convertValue(SENT_VALUE, FileAttributeContentData.class);
-            } catch (IllegalArgumentException e) {
-                throw new ConnectorException(e.getMessage(), e);
-            }
+            throw failure;
         });
 
         try (SecretLeakProbe probe = SecretLeakProbe.capture()) {
@@ -230,12 +233,46 @@ class ConnectorRegistrationHandlerTest {
 
             // then
             assertThat(probe.logged())
-                    .anySatisfy(line -> assertThat(line).contains("Failed to register connector", "my-connector"));
+                    .anySatisfy(line -> assertThat(line)
+                            .contains("Failed to register connector", "my-connector",
+                                    failure.getClass().getSimpleName()));
             SecretLeakProbe.assertNoneReveals(probe.logged(), SENT_VALUE);
         }
     }
 
+    @Test
+    void logsRefusedAttributeName_whenValidationRefusesIt() throws Exception {
+        // given
+        var refusedAttribute = "description";
+        ProxyMessage message = parseMessageWith("customAttributes",
+                createStringAttribute(refusedAttribute, "v3", SENT_VALUE));
+        when(connectorRegistrationService.registerConnector(any()))
+                .thenThrow(new ValidationException(ValidationErrorWithProblemCause
+                        .naming(refusedAttribute, "Content for custom attribute {} is refused", refusedAttribute)));
+
+        try (SecretLeakProbe probe = SecretLeakProbe.capture()) {
+            // when
+            handler.handleResponse(message);
+
+            // then
+            assertThat(probe.logged())
+                    .anySatisfy(line -> assertThat(line).contains("refusedAttributes=[" + refusedAttribute + "]"));
+        }
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Stream<Arguments> failuresQuotingTheValue() {
+        var unreadable = catchThrowableOfType(IllegalArgumentException.class,
+                () -> ObjectMapperFactory.wire().convertValue(SENT_VALUE, FileAttributeContentData.class));
+        var unreadableContent = new ConnectorException(unreadable.getMessage(), unreadable);
+        var refusedValue = new ValidationException(ValidationError
+                .create("Value {} of attribute {} doesn't match regex {}", SENT_VALUE, "description", "[a-z]+"));
+        return Stream
+                .of("authAttributes", "customAttributes")
+                .flatMap(listName -> Stream
+                        .of(arguments(listName, unreadableContent), arguments(listName, refusedValue)));
+    }
 
     private static Stream<Arguments> malformedAttributes() {
         return Stream
@@ -252,7 +289,8 @@ class ConnectorRegistrationHandlerTest {
                                                  "content": [{"contentType": "integer", "data": "%s"}]}"""
                                                 .formatted(SENT_VALUE)),
                                 named("attribute is not an object", "\"" + SENT_VALUE + "\""),
-                                named("attribute is null", stringAttribute("password", "v3", SENT_VALUE) + ", null"))
+                                named("attribute is null",
+                                        createStringAttribute("password", "v3", SENT_VALUE) + ", null"))
                         .map(attribute -> arguments(listName, attribute)));
     }
 
@@ -260,7 +298,7 @@ class ConnectorRegistrationHandlerTest {
         when(connectorRegistrationService.registerConnector(any())).thenReturn(new UuidDto());
     }
 
-    private static ProxyMessage messageWith(String listName, String attribute) throws JsonProcessingException {
+    private static ProxyMessage parseMessageWith(String listName, String attribute) throws JsonProcessingException {
         return parse("""
                 {"proxyId": "proxy-001", "messageType": "connector.register", "connectorRegistrationRequest":
                     {"name": "my-connector", "url": "http://my-connector:8080", "authType": "none",
@@ -271,13 +309,13 @@ class ConnectorRegistrationHandlerTest {
         return ObjectMapperFactory.jmsMessage(new Jackson2ObjectMapperBuilder()).readValue(json, ProxyMessage.class);
     }
 
-    private static String stringAttribute(String name, String version, String value) {
+    private static String createStringAttribute(String name, String version, String value) {
         return """
                 {"name": "%s", "version": "%s", "contentType": "string",
                  "content": [{"contentType": "string", "data": "%s"}]}""".formatted(name, version, value);
     }
 
-    private ConnectorRequestDto registeredConnector() throws Exception {
+    private ConnectorRequestDto captureRegisteredConnector() throws Exception {
         ArgumentCaptor<ConnectorRequestDto> captor = ArgumentCaptor.forClass(ConnectorRequestDto.class);
         verify(connectorRegistrationService).registerConnector(captor.capture());
         return captor.getValue();

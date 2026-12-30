@@ -5,13 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.otilm.api.clients.mq.model.ConnectorRegistrationRequest;
 import com.otilm.api.clients.mq.model.ProxyMessage;
 import com.otilm.api.exception.AlreadyExistException;
-import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.connector.ConnectorRequestDto;
 import com.otilm.api.model.core.connector.AuthType;
+import com.otilm.core.exception.ValidationErrorWithProblemCause;
 import com.otilm.core.service.ConnectorRegistrationExternalService;
 import java.util.List;
 import java.util.Objects;
@@ -68,18 +68,27 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
                 .info("Processing connector registration from proxy: name={} url={} proxyCode={}", regReq.getName(),
                         regReq.getUrl(), regReq.getProxyCode());
 
+        ConnectorRequestDto dto;
         try {
-            ConnectorRequestDto dto = toConnectorRequestDto(regReq);
+            dto = toConnectorRequestDto(regReq);
+        } catch (ValidationException | IllegalArgumentException e) {
+            log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage());
+            return;
+        }
+
+        try {
             var result = connectorRegistrationService.registerConnector(dto);
             log.info("Connector registered successfully: name={} uuid={}", regReq.getName(), result.getUuid());
-        } catch (ValidationException | AttributeException | AlreadyExistException | NotFoundException e) {
+        } catch (AlreadyExistException | NotFoundException e) {
             log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage());
         } catch (Exception e) {
-            if (regReq.getAuthAttributes() == null && regReq.getCustomAttributes() == null) {
+            if (dto.getAuthAttributes().isEmpty() && dto.getCustomAttributes().isEmpty()) {
                 log.error("Failed to register connector: name={} error={}", regReq.getName(), e.getMessage(), e);
             } else {
-                // the messages are left out because a JSON or database error quotes the attribute values it failed on
-                log.error("Failed to register connector: name={} error={}", regReq.getName(), describeTypes(e));
+                // the messages are left out because validation, JSON and database errors can quote attribute values
+                log
+                        .error("Failed to register connector: name={} error={} refusedAttributes={}", regReq.getName(),
+                                describeTypes(e), listRefusedAttributes(e));
             }
         }
     }
@@ -90,6 +99,18 @@ public class ConnectorRegistrationHandler implements MessageTypeResponseHandler 
                 .stream()
                 .map(cause -> cause.getClass().getSimpleName())
                 .collect(Collectors.joining(" caused by "));
+    }
+
+    private static List<String> listRefusedAttributes(Exception e) {
+        if (!(e instanceof ValidationException validationException)) {
+            return List.of();
+        }
+        return validationException
+                .getErrors()
+                .stream()
+                .filter(ValidationErrorWithProblemCause.class::isInstance)
+                .map(error -> ((ValidationErrorWithProblemCause) error).cause().getName())
+                .toList();
     }
 
     private ConnectorRequestDto toConnectorRequestDto(ConnectorRegistrationRequest regReq) {

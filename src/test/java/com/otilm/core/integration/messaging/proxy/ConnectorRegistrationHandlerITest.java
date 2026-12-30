@@ -64,7 +64,7 @@ class ConnectorRegistrationHandlerITest extends BaseSpringBootTest {
         // given
         createCustomAttribute();
         var description = "hello";
-        ProxyMessage message = messageWithCustomAttribute(description);
+        ProxyMessage message = createMessageWithCustomAttribute(description);
         SecurityContextHolder.clearContext();
 
         // when
@@ -84,13 +84,19 @@ class ConnectorRegistrationHandlerITest extends BaseSpringBootTest {
     @Test
     void sendsForwardedCredentials_whenCallingTheConnector() {
         // given
+        var forwardedUsername = "admin";
+        var forwardedPassword = "secret";
         connectorServer.resetAll();
-        connectorServer.stubFor(WireMock.get("/v1").withBasicAuth("admin", "secret").willReturn(WireMock.okJson("[]")));
-        ProxyMessage message = message(aRegistration()
+        connectorServer
+                .stubFor(WireMock
+                        .get("/v1")
+                        .withBasicAuth(forwardedUsername, forwardedPassword)
+                        .willReturn(WireMock.okJson("[]")));
+        ProxyMessage message = createMessage(aRegistration()
                 .authType("basic")
                 .authAttributes(List
-                        .of(version2Attribute("username", "admin"),
-                                version2Attribute("password", Map.of("secret", "secret")))));
+                        .of(createVersion2Attribute("username", forwardedUsername),
+                                createVersion2Attribute("password", Map.of("secret", forwardedPassword)))));
         SecurityContextHolder.clearContext();
 
         // when
@@ -100,7 +106,7 @@ class ConnectorRegistrationHandlerITest extends BaseSpringBootTest {
         connectorServer
                 .verify(WireMock
                         .getRequestedFor(WireMock.urlEqualTo("/v1"))
-                        .withBasicAuth(new BasicCredentials("admin", "secret")));
+                        .withBasicAuth(new BasicCredentials(forwardedUsername, forwardedPassword)));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -114,22 +120,23 @@ class ConnectorRegistrationHandlerITest extends BaseSpringBootTest {
         attributeService.createCustomAttribute(request);
     }
 
-    private static Map<String, Object> version2Attribute(String name, Object data) {
+    private static Map<String, Object> createVersion2Attribute(String name, Object data) {
         return Map.of("name", name, "version", "v2", "content", List.of(Map.of("data", data)));
     }
 
-    private ProxyMessage messageWithCustomAttribute(String value) {
+    private ProxyMessage createMessageWithCustomAttribute(String value) {
         Map<String, Object> attribute = Map
                 .of("name", ATTRIBUTE_NAME, "version", "v3", "contentType", "string", "content",
                         List.of(Map.of("contentType", "string", "data", value)));
-        return message(aRegistration().authType("none").customAttributes(List.of(attribute)));
+        return createMessage(aRegistration().authType("none").customAttributes(List.of(attribute)));
     }
 
     private ConnectorRegistrationRequest.ConnectorRegistrationRequestBuilder aRegistration() {
         return ConnectorRegistrationRequest.builder().name(CONNECTOR_NAME).url(LoopbackWireMock.url(connectorServer));
     }
 
-    private static ProxyMessage message(ConnectorRegistrationRequest.ConnectorRegistrationRequestBuilder registration) {
+    private static ProxyMessage createMessage(
+            ConnectorRegistrationRequest.ConnectorRegistrationRequestBuilder registration) {
         return ProxyMessage
                 .builder()
                 .proxyId("proxy-001")

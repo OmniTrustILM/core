@@ -14,7 +14,6 @@ import com.otilm.api.model.common.attribute.v2.content.SecretAttributeContentV2;
 import com.otilm.api.model.common.attribute.v2.content.StringAttributeContentV2;
 import com.otilm.api.model.core.connector.AuthType;
 import com.otilm.api.model.core.connector.ConnectorDto;
-import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.util.AttributeDefinitionUtils;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +27,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -294,16 +294,6 @@ class ConnectorAuthConverterTest {
                 .hasMessage("JWT authentication not yet implemented");
     }
 
-    // ==================== Helper Methods ====================
-
-    private ConnectorDto createConnector(AuthType authType, List<ResponseAttribute> authAttributes) {
-        ConnectorDto connector = new ConnectorDto();
-        connector.setAuthType(authType);
-        connector.setAuthAttributes(authAttributes);
-        connector.setUrl("http://connector.example.com");
-        return connector;
-    }
-
     // ==================== Stored Connector Tests ====================
 
     @ParameterizedTest
@@ -311,10 +301,9 @@ class ConnectorAuthConverterTest {
     void sendsCredentials_whenConnectorIsReadFromStorage(AuthType authType, List<ResponseAttribute> credentials,
             Map<String, Object> expected) {
         // given
-        var connector = new Connector();
-        connector.setUuid(UUID.randomUUID());
+        var connector = aConnector().build();
         connector.setAuthType(authType);
-        connector.setAuthAttributes(AttributeDefinitionUtils.serialize(toDefinitions(credentials)));
+        connector.setAuthAttributes(AttributeDefinitionUtils.serialize(convertToDefinitions(credentials)));
 
         // when
         ConnectorAuth result = converter.convert(connector.mapToApiClientDtoV2());
@@ -338,6 +327,16 @@ class ConnectorAuthConverterTest {
                 .hasMessageContaining(BaseApiClient.ATTRIBUTE_KEYSTORE)
                 .hasMessageNotContaining(malformedKeyStore)
                 .hasNoCause();
+    }
+
+    // ==================== Helper Methods ====================
+
+    private ConnectorDto createConnector(AuthType authType, List<ResponseAttribute> authAttributes) {
+        ConnectorDto connector = new ConnectorDto();
+        connector.setAuthType(authType);
+        connector.setAuthAttributes(authAttributes);
+        connector.setUrl("http://connector.example.com");
+        return connector;
     }
 
     private static Stream<Arguments> storedCredentials() {
@@ -364,7 +363,7 @@ class ConnectorAuthConverterTest {
                                                 "truststorePassword", "tp")));
     }
 
-    private static List<BaseAttribute> toDefinitions(List<ResponseAttribute> attributes) {
+    private static List<BaseAttribute> convertToDefinitions(List<ResponseAttribute> attributes) {
         return attributes.stream().<BaseAttribute>map(attribute -> {
             var definition = new DataAttributeV2();
             definition.setUuid(UUID.randomUUID().toString());
