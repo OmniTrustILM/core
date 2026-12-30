@@ -1,0 +1,85 @@
+suite: restart checksums
+# The hashes are those of the default values. After a change of the trusted or messaging defaults, take the new
+# ones from: helm template r . -n ns | grep checksum/
+release:
+  name: r
+  namespace: ns
+templates:
+  - templates/core-deployment.yaml
+tests:
+  - it: the default values give the default checksums
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+      - equal:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
+
+  - it: the global trusted certificates change only the certificates checksum
+    set:
+      global.trusted.certificates: other
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          pattern: ^[0-9a-f]{64}$
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+      - equal:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
+
+  - it: the local trusted certificates change only the certificates checksum
+    set:
+      trusted.certificates: other
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          pattern: ^[0-9a-f]{64}$
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+      - equal:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
+
+  - it: the global messaging values change only the messaging checksum
+    set:
+      global.messaging.coreUsername: other
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          pattern: ^[0-9a-f]{64}$
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
+
+  - it: the local messaging values change only the messaging checksum
+    set:
+      messaging.host: other
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          pattern: ^[0-9a-f]{64}$
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
+
+  - it: unrelated values change neither checksum
+    set:
+      logging.level: DEBUG
+      image.tag: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+      - equal:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
