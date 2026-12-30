@@ -17,5 +17,5 @@ spec:
         - /bin/sh
         - -c
         - |
-          curl --silent --retry 10 --retry-delay 5 --retry-all-errors core-service:{{ .Values.service.port }}/api/v1/health/liveness
+          curl --silent --fail --retry 10 --retry-delay 5 --retry-all-errors core-service:{{ .Values.service.port }}/api/v1/health/liveness
   restartPolicy: Never
