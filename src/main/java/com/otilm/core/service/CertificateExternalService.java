@@ -14,6 +14,7 @@ import com.otilm.api.model.client.certificate.RemoveCertificateDto;
 import com.otilm.api.model.client.certificate.UploadCertificateRequestDto;
 import com.otilm.api.model.common.UuidDto;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
+import com.otilm.api.model.core.certificate.CertificateAsn1Dto;
 import com.otilm.api.model.core.certificate.CertificateChainDownloadResponseDto;
 import com.otilm.api.model.core.certificate.CertificateChainResponseDto;
 import com.otilm.api.model.core.certificate.CertificateContentDto;
@@ -49,6 +50,13 @@ public interface CertificateExternalService {
 
     CertificateDownloadResponseDto downloadCertificate(SecuredUUID uuid, CertificateFormat certificateFormat,
             CertificateFormatEncoding encoding) throws CertificateException, NotFoundException, IOException;
+
+    /**
+     * The ASN.1 structure of the stored certificate and of its request; each is null when no such content is stored.
+     *
+     * @throws com.otilm.api.exception.ValidationException when the type has no ASN.1 view or the content is unreadable
+     */
+    CertificateAsn1Dto getCertificateAsn1(SecuredUUID uuid) throws NotFoundException;
 
     /**
      * Function to get the validation result of the certificate
