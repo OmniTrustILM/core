@@ -40,7 +40,8 @@ public class AttributeDefinitionWriter {
                 SELECT item.attribute_definition_uuid FROM {h-schema}attribute_content_item item
                 JOIN {h-schema}attribute_content_2_object mapping ON mapping.attribute_content_item_uuid = item.uuid
                 WHERE mapping.connector_uuid = :connectorUuid)
-            ORDER BY type, CASE WHEN type = 'META' THEN name END COLLATE "C", attribute_uuid, name COLLATE "C"
+            ORDER BY type, CASE WHEN type = 'META' THEN name END COLLATE "C", attribute_uuid, name COLLATE "C",
+                global IS TRUE
             FOR UPDATE
             """;
 

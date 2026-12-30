@@ -138,7 +138,8 @@ public class AttributeEngine {
      * The order metadata is written in, so two writes of the same definitions lock them and their new values alike.
      * Name first, then UUID, whatever the scope: a global definition is unique by name, while a global and a
      * connector's own definition can collide on the connector's key, so two writers that disagree on which definitions
-     * are global still take them in one order.
+     * are global still take them in one order. A connector's own definition goes before another connector's global one
+     * with the same name and UUID.
      */
     static final Comparator<MetadataAttribute> METADATA_WRITE_ORDER = metadataWriteOrder(AttributeEngine::uuidKey);
 
@@ -154,7 +155,8 @@ public class AttributeEngine {
     private static Comparator<MetadataAttribute> metadataWriteOrder(Function<MetadataAttribute, String> uuidKey) {
         return Comparator
                 .comparing(MetadataAttribute::getName, Comparator.nullsLast(NAME_ORDER))
-                .thenComparing(uuidKey, Comparator.nullsLast(Comparator.naturalOrder()));
+                .thenComparing(uuidKey, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(AttributeEngine::isGlobal);
     }
 
     /** A UUID as the database compares it, whatever case the caller wrote it in. */

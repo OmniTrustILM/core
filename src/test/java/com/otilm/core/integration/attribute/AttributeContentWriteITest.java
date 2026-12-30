@@ -519,6 +519,55 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     }
 
     @Test
+    void writesOwnAndGlobalMetadataOfOneKey_whenAnOpenTransactionWritesThemInTheOtherOrder() throws Exception {
+        // given
+        UUID connectorUuid = createConnector();
+        UUID otherCertificateUuid = createCertificate();
+        var target = targetNewCertificate(connectorUuid);
+        var own = buildOwnMetadata("zone", "own");
+        var global = buildGlobalZone(own.getUuid(), "zone", "global");
+        writeMetadata(createConnector(), createCertificate(), global);
+        writeMetadata(connectorUuid, createCertificate(), own);
+
+        // when
+        Future<Void> write = lockContention
+                .callBlockedBy(() -> writeMetadata(connectorUuid, otherCertificateUuid, own), () -> {
+                    attributeEngine.updateMetadataAttributes(List.of(global, own), target);
+                    return null;
+                }, () -> writeMetadata(connectorUuid, otherCertificateUuid, global));
+        write.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(readMetadataValues(target)).containsExactlyInAnyOrder("own", "global");
+    }
+
+    @Test
+    void removesAConnector_whenAnOpenTransactionWritesItsOwnAndGlobalMetadataOfOneKey() throws Exception {
+        // given
+        UUID removedConnector = createConnector();
+        UUID owner = createConnector();
+        UUID certificateUuid = createCertificate();
+        var own = buildOwnMetadata("zone", "own");
+        var global = buildGlobalZone(own.getUuid(), "zone", "global");
+        writeMetadata(owner, createCertificate(), global);
+        writeMetadata(removedConnector, certificateUuid, global);
+        writeMetadata(removedConnector, certificateUuid, own);
+
+        // when
+        Future<?> removal = lockContention
+                .callBlockedBy(() -> writeMetadata(removedConnector, certificateUuid, own), () -> {
+                    attributeEngine.deleteConnectorAttributeDefinitionsContent(removedConnector);
+                    return null;
+                }, () -> writeMetadata(removedConnector, certificateUuid, global));
+        removal.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(attributeDefinitionRepository.findAll())
+                .extracting(AttributeDefinition::getConnectorUuid)
+                .containsExactlyInAnyOrder(owner, null);
+    }
+
+    @Test
     void removesAConnector_whenATokenUpdateWaitsForItsDataDefinition() {
         // given
         UUID connectorUuid = createConnector();
@@ -537,10 +586,10 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                                             List.of(buildOwnMetadata("zone", "reported")));
                             return null;
                         }, () -> attributeEngine.deleteConnectorAttributeDefinitionsContent(connectorUuid));
+        ThrowingCallable finishTokenUpdate = () -> tokenUpdate.get(30, TimeUnit.SECONDS);
 
         // then
-        assertThatThrownBy(() -> tokenUpdate.get(30, TimeUnit.SECONDS))
-                .hasCauseInstanceOf(OptimisticLockingFailureException.class);
+        assertThatThrownBy(finishTokenUpdate).hasCauseInstanceOf(OptimisticLockingFailureException.class);
         assertThat(attributeDefinitionRepository.findAll())
                 .singleElement()
                 .returns(AttributeType.META, AttributeDefinition::getType)
@@ -760,6 +809,14 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
             }
             throw new IllegalStateException(e);
         }
+    }
+
+    private List<Object> readMetadataValues(ObjectAttributeContentInfo info) {
+        return attributeEngine
+                .getMetadataAttributesDefinitionContent(info)
+                .stream()
+                .flatMap(attribute -> extractValues(attribute.getContent()).stream())
+                .toList();
     }
 
     private List<Object> readCustomValues(UUID certificateUuid) {
