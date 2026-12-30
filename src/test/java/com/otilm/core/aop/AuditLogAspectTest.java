@@ -145,6 +145,37 @@ class AuditLogAspectTest {
         verifyNoInteractions(auditLogInternalService);
     }
 
+    @Test
+    void keepsTheCallsOwnError_whenItsAsynchronousRecordCannotBeQueued() throws Throwable {
+        // given
+        var callFailure = new ValidationException("refused");
+        var sendFailure = new IllegalStateException("broker unreachable");
+        when(joinPoint.proceed()).thenThrow(callFailure);
+        doThrow(sendFailure).when(auditLogsProducer).produceMessage(any());
+        ProceedingJoinPoint call = joinPointOn("asynchronousProbe");
+
+        // when
+        ThrowingCallable audited = () -> aspect.log(call);
+
+        // then
+        assertThatThrownBy(audited).isSameAs(callFailure).hasSuppressedException(sendFailure);
+    }
+
+    @Test
+    void throwsTheSendFailure_whenTheCallSucceededButItsRecordCannotBeQueued() throws Throwable {
+        // given
+        var sendFailure = new IllegalStateException("broker unreachable");
+        when(joinPoint.proceed()).thenReturn("done");
+        doThrow(sendFailure).when(auditLogsProducer).produceMessage(any());
+        ProceedingJoinPoint call = joinPointOn("asynchronousProbe");
+
+        // when
+        ThrowingCallable audited = () -> aspect.log(call);
+
+        // then
+        assertThatThrownBy(audited).isSameAs(sendFailure);
+    }
+
     /** A synchronous record follows the audit settings like any other: none is kept while audit logs are off. */
     @Test
     void aSynchronousRecordIsNotWrittenWhileAuditLogsAreOff() throws Throwable {

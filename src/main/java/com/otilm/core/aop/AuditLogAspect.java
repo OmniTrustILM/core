@@ -183,21 +183,21 @@ public class AuditLogAspect {
 
     /**
      * Queues the record, or writes it at once, with the object names the queue's listener would fill in, when the
-     * annotation asks for it. A record that cannot be written fails a call that succeeded; a call that failed keeps its
-     * own error, with the write's failure attached.
+     * annotation asks for it. A record that cannot be queued or written fails a call that succeeded; a call that failed
+     * keeps its own error, with the audit failure attached.
      */
     private void publish(AuditLogged annotation, LogRecord logRecord, AuditLogOutput output, Exception failure) {
-        if (!annotation.synchronous()) {
-            auditLogsProducer.produceMessage(new AuditLogMessage(logRecord, output));
-            return;
-        }
         try {
-            auditLogInternalService.log(auditLogEnhancer.withObjectIdentities(logRecord), output);
-        } catch (RuntimeException writeFailure) {
-            if (failure == null) {
-                throw writeFailure;
+            if (annotation.synchronous()) {
+                auditLogInternalService.log(auditLogEnhancer.withObjectIdentities(logRecord), output);
+            } else {
+                auditLogsProducer.produceMessage(new AuditLogMessage(logRecord, output));
             }
-            failure.addSuppressed(writeFailure);
+        } catch (RuntimeException auditFailure) {
+            if (failure == null) {
+                throw auditFailure;
+            }
+            failure.addSuppressed(auditFailure);
         }
     }
 
