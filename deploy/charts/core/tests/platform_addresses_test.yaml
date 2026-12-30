@@ -110,3 +110,18 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "provision-instance-queue")].env
           content: {name: PROVISIONING_API_KEY}
           any: true
+
+  - it: the init container does not wait for the provisioning service by default
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-auth-service")].command[2]
+          pattern: provisioning-rabbitmq-service
+
+  - it: the init container waits for the bundled provisioning service on its port
+    set:
+      global.provisioning.rabbitMq.enabled: true
+      platform.provisioningRabbitMq.port: 9077
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-auth-service")].command[2]
+          pattern: nc -z provisioning-rabbitmq-service 9077;

@@ -66,3 +66,16 @@ tests:
       autoscaling.enabled: true
     asserts:
       - failedTemplate: *sharedInstanceId
+
+  - it: a StatefulSet replica takes its instance ID from the pod index
+    template: templates/core-deployment.yaml
+    set:
+      workloadType: StatefulSet
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content:
+            name: PLATFORM_INSTANCE_ID
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.labels['apps.kubernetes.io/pod-index']

@@ -11,7 +11,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
-          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+          value: 9cd23915ec219c05f2a0e1d615e893f1febded7e7ad2aeb7960f474c92dea7f1
       - equal:
           path: spec.template.metadata.annotations["checksum/mq-secret"]
           value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
@@ -20,12 +20,9 @@ tests:
     set:
       global.trusted.certificates: other
     asserts:
-      - matchRegex:
+      - equal:
           path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
-          pattern: ^[0-9a-f]{64}$
-      - notEqual:
-          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
-          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+          value: 2ce36d81a9e30a6577a3a9b231225da96fb9733c4c53690a03afaed68826ecf6
       - equal:
           path: spec.template.metadata.annotations["checksum/mq-secret"]
           value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
@@ -39,7 +36,19 @@ tests:
           pattern: ^[0-9a-f]{64}$
       - notEqual:
           path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
-          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+          value: 9cd23915ec219c05f2a0e1d615e893f1febded7e7ad2aeb7960f474c92dea7f1
+      - equal:
+          path: spec.template.metadata.annotations["checksum/mq-secret"]
+          value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
+
+  - it: local trusted certificates that the global ones override change no checksum
+    set:
+      global.trusted.certificates: other
+      trusted.certificates: third
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
+          value: 2ce36d81a9e30a6577a3a9b231225da96fb9733c4c53690a03afaed68826ecf6
       - equal:
           path: spec.template.metadata.annotations["checksum/mq-secret"]
           value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd
@@ -50,7 +59,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
-          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+          value: 9cd23915ec219c05f2a0e1d615e893f1febded7e7ad2aeb7960f474c92dea7f1
       - matchRegex:
           path: spec.template.metadata.annotations["checksum/mq-secret"]
           pattern: ^[0-9a-f]{64}$
@@ -64,7 +73,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
-          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+          value: 9cd23915ec219c05f2a0e1d615e893f1febded7e7ad2aeb7960f474c92dea7f1
       - matchRegex:
           path: spec.template.metadata.annotations["checksum/mq-secret"]
           pattern: ^[0-9a-f]{64}$
@@ -79,7 +88,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/trusted-certificates-local"]
-          value: 566d59ee8b2d200fdff5dfd4f55b0b79194838c9ef23f8f86fe89d284641753c
+          value: 9cd23915ec219c05f2a0e1d615e893f1febded7e7ad2aeb7960f474c92dea7f1
       - equal:
           path: spec.template.metadata.annotations["checksum/mq-secret"]
           value: 4440b83d957b5b76fa7c96454338b3990d324ebcff6a3e641f223be5b01d25fd

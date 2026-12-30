@@ -15,6 +15,9 @@ core:
     level: DEBUG
 ```
 
+`nameOverride` and `fullnameOverride` are the exception: the `ilm` chart names its own objects, such as the Ingress,
+from its top-level keys. Keep an override you have set there, and set the same value under `core`.
+
 ## What the chart renders
 
 | Object | Name | Rendered |
@@ -145,7 +148,7 @@ The pod template carries hashes of some values. A change of a hash restarts Core
 
 | Annotation | Hash of | Rendered |
 |------------|---------|----------|
-| `checksum/trusted-certificates-local` | `global.trusted.certificates`, `trusted.certificates` and, on an upgrade with `registerAdmin.source: generated`, the administrator CA (`tls.crt`) found in the Secret `admin-ca-keypair` | Always |
+| `checksum/trusted-certificates-local` | The certificates in use, `global.trusted.certificates` or else `trusted.certificates`, and, on an upgrade with `registerAdmin.source: generated`, the administrator CA (`tls.crt`) found in the Secret `admin-ca-keypair` | Always |
 | `checksum/trusted-certificates-global` | The Secret made from `global.trusted.certificates` | `global.trusted.certificates` is set |
 | `checksum/mq-secret` | `global.messaging` and `messaging` | Neither `global.messaging.existingSecret` nor `messaging.existingSecret` is set |
 | `checksum/mcp-delegate` | The MCP delegate in the Keycloak registration | The Keycloak registration is on, `global.mcp.enabled` is `true` and `global.mcp.identity.mode` is `managed` |

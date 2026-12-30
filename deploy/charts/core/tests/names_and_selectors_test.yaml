@@ -102,3 +102,14 @@ tests:
           path: metadata.annotations
           value:
             example.com/role: core
+
+  - it: an empty nameOverride keeps the name ilm in the selector, as the ILM chart rendered it
+    template: templates/core-deployment.yaml
+    set:
+      nameOverride: ""
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: ilm
+            app.kubernetes.io/instance: my-ilm

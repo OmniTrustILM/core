@@ -1,8 +1,9 @@
 {{/*
-Expand the name of the chart.
+Expand the name of the chart. An empty nameOverride gives "ilm", the name Core's objects had while the ILM chart
+rendered them: the selector is made of it and cannot change on an upgrade.
 */}}
 {{- define "core.name" -}}
-{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- default "ilm" .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
@@ -14,7 +15,7 @@ If release name contains chart name it will be used as a full name.
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
-{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- $name := default "ilm" .Values.nameOverride }}
 {{- if contains $name .Release.Name }}
 {{- .Release.Name | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -543,13 +544,14 @@ The client certificate header. It is a global value because the gateway that set
 {{- end -}}
 
 {{/*
-What the trusted certificates of the pod depend on: both values and, like the trusted-certificates Secret of the ILM chart,
-the administrator CA on an upgrade with a generated administrator. Core reads the certificates into an environment variable,
-so only a restart picks up a change.
+What the trusted certificates of the pod depend on, as the ILM chart puts them into the trusted-certificates Secret: the
+global value or else the local one and, on an upgrade with a generated administrator, the administrator CA. Core reads
+the certificates into an environment variable, so only a restart picks up a change.
 */}}
 {{- define "core.trustedCertificates.inputs" -}}
-{{- $inputs := dict "global" .Values.global.trusted.certificates "local" .Values.trusted.certificates -}}
-{{- if and .Release.IsUpgrade (eq .Values.registerAdmin.source "generated") -}}
+{{- $trusted := pluck "certificates" .Values.global.trusted .Values.trusted | compact | first -}}
+{{- $inputs := dict "certificates" $trusted -}}
+{{- if and $trusted .Release.IsUpgrade (eq .Values.registerAdmin.source "generated") -}}
 {{- with (lookup "v1" "Secret" .Release.Namespace "admin-ca-keypair").data -}}
 {{- $_ := set $inputs "administratorCa" (index . "tls.crt") -}}
 {{- end -}}
