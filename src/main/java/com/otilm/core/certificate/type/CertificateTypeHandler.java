@@ -5,6 +5,7 @@ import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.core.certificate.Asn1NodeDto;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
@@ -132,6 +133,16 @@ public interface CertificateTypeHandler {
      * more than one.
      */
     byte[] encode(List<ParsedCertificate> certificates, CertificateFormat format, CertificateFormatEncoding encoding);
+
+    /**
+     * The ASN.1 structure of a certificate or request of the type. By default the type has no such view.
+     *
+     * @throws UnsupportedCertificateTypeException when the type has no ASN.1 view
+     * @throws CertificateTypeHandlerException when the content is not one complete ASN.1 structure
+     */
+    default Asn1NodeDto asn1Structure(byte[] der) {
+        throw UnsupportedCertificateTypeException.noAsn1View(typeCode());
+    }
 
     /**
      * The attributes of a request of the type when they are fixed by the type itself, which the attribute set of an RA
