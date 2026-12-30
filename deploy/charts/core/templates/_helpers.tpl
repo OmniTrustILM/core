@@ -1,6 +1,6 @@
 {{/*
-Expand the name of the chart. An empty nameOverride gives "ilm", the name Core's objects had while the ILM chart
-rendered them: the selector is made of it and cannot change on an upgrade.
+Expand the name of the chart. An empty nameOverride gives "ilm", not the chart name: releases with an empty override
+have "ilm" in their selector, and a selector cannot change on an upgrade.
 */}}
 {{- define "core.name" -}}
 {{- default "ilm" .Values.nameOverride | trunc 63 | trimSuffix "-" }}
