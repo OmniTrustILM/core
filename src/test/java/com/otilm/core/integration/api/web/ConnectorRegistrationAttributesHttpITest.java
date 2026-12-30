@@ -5,7 +5,6 @@ import com.github.tomakehurst.wiremock.client.WireMock;
 import com.jayway.jsonpath.JsonPath;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
-import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.attribute.custom.CustomAttributeCreateRequestDto;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
@@ -21,6 +20,7 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +35,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -149,31 +150,73 @@ class ConnectorRegistrationAttributesHttpITest extends BaseSpringBootTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"string, 5", "integer, '\"five\"'"})
-    void refusesVersion2CustomAttribute_whenItsContentIsNotOfTheDeclaredType(String sentType, String sentValue)
-            throws Exception {
+    @CsvSource({
+            "INTEGER, '\"5\"'",
+            "INTEGER, 1.5",
+            "INTEGER, 3000000000",
+            "STRING, 5",
+            "BOOLEAN, '\"true\"'",
+            "FLOAT, '\"1.5\"'",
+            "DATE, 5",
+            "DATE, '\"tomorrow\"'"})
+    void refusesVersion2CustomAttribute_whenItsDataIsNotOfTheDeclaredType(AttributeContentType declaredType,
+            String mismatchedData) throws Exception {
         // given
-        createCustomAttribute("replicas", Resource.CONNECTOR, false, AttributeContentType.INTEGER);
+        createCustomAttribute(ATTRIBUTE_NAME, Resource.CONNECTOR, false, declaredType);
 
         // when
-        MockHttpServletResponse response = register(REGISTER_V2, version2Attribute("replicas", sentType, sentValue));
+        MockHttpServletResponse response = register(REGISTER_V2,
+                version2Attribute(ATTRIBUTE_NAME, declaredType.getCode(), mismatchedData));
+
+        // then
+        assertRefused(response, "is not of type " + declaredType.getLabel());
+    }
+
+    @Test
+    void refusesVersion2CustomAttribute_whenItNamesAnotherType() throws Exception {
+        // given
+        createCustomAttribute(ATTRIBUTE_NAME, Resource.CONNECTOR, false, AttributeContentType.INTEGER);
+
+        // when
+        MockHttpServletResponse response = register(REGISTER_V2, version2Attribute(ATTRIBUTE_NAME, "string", "5"));
 
         // then
         assertRefused(response, "is not of type Integer number");
     }
 
-    @Test
-    void storesVersion2CustomAttribute_whenItsContentIsOfTheDeclaredType() throws Exception {
+    @ParameterizedTest
+    @CsvSource({
+            "INTEGER, 5",
+            "STRING, '\"hello\"'",
+            "BOOLEAN, true",
+            "FLOAT, 1.5",
+            "FLOAT, 5",
+            "DATE, '\"2026-12-30\"'"})
+    void storesVersion2CustomAttribute_whenItsDataIsOfTheDeclaredType(AttributeContentType declaredType,
+            String matchingData) throws Exception {
         // given
-        createCustomAttribute("replicas", Resource.CONNECTOR, false, AttributeContentType.INTEGER);
+        createCustomAttribute(ATTRIBUTE_NAME, Resource.CONNECTOR, false, declaredType);
 
         // when
-        MockHttpServletResponse response = register(REGISTER_V2, version2Attribute("replicas", "integer", "5"));
+        MockHttpServletResponse response = register(REGISTER_V2,
+                version2Attribute(ATTRIBUTE_NAME, declaredType.getCode(), matchingData));
 
         // then
         assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(HttpStatus.OK.value());
         List<Object> stored = JsonPath.read(response.getContentAsString(), "$.customAttributes[0].content[*].data");
-        assertThat(stored).containsExactly(5);
+        assertThat(stored).singleElement().asString().startsWith(matchingData.replace("\"", ""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {REGISTER_V1, REGISTER_V2})
+    void refusesRegistration_whenACustomAttributeIsNull(String url) throws Exception {
+        // given — no custom attribute is defined
+
+        // when
+        MockHttpServletResponse response = register(url, "null");
+
+        // then
+        assertRefused(response, "Custom attribute must not be null");
     }
 
     @ParameterizedTest
@@ -228,27 +271,39 @@ class ConnectorRegistrationAttributesHttpITest extends BaseSpringBootTest {
     }
 
     @Test
-    void keepsCustomAttributesClosedToAnonymousUserOutsideRegistration() throws Exception {
+    void hidesRegisteredCustomAttributes_whenAnonymousUserReadsThem() throws Exception {
         // given
-        String attributeUuid = createCustomAttribute(ATTRIBUTE_NAME, Resource.CONNECTOR, false);
-        register(REGISTER_V2, stringAttribute(ATTRIBUTE_NAME, "hello"));
-        UUID connectorUuid = connectorRepository.findByName(CONNECTOR_NAME).orElseThrow().getUuid();
-        RequestAttributeV3 change = new RequestAttributeV3();
-        change.setUuid(UUID.fromString(attributeUuid));
-        change.setName(ATTRIBUTE_NAME);
-        change.setContentType(AttributeContentType.STRING);
-        change.setContent(List.of(new StringAttributeContentV3("changed")));
-        List<RequestAttribute> changes = List.of(change);
+        createCustomAttribute(ATTRIBUTE_NAME, Resource.CONNECTOR, false);
+        UUID connectorUuid = registerConnectorWithAttribute("hello");
+        authenticateAsAnonymousUser();
 
         // when
-        SecurityContextHolder
-                .getContext()
-                .setAuthentication(AuthenticationTokenTestHelper.getAnonymousToken("anonymousUser"));
+        List<ResponseAttribute> visible = attributeEngine
+                .getObjectCustomAttributesContent(Resource.CONNECTOR, connectorUuid);
 
         // then
-        assertThat(attributeEngine.getObjectCustomAttributesContent(Resource.CONNECTOR, connectorUuid)).isEmpty();
-        assertThatThrownBy(
-                () -> attributeEngine.updateObjectCustomAttributesContent(Resource.CONNECTOR, connectorUuid, changes))
+        assertThat(visible).isEmpty();
+    }
+
+    @Test
+    void refusesCustomAttributeUpdate_whenAnonymousUserSendsIt() throws Exception {
+        // given
+        String attributeUuid = createCustomAttribute(ATTRIBUTE_NAME, Resource.CONNECTOR, false);
+        UUID connectorUuid = registerConnectorWithAttribute("hello");
+        List<RequestAttribute> changes = List
+                .of(aCustomAttribute()
+                        .withUuid(attributeUuid)
+                        .withName(ATTRIBUTE_NAME)
+                        .withStringContent("changed")
+                        .build());
+        authenticateAsAnonymousUser();
+
+        // when
+        ThrowingCallable updateAttributes = () -> attributeEngine
+                .updateObjectCustomAttributesContent(Resource.CONNECTOR, connectorUuid, changes);
+
+        // then
+        assertThatThrownBy(updateAttributes)
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Not allowed to set custom attributes: " + ATTRIBUTE_NAME);
     }
@@ -268,6 +323,17 @@ class ConnectorRegistrationAttributesHttpITest extends BaseSpringBootTest {
         request.setContentType(contentType);
         request.setRequired(required);
         return attributeService.createCustomAttribute(request).getUuid();
+    }
+
+    private UUID registerConnectorWithAttribute(String value) throws Exception {
+        register(REGISTER_V2, stringAttribute(ATTRIBUTE_NAME, value));
+        return connectorRepository.findByName(CONNECTOR_NAME).orElseThrow().getUuid();
+    }
+
+    private static void authenticateAsAnonymousUser() {
+        SecurityContextHolder
+                .getContext()
+                .setAuthentication(AuthenticationTokenTestHelper.getAnonymousToken("anonymousUser"));
     }
 
     private MockHttpServletResponse register(String url, String customAttributes) throws Exception {

@@ -3132,6 +3132,10 @@ public class AttributeEngine {
                     .collect(Collectors.toMap(AttributeDefinition::getName, Function.identity()));
             // the content validation refuses the attributes that the resource does not have
             for (RequestAttribute attribute : attributes) {
+                if (attribute == null) {
+                    errors.add(ValidationError.create("Custom attribute must not be null"));
+                    continue;
+                }
                 AttributeDefinition definition = definitions.get(attribute.getName());
                 if (definition != null) {
                     sentDefinitionUuids.add(definition.getUuid().toString());
@@ -3160,17 +3164,33 @@ public class AttributeEngine {
     }
 
     private static boolean isItemOfType(AttributeContentType declaredType, AttributeContent item) {
-        // a v2 item does not name its type
-        if (item == null || (item.getContentType() != declaredType && !(item instanceof BaseAttributeContentV2<?>))) {
+        if (item == null) {
+            return false;
+        }
+        if (!(item instanceof BaseAttributeContentV2<?>)) {
+            return item.getContentType() == declaredType;
+        }
+        // a v2 item does not name its type and holds the plain JSON value, which the mapper would coerce
+        Object data = item.getData();
+        if (!jsonValueClass(declaredType).isInstance(data)) {
             return false;
         }
         try {
-            Object data = item.getData();
             ATTRIBUTES_OBJECT_MAPPER.convertValue(data, declaredType.getContentDataClass());
             return true;
         } catch (IllegalArgumentException e) {
             return false;
         }
+    }
+
+    private static Class<?> jsonValueClass(AttributeContentType contentType) {
+        return switch (contentType) {
+            case STRING, TEXT, DATE, TIME, DATETIME -> String.class;
+            case INTEGER -> Integer.class;
+            case FLOAT -> Number.class;
+            case BOOLEAN -> Boolean.class;
+            default -> Object.class;
+        };
     }
 
     public void deleteConnectorAttributeDefinitionsContent(UUID connectorUuid) {
