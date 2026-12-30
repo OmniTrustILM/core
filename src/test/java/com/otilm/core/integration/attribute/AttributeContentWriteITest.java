@@ -27,6 +27,7 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.service.handler.CertificateHandler;
 import com.otilm.core.service.store.AttributeWriteSet;
+import com.otilm.core.service.writer.TokenInstanceReferenceWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LockContention;
 import java.time.Duration;
@@ -72,6 +73,8 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     private CertificateRepository certificateRepository;
     @Autowired
     private ConnectorRepository connectorRepository;
+    @Autowired
+    private TokenInstanceReferenceWriter tokenInstanceReferenceWriter;
     @Autowired
     private LockContention lockContention;
     @Autowired
@@ -513,6 +516,36 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                 .extracting(AttributeDefinition::getConnectorUuid)
                 .containsExactlyInAnyOrder(owner, null, removedConnector);
         assertThat(readStoredJson()).anyMatch(json -> json.contains("local")).anyMatch(json -> json.contains("global"));
+    }
+
+    @Test
+    void removesAConnector_whenATokenUpdateWaitsForItsDataDefinition() {
+        // given
+        UUID connectorUuid = createConnector();
+        UUID dataUuid = UUID.randomUUID();
+        DataAttributeV3 definition = buildDataAttribute(dataUuid, "slot");
+        registerDataAttributes(connectorUuid, definition);
+        writeOwnMetadata(connectorUuid, createCertificate(), "stored");
+
+        // when
+        Future<Void> tokenUpdate = lockContention
+                .callBlockedBy(() -> registerDataAttributes(connectorUuid, buildDataAttribute(dataUuid, "renamed")),
+                        () -> {
+                            tokenInstanceReferenceWriter
+                                    .updateAttributes(UUID.randomUUID(), connectorUuid, List.of(),
+                                            List.of(buildDataValue(definition, "1")),
+                                            List.of(buildOwnMetadata("zone", "reported")));
+                            return null;
+                        }, () -> attributeEngine.deleteConnectorAttributeDefinitionsContent(connectorUuid));
+
+        // then
+        assertThatThrownBy(() -> tokenUpdate.get(30, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(OptimisticLockingFailureException.class);
+        assertThat(attributeDefinitionRepository.findAll())
+                .singleElement()
+                .returns(AttributeType.META, AttributeDefinition::getType)
+                .returns(null, AttributeDefinition::getConnectorUuid);
+        assertThat(readStoredJson()).singleElement().asString().contains("stored");
     }
 
     @Test

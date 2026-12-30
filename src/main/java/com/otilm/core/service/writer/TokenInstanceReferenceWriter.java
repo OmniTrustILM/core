@@ -62,14 +62,15 @@ public class TokenInstanceReferenceWriter {
             @Sensitive List<RequestAttribute> dataAttributes, List<MetadataAttribute> metadataAttributes)
             throws NotFoundException, AttributeException {
         logger.debug("Updating token instance attributes: {}", tokenUuid);
-        attributeEngine
-                .updateMetadataAttributes(metadataAttributes,
-                        ObjectAttributeContentInfo.builder(Resource.TOKEN, tokenUuid).connector(connectorUuid).build());
         attributeEngine.updateObjectCustomAttributesContent(Resource.TOKEN, tokenUuid, customAttributes);
         attributeEngine
                 .updateObjectDataAttributesContent(
                         ObjectAttributeContentInfo.builder(Resource.TOKEN, tokenUuid).connector(connectorUuid).build(),
                         dataAttributes);
+        // The removal of a connector locks its data definitions before its metadata.
+        attributeEngine
+                .updateMetadataAttributes(metadataAttributes,
+                        ObjectAttributeContentInfo.builder(Resource.TOKEN, tokenUuid).connector(connectorUuid).build());
         // Every profile's import and export answers were given for the old token attributes.
         keyTransferCapabilityWriter.forgetForToken(tokenUuid);
         keyOperationCache.forgetAttributesOf(Resource.TOKEN, tokenUuid, connectorUuid);
