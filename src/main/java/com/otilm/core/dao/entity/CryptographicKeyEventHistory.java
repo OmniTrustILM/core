@@ -7,6 +7,7 @@ import com.otilm.api.model.core.cryptography.key.KeyEventHistoryDto;
 import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.util.DtoMapper;
+import com.otilm.core.util.MetaDefinitions;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -16,6 +17,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.io.Serializable;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.Getter;
@@ -56,6 +58,38 @@ public class CryptographicKeyEventHistory extends UniquelyIdentifiedAndAudited
 
     @Column(name = "key_uuid", nullable = false)
     private UUID keyUuid;
+
+    /**
+     * An entry not yet saved, recording an event on a key item.
+     *
+     * @param event what happened to the key item
+     * @param status how it ended
+     * @param message short message for the event
+     * @param additionalInformation further details as key-value pairs, or {@code null}
+     * @param keyUuid UUID of the key item the event belongs to
+     */
+    public static CryptographicKeyEventHistory of(KeyEvent event, KeyEventStatus status, String message,
+            Map<String, Object> additionalInformation, UUID keyUuid) {
+        CryptographicKeyEventHistory history = new CryptographicKeyEventHistory();
+        history.setEvent(event);
+        history.setStatus(status);
+        history.setMessage(message);
+        history.setAdditionalInformation(MetaDefinitions.serialize(additionalInformation));
+        history.setKeyUuid(keyUuid);
+        return history;
+    }
+
+    /**
+     * As {@link #of(KeyEvent, KeyEventStatus, String, Map, UUID)}, for a key item that may be saved in the same
+     * transaction. The association makes the ordered batch inserts put the item's row before its history's, even when
+     * an earlier history row of the same flush, such as an adopted public key's, came first.
+     */
+    public static CryptographicKeyEventHistory of(KeyEvent event, KeyEventStatus status, String message,
+            Map<String, Object> additionalInformation, CryptographicKeyItem key) {
+        CryptographicKeyEventHistory history = of(event, status, message, additionalInformation, key.getUuid());
+        history.key = key;
+        return history;
+    }
 
     @Override
     public KeyEventHistoryDto mapToDto() {

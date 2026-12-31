@@ -9,7 +9,6 @@ import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.repository.CryptographicKeyEventHistoryRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.service.CryptographicKeyEventHistoryService;
-import com.otilm.core.util.MetaDefinitions;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -46,39 +45,17 @@ public class CryptographicKeyEventHistoryServiceImpl implements CryptographicKey
     }
 
     @Override
-    public CryptographicKeyEventHistory getEventHistory(KeyEvent event, KeyEventStatus status, String message,
-            String additionalInformation, CryptographicKeyItem key) {
-        CryptographicKeyEventHistory history = new CryptographicKeyEventHistory();
-        history.setEvent(event);
-        history.setKey(key);
-        history.setStatus(status);
-        history.setAdditionalInformation(additionalInformation);
-        history.setMessage(message);
-        return history;
-    }
-
-    @Override
     public void addEventHistory(KeyEvent event, KeyEventStatus status, String message,
             Map<String, Object> additionalInformation, CryptographicKeyItem key) {
-        CryptographicKeyEventHistory history = new CryptographicKeyEventHistory();
-        history.setEvent(event);
-        history.setKey(key);
-        history.setStatus(status);
-        history.setAdditionalInformation(MetaDefinitions.serialize(additionalInformation));
-        history.setMessage(message);
-        keyEventHistoryRepository.save(history);
+        keyEventHistoryRepository
+                .save(CryptographicKeyEventHistory.of(event, status, message, additionalInformation, key));
     }
 
     @Override
     public void addEventHistory(KeyEvent event, KeyEventStatus status, String message,
             Map<String, Object> additionalInformation, UUID keyUuid) {
-        CryptographicKeyEventHistory history = new CryptographicKeyEventHistory();
-        history.setEvent(event);
-        history.setKeyUuid(keyUuid);
-        history.setStatus(status);
-        history.setAdditionalInformation(MetaDefinitions.serialize(additionalInformation));
-        history.setMessage(message);
-        keyEventHistoryRepository.save(history);
+        keyEventHistoryRepository
+                .save(CryptographicKeyEventHistory.of(event, status, message, additionalInformation, keyUuid));
     }
 
     @Override

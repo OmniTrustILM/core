@@ -448,12 +448,6 @@ com.otilm.core.service.impl.CrlServiceImpl calls Crl.setNextUpdate
 com.otilm.core.service.impl.CrlServiceImpl calls Crl.setNextUpdateDelta
 com.otilm.core.service.impl.CrlServiceImpl calls Crl.setSerialNumber
 com.otilm.core.service.impl.CrlServiceImpl calls Crl.setUuid
-com.otilm.core.service.impl.CryptographicKeyEventHistoryServiceImpl calls CryptographicKeyEventHistory.setAdditionalInformation
-com.otilm.core.service.impl.CryptographicKeyEventHistoryServiceImpl calls CryptographicKeyEventHistory.setEvent
-com.otilm.core.service.impl.CryptographicKeyEventHistoryServiceImpl calls CryptographicKeyEventHistory.setKey
-com.otilm.core.service.impl.CryptographicKeyEventHistoryServiceImpl calls CryptographicKeyEventHistory.setKeyUuid
-com.otilm.core.service.impl.CryptographicKeyEventHistoryServiceImpl calls CryptographicKeyEventHistory.setMessage
-com.otilm.core.service.impl.CryptographicKeyEventHistoryServiceImpl calls CryptographicKeyEventHistory.setStatus
 com.otilm.core.service.impl.CustomOidEntryServiceImpl calls CertificateExtensionCustomOidEntry.setDefaultCritical
 com.otilm.core.service.impl.CustomOidEntryServiceImpl calls CertificateExtensionCustomOidEntry.setValueEncoding
 com.otilm.core.service.impl.CustomOidEntryServiceImpl calls CertificateExtensionCustomOidEntry.setValueSchema

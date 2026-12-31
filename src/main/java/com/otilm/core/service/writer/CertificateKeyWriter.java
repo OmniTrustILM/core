@@ -15,7 +15,6 @@ import com.otilm.core.key.description.KeyDescriber;
 import com.otilm.core.key.description.KeyParameters;
 import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.util.CryptographyUtil;
-import com.otilm.core.util.MetaDefinitions;
 import java.security.PublicKey;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -57,7 +56,12 @@ public class CertificateKeyWriter {
         keyRepository.save(parent);
         CryptographicKeyItem item = publicKeyItem(parent, publicKey, keyLength, fingerprint);
         if (itemRepository.insertWithFingerprintConflictResolve(item) == 1) {
-            eventHistoryRepository.save(creationEntry(item, source));
+            // By UUID, not as an entity: the native insert leaves the item unknown to the persistence context, so
+            // Hibernate would query for it before saving the entry.
+            eventHistoryRepository
+                    .save(CryptographicKeyEventHistory
+                            .of(KeyEvent.CREATE, KeyEventStatus.SUCCESS, source.historyMessage(), null,
+                                    item.getUuid()));
             return parent.getUuid();
         }
 
@@ -68,17 +72,6 @@ public class CertificateKeyWriter {
                         "Public key with the same fingerprint was committed concurrently but could no longer be read"));
         keyRepository.delete(parent);
         return survivingKeyUuid;
-    }
-
-    private static CryptographicKeyEventHistory creationEntry(CryptographicKeyItem item, KeyRegistrationSource source) {
-        CryptographicKeyEventHistory entry = new CryptographicKeyEventHistory();
-        // By UUID, not as an entity: the native insert leaves the item unknown to the persistence context.
-        entry.setKeyUuid(item.getUuid());
-        entry.setEvent(KeyEvent.CREATE);
-        entry.setStatus(KeyEventStatus.SUCCESS);
-        entry.setMessage(source.historyMessage());
-        entry.setAdditionalInformation(MetaDefinitions.serialize(null));
-        return entry;
     }
 
     private CryptographicKeyItem publicKeyItem(CryptographicKey parent, PublicKey publicKey, int keyLength,
