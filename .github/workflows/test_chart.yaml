@@ -3,6 +3,8 @@ name: Test Chart
 on:
   pull_request:
     branches: [ main ]
+    # `edited` starts a run when the description changes: the job `umbrella` reads its `Depends-On` line.
+    types: [ opened, synchronize, reopened, edited ]
 
 concurrency:
   group: pr-${{ github.event.pull_request.number || github.ref }}-chart-test
