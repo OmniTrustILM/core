@@ -6,6 +6,7 @@ import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.DataAttribute;
+import com.otilm.api.model.common.attribute.common.callback.AttributeCallback;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.content.data.ProtectionLevel;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
@@ -15,11 +16,13 @@ import com.otilm.api.model.common.attribute.v2.DataAttributeV2;
 import com.otilm.api.model.common.attribute.v2.MetadataAttributeV2;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
+import com.otilm.api.model.common.attribute.v3.GroupAttributeV3;
 import com.otilm.api.model.common.attribute.v3.MetadataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.attribute.engine.AttributeContentPreparer;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.attribute.engine.AttributeOperation;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
@@ -27,7 +30,6 @@ import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.service.handler.CertificateHandler;
 import com.otilm.core.service.store.AttributeWriteSet;
-import com.otilm.core.service.writer.TokenInstanceReferenceWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LockContention;
 import java.time.Duration;
@@ -39,9 +41,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -57,9 +63,16 @@ import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttr
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Named.named;
 
 /** Attribute content written through the engine while its definition changes, or is rejected by it. */
 class AttributeContentWriteITest extends BaseSpringBootTest {
+
+    /** The removal of a connector locks its definitions by type, and data definitions by UUID. */
+    private static final DataAttributeV3 FIRST_LOCKED = buildDataAttribute(
+            UUID.fromString("00000000-0000-4000-8000-000000000001"), "first");
+    private static final DataAttributeV3 LATER_LOCKED = buildDataAttribute(
+            UUID.fromString("00000000-0000-4000-8000-000000000002"), "later");
 
     @Autowired
     private AttributeEngine attributeEngine;
@@ -73,8 +86,6 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     private CertificateRepository certificateRepository;
     @Autowired
     private ConnectorRepository connectorRepository;
-    @Autowired
-    private TokenInstanceReferenceWriter tokenInstanceReferenceWriter;
     @Autowired
     private LockContention lockContention;
     @Autowired
@@ -487,15 +498,15 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     }
 
     @Test
-    void writesGlobalMetadataReportedUnderAnotherUuid_whenAnOpenTransactionRemovesTheConnector() throws Exception {
+    void writesGlobalMetadataReportedUnderAnotherUuid_whenAnOpenTransactionChangesBothDefinitions() throws Exception {
         // given
-        UUID removedConnector = createConnector();
+        UUID connectorUuid = createConnector();
         UUID owner = createConnector();
         String storedUuidBeforeOwn = "00000000-0000-4000-8000-000000000003";
         String reportedUuidAfterOwn = "00000000-0000-4000-8000-000000000005";
         writeMetadata(owner, createCertificate(), buildGlobalZone(storedUuidBeforeOwn, "zone", "owner's"));
-        var target = targetNewCertificate(removedConnector);
-        writeOwnMetadata(removedConnector, target.objectUuid(), "stored");
+        var target = targetNewCertificate(connectorUuid);
+        writeOwnMetadata(connectorUuid, target.objectUuid(), "stored");
 
         // when
         Future<Void> write = lockContention
@@ -508,13 +519,14 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                                                             buildGlobalZone(reportedUuidAfterOwn, "zone", "global")),
                                             target);
                             return null;
-                        }, () -> attributeEngine.deleteConnectorAttributeDefinitionsContent(removedConnector));
+                        }, () -> writeMetadata(connectorUuid, createCertificate(),
+                                buildOwnMetadata("relabelled", "other")));
         write.get(30, TimeUnit.SECONDS);
 
         // then
         assertThat(attributeDefinitionRepository.findAll())
                 .extracting(AttributeDefinition::getConnectorUuid)
-                .containsExactlyInAnyOrder(owner, null, removedConnector);
+                .containsExactlyInAnyOrder(owner, connectorUuid);
         assertThat(readStoredJson()).anyMatch(json -> json.contains("local")).anyMatch(json -> json.contains("global"));
     }
 
@@ -567,34 +579,95 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                 .containsExactlyInAnyOrder(owner, null);
     }
 
-    @Test
-    void removesAConnector_whenATokenUpdateWaitsForItsDataDefinition() {
+    @ParameterizedTest
+    @MethodSource("firstWrites")
+    void removesAConnector_whenAnOpenTransactionWritesItsAttributesTwice(AttributeWrite firstWrite) throws Exception {
         // given
         UUID connectorUuid = createConnector();
-        UUID dataUuid = UUID.randomUUID();
-        DataAttributeV3 definition = buildDataAttribute(dataUuid, "slot");
-        registerDataAttributes(connectorUuid, definition);
-        writeOwnMetadata(connectorUuid, createCertificate(), "stored");
+        var target = ObjectAttributeContentInfo
+                .builder(Resource.CERTIFICATE, createCertificate())
+                .connector(connectorUuid)
+                .source(Resource.LOCATION, UUID.randomUUID())
+                .build();
+        registerDataAttributes(connectorUuid, FIRST_LOCKED, LATER_LOCKED);
+        registerGroup(connectorUuid, "stored");
+        reportMetadata(target, buildOwnMetadata("zone", "stored"));
 
         // when
-        Future<Void> tokenUpdate = lockContention
-                .callBlockedBy(() -> registerDataAttributes(connectorUuid, buildDataAttribute(dataUuid, "renamed")),
-                        () -> {
-                            tokenInstanceReferenceWriter
-                                    .updateAttributes(UUID.randomUUID(), connectorUuid, List.of(),
-                                            List.of(buildDataValue(definition, "1")),
-                                            List.of(buildOwnMetadata("zone", "reported")));
-                            return null;
-                        }, () -> attributeEngine.deleteConnectorAttributeDefinitionsContent(connectorUuid));
-        ThrowingCallable finishTokenUpdate = () -> tokenUpdate.get(30, TimeUnit.SECONDS);
+        Future<Void> removal = lockContention.callBlockedBy(() -> {
+            firstWrite.run(this, target);
+            attributeDefinitionRepository.flush();
+        }, () -> {
+            attributeEngine.deleteConnectorAttributeDefinitionsContent(connectorUuid);
+            return null;
+        }, () -> writeDataValue(target, FIRST_LOCKED, "1"));
+        removal.get(30, TimeUnit.SECONDS);
 
         // then
-        assertThatThrownBy(finishTokenUpdate).hasCauseInstanceOf(OptimisticLockingFailureException.class);
         assertThat(attributeDefinitionRepository.findAll())
                 .singleElement()
                 .returns(AttributeType.META, AttributeDefinition::getType)
                 .returns(null, AttributeDefinition::getConnectorUuid);
-        assertThat(readStoredJson()).singleElement().asString().contains("stored");
+    }
+
+    private static Stream<Named<AttributeWrite>> firstWrites() {
+        return Stream
+                .of(named("metadata with an unchanged definition",
+                        (test, target) -> test.reportMetadata(target, buildOwnMetadata("zone", "stored"))),
+                        named("a changed metadata definition", (test, target) -> test
+                                .registerMetadata(target.connectorUuid(), buildOwnMetadata("renamed", "stored"))),
+                        named("discovered metadata values",
+                                (test, target) -> test
+                                        .registerMetadataValues(target.connectorUuid(),
+                                                buildOwnMetadata("zone", "discovered"))),
+                        named("a changed data definition",
+                                (test, target) -> test
+                                        .registerDataAttributes(target.connectorUuid(),
+                                                buildDataAttribute(UUID.fromString(LATER_LOCKED.getUuid()),
+                                                        "renamed"))),
+                        named("a changed group definition",
+                                (test, target) -> test.registerGroup(target.connectorUuid(), "renamed")),
+                        named("the operation of a data definition",
+                                (test, target) -> test.claimOperation(target.connectorUuid(), LATER_LOCKED)),
+                        named("the deletion of an object's metadata",
+                                (test, target) -> test.attributeEngine
+                                        .deleteObjectAttributesContent(AttributeType.META, target)),
+                        named("the deletion of a source's metadata", (test, target) -> test.attributeEngine
+                                .deleteObjectAttributesContentBySource(AttributeType.META, target.connectorUuid(),
+                                        target.objectType(), target.sourceObjectType(), target.sourceObjectUuid())),
+                        named("the deletion of several objects' attributes", (test, target) -> test.attributeEngine
+                                .bulkDeleteObjectAttributeContent(target.objectType(), List.of(target.objectUuid()))));
+    }
+
+    @FunctionalInterface
+    private interface AttributeWrite {
+        void run(AttributeContentWriteITest test, ObjectAttributeContentInfo target);
+    }
+
+    @Test
+    void removesAConnector_whenAnotherConnectorsOpenTransactionWritesTwoGlobalsItOwns() throws Exception {
+        // given
+        UUID owner = createConnector();
+        UUID otherConnector = createConnector();
+        UUID certificateUuid = createCertificate();
+        var zone = buildGlobalZone("00000000-0000-4000-8000-000000000005", "zone", "stored");
+        writeMetadata(owner, createCertificate(), zone);
+        overwriteGlobalMetadata(owner, createCertificate(), "stored");
+
+        // when
+        Future<Void> removal = lockContention
+                .callBlockedBy(() -> writeMetadata(otherConnector, certificateUuid, zone), () -> {
+                    attributeEngine.deleteConnectorAttributeDefinitionsContent(owner);
+                    return null;
+                }, () -> overwriteGlobalMetadata(otherConnector, certificateUuid, "written"));
+        removal.get(30, TimeUnit.SECONDS);
+
+        // then
+        assertThat(attributeDefinitionRepository.findAll())
+                .hasSize(2)
+                .extracting(AttributeDefinition::getConnectorUuid)
+                .containsOnlyNulls();
+        assertThat(readStoredJson()).anyMatch(json -> json.contains("written"));
     }
 
     @Test
@@ -666,6 +739,30 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
         }
     }
 
+    private void registerGroup(UUID connectorUuid, String description) {
+        GroupAttributeV3 group = new GroupAttributeV3();
+        group.setUuid("00000000-0000-4000-8000-000000000005");
+        group.setName("group");
+        group.setDescription(description);
+        group.setAttributeCallback(new AttributeCallback());
+        try {
+            attributeEngine.updateDataAttributeDefinitions(connectorUuid, null, List.of(group));
+        } catch (AttributeException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Names the operation of a definition that was registered without one. */
+    private void claimOperation(UUID connectorUuid, DataAttributeV3 definition) {
+        try {
+            attributeEngine
+                    .validateUpdateDataAttributes(connectorUuid, AttributeOperation.CERTIFICATE_ISSUE, List.of(),
+                            List.of(buildDataValue(definition, "1")));
+        } catch (AttributeException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private void writeDataValue(ObjectAttributeContentInfo info, DataAttributeV3 definition, String value) {
         try {
             attributeEngine.updateObjectDataAttributesContent(info, List.of(buildDataValue(definition, value)));
@@ -704,11 +801,30 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                 .builder(Resource.CERTIFICATE, certificateUuid)
                 .connector(connectorUuid)
                 .build();
+        reportMetadata(info, metadata);
+    }
+
+    private void reportMetadata(ObjectAttributeContentInfo info, MetadataAttributeV3 metadata) {
         try {
             attributeEngine.updateMetadataAttribute(metadata, info);
         } catch (AttributeException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private AttributeDefinition registerMetadata(UUID connectorUuid, MetadataAttributeV3 metadata) {
+        try {
+            return attributeEngine.updateMetadataAttributeDefinition(metadata, connectorUuid);
+        } catch (AttributeException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Stores metadata values before any object has them, as discovery does. */
+    private void registerMetadataValues(UUID connectorUuid, MetadataAttributeV3 metadata) {
+        attributeEngine
+                .registerAttributeContentItems(registerMetadata(connectorUuid, metadata),
+                        List.copyOf(metadata.getContent()));
     }
 
     private static MetadataAttributeV3 buildMetadata(String uuid, String name, String value) {

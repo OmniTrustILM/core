@@ -1,21 +1,22 @@
 package com.otilm.core.service.writer;
 
 import com.otilm.api.model.common.attribute.common.AttributeType;
-import com.otilm.core.dao.entity.AttributeContent2Object;
-import com.otilm.core.dao.entity.AttributeContentItem;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.serialization.AttributeDefinitionJson;
 import com.otilm.core.service.store.AttributeContentStore;
+import com.otilm.core.service.store.ConnectorAttributeLock;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
 import org.hibernate.query.NativeQuery;
 import org.hibernate.type.StandardBasicTypes;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 @Writer
 public class AttributeDefinitionWriter {
@@ -29,33 +30,21 @@ public class AttributeDefinitionWriter {
             ON CONFLICT DO NOTHING
             """;
 
-    /**
-     * Finds the connector's definitions and those of the content it reported, such as another connector's global
-     * metadata. Metadata is locked in the order it is written in, and other definitions in the order they are
-     * registered in.
-     */
-    private static final String LOCK_DEFINITIONS_OF_CONNECTOR = """
-            SELECT uuid FROM {h-schema}attribute_definition
-            WHERE connector_uuid = :connectorUuid OR uuid IN (
-                SELECT item.attribute_definition_uuid FROM {h-schema}attribute_content_item item
-                JOIN {h-schema}attribute_content_2_object mapping ON mapping.attribute_content_item_uuid = item.uuid
-                WHERE mapping.connector_uuid = :connectorUuid)
-            ORDER BY type, CASE WHEN type = 'META' THEN name END COLLATE "C", attribute_uuid, name COLLATE "C",
-                global IS TRUE
-            FOR UPDATE
-            """;
+    private static final Duration REMOVAL_WAIT_LIMIT = Duration.ofSeconds(30);
 
     private final AttributeDefinitionRepository attributeDefinitionRepository;
     private final AttributeContentStore attributeContentStore;
+    private final ConnectorAttributeLock connectorAttributeLock;
 
     @PersistenceContext
     private EntityManager entityManager;
 
     @Autowired
     public AttributeDefinitionWriter(AttributeDefinitionRepository attributeDefinitionRepository,
-            AttributeContentStore attributeContentStore) {
+            AttributeContentStore attributeContentStore, ConnectorAttributeLock connectorAttributeLock) {
         this.attributeDefinitionRepository = attributeDefinitionRepository;
         this.attributeContentStore = attributeContentStore;
+        this.connectorAttributeLock = connectorAttributeLock;
     }
 
     /** Returns whether this call set the operation of a definition that had none. */
@@ -108,24 +97,14 @@ public class AttributeDefinitionWriter {
     /**
      * Deletes the connector's data and group definitions with their content. Metadata it reported stays, without naming
      * the connector.
+     *
+     * @throws OptimisticLockingFailureException when other transactions keep the connector's attributes in use
      */
     public void removeConnector(UUID connectorUuid) {
-        lockDefinitionsOf(connectorUuid);
+        connectorAttributeLock.acquire(connectorUuid, REMOVAL_WAIT_LIMIT);
         attributeContentStore.removeConnector(connectorUuid);
         attributeDefinitionRepository.deleteByTypeAndConnectorUuid(AttributeType.DATA, connectorUuid);
         attributeDefinitionRepository.deleteByTypeAndConnectorUuid(AttributeType.GROUP, connectorUuid);
         attributeDefinitionRepository.removeConnectorByTypeAndConnectorUuid(AttributeType.META, connectorUuid);
-    }
-
-    /** A content write locks the definition before its content, so a removal takes its locks in the same order. */
-    private void lockDefinitionsOf(UUID connectorUuid) {
-        entityManager
-                .createNativeQuery(LOCK_DEFINITIONS_OF_CONNECTOR)
-                .unwrap(NativeQuery.class)
-                .addSynchronizedEntityClass(AttributeDefinition.class)
-                .addSynchronizedEntityClass(AttributeContentItem.class)
-                .addSynchronizedEntityClass(AttributeContent2Object.class)
-                .setParameter("connectorUuid", connectorUuid, StandardBasicTypes.UUID)
-                .getResultList();
     }
 }

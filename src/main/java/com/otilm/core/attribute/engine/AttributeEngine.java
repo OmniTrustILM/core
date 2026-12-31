@@ -1894,9 +1894,9 @@ public class AttributeEngine {
     }
 
     /**
-     * Sorts metadata by {@link #METADATA_WRITE_ORDER}, with a global definition placed by its stored UUID. A connector
-     * may report it under another one, while the removal of a connector locks definitions by their stored UUIDs. The
-     * UUID decides only between declarations of one name, so only those are looked up.
+     * Sorts metadata by {@link #METADATA_WRITE_ORDER}, with a global definition placed by its stored UUID. Connectors
+     * may report it under other UUIDs, and their writes must still lock it in the same order. The UUID decides only
+     * between declarations of one name, so only those are looked up.
      */
     public List<MetadataAttribute> inWriteOrder(List<MetadataAttribute> attributes) {
         Map<String, List<MetadataAttribute>> byName = attributes
