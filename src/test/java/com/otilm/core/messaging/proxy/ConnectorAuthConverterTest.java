@@ -5,20 +5,32 @@ import com.otilm.api.clients.mq.model.ConnectorAuth;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttributeV2;
 import com.otilm.api.model.common.attribute.common.AttributeType;
+import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.common.attribute.common.content.data.FileAttributeContentData;
 import com.otilm.api.model.common.attribute.common.content.data.SecretAttributeContentData;
+import com.otilm.api.model.common.attribute.v2.DataAttributeV2;
 import com.otilm.api.model.common.attribute.v2.content.FileAttributeContentV2;
 import com.otilm.api.model.common.attribute.v2.content.SecretAttributeContentV2;
 import com.otilm.api.model.common.attribute.v2.content.StringAttributeContentV2;
 import com.otilm.api.model.core.connector.AuthType;
 import com.otilm.api.model.core.connector.ConnectorDto;
+import com.otilm.core.util.AttributeDefinitionUtils;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import static com.otilm.core.util.builders.ConnectorBuilder.aConnector;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 /**
  * Unit tests for {@link ConnectorAuthConverter}. Tests conversion of ConnectorDto authentication to proxy ConnectorAuth
@@ -282,6 +294,41 @@ class ConnectorAuthConverterTest {
                 .hasMessage("JWT authentication not yet implemented");
     }
 
+    // ==================== Stored Connector Tests ====================
+
+    @ParameterizedTest
+    @MethodSource("storedCredentials")
+    void sendsCredentials_whenConnectorIsReadFromStorage(AuthType authType, List<ResponseAttribute> credentials,
+            Map<String, Object> expected) {
+        // given
+        var connector = aConnector().build();
+        connector.setAuthType(authType);
+        connector.setAuthAttributes(AttributeDefinitionUtils.serialize(convertToDefinitions(credentials)));
+
+        // when
+        ConnectorAuth result = converter.convert(connector.mapToApiClientDtoV2());
+
+        // then
+        assertThat(result.getAttributes()).isEqualTo(expected);
+    }
+
+    @Test
+    void hidesTheContent_whenItIsMalformed() {
+        // given
+        var malformedKeyStore = "not-a-file-object";
+        ConnectorDto connector = createConnector(AuthType.CERTIFICATE,
+                List.of(createStringAttribute(BaseApiClient.ATTRIBUTE_KEYSTORE, malformedKeyStore)));
+
+        // when
+        ThrowingCallable convert = () -> converter.convert(connector);
+
+        // then
+        assertThatThrownBy(convert)
+                .hasMessageContaining(BaseApiClient.ATTRIBUTE_KEYSTORE)
+                .hasMessageNotContaining(malformedKeyStore)
+                .hasNoCause();
+    }
+
     // ==================== Helper Methods ====================
 
     private ConnectorDto createConnector(AuthType authType, List<ResponseAttribute> authAttributes) {
@@ -292,7 +339,42 @@ class ConnectorAuthConverterTest {
         return connector;
     }
 
-    private ResponseAttribute createStringAttribute(String name, String value) {
+    private static Stream<Arguments> storedCredentials() {
+        return Stream
+                .of(arguments(AuthType.BASIC,
+                        List
+                                .of(createStringAttribute(BaseApiClient.ATTRIBUTE_USERNAME, "testuser"),
+                                        createSecretAttribute(BaseApiClient.ATTRIBUTE_PASSWORD, "testpass")),
+                        Map.of("username", "testuser", "password", "testpass")),
+                        arguments(AuthType.API_KEY,
+                                List
+                                        .of(createStringAttribute(BaseApiClient.ATTRIBUTE_API_KEY_HEADER, "X-API-Key"),
+                                                createSecretAttribute(BaseApiClient.ATTRIBUTE_API_KEY, "key-123")),
+                                Map.of("headerName", "X-API-Key", "apiKey", "key-123")),
+                        arguments(AuthType.CERTIFICATE,
+                                List
+                                        .of(createFileAttribute(BaseApiClient.ATTRIBUTE_KEYSTORE, "a2V5"),
+                                                createSecretAttribute(BaseApiClient.ATTRIBUTE_KEYSTORE_PASSWORD, "kp"),
+                                                createFileAttribute(BaseApiClient.ATTRIBUTE_TRUSTSTORE, "dHJ1c3Q="),
+                                                createSecretAttribute(BaseApiClient.ATTRIBUTE_TRUSTSTORE_PASSWORD,
+                                                        "tp")),
+                                Map
+                                        .of("keystore", "a2V5", "keystorePassword", "kp", "truststore", "dHJ1c3Q=",
+                                                "truststorePassword", "tp")));
+    }
+
+    private static List<BaseAttribute> convertToDefinitions(List<ResponseAttribute> attributes) {
+        return attributes.stream().<BaseAttribute>map(attribute -> {
+            var definition = new DataAttributeV2();
+            definition.setUuid(UUID.randomUUID().toString());
+            definition.setName(attribute.getName());
+            definition.setType(AttributeType.DATA);
+            definition.setContent(attribute.getContent());
+            return definition;
+        }).toList();
+    }
+
+    private static ResponseAttribute createStringAttribute(String name, String value) {
         ResponseAttributeV2 attr = new ResponseAttributeV2();
         attr.setName(name);
         attr.setType(AttributeType.DATA);
@@ -302,7 +384,7 @@ class ConnectorAuthConverterTest {
         return attr;
     }
 
-    private ResponseAttribute createSecretAttribute(String name, String secret) {
+    private static ResponseAttribute createSecretAttribute(String name, String secret) {
         ResponseAttributeV2 attr = new ResponseAttributeV2();
         attr.setName(name);
         attr.setType(AttributeType.DATA);
@@ -312,7 +394,7 @@ class ConnectorAuthConverterTest {
         return attr;
     }
 
-    private ResponseAttribute createFileAttribute(String name, String base64Content) {
+    private static ResponseAttribute createFileAttribute(String name, String base64Content) {
         ResponseAttributeV2 attr = new ResponseAttributeV2();
         attr.setName(name);
         attr.setType(AttributeType.DATA);

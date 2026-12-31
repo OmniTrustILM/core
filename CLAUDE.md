@@ -171,8 +171,27 @@ current uniform answer. Migrating a block to the Settings subsystem is its own d
 a change that adds one key to it. A new operator-facing capability still goes to Settings, wherever its neighbours
 live.
 
-A deploy-time env-var override (`${ENV_VAR_NAME:default}`) also needs wiring in the Helm charts, which live in a
-separate repository. When you implement one, tell the user that the charts need a matching change.
+A deploy-time env-var override (`${ENV_VAR_NAME:default}`) also needs wiring in Core's Helm chart (see "The Helm
+chart").
+
+## The Helm chart
+
+`deploy/charts/core` is Core's chart. It is installed only as a dependency of the `ilm` chart in the `helm-charts`
+repository, never alone.
+
+- Object names, labels and the selector never change: an upgrade cannot change a selector, and the templates of the
+  `ilm` chart reach Core by these names.
+- Every named template starts with `core.`. Template names are global in Helm, and the parent chart's definition wins
+  inside a subchart.
+- `values.yaml` gives a `global` key a default only when the `ilm` chart has the same key with the same value. A
+  `global` default of a subchart reaches the parent and every sibling chart as soon as a user sets another key of the
+  same map.
+- Core cannot read the values of sibling charts. What it needs from them is a copy under `platform.*`, and the `ilm`
+  chart checks that the copies are equal. A check that compares with a sibling's value belongs in the `ilm` chart.
+- The logging variable in `templates/core-deployment.yaml` has to name Core's Java package
+  (`LOGGING_LEVEL_COM_OTILM`), otherwise `logging.level` silently has no effect.
+- A release tag publishes the chart together with the image, and only a chart version without `-develop`. Before
+  tagging, set `version` and `appVersion` in `Chart.yaml` and `image.tag` in `values.yaml` to the release version.
 
 ## Don't leak runtime details to the wire
 

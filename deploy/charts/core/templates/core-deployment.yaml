@@ -1,0 +1,541 @@
+{{- $replicaCount := include "core.effectiveReplicaCount" . }}
+{{- $additionalInitContainers := (include "core.customization.initContainers" $) }}
+{{- $additionalSidecarContainers := (include "core.customization.sidecarContainers" $) }}
+{{- $additionalVolumes := (include "core.customization.volumes" $) }}
+{{- $additionalVolumeMounts := (include "core.customization.volumeMounts" $) }}
+{{- $additionalEnv := (include "core.customization.env" $) }}
+{{- $additionalEnvFrom := (include "core.customization.envFrom" $) }}
+{{- $registerKeycloak := eq (include "core.registerInternalKeycloak" .) "true" }}
+{{- $scripts := or $registerKeycloak .Values.registerAdmin.enabled }}
+{{- $timeQualityEnabled := or (dig "timeQuality" "enabled" false .Values.global.messaging) (dig "timeQuality" "enabled" false .Values.messaging) }}
+{{- $messagingHost := .Values.messaging.host }}
+{{- $messagingAmqpPort := .Values.messaging.amqp.port }}
+{{- $externalMessaging := pluck "enabled" .Values.global.messaging.external .Values.messaging.external | compact | first }}
+{{- $localProvisioningApi := eq (include "core.provisioning.useLocalSubchart" .) "true" }}
+{{- if $externalMessaging }}
+{{- $messagingHost = pluck "host" .Values.global.messaging.external .Values.messaging.external | compact | first }}
+{{- $messagingAmqpPort = pluck "port" .Values.global.messaging.external.amqp .Values.messaging.external.amqp | compact | first }}
+{{- end }}
+{{- $messagingEntraId := include "core.messaging.entraId" . }}
+{{- include "core.validateAutoscaling" . }}
+{{- $workloadType := include "core.workloadType" . }}
+{{- if not (or (eq $workloadType "Deployment") (eq $workloadType "StatefulSet")) }}
+{{- fail (printf "workloadType must be either \"Deployment\" or \"StatefulSet\", got: %s" $workloadType) }}
+{{- end }}
+{{- /* Explicit platform instance id (operator-assigned). */}}
+{{- $platformInstanceId := .Values.platformInstanceId }}
+{{- $platformInstanceIdSet := and (hasKey .Values "platformInstanceId") (ne (toString $platformInstanceId) "") }}
+{{- if $platformInstanceIdSet }}
+{{- $pid := toString $platformInstanceId }}
+{{- if or (not (regexMatch "^[0-9]+$" $pid)) (gt (int $platformInstanceId) 65535) }}
+{{- fail (printf "platformInstanceId must be an integer in 0-65535, got: %s" $pid) }}
+{{- end }}
+{{- end }}
+{{- $multiReplica := eq (include "core.multiReplica" .) "true" }}
+{{- if and $platformInstanceIdSet $multiReplica }}
+{{- fail "platformInstanceId is set together with multiple replicas (replicaCount > 1 or autoscaling.enabled with maxReplicas > 1). An explicit id is a single value shared by every replica, so all Core replicas would emit IDENTICAL certificate serial numbers. For multi-replica signing use workloadType: \"StatefulSet\" and LEAVE platformInstanceId UNSET so each replica derives a unique id from its pod ordinal; set platformInstanceId only for a single-replica workload." }}
+{{- end }}
+apiVersion: apps/v1
+kind: {{ $workloadType }}
+metadata:
+  name: {{ ternary "core" "core-deployment" (eq $workloadType "StatefulSet") }}
+  labels:
+    {{- include "core.labels" . | nindent 4 }}
+spec:
+  {{- if eq $workloadType "StatefulSet" }}
+  serviceName: core-service-headless
+  podManagementPolicy: Parallel
+  {{- end }}
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ $replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "core.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "core.selectorLabels" . | nindent 8 }}
+      {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      annotations:
+        # annotation for vault-agent
+        # when the list of the trusted certificates is changed, restart deployment
+        checksum/trusted-certificates-local: {{ include "core.trustedCertificates.inputs" . | sha256sum }}
+        {{- if .Values.global.trusted.certificates }}
+        checksum/trusted-certificates-global: {{ include ("chart-lib.trusted.certificates.secret.global") . | sha256sum }}
+        {{- end }}
+        # when the messaging secrets are changed, restart deployment
+        {{- if not (pluck "existingSecret" .Values.global.messaging .Values.messaging | compact | first) }}
+        checksum/mq-secret: {{ list .Values.global.messaging .Values.messaging | toJson | sha256sum }}
+        {{- end }}
+        {{- if $registerKeycloak }}
+        {{- with include "core.mcp.delegateFields" . }}
+        # when the provider registration gains or loses the MCP delegate, restart, so that postStart registers it again
+        checksum/mcp-delegate: {{ . | sha256sum }}
+        {{- end }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "core.imagePullSecrets" . | indent 6 }}
+      {{- if .Values.podSecurityContext }}
+      securityContext: {{- .Values.podSecurityContext | toYaml | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ template "core.serviceAccountName" . }}
+      initContainers:
+        - name: wait-for-auth-service
+          image: {{ include "core.curl.image" . }}
+          imagePullPolicy: {{ .Values.curl.image.pullPolicy }}
+          {{- if .Values.curl.image.resources }}
+          resources: {{- toYaml .Values.curl.image.resources | nindent 12 }}
+          {{- end }}
+          {{- if .Values.curl.image.securityContext }}
+          securityContext: {{- .Values.curl.image.securityContext | toYaml | nindent 12 }}
+          {{- end }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              while ! nc -z auth-service {{ .Values.platform.authService.port }}; do sleep 1; done &&
+              while ! nc -z auth-opa-policies-service {{ .Values.platform.authOpaPolicies.port }}; do sleep 1; done &&
+              echo "auth service seems to be started" &&
+              while ! nc -z {{ $messagingHost }} {{ $messagingAmqpPort }}; do sleep 1; done &&
+              while ! nc -z scheduler-service-service {{ .Values.platform.schedulerService.port }}; do sleep 1; done &&
+              {{- if (((.Values.global.provisioning).rabbitMq).enabled) }}
+              while ! nc -z provisioning-rabbitmq-service {{ .Values.platform.provisioningRabbitMq.port }}; do sleep 1; done &&
+              {{- end }}
+              echo "messaging and scheduler service seems to be started"
+        {{- with (include "core.initContainer.provisionQueue" .) }}
+          {{- . | nindent 8 }}
+        {{- end }}
+        {{- if $additionalInitContainers }}
+          {{- $additionalInitContainers | nindent 8 }}
+        {{- end }}
+      containers:
+        - name: auth-opa
+          image: {{ include "core.opa.image" . }}
+          imagePullPolicy: {{ .Values.opa.image.pullPolicy }}
+          ports:
+            - containerPort: 8181
+          {{- if .Values.opa.image.securityContext }}
+          securityContext: {{- .Values.opa.image.securityContext | toYaml | nindent 12 }}
+          {{- end }}
+          {{- if .Values.opa.image.probes.liveness.enabled }}
+          livenessProbe:
+            {{- if .Values.opa.image.probes.liveness.custom }}
+            {{- toYaml .Values.opa.image.probes.liveness.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              scheme: HTTP
+              port: 8181
+            {{- end }}
+            initialDelaySeconds: {{ .Values.opa.image.probes.liveness.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.opa.image.probes.liveness.timeoutSeconds }}
+            periodSeconds: {{ .Values.opa.image.probes.liveness.periodSeconds }}
+            successThreshold: {{ .Values.opa.image.probes.liveness.successThreshold }}
+            failureThreshold: {{ .Values.opa.image.probes.liveness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.opa.image.probes.readiness.enabled }}
+          readinessProbe:
+            {{- if .Values.opa.image.probes.readiness.custom }}
+            {{- toYaml .Values.opa.image.probes.readiness.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              path: /health?bundle=true
+              scheme: HTTP
+              port: 8181
+            {{- end }}
+            initialDelaySeconds: {{ .Values.opa.image.probes.readiness.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.opa.image.probes.readiness.timeoutSeconds }}
+            periodSeconds: {{ .Values.opa.image.probes.readiness.periodSeconds }}
+            successThreshold: {{ .Values.opa.image.probes.readiness.successThreshold }}
+            failureThreshold: {{ .Values.opa.image.probes.readiness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.opa.image.probes.startup.enabled }}
+          startupProbe:
+            {{- if .Values.opa.image.probes.startup.custom }}
+            {{- toYaml .Values.opa.image.probes.startup.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              path: /health?bundle=true
+              scheme: HTTP
+              port: 8181
+            {{- end }}
+            initialDelaySeconds: {{ .Values.opa.image.probes.startup.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.opa.image.probes.startup.timeoutSeconds }}
+            periodSeconds: {{ .Values.opa.image.probes.startup.periodSeconds }}
+            successThreshold: {{ .Values.opa.image.probes.startup.successThreshold }}
+            failureThreshold: {{ .Values.opa.image.probes.startup.failureThreshold }}
+          {{- end }}
+          {{- if .Values.opa.image.resources }}
+          resources: {{- toYaml .Values.opa.image.resources | nindent 12 }}
+          {{- end }}
+          {{- if .Values.opa.image.command }}
+          command: {{- include "core.opa.image.command" . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.opa.image.args }}
+          args: {{- include "core.opa.image.args" . | nindent 12 }}
+          {{- else }}
+          args:
+            - "run"
+            - "--server"
+            - "--addr=0.0.0.0:8181"
+            - "--set=services.nginx.url=http://auth-opa-policies-service:{{ .Values.platform.authOpaPolicies.port }}"
+            - "--set=bundles.nginx.service=nginx"
+            - "--set=bundles.nginx.resource=bundles/bundle.tar.gz"
+          {{- end }}
+        - name: core
+          image: {{ include "core.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.image.command }}
+          command: {{- include "core.image.command" . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.image.args }}
+          args: {{- include "core.image.args" . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: HEADER_ENABLED
+              value: "true"
+            - name: HEADER_NAME
+              value: {{ include "core.clientCertHeader" . | quote }}
+            {{- if .Values.global.httpProxy }}
+            - name: HTTP_PROXY
+              value: {{ .Values.global.httpProxy }}
+            {{- end }}
+            {{- if .Values.global.httpsProxy }}
+            - name: HTTPS_PROXY
+              value: {{ .Values.global.httpsProxy }}
+            {{- end }}
+            {{- if .Values.global.noProxy }}
+            - name: NO_PROXY
+              value: {{ .Values.global.noProxy }}
+            {{- end }}
+            - name: JDBC_URL
+              value: {{ printf "%s%s" (include "chart-lib.util.format.jdbcUrl" (list . "?characterEncoding=UTF-8")) (include "chart-lib.util.format.jdbcSocketTimeout" (list . "connection")) | quote }}
+            - name: JDBC_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret | default "core-secret" | quote }}
+                  key: jdbcUsername
+            - name: JDBC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret | default "core-secret" | quote }}
+                  key: jdbcPassword
+            {{- if include "chart-lib.util.format.jdbcSocketTimeout" (list . "connection") }}
+            - name: SPRING_FLYWAY_URL
+              value: {{ printf "%s%s" (include "chart-lib.util.format.jdbcUrl" (list . "?characterEncoding=UTF-8")) (include "chart-lib.util.format.jdbcSocketTimeout" (list . "migration")) | quote }}
+            - name: SPRING_FLYWAY_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret | default "core-secret" | quote }}
+                  key: jdbcUsername
+            - name: SPRING_FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret | default "core-secret" | quote }}
+                  key: jdbcPassword
+            {{- end }}
+            - name: LOGGING_LEVEL_COM_OTILM
+              value: {{ .Values.logging.level | quote }}
+            {{- with .Values.logging.format }}
+            {{- if not (has (. | trim | lower) (list "text" "ecs" "logstash")) }}
+            {{- fail (printf "logging.format must be one of \"text\", \"ecs\" or \"logstash\", got: %s" .) }}
+            {{- end }}
+            - name: PLATFORM_LOG_FORMAT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- /* PLATFORM_INSTANCE_ID: stable, unique 0-65535 integer per Core replica for the serial number generator. */}}
+            {{- if $platformInstanceIdSet }}
+            - name: PLATFORM_INSTANCE_ID
+              value: {{ $platformInstanceId | quote }}
+            {{- else if eq $workloadType "StatefulSet" }}
+            {{- /* StatefulSet pods carry a stable 0-based ordinal exposed as the apps.kubernetes.io/pod-index */}}
+            {{- /* downward-API label: a small integer in 0-65535, stable across restarts. */}}
+            {{- if not (semverCompare ">=1.28.0-0" .Capabilities.KubeVersion.GitVersion) }}
+            {{- fail (printf "workloadType \"StatefulSet\" derives PLATFORM_INSTANCE_ID from the apps.kubernetes.io/pod-index label, which Kubernetes auto-stamps only on v1.28+ (got %s). On older clusters the id would silently resolve to \"\" and Core would fall back to IP-derivation, risking duplicate certificate serial numbers. Upgrade the cluster to v1.28+, or set an explicit platformInstanceId on a single-replica workload." .Capabilities.KubeVersion.GitVersion) }}
+            {{- end }}
+            - name: PLATFORM_INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+            {{- end }}
+            {{- /* Otherwise (Deployment, no explicit id) PLATFORM_INSTANCE_ID is unset and Core falls back to IP-derivation. */}}
+            {{- if .Values.registerAdmin.enabled }}
+            - name: ADMIN_CERT
+              valueFrom:
+                secretKeyRef:
+                  name: admin-certificate-secret
+                  key: tls.crt
+            {{- end }}
+            - name: OPA_BASE_URL
+              value: "http://localhost:8181"
+            - name: AUTH_SERVICE_BASE_URL
+              value: "http://auth-service:{{ .Values.platform.authService.port }}"
+            {{- if or .Values.global.trusted.certificates .Values.trusted.certificates }}
+            - name: TRUSTED_CERTIFICATES
+              valueFrom:
+                secretKeyRef:
+                  name: trusted-certificates
+                  key: ca.crt
+            {{- end }}
+            - name: JAVA_OPTS
+              value: {{ .Values.javaOpts | quote }}
+            - name: BROKER_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: messaging-configmap
+                  key: messaging.host
+            - name: BROKER_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: messaging-configmap
+                  key: messaging.amqp.port
+            {{- if not $messagingEntraId }}
+            - name: BROKER_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "core.messagingSecretName" . | quote }}
+                  key: messaging.core.username
+            - name: BROKER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "core.messagingSecretName" . | quote }}
+                  key: messaging.core.password
+            {{- end }}
+            - name: BROKER_VIRTUAL_HOST
+              value: {{ pluck "virtualHost" .Values.global.messaging .Values.messaging | compact | first | default "/" | quote }}
+            {{- with include "core.messaging.serviceBusEnv" . }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
+            - name: MESSAGING_TIME_QUALITY_ENABLED
+              value: {{ $timeQualityEnabled | ternary "true" "false" | quote }}
+            - name: SCHEDULER_BASE_URL
+              value: "http://scheduler-service-service:{{ .Values.platform.schedulerService.port }}"
+            {{- if $registerKeycloak }}
+            - name: INTERNAL_OAUTH_SECRET
+              {{- $ref := .Values.global.keycloak.clientSecretRef | default dict }}
+              {{- if $ref }}
+              {{- if not (kindIs "map" $ref) }}
+              {{- fail "global.keycloak.clientSecretRef requires string name and key" }}
+              {{- end }}
+              {{- if not (and (kindIs "string" $ref.name) (kindIs "string" $ref.key) $ref.name $ref.key) }}
+              {{- fail "global.keycloak.clientSecretRef requires string name and key" }}
+              {{- end }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $ref.name | quote }}
+                  key: {{ $ref.key | quote }}
+              {{- else }}
+              value: {{ .Values.global.keycloak.clientSecret | quote }}
+              {{- end }}
+            {{- end }}
+            - name: PROVISIONING_API_URL
+              {{- if .Values.global.provisioning.apiUrl }}
+              value: {{ .Values.global.provisioning.apiUrl | quote }}
+              {{- else if (((.Values.global.provisioning).rabbitMq).enabled) }}
+              value: {{ printf "http://provisioning-rabbitmq-service:%s" (toString .Values.platform.provisioningRabbitMq.port) | quote }}
+              {{- else }}
+              value: ""
+              {{- end }}
+            - name: PROVISIONING_TRUSTED_CERTIFICATES_ENABLED
+              value: {{ dig "provisioning" "trustedCertificates" "enabled" false .Values.global | quote }}
+            {{- if and $localProvisioningApi .Values.platform.provisioningRabbitMq.securityEnabled }}
+            - name: PROVISIONING_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: provisioning-rabbitmq-secret
+                  key: securityApiKey
+            {{- else if and (not $localProvisioningApi) .Values.global.provisioning.apiKey }}
+            - name: PROVISIONING_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: provisioning-secret
+                  key: provisioningApiKey
+            {{- else }}
+            - name: PROVISIONING_API_KEY
+              value: ""
+            {{- end }}
+            - name: PROXY_ENABLED
+              value: {{ .Values.global.proxy.enabled | quote }}
+            {{- if .Values.global.proxy.enabled }}
+            - name: PROXY_INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
+            {{- if $additionalEnv }}
+              {{- $additionalEnv | nindent 12 }}
+            {{- end }}
+          {{- if $additionalEnvFrom }}
+          envFrom:
+            {{- $additionalEnvFrom | indent 12 }}
+          {{- end }}
+          ports:
+            - containerPort: {{ .Values.service.port }}
+          {{- if .Values.image.securityContext }}
+          securityContext: {{- .Values.image.securityContext | toYaml | nindent 12 }}
+          {{- end }}
+          {{- if .Values.image.probes.liveness.enabled }}
+          livenessProbe:
+            {{- if .Values.image.probes.liveness.custom }}
+            {{- toYaml .Values.image.probes.liveness.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              path: /api/v1/health/liveness
+              port: {{ .Values.service.port }}
+            {{- end }}
+            initialDelaySeconds: {{ .Values.image.probes.liveness.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.image.probes.liveness.timeoutSeconds }}
+            periodSeconds: {{ .Values.image.probes.liveness.periodSeconds }}
+            successThreshold: {{ .Values.image.probes.liveness.successThreshold }}
+            failureThreshold: {{ .Values.image.probes.liveness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.image.probes.readiness.enabled }}
+          readinessProbe:
+            {{- if .Values.image.probes.readiness.custom }}
+            {{- toYaml .Values.image.probes.readiness.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              path: /api/v1/health/readiness
+              port: {{ .Values.service.port }}
+            {{- end }}
+            initialDelaySeconds: {{ .Values.image.probes.readiness.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.image.probes.readiness.timeoutSeconds }}
+            periodSeconds: {{ .Values.image.probes.readiness.periodSeconds }}
+            successThreshold: {{ .Values.image.probes.readiness.successThreshold }}
+            failureThreshold: {{ .Values.image.probes.readiness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.image.probes.startup.enabled }}
+          startupProbe:
+            {{- if .Values.image.probes.startup.custom }}
+            {{- toYaml .Values.image.probes.startup.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              path: /api/v1/health/liveness
+              port: {{ .Values.service.port }}
+            {{- end }}
+            initialDelaySeconds: {{ .Values.image.probes.startup.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.image.probes.startup.timeoutSeconds }}
+            periodSeconds: {{ .Values.image.probes.startup.periodSeconds }}
+            successThreshold: {{ .Values.image.probes.startup.successThreshold }}
+            failureThreshold: {{ .Values.image.probes.startup.failureThreshold }}
+          {{- end }}
+          {{- if .Values.image.resources }}
+          resources: {{- toYaml .Values.image.resources | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - mountPath: /tmp
+              name: ephemeral
+            {{- if $scripts }}
+            - mountPath: /opt/ilm/scripts
+              name: core-scripts
+            {{- end }}
+            {{- if $additionalVolumeMounts }}
+              {{- $additionalVolumeMounts | nindent 12 }}
+            {{- end }}
+          {{- if $scripts }}
+          lifecycle:
+            postStart:
+              exec:
+                command:
+                  - "sh"
+                  - "-c"
+                  - |
+                    {{- if .Values.registerAdmin.enabled }}
+                    /opt/ilm/scripts/register-admin.sh;
+                    {{- end }}
+                    {{- if $registerKeycloak }}
+                    /opt/ilm/scripts/register-internal-keycloak.sh $INTERNAL_OAUTH_SECRET;
+                    {{- end }}
+          {{- end }}
+        {{- if and .Values.timeQualityMonitor .Values.timeQualityMonitor.enabled }}
+        - name: time-quality-monitor
+          {{- $tqmPort := 8082 }}
+          image: {{ include "core.timeQualityMonitor.image" . }}
+          imagePullPolicy: {{ .Values.timeQualityMonitor.image.pullPolicy }}
+          ports:
+            - containerPort: {{ $tqmPort }}
+          {{- if .Values.timeQualityMonitor.image.command }}
+          command: {{- include "core.timeQualityMonitor.image.command" . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.timeQualityMonitor.image.args }}
+          args: {{- include "core.timeQualityMonitor.image.args" . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- include "core.timeQualityMonitor.env" (dict "context" . "port" $tqmPort) | nindent 12 }}
+          {{- $tqmEnvFrom := include "core.timeQualityMonitor.envFrom" . }}
+          {{- if $tqmEnvFrom }}
+          envFrom:
+            {{- $tqmEnvFrom | indent 12 }}
+          {{- end }}
+          {{- if .Values.timeQualityMonitor.image.securityContext }}
+          securityContext: {{- .Values.timeQualityMonitor.image.securityContext | toYaml | nindent 12 }}
+          {{- end }}
+          {{- if .Values.timeQualityMonitor.image.probes.liveness.enabled }}
+          livenessProbe:
+            {{- if .Values.timeQualityMonitor.image.probes.liveness.custom }}
+            {{- toYaml .Values.timeQualityMonitor.image.probes.liveness.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              path: /health
+              port: {{ $tqmPort }}
+            {{- end }}
+            initialDelaySeconds: {{ .Values.timeQualityMonitor.image.probes.liveness.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.timeQualityMonitor.image.probes.liveness.timeoutSeconds }}
+            periodSeconds: {{ .Values.timeQualityMonitor.image.probes.liveness.periodSeconds }}
+            successThreshold: {{ .Values.timeQualityMonitor.image.probes.liveness.successThreshold }}
+            failureThreshold: {{ .Values.timeQualityMonitor.image.probes.liveness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.timeQualityMonitor.image.probes.readiness.enabled }}
+          readinessProbe:
+            {{- if .Values.timeQualityMonitor.image.probes.readiness.custom }}
+            {{- toYaml .Values.timeQualityMonitor.image.probes.readiness.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              path: /health
+              port: {{ $tqmPort }}
+            {{- end }}
+            initialDelaySeconds: {{ .Values.timeQualityMonitor.image.probes.readiness.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.timeQualityMonitor.image.probes.readiness.timeoutSeconds }}
+            periodSeconds: {{ .Values.timeQualityMonitor.image.probes.readiness.periodSeconds }}
+            successThreshold: {{ .Values.timeQualityMonitor.image.probes.readiness.successThreshold }}
+            failureThreshold: {{ .Values.timeQualityMonitor.image.probes.readiness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.timeQualityMonitor.image.probes.startup.enabled }}
+          startupProbe:
+            {{- if .Values.timeQualityMonitor.image.probes.startup.custom }}
+            {{- toYaml .Values.timeQualityMonitor.image.probes.startup.custom | nindent 12 }}
+            {{- else }}
+            httpGet:
+              path: /health
+              port: {{ $tqmPort }}
+            {{- end }}
+            initialDelaySeconds: {{ .Values.timeQualityMonitor.image.probes.startup.initialDelaySeconds }}
+            timeoutSeconds: {{ .Values.timeQualityMonitor.image.probes.startup.timeoutSeconds }}
+            periodSeconds: {{ .Values.timeQualityMonitor.image.probes.startup.periodSeconds }}
+            successThreshold: {{ .Values.timeQualityMonitor.image.probes.startup.successThreshold }}
+            failureThreshold: {{ .Values.timeQualityMonitor.image.probes.startup.failureThreshold }}
+          {{- end }}
+          {{- if .Values.timeQualityMonitor.image.resources }}
+          resources: {{- toYaml .Values.timeQualityMonitor.image.resources | nindent 12 }}
+          {{- end }}
+        {{- end }}
+        {{- if $additionalSidecarContainers }}
+          {{- $additionalSidecarContainers | nindent 8 }}
+        {{- end }}
+      volumes:
+        - name: ephemeral
+          {{- include "core.ephemeralVolume" . | indent 10 }}
+        {{- if $scripts }}
+        - name: core-scripts
+          configMap:
+            name: core-scripts-configmap
+            defaultMode: 0777
+        {{- end }}
+        {{- if $additionalVolumes }}
+          {{- $additionalVolumes | nindent 8 }}
+        {{- end }}
