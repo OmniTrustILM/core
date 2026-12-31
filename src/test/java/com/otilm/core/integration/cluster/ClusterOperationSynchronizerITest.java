@@ -1,7 +1,7 @@
 package com.otilm.core.integration.cluster;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
-import com.otilm.core.cluster.ClusterOperationSynchronizer.Operation;
 import com.otilm.core.util.BaseSpringBootTest;
 import jakarta.persistence.PersistenceException;
 import java.util.ArrayList;
@@ -62,7 +62,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
     @Test
     void tryLock_returnsTrue_whenNoOtherNodeHoldsTheLock() {
         // given
-        var retention = Operation.SIGNING_RECORD_RETENTION;
+        var retention = ClusterOperation.SIGNING_RECORD_RETENTION;
 
         // when
         boolean acquired = cluster.newNode().acquireLock(retention);
@@ -74,7 +74,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
     @Test
     void tryLock_returnsFalse_forSecondNode_whenSameOperationLockIsAlreadyHeld() {
         // given
-        var retention = Operation.SIGNING_RECORD_RETENTION;
+        var retention = ClusterOperation.SIGNING_RECORD_RETENTION;
         cluster.newNode().acquireLock(retention);
 
         // when
@@ -87,8 +87,8 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
     @Test
     void tryLock_returnsTrue_forBothNodes_whenOperationsDiffer() {
         // given
-        var retention = Operation.SIGNING_RECORD_RETENTION;
-        var deleteAfterRetrieval = Operation.SIGNING_RECORD_DELETE_AFTER_RETRIEVAL;
+        var retention = ClusterOperation.SIGNING_RECORD_RETENTION;
+        var deleteAfterRetrieval = ClusterOperation.SIGNING_RECORD_DELETE_AFTER_RETRIEVAL;
         cluster.newNode().acquireLock(retention);
 
         // when
@@ -101,7 +101,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
     @Test
     void tryLock_succeeds_forNewNode_afterHolderTransactionEnds() {
         // given
-        var retention = Operation.SIGNING_RECORD_RETENTION;
+        var retention = ClusterOperation.SIGNING_RECORD_RETENTION;
         Node holder = cluster.newNode();
         holder.acquireLock(retention);
         assertFalse(cluster.newNode().acquireLock(retention), "lock must be contended while held");
@@ -117,7 +117,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
     @Test
     void tryLock_grantsLockToExactlyOneNode_whenManyCompeteConcurrentlyForSameOperation() {
         // given
-        var retention = Operation.SIGNING_RECORD_RETENTION;
+        var retention = ClusterOperation.SIGNING_RECORD_RETENTION;
         var competingNodes = 8;
 
         // when
@@ -135,7 +135,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
         @Test
         void acquiresTheLock_whenTheHolderTransactionEnds() {
             // given
-            var reconcile = Operation.TRUSTED_CERTIFICATE_RECONCILE;
+            var reconcile = ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE;
             Node holder = cluster.newNode();
             holder.acquireLock(reconcile);
 
@@ -161,7 +161,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
         @Test
         void givesUp_whenTheTransactionTimesOutWhileWaiting() {
             // given
-            var reconcile = Operation.TRUSTED_CERTIFICATE_RECONCILE;
+            var reconcile = ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE;
             cluster.newNode().acquireLock(reconcile);
             TransactionTemplate oneSecond = new TransactionTemplate(transactionManager);
             oneSecond.setTimeout(1);
@@ -209,7 +209,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
          * the others holding theirs. Once every transaction is open, the nodes are released together from a shared
          * barrier.
          */
-        long acquireConcurrently(Operation operation, int nodeCount) {
+        long acquireConcurrently(ClusterOperation operation, int nodeCount) {
             var allTransactionsOpen = new CyclicBarrier(nodeCount);
             var allNodesAttempted = new CyclicBarrier(nodeCount);
             List<Future<Boolean>> attempts = new ArrayList<>();
@@ -224,7 +224,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
          * {@code allTransactionsOpen}, grabs the lock and waits at {@code allNodesAttempted} — so it keeps the lock
          * held until every node has attempted, then commits. The returned future tells whether this node won.
          */
-        private Future<Boolean> attemptLockOnceAllCompete(Operation operation, CyclicBarrier allTransactionsOpen,
+        private Future<Boolean> attemptLockOnceAllCompete(ClusterOperation operation, CyclicBarrier allTransactionsOpen,
                 CyclicBarrier allNodesAttempted) {
             var transactionOpen = new CountDownLatch(1);
             var attempt = nodeThreads.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
@@ -271,7 +271,7 @@ class ClusterOperationSynchronizerITest extends BaseSpringBootTest {
         /**
          * Attempts {@code operation}'s lock and holds the transaction open afterwards; returns whether it won.
          */
-        boolean acquireLock(Operation operation) {
+        boolean acquireLock(ClusterOperation operation) {
             var acquired = new CompletableFuture<Boolean>();
             heldTransaction = thread.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
                 try {

@@ -83,6 +83,7 @@ import com.otilm.core.service.DiscoveryInternalService;
 import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.handler.ConnectorCapabilityService;
 import com.otilm.core.service.handler.discovery.DiscoveryDetailCounts;
+import com.otilm.core.service.handler.discovery.DiscoveryDetailReader;
 import com.otilm.core.service.handler.discovery.DiscoveryProviderAdapter;
 import com.otilm.core.service.handler.discovery.DiscoveryProviderAdapterFactory;
 import com.otilm.core.service.writer.DiscoveryWriter;
@@ -149,6 +150,7 @@ public class DiscoveryServiceImpl implements DiscoveryExternalService, Discovery
     private ConnectorInternalService connectorService;
     private DiscoveryCertificateRepository discoveryCertificateRepository;
     private DiscoveryDetailCounts detailCounts;
+    private DiscoveryDetailReader detailReader;
 
     private DiscoveryProviderAdapterFactory discoveryProviderAdapterFactory;
     private DiscoveryWriter discoveryWriter;
@@ -272,6 +274,11 @@ public class DiscoveryServiceImpl implements DiscoveryExternalService, Discovery
     @Autowired
     public void setDiscoveryCertificateRepository(DiscoveryCertificateRepository discoveryCertificateRepository) {
         this.discoveryCertificateRepository = discoveryCertificateRepository;
+    }
+
+    @Autowired
+    public void setDetailReader(DiscoveryDetailReader detailReader) {
+        this.detailReader = detailReader;
     }
 
     @Autowired
@@ -996,7 +1003,8 @@ public class DiscoveryServiceImpl implements DiscoveryExternalService, Discovery
         } catch (UnsupportedDiscoveryVersionException e) {
             // A routing refusal must still end as a terminal, user-visible run state: the async caller swallows
             // whatever escapes here, and the scheduler expects a result rather than an exception.
-            return refuseDispatch(discoveryUuid, e);
+            refuseDispatch(discoveryUuid, e);
+            return detailReader.read(discoveryUuid).orElseGet(() -> refusedRunDetail(discoveryUuid));
         }
     }
 
@@ -1014,21 +1022,29 @@ public class DiscoveryServiceImpl implements DiscoveryExternalService, Discovery
         }
     }
 
-    private DiscoveryDetailDto refuseDispatch(UUID discoveryUuid, UnsupportedDiscoveryVersionException e) {
+    /** Reports the refusal of a run that was deleted before its detail could be read. */
+    private static DiscoveryDetailDto refusedRunDetail(UUID discoveryUuid) {
+        DiscoveryDetailDto detail = new DiscoveryDetailDto();
+        detail.setUuid(discoveryUuid.toString());
+        detail.setStatus(DiscoveryStatus.FAILED);
+        detail.setConnectorStatus(DiscoveryStatus.FAILED);
+        detail.setMessage(UNSUPPORTED_VERSION_MESSAGE);
+        return detail;
+    }
+
+    private void refuseDispatch(UUID discoveryUuid, UnsupportedDiscoveryVersionException e) {
         logger.warn("Discovery {} cannot be dispatched: {}", discoveryUuid, e.getMessage());
         // Resolved before the terminal write, so a failed lookup cannot leave the run FAILED without its event.
         UUID actingUserUuid = AuthHelper.getActingUserUuidOrNull();
         // The curated text, not e.getMessage(): the raw message carries the connector-reported version
         // string, which is unvalidated input — it stays in the log, like the REST handler's fixed body.
-        // The writer maps the detail — see its javadoc for why this scope cannot re-read it.
-        DiscoveryDetailDto failedDetail = discoveryWriter
-                .markDispatchRefused(discoveryUuid, UNSUPPORTED_VERSION_MESSAGE)
-                .orElseThrow(() -> e);
+        if (!discoveryWriter.markDispatchRefused(discoveryUuid, UNSUPPORTED_VERSION_MESSAGE)) {
+            throw e;
+        }
         eventProducer
                 .produceMessage(DiscoveryFinishedEventHandler
                         .constructEventMessage(discoveryUuid, actingUserUuid, null,
                                 new DiscoveryResult(DiscoveryStatus.FAILED, UNSUPPORTED_VERSION_MESSAGE)));
-        return failedDetail;
     }
 
     @Override

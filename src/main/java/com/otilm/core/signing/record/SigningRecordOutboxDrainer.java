@@ -1,6 +1,7 @@
 package com.otilm.core.signing.record;
 
 import com.otilm.api.model.client.signing.profile.record.SigningRecordPersistenceMode;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.signing.SigningRecord;
 import com.otilm.core.dao.entity.signing.SigningRecordOutbox;
@@ -63,7 +64,7 @@ public class SigningRecordOutboxDrainer {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void drainOnce() {
-        if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.SIGNING_RECORD_OUTBOX_DRAIN)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.SIGNING_RECORD_OUTBOX_DRAIN)) {
             log.debug("Outbox drain skipped: another instance holds the lock");
             return;
         }

@@ -21,9 +21,7 @@ import org.hibernate.annotations.OnDeleteAction;
  *
  * <p>
  * Nothing in the keying path reads this table. The identity calculator sees the ten typed columns and nothing else, so
- * an alias cannot affect whether a key conforms. The alias is consumed one layer up, at upsert time, which is how it
- * survives re-ingest: a re-ingest of the absorbed CBOM resolves through the alias onto the canonical row instead of
- * recreating the duplicate.
+ * an alias cannot affect whether a key conforms.
  *
  * <p>
  * {@code absorbedKey} deliberately carries no foreign key -- by the time the alias exists, that asset row is gone, so a

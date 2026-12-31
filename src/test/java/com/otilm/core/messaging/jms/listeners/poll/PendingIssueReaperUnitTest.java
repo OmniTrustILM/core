@@ -2,6 +2,7 @@ package com.otilm.core.messaging.jms.listeners.poll;
 
 import com.otilm.api.model.core.certificate.CertificateEvent;
 import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
@@ -63,9 +64,7 @@ class PendingIssueReaperUnitTest {
         lenient()
                 .when(transactionHandler.runInNewTransaction(any(Supplier.class)))
                 .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
-        lenient()
-                .when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.PROVIDER_STATUS_POLL_SWEEP))
-                .thenReturn(true);
+        lenient().when(clusterSynchronizer.tryLock(ClusterOperation.PROVIDER_STATUS_POLL_SWEEP)).thenReturn(true);
     }
 
     @Test
@@ -122,8 +121,7 @@ class PendingIssueReaperUnitTest {
     @Test
     void selectsNothing_whenAnotherNodeHoldsTheSweepLock() {
         // given
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.PROVIDER_STATUS_POLL_SWEEP))
-                .thenReturn(false);
+        when(clusterSynchronizer.tryLock(ClusterOperation.PROVIDER_STATUS_POLL_SWEEP)).thenReturn(false);
 
         // when
         reaper.reapStaleOrphans();

@@ -216,7 +216,7 @@ public class JmsConfig {
     @Bean
     public JmsTemplate jmsTemplate(JmsPoolConnectionFactory producerConnectionFactory,
             MessageConverter messageConverter, MessagingProperties messagingProperties) {
-        JmsTemplate template = new JmsTemplate(producerConnectionFactory);
+        JmsTemplate template = new SessionPerSendJmsTemplate(producerConnectionFactory);
         template.setMessageConverter(messageConverter);
         if (messagingProperties.brokerType() == MessagingProperties.BrokerType.SERVICEBUS) {
             template.setPubSubDomain(true);

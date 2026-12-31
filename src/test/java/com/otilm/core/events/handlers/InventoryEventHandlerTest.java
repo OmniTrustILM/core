@@ -49,8 +49,7 @@ class InventoryEventHandlerTest {
         asset.setPqcVerdict(PqcVerdict.READY);
         when(repository.findByUuid(any())).thenReturn(Optional.of(asset));
         CryptoAssetPqcNotReadyEventData captured = snapshot(asset.getUuid());
-        UUID userUuid = UUID.randomUUID();
-        EventMessage message = CryptoAssetPqcNotReadyEventHandler.constructEventMessage(captured, userUuid);
+        EventMessage message = CryptoAssetPqcNotReadyEventHandler.constructEventMessage(captured);
 
         EventContext<CryptoAsset> context = handler.prepareContext(message);
 
@@ -65,7 +64,6 @@ class InventoryEventHandlerTest {
         assertThat(data.getPreviousVerdict()).isEqualTo(PqcVerdict.READY);
         assertThat(asset.getPqcVerdict()).isEqualTo(PqcVerdict.READY);
         assertThat(message.getObjectUuid()).isEqualTo(asset.getUuid());
-        assertThat(message.getUserUuid()).isEqualTo(userUuid);
         assertThat(message.getOverrideResource()).isNull();
         assertThat(message.getOverrideObjectUuid()).isNull();
     }
@@ -81,7 +79,7 @@ class InventoryEventHandlerTest {
         captured.setPreviousVerdict(null);
 
         EventContext<CryptoAsset> context = handler
-                .prepareContext(CryptoAssetPqcNotReadyEventHandler.constructEventMessage(captured, null));
+                .prepareContext(CryptoAssetPqcNotReadyEventHandler.constructEventMessage(captured));
 
         assertThat(((CryptoAssetPqcNotReadyEventData) context.getResourceObjectsEventData().getFirst())
                 .getPreviousVerdict()).isNull();
@@ -96,9 +94,7 @@ class InventoryEventHandlerTest {
         handler.setEventHistoryRepository(histories);
         when(repository.findByUuid(any())).thenReturn(Optional.empty());
 
-        handler
-                .handleEvent(
-                        CryptoAssetPqcNotReadyEventHandler.constructEventMessage(snapshot(UUID.randomUUID()), null));
+        handler.handleEvent(CryptoAssetPqcNotReadyEventHandler.constructEventMessage(snapshot(UUID.randomUUID())));
 
         verifyNoInteractions(evaluator, histories);
     }
@@ -123,7 +119,7 @@ class InventoryEventHandlerTest {
         CryptoAsset asset = asset(UUID.randomUUID());
         when(repository.findByUuid(any())).thenReturn(Optional.of(asset));
 
-        handler.handleEvent(CryptoAssetPqcNotReadyEventHandler.constructEventMessage(snapshot(asset.getUuid()), null));
+        handler.handleEvent(CryptoAssetPqcNotReadyEventHandler.constructEventMessage(snapshot(asset.getUuid())));
 
         ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
         verify(evaluator).evaluateTrigger(any(), any(), any(), any(), payload.capture(), any(), any(), any());

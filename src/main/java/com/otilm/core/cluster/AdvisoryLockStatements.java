@@ -26,6 +26,20 @@ public final class AdvisoryLockStatements {
                 .getSingleResult();
     }
 
+    public static void lock(EntityManager entityManager, ClusterOperation operation) {
+        entityManager
+                .createNativeQuery("SELECT pg_advisory_xact_lock(:key)")
+                .setParameter("key", operation.lockKey())
+                .getSingleResult();
+    }
+
+    public static boolean tryLock(EntityManager entityManager, ClusterOperation operation) {
+        return (boolean) entityManager
+                .createNativeQuery("SELECT pg_try_advisory_xact_lock(:key)")
+                .setParameter("key", operation.lockKey())
+                .getSingleResult();
+    }
+
     /**
      * The sort sits in a subquery the planner cannot flatten, so two batches of overlapping keys take their shared
      * locks in the same order.

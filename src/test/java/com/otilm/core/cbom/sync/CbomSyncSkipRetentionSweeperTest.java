@@ -1,5 +1,6 @@
 package com.otilm.core.cbom.sync;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.service.writer.cbom.CbomSyncSkipRetentionWriter;
 import java.time.OffsetDateTime;
@@ -26,7 +27,7 @@ class CbomSyncSkipRetentionSweeperTest {
 
     @Test
     void aContendedSweepDoesNotRun() {
-        when(lock.tryLock(ClusterOperationSynchronizer.Operation.CBOM_SYNC_SKIP_RETENTION)).thenReturn(false);
+        when(lock.tryLock(ClusterOperation.CBOM_SYNC_SKIP_RETENTION)).thenReturn(false);
 
         CbomSyncSkipRetentionSweeper.SweepOutcome outcome = sweeper.sweep(90);
 
@@ -36,7 +37,7 @@ class CbomSyncSkipRetentionSweeperTest {
 
     @Test
     void theSweepDeletesInBatchesUntilAShortBatchAndPassesTheRetentionCutoff() {
-        when(lock.tryLock(ClusterOperationSynchronizer.Operation.CBOM_SYNC_SKIP_RETENTION)).thenReturn(true);
+        when(lock.tryLock(ClusterOperation.CBOM_SYNC_SKIP_RETENTION)).thenReturn(true);
         int batch = CbomSyncSkipRetentionSweeper.BATCH_SIZE;
         when(writer.deleteWrittenOffBatch(any(), anyInt())).thenReturn(batch, batch, 7);
 
@@ -57,7 +58,7 @@ class CbomSyncSkipRetentionSweeperTest {
 
     @Test
     void theSweepStopsAtItsCapAndSaysSo() {
-        when(lock.tryLock(ClusterOperationSynchronizer.Operation.CBOM_SYNC_SKIP_RETENTION)).thenReturn(true);
+        when(lock.tryLock(ClusterOperation.CBOM_SYNC_SKIP_RETENTION)).thenReturn(true);
         when(writer.deleteWrittenOffBatch(any(), anyInt())).thenReturn(CbomSyncSkipRetentionSweeper.BATCH_SIZE);
 
         CbomSyncSkipRetentionSweeper.SweepOutcome outcome = sweeper.sweep(90);
@@ -71,7 +72,7 @@ class CbomSyncSkipRetentionSweeperTest {
 
     @Test
     void aFailingBatchAbortsTheSweepAndReportsWhatLandedBeforeIt() {
-        when(lock.tryLock(ClusterOperationSynchronizer.Operation.CBOM_SYNC_SKIP_RETENTION)).thenReturn(true);
+        when(lock.tryLock(ClusterOperation.CBOM_SYNC_SKIP_RETENTION)).thenReturn(true);
         when(writer.deleteWrittenOffBatch(any(), anyInt()))
                 .thenReturn(CbomSyncSkipRetentionSweeper.BATCH_SIZE)
                 .thenThrow(new IllegalStateException("connection lost"));

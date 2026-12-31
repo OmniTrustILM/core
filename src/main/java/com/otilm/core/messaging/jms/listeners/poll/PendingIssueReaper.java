@@ -2,6 +2,7 @@ package com.otilm.core.messaging.jms.listeners.poll;
 
 import com.otilm.api.model.core.certificate.CertificateEvent;
 import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.repository.CertificateRelationRepository;
@@ -72,7 +73,7 @@ public class PendingIssueReaper {
      */
     public void reapStaleOrphans() {
         List<UUID> candidates = transactionHandler.runInNewTransaction(() -> {
-            if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.PROVIDER_STATUS_POLL_SWEEP)) {
+            if (!clusterSynchronizer.tryLock(ClusterOperation.PROVIDER_STATUS_POLL_SWEEP)) {
                 return List.<UUID>of();
             }
             OffsetDateTime threshold = OffsetDateTime.now(ZoneOffset.UTC).minus(staleAfter);

@@ -2,6 +2,7 @@ package com.otilm.core.messaging.jms.listeners.discovery;
 
 import com.otilm.api.model.core.discovery.DiscoveryMessageSeverity;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.entity.Discovery;
@@ -94,9 +95,7 @@ class DiscoveryRunReaperUnitTest {
         lenient()
                 .when(transactionHandler.runInNewTransaction(any(Supplier.class)))
                 .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
-        lenient()
-                .when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.DISCOVERY_WORK_SWEEP))
-                .thenReturn(true);
+        lenient().when(clusterSynchronizer.tryLock(ClusterOperation.DISCOVERY_WORK_SWEEP)).thenReturn(true);
         // Every fixture run is a v2 run, which is what makes it eligible for the connector-side cancel.
         ConnectorInterfaceEntity v2Interface = new ConnectorInterfaceEntity();
         v2Interface.setVersion("v2");
@@ -105,8 +104,7 @@ class DiscoveryRunReaperUnitTest {
 
     @Test
     void skipsAllWorkWhenAdvisoryLockNotAcquired() {
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.DISCOVERY_WORK_SWEEP))
-                .thenReturn(false);
+        when(clusterSynchronizer.tryLock(ClusterOperation.DISCOVERY_WORK_SWEEP)).thenReturn(false);
 
         reaper.reap();
 

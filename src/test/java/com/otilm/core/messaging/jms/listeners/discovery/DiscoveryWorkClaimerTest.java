@@ -1,5 +1,6 @@
 package com.otilm.core.messaging.jms.listeners.discovery;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.DiscoveryWork;
 import com.otilm.core.dao.repository.DiscoveryWorkRepository;
@@ -50,8 +51,7 @@ class DiscoveryWorkClaimerTest {
     @Test
     void returnsNothing_whenAnotherNodeHoldsTheSweepLock() {
         // given
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.DISCOVERY_WORK_SWEEP))
-                .thenReturn(false);
+        when(clusterSynchronizer.tryLock(ClusterOperation.DISCOVERY_WORK_SWEEP)).thenReturn(false);
 
         // when
         List<DiscoveryWorkMessage> messages = claimer.claimDueBatch(BATCH_SIZE, CUTOFF);
@@ -65,7 +65,7 @@ class DiscoveryWorkClaimerTest {
     @Test
     void claimsNothing_whenNoRowIsClaimable() {
         // given
-        when(clusterSynchronizer.tryLock(any(ClusterOperationSynchronizer.Operation.class))).thenReturn(true);
+        when(clusterSynchronizer.tryLock(any(ClusterOperation.class))).thenReturn(true);
         when(workRepository.findClaimable(any(OffsetDateTime.class), any(OffsetDateTime.class), any(Pageable.class)))
                 .thenReturn(List.of());
 
@@ -80,7 +80,7 @@ class DiscoveryWorkClaimerTest {
     @Test
     void claimsTheRowOneAttemptUp_whenItIsClaimable() {
         // given
-        when(clusterSynchronizer.tryLock(any(ClusterOperationSynchronizer.Operation.class))).thenReturn(true);
+        when(clusterSynchronizer.tryLock(any(ClusterOperation.class))).thenReturn(true);
         var runUuid = UUID.randomUUID();
         var attemptAtClaim = 2;
         when(workRepository.findClaimable(any(OffsetDateTime.class), any(OffsetDateTime.class), any(Pageable.class)))
@@ -106,7 +106,7 @@ class DiscoveryWorkClaimerTest {
     @Test
     void carriesTheTokenItWroteToTheRow_whenClaimingIt() {
         // given
-        when(clusterSynchronizer.tryLock(any(ClusterOperationSynchronizer.Operation.class))).thenReturn(true);
+        when(clusterSynchronizer.tryLock(any(ClusterOperation.class))).thenReturn(true);
         when(workRepository.findClaimable(any(OffsetDateTime.class), any(OffsetDateTime.class), any(Pageable.class)))
                 .thenReturn(List.of(buildWorkRow(UUID.randomUUID(), DiscoveryWorkType.STATUS, 0)));
         stubClaimSucceeding();
@@ -127,7 +127,7 @@ class DiscoveryWorkClaimerTest {
     @Test
     void leasesTheRowForTheLeaseDuration_whenClaimingIt() {
         // given
-        when(clusterSynchronizer.tryLock(any(ClusterOperationSynchronizer.Operation.class))).thenReturn(true);
+        when(clusterSynchronizer.tryLock(any(ClusterOperation.class))).thenReturn(true);
         when(workRepository.findClaimable(any(OffsetDateTime.class), any(OffsetDateTime.class), any(Pageable.class)))
                 .thenReturn(List.of(buildWorkRow(UUID.randomUUID(), DiscoveryWorkType.STATUS, 0)));
         stubClaimSucceeding();
@@ -147,7 +147,7 @@ class DiscoveryWorkClaimerTest {
     @Test
     void publishesNothingForARow_whenATickLeasedItAfterTheSweepReadIt() {
         // given
-        when(clusterSynchronizer.tryLock(any(ClusterOperationSynchronizer.Operation.class))).thenReturn(true);
+        when(clusterSynchronizer.tryLock(any(ClusterOperation.class))).thenReturn(true);
         when(workRepository.findClaimable(any(OffsetDateTime.class), any(OffsetDateTime.class), any(Pageable.class)))
                 .thenReturn(List.of(buildWorkRow(UUID.randomUUID(), DiscoveryWorkType.DRAIN, 0)));
         when(workWriter.claim(any(), any(), any(), anyInt(), any(), any(), any())).thenReturn(false);

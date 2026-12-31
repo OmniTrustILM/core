@@ -813,6 +813,25 @@ class CbomContributedAssetsITest extends BaseSpringBootTest {
     }
 
     @Test
+    void confirmsTheCoveredRemoval_whenARevisionAwaitingIdentityRepairSyncsForTheFirstTime() {
+        // given
+        String serial = "urn:uuid:first-sync-repair";
+        String location = "tcp://127.0.0.1:50051";
+        Cbom observed = cbom(serial, 1);
+        ingest(observed, CbomIngestTestFixtures.algorithmSeenAt("RSA-2048", location));
+        UUID removed = assetNamed("rsa-2048");
+        Cbom awaitingRepair = cbom(serial, 2);
+        awaitingRepair.setAssetIdentityRepairPending(true);
+        cbomRepository.save(awaitingRepair);
+
+        // when
+        ingest(awaitingRepair, withCompleteCoverage(CbomIngestTestFixtures.algorithmDocument("SHA-256"), location));
+
+        // then
+        assertConfirmedRemoval(observed, awaitingRepair, removed, location);
+    }
+
+    @Test
     void hidesRevisionEvidence_whenObservingRevisionIsForbidden() throws Exception {
         // given
         Cbom observed = cbom("urn:uuid:hidden-observation", 1);

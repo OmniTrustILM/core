@@ -1,5 +1,6 @@
 package com.otilm.core.cbom.sync;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.service.writer.cbom.CbomSyncSkipRetentionWriter;
 import java.time.OffsetDateTime;
@@ -45,7 +46,7 @@ public class CbomSyncSkipRetentionSweeper {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public SweepOutcome sweep(int retentionDays) {
-        if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.CBOM_SYNC_SKIP_RETENTION)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.CBOM_SYNC_SKIP_RETENTION)) {
             log.debug("CBOM sync skip retention sweep skipped: another instance holds the lock");
             return SweepOutcome.skipped();
         }

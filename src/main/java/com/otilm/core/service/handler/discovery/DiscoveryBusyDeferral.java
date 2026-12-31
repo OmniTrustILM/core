@@ -4,7 +4,6 @@ import com.otilm.core.dao.entity.Discovery;
 import com.otilm.core.dao.repository.DiscoveryRepository;
 import com.otilm.core.dao.repository.DiscoveryWorkRepository;
 import com.otilm.core.events.transaction.TransactionHandler;
-import com.otilm.core.service.writer.discovery.DiscoveryWorkTick;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;

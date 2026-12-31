@@ -6,6 +6,7 @@ import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.core.cbom.CbomAssetSyncState;
 import com.otilm.api.model.core.cryptoasset.CryptographicAssetType;
+import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.core.cbom.asset.identity.AssetNormalizer;
 import com.otilm.core.cbom.asset.identity.CbomAssetExtractor;
 import com.otilm.core.cbom.asset.identity.CryptoAssetIdentity;
@@ -18,16 +19,19 @@ import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetReferenceRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
+import com.otilm.core.events.transaction.AfterCommitFixtures;
 import com.otilm.core.events.transaction.TransactionHandler;
+import com.otilm.core.messaging.jms.producers.EventProducer;
+import com.otilm.core.model.cbom.AssetSyncTransition;
 import com.otilm.core.model.cbom.CbomHeaderCounts;
 import com.otilm.core.model.cbom.CertificateFactFields;
 import com.otilm.core.model.cbom.CryptoAssetReferenceKind;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
 import com.otilm.core.model.cbom.ResolvedAssetReference;
+import com.otilm.core.service.store.CbomLockKeys;
 import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
 import com.otilm.core.service.writer.cbom.CbomHeaderCountsWriter;
 import com.otilm.core.service.writer.cbom.CbomIngestFindingWriter;
-import com.otilm.core.service.writer.cbom.CryptoAssetAliasWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetReferenceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter;
 import com.otilm.core.service.writer.cbom.CryptoAssetSourceWriter.SourceObservation;
@@ -64,6 +68,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -79,7 +84,7 @@ class CbomAssetIngestServiceTest {
 
     private static final UUID CBOM = UUID.randomUUID();
     private static final OffsetDateTime SEEN_AT = OffsetDateTime.parse("2026-09-14T10:00:00Z");
-    private static final String LOCK_KEY = CbomAssetIngestService.assetSyncLockKey(CBOM);
+    private static final String LOCK_KEY = CbomLockKeys.assetSync(CBOM);
 
     /** What a run hands the ingest: the production tunables, whose batch size these tests do not vary. */
     private static final CbomSyncPolicy POLICY = CbomIngestTestFixtures.policy(100);
@@ -94,6 +99,7 @@ class CbomAssetIngestServiceTest {
     private final CbomAssetDetachService detachService = mock(CbomAssetDetachService.class);
     private final CbomIngestFindingWriter findingWriter = mock(CbomIngestFindingWriter.class);
     private final CbomHeaderCountsWriter headerCountsWriter = mock(CbomHeaderCountsWriter.class);
+    private final EventProducer eventProducer = mock(EventProducer.class);
 
     @Test
     void storesAssetSources_whenCbomSyncSucceeds() {
@@ -184,11 +190,44 @@ class CbomAssetIngestServiceTest {
         when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
         whenUpsertReturnsAFreshUuid();
         CbomAssetIngestService service = service(realExtractor());
-        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(0);
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(AssetSyncTransition.UNCHANGED);
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.DELETED);
         verify(stateWriter).markSynced(eq(CBOM), eq(SEEN_AT), argThat(written -> written.size() == 1));
+    }
+
+    @Test
+    void sendsTheSyncEvent_whenTheCbomSyncsForTheFirstTime() {
+        // given
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+        CbomAssetIngestService service = service(realExtractor());
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(AssetSyncTransition.FIRST_SYNC);
+
+        // when
+        service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY);
+
+        // then
+        verify(eventProducer)
+                .produceOrLogLoss(argThat(message -> message.getEvent() == ResourceEvent.CBOM_SYNCED
+                        && message.getObjectUuid().equals(CBOM)));
+    }
+
+    @Test
+    void sendsNoSyncEvent_whenTheCbomOnlyRecoversAnEarlierSync() {
+        // given
+        when(synchronizer.tryLock(LOCK_KEY)).thenReturn(true);
+        whenUpsertReturnsAFreshUuid();
+        CbomAssetIngestService service = service(realExtractor());
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(AssetSyncTransition.REPEATED_SYNC);
+
+        // when
+        CbomAssetIngestService.IngestOutcome outcome = service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY);
+
+        // then
+        assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.INGESTED);
+        verifyNoInteractions(eventProducer);
     }
 
     @Test
@@ -199,7 +238,7 @@ class CbomAssetIngestServiceTest {
                 .thenReturn(Optional.of(CbomAssetSyncState.PENDING), Optional.of(CbomAssetSyncState.PENDING),
                         Optional.of(CbomAssetSyncState.FAILED));
         CbomAssetIngestService service = service(realExtractor());
-        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(0);
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(AssetSyncTransition.UNCHANGED);
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.FAILED);
@@ -417,7 +456,7 @@ class CbomAssetIngestServiceTest {
         when(detachService.withdraw(CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(1, 1, 0, true));
         CbomAssetIngestService service = service(realExtractor());
-        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(0);
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(AssetSyncTransition.UNCHANGED);
 
         assertThat(service.ingest(CBOM, oneAlgorithm(), SEEN_AT, POLICY))
                 .isEqualTo(CbomAssetIngestService.IngestOutcome.SUPERSEDED);
@@ -449,7 +488,7 @@ class CbomAssetIngestServiceTest {
         doAnswer(invocation -> {
             when(cbomRepository.hasIngestedLaterVersion(CBOM)).thenReturn(true);
             return null;
-        }).when(synchronizer).lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        }).when(synchronizer).lock(CbomLockKeys.ALIAS_DECISIONS);
         when(detachService.withdraw(CBOM, POLICY.assetBatchSize()))
                 .thenReturn(new CbomAssetDetachService.Withdrawal(0, 0, 0, true));
 
@@ -474,7 +513,7 @@ class CbomAssetIngestServiceTest {
         ingest(twoAlgorithms(), 100);
 
         InOrder order = inOrder(synchronizer, assetWriter);
-        order.verify(synchronizer).lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        order.verify(synchronizer).lock(CbomLockKeys.ALIAS_DECISIONS);
         order.verify(assetWriter, atLeastOnce()).upsertIdentity(anyString(), any(), any());
     }
 
@@ -877,7 +916,7 @@ class CbomAssetIngestServiceTest {
                 sourceWriter, referenceWriter, detachService, stateWriter, findingWriter, headerCountsWriter,
                 cbomRepository, assetRepository, new PqcEvaluator(new AssetNormalizer(IdentityTables.load())),
                 new PqcReferenceReader(mock(CryptoAssetReferenceRepository.class)), synchronizer,
-                new TransactionHandler(), new SimpleMeterRegistry())
+                new TransactionHandler(), AfterCommitFixtures.afterCommit(), eventProducer, new SimpleMeterRegistry())
                 .ingest(CBOM, twoAlgorithms(), SEEN_AT, CbomIngestTestFixtures.policyWithIngestDisabled());
 
         assertThat(outcome).isEqualTo(CbomAssetIngestService.IngestOutcome.DISABLED);
@@ -1169,11 +1208,11 @@ class CbomAssetIngestServiceTest {
         // can remove it in the gap between two batch commits.
         when(cbomRepository.existsById(CBOM)).thenReturn(true);
         when(stateWriter.markInProgress(CBOM)).thenReturn(1);
-        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(1);
+        when(stateWriter.markSynced(eq(CBOM), eq(SEEN_AT), any())).thenReturn(AssetSyncTransition.FIRST_SYNC);
         return new CbomAssetIngestService(extractor, assetWriter, sourceWriter, referenceWriter, detachService,
                 stateWriter, findingWriter, headerCountsWriter, cbomRepository, assetRepository, evaluator,
                 new PqcReferenceReader(mock(CryptoAssetReferenceRepository.class)), synchronizer,
-                new TransactionHandler(), new SimpleMeterRegistry());
+                new TransactionHandler(), AfterCommitFixtures.afterCommit(), eventProducer, new SimpleMeterRegistry());
     }
 
     private void doThrowFromVerdictStamp() {

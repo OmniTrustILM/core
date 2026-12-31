@@ -1,5 +1,6 @@
 package com.otilm.core.messaging.jms.listeners.poll;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.CertificateStatusPoll;
 import com.otilm.core.dao.repository.CertificateStatusPollRepository;
@@ -55,8 +56,7 @@ class CertificateStatusPollClaimerTest {
 
     @Test
     void lockNotHeld_returnsEmptyAndReadsNothing() {
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.PROVIDER_STATUS_POLL_SWEEP))
-                .thenReturn(false);
+        when(clusterSynchronizer.tryLock(ClusterOperation.PROVIDER_STATUS_POLL_SWEEP)).thenReturn(false);
 
         assertThat(claimer.claimDueBatch(BATCH_SIZE)).isEmpty();
 
@@ -66,7 +66,7 @@ class CertificateStatusPollClaimerTest {
 
     @Test
     void noDueRows_returnsEmptyAndDoesNotReschedule() {
-        when(clusterSynchronizer.tryLock(any(ClusterOperationSynchronizer.Operation.class))).thenReturn(true);
+        when(clusterSynchronizer.tryLock(any(ClusterOperation.class))).thenReturn(true);
         when(pollRepository
                 .findByNextPollAtLessThanEqualOrderByNextPollAt(any(OffsetDateTime.class), any(Pageable.class)))
                 .thenReturn(List.of());
@@ -78,7 +78,7 @@ class CertificateStatusPollClaimerTest {
 
     @Test
     void dueRow_buildsMessageAndAdvancesSchedule() {
-        when(clusterSynchronizer.tryLock(any(ClusterOperationSynchronizer.Operation.class))).thenReturn(true);
+        when(clusterSynchronizer.tryLock(any(ClusterOperation.class))).thenReturn(true);
         UUID certUuid = UUID.randomUUID();
         when(pollRepository
                 .findByNextPollAtLessThanEqualOrderByNextPollAt(any(OffsetDateTime.class), any(Pageable.class)))

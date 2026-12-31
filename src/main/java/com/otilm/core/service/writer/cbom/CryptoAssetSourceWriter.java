@@ -9,6 +9,7 @@ import com.otilm.core.cbom.asset.identity.OccurrenceSearchProjection.Observation
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.model.cbom.CertificateFactFields;
+import com.otilm.core.service.store.CbomLockKeys;
 import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -29,8 +30,7 @@ import java.util.UUID;
  * <b>Lock order.</b> The inventory has two lock classes and they are ranked, because a transaction can hold both:
  *
  * <ol>
- * <li>{@link CryptoAssetAliasWriter#ALIAS_DECISION_LOCK}, the cluster advisory lock over alias and guard
- * decisions;</li>
+ * <li>{@link CbomLockKeys#ALIAS_DECISIONS}, the cluster advisory lock over alias and guard decisions;</li>
  * <li>the {@code crypto_asset} row lock, then the {@code crypto_asset_source} row.</li>
  * </ol>
  *

@@ -1,6 +1,7 @@
 package com.otilm.core.service.trust;
 
 import com.otilm.api.model.core.logging.enums.Operation;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.TrustedCertificate;
 import com.otilm.core.dao.entity.X509CertificateEntity;
@@ -100,7 +101,7 @@ class DeploymentBundleSyncTest {
 
         // then
         assertThat(outcome).isEqualTo(new BundleSyncOutcome(BundleSyncOutcome.Status.SYNCED, 1, 1, 1, 0));
-        verify(clusterSynchronizer).lock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
+        verify(clusterSynchronizer).lock(ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE);
         verify(auditor)
                 .recordImportAfterCommit(Operation.CREATE, inserted.getUuid(),
                         DeploymentBundleSync.TRUSTED_BY_DEPLOYMENT);
@@ -231,7 +232,7 @@ class DeploymentBundleSyncTest {
         when(platformTrustManager.isManaged()).thenReturn(false);
         doThrow(new QueryTimeoutException("canceling statement due to statement timeout"))
                 .when(clusterSynchronizer)
-                .lock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
+                .lock(ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE);
 
         // when
         BundleSyncOutcome outcome = sync.sync();

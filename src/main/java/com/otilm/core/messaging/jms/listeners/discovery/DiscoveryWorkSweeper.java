@@ -1,6 +1,6 @@
 package com.otilm.core.messaging.jms.listeners.discovery;
 
-import com.otilm.core.cluster.ClusterOperationSynchronizer;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.messaging.jms.producers.DiscoveryWorkProducer;
 import com.otilm.core.messaging.model.DiscoveryWorkMessage;
 import java.time.OffsetDateTime;
@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 /**
  * Drives the discovery v2 tick cadence off the {@code discovery_work} due-time agenda. Every node triggers this on its
  * own timer (see {@link DiscoveryWorkSweepScheduler}); a cluster-wide advisory lock
- * ({@link ClusterOperationSynchronizer.Operation#DISCOVERY_WORK_SWEEP}) keeps exactly one node sweeping at a time.
+ * ({@link ClusterOperation#DISCOVERY_WORK_SWEEP}) keeps exactly one node sweeping at a time.
  *
  * <p>
  * Each round {@link DiscoveryWorkClaimer#claimDueBatch} reads the due rows and advances their {@code next_due_at} under

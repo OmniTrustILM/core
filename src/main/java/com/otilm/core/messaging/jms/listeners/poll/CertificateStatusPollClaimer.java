@@ -1,6 +1,7 @@
 package com.otilm.core.messaging.jms.listeners.poll;
 
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.CertificateStatusPoll;
 import com.otilm.core.dao.repository.CertificateStatusPollRepository;
@@ -57,7 +58,7 @@ public class CertificateStatusPollClaimer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<CertificateStatusPollMessage> claimDueBatch(int batchSize) {
-        if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.PROVIDER_STATUS_POLL_SWEEP)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.PROVIDER_STATUS_POLL_SWEEP)) {
             logger.debug("Status-poll sweep skipped: another instance holds the lock");
             return List.of();
         }

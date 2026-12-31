@@ -1,5 +1,6 @@
 package com.otilm.core.service.handler;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.config.KeyImportProperties;
 import com.otilm.core.dao.entity.KeyImportState;
@@ -48,7 +49,7 @@ public class KeyImportClaimer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<KeyImportCheck> claimNext() {
-        if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.KEY_IMPORT_SWEEP)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.KEY_IMPORT_SWEEP)) {
             logger.debug("Key import reconciliation skipped: another instance holds the lock");
             return Optional.empty();
         }

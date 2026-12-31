@@ -43,6 +43,7 @@ import com.otilm.core.cbom.asset.CryptoAssetIdentityFields;
 import com.otilm.core.cbom.client.CbomRepositoryClient;
 import com.otilm.core.cbom.ingest.CbomAssetIngestService;
 import com.otilm.core.cbom.ingest.CbomIngestTestFixtures;
+import com.otilm.core.cbom.pqc.PqcVerdictWriteResult;
 import com.otilm.core.cbom.sync.CbomSyncPolicy;
 import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.cbom.CryptoAsset;
@@ -70,7 +71,6 @@ import com.otilm.core.service.writer.cbom.CryptoAssetWriter;
 import com.otilm.core.service.writer.cbom.InventoryCustomAttributeWriter;
 import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.util.BaseSpringBootTest;
-import com.otilm.core.util.CommittedEventCapture;
 import com.otilm.core.util.LoopbackWireMock;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -692,14 +692,12 @@ class CbomCryptoAssetCustomAttributesITest extends BaseSpringBootTest {
                 .createTriggerAssociations(ResourceEvent.CRYPTO_ASSET_PQC_NOT_READY, null, null,
                         List.of(UUID.fromString(trigger.getUuid())), false);
 
-        try (CommittedEventCapture events = new CommittedEventCapture(applicationContext)) {
-            assetWriter
-                    .applyPqcVerdict(assetUuid, PqcVerdict.NOT_READY, "RSA_NOT_READY",
-                            "RSA is vulnerable to quantum attacks", Map.of());
-            var messages = events.messages(ResourceEvent.Codes.CRYPTO_ASSET_PQC_NOT_READY);
-            assertEquals(1, messages.size());
-            notReadyHandler.handleEvent(messages.getFirst());
-        }
+        var notReady = assetWriter
+                .applyPqcVerdict(assetUuid, PqcVerdict.NOT_READY, "RSA_NOT_READY",
+                        "RSA is vulnerable to quantum attacks", Map.of())
+                .flatMap(PqcVerdictWriteResult::notReadyEventData)
+                .orElseThrow();
+        notReadyHandler.handleEvent(CryptoAssetPqcNotReadyEventHandler.constructEventMessage(notReady));
 
         assertEquals("bob",
                 firstValue(assetService.getCryptographicAsset(SecuredUUID.fromUUID(assetUuid)).getCustomAttributes()));

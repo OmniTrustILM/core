@@ -3,8 +3,8 @@ package com.otilm.core.service.renewal.refresh;
 import com.otilm.api.model.core.settings.CertificateRenewalInfoSettingsDto;
 import com.otilm.api.model.core.settings.CertificateSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
-import com.otilm.core.cluster.ClusterOperationSynchronizer.Operation;
 import com.otilm.core.dao.repository.CertificateRenewalInfoRepository.RefreshClaim;
 import com.otilm.core.messaging.jms.configuration.RenewalInfoProperties;
 import com.otilm.core.service.SettingInternalService;
@@ -60,7 +60,7 @@ class RenewalInfoRefreshClaimerTest {
     @Test
     void claimsNothing_whenAnotherNodeHoldsTheLock() {
         // given
-        when(clusterSynchronizer.tryLock(Operation.RENEWAL_INFO_REFRESH_SWEEP)).thenReturn(false);
+        when(clusterSynchronizer.tryLock(ClusterOperation.RENEWAL_INFO_REFRESH_SWEEP)).thenReturn(false);
 
         // when
         List<AuthorityRefresh> refreshes = claimer.claim(NOW);
@@ -73,7 +73,7 @@ class RenewalInfoRefreshClaimerTest {
     @Test
     void passesTheCapsAndTheLease_whenItHoldsTheLock() {
         // given
-        when(clusterSynchronizer.tryLock(Operation.RENEWAL_INFO_REFRESH_SWEEP)).thenReturn(true);
+        when(clusterSynchronizer.tryLock(ClusterOperation.RENEWAL_INFO_REFRESH_SWEEP)).thenReturn(true);
         when(refreshWriter.claimDue(any(), anyInt(), any())).thenReturn(List.of());
 
         // when
@@ -92,7 +92,7 @@ class RenewalInfoRefreshClaimerTest {
         UUID authority = UUID.randomUUID();
         UUID raProfile = UUID.randomUUID();
         List<RefreshClaim> claimed = claims(authority, raProfile, 45);
-        when(clusterSynchronizer.tryLock(Operation.RENEWAL_INFO_REFRESH_SWEEP)).thenReturn(true);
+        when(clusterSynchronizer.tryLock(ClusterOperation.RENEWAL_INFO_REFRESH_SWEEP)).thenReturn(true);
         when(refreshWriter.claimDue(any(), anyInt(), any())).thenReturn(claimed);
 
         // when

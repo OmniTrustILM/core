@@ -71,6 +71,7 @@ import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.CbomExternalService;
 import com.otilm.core.service.CbomInternalService;
 import com.otilm.core.service.CryptographicAssetExternalService;
+import com.otilm.core.service.store.CbomLockKeys;
 import com.otilm.core.service.writer.cbom.CbomAssetSyncStateWriter;
 import com.otilm.core.service.writer.cbom.CbomSyncSkipWriter;
 import com.otilm.core.service.writer.cbom.CbomTombstoneWriter;
@@ -750,7 +751,7 @@ public class CbomServiceImpl implements CbomExternalService, CbomInternalService
      * acquisition of this key.
      */
     private void deleteAndTombstone(UUID uuid) {
-        clusterSynchronizer.lock(CbomAssetIngestService.assetSyncLockKey(uuid));
+        clusterSynchronizer.lock(CbomLockKeys.assetSync(uuid));
         final Cbom cbom = cbomRepository.findForUpdateByUuid(uuid).orElse(null);
         if (cbom == null) {
             return;

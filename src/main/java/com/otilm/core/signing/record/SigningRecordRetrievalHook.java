@@ -1,6 +1,7 @@
 package com.otilm.core.signing.record;
 
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.signing.SigningProfileVersion;
 import com.otilm.core.dao.entity.signing.SigningRecord;
@@ -95,8 +96,7 @@ public class SigningRecordRetrievalHook {
                             maxBatchesPerSweep);
             return;
         }
-        if (!clusterSynchronizer
-                .tryLock(ClusterOperationSynchronizer.Operation.SIGNING_RECORD_DELETE_AFTER_RETRIEVAL)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.SIGNING_RECORD_DELETE_AFTER_RETRIEVAL)) {
             log.debug("Delete-after-retrieval fallback sweep skipped; another instance is already running it");
             return;
         }

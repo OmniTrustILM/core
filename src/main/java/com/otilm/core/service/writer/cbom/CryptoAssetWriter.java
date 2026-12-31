@@ -11,19 +11,20 @@ import com.otilm.core.cbom.asset.JsonColumnText;
 import com.otilm.core.cbom.asset.identity.IdentityRuleset;
 import com.otilm.core.cbom.pqc.PqcDecision;
 import com.otilm.core.cbom.pqc.PqcVerdictTransition;
-import com.otilm.core.cluster.ClusterOperationSynchronizer;
+import com.otilm.core.cbom.pqc.PqcVerdictWriteResult;
 import com.otilm.core.dao.CryptoAssetConstraintTranslator;
 import com.otilm.core.dao.repository.cbom.CryptoAssetAliasRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
-import com.otilm.core.events.handlers.CryptoAssetPqcNotReadyEventHandler;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
+import com.otilm.core.service.store.AdvisoryLocks;
+import com.otilm.core.service.store.CbomLockKeys;
 import com.otilm.core.service.writer.Writer;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.springframework.context.ApplicationEventPublisher;
 
 /**
  * Short transactional writes against {@code crypto_asset}. The repository carries no {@code @Transactional}; every
@@ -37,18 +38,15 @@ public class CryptoAssetWriter {
 
     private final CryptoAssetRepository assetRepository;
     private final CryptoAssetAliasRepository aliasRepository;
-    private final ClusterOperationSynchronizer clusterOperationSynchronizer;
+    private final AdvisoryLocks advisoryLocks;
     private final AttributeEngine attributeEngine;
-    private final ApplicationEventPublisher applicationEventPublisher;
 
     public CryptoAssetWriter(CryptoAssetRepository assetRepository, CryptoAssetAliasRepository aliasRepository,
-            ClusterOperationSynchronizer clusterOperationSynchronizer, AttributeEngine attributeEngine,
-            ApplicationEventPublisher applicationEventPublisher) {
+            AdvisoryLocks advisoryLocks, AttributeEngine attributeEngine) {
         this.assetRepository = assetRepository;
         this.aliasRepository = aliasRepository;
-        this.clusterOperationSynchronizer = clusterOperationSynchronizer;
+        this.advisoryLocks = advisoryLocks;
         this.attributeEngine = attributeEngine;
-        this.applicationEventPublisher = applicationEventPublisher;
     }
 
     /**
@@ -66,11 +64,6 @@ public class CryptoAssetWriter {
      * pinning the ratified vectors across every chain step.
      *
      * <p>
-     * Callers that must redirect an ingested asset onto another row -- the alias repair path -- resolve the alias and
-     * address the surviving asset by uuid instead; they never re-key it, because rewriting the canonical row's identity
-     * columns with the absorbed row's fields would change what the canonical row claims to be.
-     *
-     * <p>
      * The columns store {@link CryptoAssetIdentityFields#normalized()}, not the caller's raw input. An asset row is a
      * deduplicated view over every producer that reported it, so it has no single raw spelling to hold; the producers'
      * own spellings live per source. Storing the raw input made the row a function of sync order, and normalizing it
@@ -81,8 +74,8 @@ public class CryptoAssetWriter {
      *
      * <p>
      * The length bound is checked before the alias lookup on purpose: a write that is already doomed must not take
-     * {@code ALIAS_DECISION_LOCK} on its way to failing. It is measured on the <em>stored</em> text, because that is
-     * what the column receives and therefore what its {@code CHECK} will judge.
+     * {@code ALIAS_DECISIONS} on its way to failing. It is measured on the <em>stored</em> text, because that is what
+     * the column receives and therefore what its {@code CHECK} will judge.
      *
      * @param identityKey the ratified identity, computed by the extraction pipeline from the whole component
      * @return the uuid of the surviving row, which is the inserted uuid only when the insert won
@@ -121,13 +114,15 @@ public class CryptoAssetWriter {
      * identity rule-set version are untouched: a verdict is not an identity.
      *
      * @param reason operator-facing text, which the caller must have shaped itself
+     * @return empty when the asset is gone
      */
-    public void applyPqcVerdict(UUID assetUuid, PqcVerdict verdict, String ruleId, String reason,
-            Map<String, Object> evaluatedFields) {
-        if (assetRepository.findForUpdateByUuid(assetUuid).isPresent()) {
-            PqcStaleVerdictRow row = assetRepository.verdictRowsByUuids(List.of(assetUuid)).getFirst();
-            apply(row, verdict, ruleId, reason, evaluatedFields, null, null);
+    public Optional<PqcVerdictWriteResult> applyPqcVerdict(UUID assetUuid, PqcVerdict verdict, String ruleId,
+            String reason, Map<String, Object> evaluatedFields) {
+        if (assetRepository.findForUpdateByUuid(assetUuid).isEmpty()) {
+            return Optional.empty();
         }
+        PqcStaleVerdictRow row = assetRepository.verdictRowsByUuids(List.of(assetUuid)).getFirst();
+        return apply(row, verdict, ruleId, reason, evaluatedFields, null, null);
     }
 
     /**
@@ -135,34 +130,37 @@ public class CryptoAssetWriter {
      * target has moved since.
      *
      * @param referenceBasis {@code PqcReferences#basis()} as read, or null
+     * @return empty when the asset is gone
      */
-    public void applyPqcVerdict(UUID assetUuid, PqcDecision decision, String referenceBasis) {
-        if (assetRepository.findForUpdateByUuid(assetUuid).isPresent()) {
-            PqcStaleVerdictRow row = assetRepository.verdictRowsByUuids(List.of(assetUuid)).getFirst();
-            apply(row, decision.verdict(), decision.ruleId(), decision.reason(), decision.evaluatedFields(),
-                    decision.referencedAssetUuid(), referenceBasis);
+    public Optional<PqcVerdictWriteResult> applyPqcVerdict(UUID assetUuid, PqcDecision decision,
+            String referenceBasis) {
+        if (assetRepository.findForUpdateByUuid(assetUuid).isEmpty()) {
+            return Optional.empty();
         }
+        PqcStaleVerdictRow row = assetRepository.verdictRowsByUuids(List.of(assetUuid)).getFirst();
+        return applyPqcVerdict(row, decision, referenceBasis);
     }
 
-    /** Joins the ingest batch, whose identity upsert already holds this asset's row lock. */
-    public void applyPqcVerdict(PqcStaleVerdictRow row, PqcDecision decision, String referenceBasis) {
-        apply(row, decision.verdict(), decision.ruleId(), decision.reason(), decision.evaluatedFields(),
+    /**
+     * Joins the ingest batch, whose identity upsert already holds this asset's row lock.
+     *
+     * @return empty when the asset is gone
+     */
+    public Optional<PqcVerdictWriteResult> applyPqcVerdict(PqcStaleVerdictRow row, PqcDecision decision,
+            String referenceBasis) {
+        return apply(row, decision.verdict(), decision.ruleId(), decision.reason(), decision.evaluatedFields(),
                 decision.referencedAssetUuid(), referenceBasis);
     }
 
-    private void apply(PqcStaleVerdictRow row, PqcVerdict verdict, String ruleId, String reason,
-            Map<String, Object> evaluatedFields, UUID referencedAssetUuid, String referenceBasis) {
+    private Optional<PqcVerdictWriteResult> apply(PqcStaleVerdictRow row, PqcVerdict verdict, String ruleId,
+            String reason, Map<String, Object> evaluatedFields, UUID referencedAssetUuid, String referenceBasis) {
         PqcVerdictTransition transition = PqcVerdictTransition
                 .decide(row.pqcVerdict(), row.pqcLastDecidedVerdict(), verdict);
         int written = assetRepository
                 .applyPqcVerdict(row.uuid(), verdict == null ? null : verdict.name(), ruleId, reason,
                         JsonColumnText.render(evaluatedFields), referencedAssetUuid, referenceBasis,
                         transition.lastDecidedVerdict() == null ? null : transition.lastDecidedVerdict().name());
-        if (written == 1 && transition.shouldPublish()) {
-            applicationEventPublisher
-                    .publishEvent(CryptoAssetPqcNotReadyEventHandler
-                            .constructEventMessage(transition.eventData(row, ruleId, reason), null));
-        }
+        return written == 1 ? Optional.of(transition.toWriteResult(row, ruleId, reason)) : Optional.empty();
     }
 
     /**
@@ -226,25 +224,22 @@ public class CryptoAssetWriter {
      *
      * <p>
      * A guard and an alias are contradictory statements about one key: the alias says this key <em>is</em> another one,
-     * the guard says a safety rule requires it to stand alone. {@link CryptoAssetAliasWriter#record} already refuses
-     * the alias when the guard came first; this is the same rule read from the other end, so whichever decision arrives
-     * second is the one that fails, and the operator who made it is told what it contradicts rather than silently
-     * overwriting or being silently overwritten.
+     * the guard says a safety rule requires it to stand alone. The guard arrives second here, so it is refused.
      *
      * <p>
      * Both sides are checked. An alias that <em>absorbed</em> the key means the row is expected to disappear into
      * another; an alias that points at it as <em>canonical</em> means other rows are expected to merge into it. A guard
-     * contradicts both. The lock is {@link CryptoAssetAliasWriter#ALIAS_DECISION_LOCK}, so this check and a concurrent
-     * alias decision cannot each read a table the other is about to change.
+     * contradicts both.
      *
      * <p>
-     * It is taken before this method writes anything, which keeps this path inside the ranked lock order -- the
-     * advisory lock above every {@code crypto_asset} row lock. A caller that has already taken an asset row lock in the
-     * same transaction, by upserting a source, inverts that order and can deadlock against a concurrent transaction
-     * doing the reverse; {@link CryptoAssetSourceWriter} states the obligation that avoids it.
+     * {@link CbomLockKeys#ALIAS_DECISIONS} is taken before this method writes anything, which keeps this path inside
+     * the ranked lock order -- the advisory lock above every {@code crypto_asset} row lock. A caller that has already
+     * taken an asset row lock in the same transaction, by upserting a source, inverts that order and can deadlock
+     * against a concurrent transaction doing the reverse; {@link CryptoAssetSourceWriter} states the obligation that
+     * avoids it.
      */
     private void requireNoAlias(String key, CryptoAssetIdentityGuard guard) {
-        clusterOperationSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        advisoryLocks.lock(CbomLockKeys.ALIAS_DECISIONS);
         if (aliasRepository.findByAbsorbedKey(key).isPresent()) {
             throw new ValidationException(ValidationError
                     .create("The {} safety rule would keep this cryptographic asset separate, but an alias already "

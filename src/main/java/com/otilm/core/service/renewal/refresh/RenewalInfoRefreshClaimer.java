@@ -1,5 +1,6 @@
 package com.otilm.core.service.renewal.refresh;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.CertificateRenewalInfoRepository.RefreshClaim;
 import com.otilm.core.messaging.jms.configuration.RenewalInfoProperties;
@@ -47,7 +48,7 @@ public class RenewalInfoRefreshClaimer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<AuthorityRefresh> claim(Instant now) {
-        if (!clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.RENEWAL_INFO_REFRESH_SWEEP)) {
+        if (!clusterSynchronizer.tryLock(ClusterOperation.RENEWAL_INFO_REFRESH_SWEEP)) {
             logger.debug("Renewal information refresh skipped: another instance holds the lock");
             return List.of();
         }

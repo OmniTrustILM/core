@@ -1,18 +1,16 @@
 package com.otilm.core.service.writer.cbom;
 
 import com.otilm.api.model.core.cbom.CbomAssetSyncState;
-import com.otilm.core.cbom.ingest.CbomAssetIngestService;
-import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
-import com.otilm.core.events.handlers.CbomSyncedEventHandler;
+import com.otilm.core.model.cbom.AssetSyncTransition;
+import com.otilm.core.service.store.AdvisoryLocks;
+import com.otilm.core.service.store.CbomLockKeys;
 import com.otilm.core.service.writer.Writer;
-import com.otilm.core.util.AuthHelper;
 import java.time.OffsetDateTime;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.context.ApplicationEventPublisher;
 
 /**
  * Short transactional writes to a CBOM row's cryptographic-asset ingest state.
@@ -28,15 +26,13 @@ public class CbomAssetSyncStateWriter {
 
     private final CbomRepository cbomRepository;
     private final CryptoAssetSourceRepository sourceRepository;
-    private final ClusterOperationSynchronizer clusterSynchronizer;
-    private final ApplicationEventPublisher applicationEventPublisher;
+    private final AdvisoryLocks advisoryLocks;
 
     public CbomAssetSyncStateWriter(CbomRepository cbomRepository, CryptoAssetSourceRepository sourceRepository,
-            ClusterOperationSynchronizer clusterSynchronizer, ApplicationEventPublisher applicationEventPublisher) {
+            AdvisoryLocks advisoryLocks) {
         this.cbomRepository = cbomRepository;
         this.sourceRepository = sourceRepository;
-        this.clusterSynchronizer = clusterSynchronizer;
-        this.applicationEventPublisher = applicationEventPublisher;
+        this.advisoryLocks = advisoryLocks;
     }
 
     /**
@@ -116,46 +112,43 @@ public class CbomAssetSyncStateWriter {
     public static final String DELETION_WITHDREW_THE_INVENTORY = "A deletion withdrew this CBOM's cryptographic assets and then failed; they will be ingested again.";
 
     /**
-     * Records a successful ingest and publishes only for this CBOM's first completed ingest.
+     * Records a successful ingest and tells this CBOM's first completed ingest apart from a later one.
      *
      * <p>
-     * A repeated success or a later version that already synced leaves the row untouched and returns zero, so
-     * concurrent attempts cannot announce a stale CBOM sync. A deletion's withdrawal is also protected -- see
-     * {@link CbomRepository#updateAssetSyncStateUnlessError}. A recovery updates the sync timestamp but does not
-     * publish again when this CBOM already completed an ingest.
+     * A CBOM that is already synced, or that a later version replaced, keeps its row, so concurrent attempts cannot
+     * announce a stale CBOM sync. A deletion's withdrawal is also protected -- see
+     * {@link CbomRepository#updateAssetSyncStateUnlessError}.
      *
      * @param writtenSources asset UUIDs written by this ingest, checked again to detect a concurrent withdrawal
-     * @return 1 if the row was marked SYNCED, 0 if ineligible, a written source is missing or an earlier revision still
+     * @return {@code UNCHANGED} if the CBOM is ineligible, a written source is missing or an earlier revision still
      * contributes sources
      */
-    public int markSynced(UUID cbomUuid, OffsetDateTime syncedAt, Set<UUID> writtenSources) {
+    public AssetSyncTransition markSynced(UUID cbomUuid, OffsetDateTime syncedAt, Set<UUID> writtenSources) {
         String serialNumber = cbomRepository.findSerialNumberByUuid(cbomUuid).orElse(null);
         if (serialNumber == null) {
-            return 0;
+            return AssetSyncTransition.UNCHANGED;
         }
         // Versions share the first lock, and batches and withdrawals share the second.
-        clusterSynchronizer.lock("cbom-asset-sync-serial:" + serialNumber);
-        clusterSynchronizer.lock(CbomAssetIngestService.assetSyncLockKey(cbomUuid));
-        // Alias changes can move source rows too. Evidence assessment uses this lock in the same transaction.
-        clusterSynchronizer.lock(CryptoAssetAliasWriter.ALIAS_DECISION_LOCK);
+        advisoryLocks.lock(CbomLockKeys.assetSyncOfSerialNumber(serialNumber));
+        advisoryLocks.lock(CbomLockKeys.assetSync(cbomUuid));
+        // Evidence assessment uses this lock in the same transaction.
+        advisoryLocks.lock(CbomLockKeys.ALIAS_DECISIONS);
         if (!writtenSources.isEmpty()
                 && !sourceRepository.containsAllSources(cbomUuid, writtenSources.toArray(UUID[]::new))) {
-            return 0;
+            return AssetSyncTransition.UNCHANGED;
         }
         // An earlier ingest can reattach sources after our supersession withdrawal. A retry withdraws them again.
         if (!cbomRepository.findSupersededVersionUuids(cbomUuid).isEmpty()) {
-            return 0;
+            return AssetSyncTransition.UNCHANGED;
         }
         boolean completedBefore = cbomRepository.hasCompletedAssetSync(cbomUuid);
         int transitioned = cbomRepository
                 .updateAssetSyncStateUnlessError(cbomUuid, CbomAssetSyncState.SYNCED, syncedAt,
                         DELETION_WITHDREW_THE_INVENTORY);
-        if (transitioned == 1 && !completedBefore) {
-            applicationEventPublisher
-                    .publishEvent(CbomSyncedEventHandler
-                            .constructEventMessage(cbomUuid, AuthHelper.getActingUserUuidOrNull()));
+        if (transitioned == 0) {
+            return AssetSyncTransition.UNCHANGED;
         }
-        return transitioned;
+        return completedBefore ? AssetSyncTransition.REPEATED_SYNC : AssetSyncTransition.FIRST_SYNC;
     }
 
     /**

@@ -19,6 +19,7 @@ import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.settings.logging.AuditLoggingSettingsDto;
 import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
 import com.otilm.api.model.core.settings.logging.ResourceLoggingSettingsDto;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.TrustedCertificate;
@@ -349,8 +350,7 @@ class TrustedCertificateReconcilerITest extends BaseSpringBootTest {
             try {
                 Future<?> holder = otherNode
                         .submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-                            clusterSynchronizer
-                                    .tryLock(ClusterOperationSynchronizer.Operation.TRUSTED_CERTIFICATE_RECONCILE);
+                            clusterSynchronizer.tryLock(ClusterOperation.TRUSTED_CERTIFICATE_RECONCILE);
                             lockHeld.countDown();
                             awaitRelease(release);
                             return null;

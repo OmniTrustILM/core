@@ -64,7 +64,7 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
      *
      * <p>
      * <b>One round trip for the batch, not two per asset.</b> The caller runs inside the transaction holding
-     * {@code ALIAS_DECISION_LOCK}, which every ingest batch on every node also blocks on, and it already pays three
+     * {@code ALIAS_DECISIONS}, which every ingest batch on every node also blocks on, and it already pays three
      * statements per asset to detach it. Asking both questions per asset would make that five, all serialized behind a
      * cluster-wide lock; on a document with a few thousand assets that is the whole cluster's ingest throughput.
      *
@@ -161,10 +161,10 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
      * <p>
      * <b>Identity guard:</b> an existing guard survives, because it is a safety refusal rather than a field. A guard
      * says this row was deliberately kept separate — a refuted certificate digest, a bare common name facing a full
-     * subject DN — and {@code CryptoAssetAliasWriter} refuses an alias by reading the guard that is on the row now.
-     * Assigning {@code EXCLUDED.identity_guard} would therefore let any later unguarded report of the same normalized
-     * identity clear the refusal as a side effect of ordinary re-ingest, and the merge it was protecting against would
-     * become available. Lifting a guard is an explicit reviewed decision, never a consequence of re-reading a document.
+     * subject DN. Assigning {@code EXCLUDED.identity_guard} would therefore let any later unguarded report of the same
+     * normalized identity clear the refusal as a side effect of ordinary re-ingest, and the merge it was protecting
+     * against would become available. Lifting a guard is an explicit reviewed decision, never a consequence of
+     * re-reading a document.
      *
      * <p>
      * The merge bookkeeping and the PQC verdict are deliberately untouched: they belong to the source that was just
@@ -477,9 +477,9 @@ public interface CryptoAssetRepository extends SecurityFilterRepository<CryptoAs
      * <p>
      * The condition is re-asserted here rather than trusted from {@link #findOrphanRows}: those are two statements, and
      * an unconditional delete is correct only for as long as nothing can attach a source between them. Nothing can
-     * today -- both the withdrawal and the ingest write under {@code ALIAS_DECISION_LOCK} -- but that is a property of
-     * the callers, not of the statement, and it is the statement that destroys rows. A row a source came back to is
-     * left alone and the caller is told 0.
+     * today -- both the withdrawal and the ingest write under {@code ALIAS_DECISIONS} -- but that is a property of the
+     * callers, not of the statement, and it is the statement that destroys rows. A row a source came back to is left
+     * alone and the caller is told 0.
      *
      * <p>
      * The alias arm matters more than the source arm, because it is the irreversible one: {@code crypto_asset_alias}

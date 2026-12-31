@@ -34,6 +34,11 @@ public class EventProducer {
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onEventMessage(EventMessage eventMessage) {
+        produceOrLogLoss(eventMessage);
+    }
+
+    /** Sends an event and logs a failed send, so the caller always continues. */
+    public void produceOrLogLoss(EventMessage eventMessage) {
         try {
             produceMessage(eventMessage);
         } catch (Exception e) {

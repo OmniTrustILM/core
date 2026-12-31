@@ -2,6 +2,7 @@ package com.otilm.core.integration.discovery;
 
 import com.otilm.api.model.core.discovery.DiscoveryMessageSeverity;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.entity.ConnectorInterfaceEntity;
 import com.otilm.core.dao.entity.Discovery;
@@ -17,8 +18,8 @@ import com.otilm.core.messaging.jms.listeners.discovery.DiscoveryWorkClaimer;
 import com.otilm.core.messaging.jms.listeners.discovery.DiscoveryWorkListener;
 import com.otilm.core.messaging.model.DiscoveryWorkMessage;
 import com.otilm.core.model.discovery.DiscoveryWorkType;
-import com.otilm.core.service.writer.discovery.DiscoveryWorkLease;
-import com.otilm.core.service.writer.discovery.DiscoveryWorkTick;
+import com.otilm.core.service.handler.discovery.DiscoveryWorkLease;
+import com.otilm.core.service.handler.discovery.DiscoveryWorkTick;
 import com.otilm.core.service.writer.discovery.DiscoveryWorkWriter;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.DiscoveryCheckpointFixture;
@@ -119,7 +120,7 @@ class DiscoveryWorkSweepITest extends BaseSpringBootTest {
         CountDownLatch release = new CountDownLatch(1);
         CompletableFuture<Boolean> acquired = new CompletableFuture<>();
         lockHolderThread.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-            acquired.complete(synchronizer.tryLock(ClusterOperationSynchronizer.Operation.DISCOVERY_WORK_SWEEP));
+            acquired.complete(synchronizer.tryLock(ClusterOperation.DISCOVERY_WORK_SWEEP));
             try {
                 release.await(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {

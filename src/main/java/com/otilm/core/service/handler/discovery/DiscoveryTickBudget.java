@@ -4,7 +4,6 @@ import com.otilm.api.model.core.discovery.DiscoveryStatus;
 import com.otilm.core.messaging.jms.configuration.DiscoveryWorkProperties;
 import com.otilm.core.messaging.jms.configuration.StatusPollProperties.PollSchedule;
 import com.otilm.core.model.discovery.DiscoveryWorkType;
-import com.otilm.core.service.writer.discovery.DiscoveryWorkTick;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;

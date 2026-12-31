@@ -1,5 +1,6 @@
 package com.otilm.core.signing.record;
 
+import com.otilm.core.cluster.ClusterOperation;
 import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.service.writer.signingrecord.SigningRecordWriter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -36,8 +37,7 @@ class SigningRecordRetentionSweeperUnitTest {
         writer = mock(SigningRecordWriter.class);
         clusterSynchronizer = mock(ClusterOperationSynchronizer.class);
         metrics = new SigningRecordMetrics(registry);
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.SIGNING_RECORD_RETENTION))
-                .thenReturn(true);
+        when(clusterSynchronizer.tryLock(ClusterOperation.SIGNING_RECORD_RETENTION)).thenReturn(true);
     }
 
     @Test
@@ -114,8 +114,7 @@ class SigningRecordRetentionSweeperUnitTest {
     @Test
     void sweep_skips_whenAnotherInstanceHoldsTheLock() {
         // given
-        when(clusterSynchronizer.tryLock(ClusterOperationSynchronizer.Operation.SIGNING_RECORD_RETENTION))
-                .thenReturn(false);
+        when(clusterSynchronizer.tryLock(ClusterOperation.SIGNING_RECORD_RETENTION)).thenReturn(false);
 
         // when
         createSweeper().sweep();
