@@ -1,0 +1,29 @@
+annotations:
+  category: trustLifecycleManagement
+apiVersion: v2
+appVersion: 2.22.0
+name: core
+description: A Helm chart for ILM Core.
+home: https://github.com/OmniTrustILM/ilm
+icon: https://raw.githubusercontent.com/OmniTrustILM/ilm/main/icon/ot-icon-color.svg
+dependencies:
+  - name: chart-lib
+    repository: oci://hub.omnitrustregistry.com/ilm-helm
+    version: 2.1.0
+keywords:
+  - ilm
+  - trust
+  - management
+  - lifecycle
+  - platform
+  - core
+maintainers:
+  - name: OmniTrustILM
+    email: ilm@omnitrust.com
+    url: https://github.com/OmniTrustILM/helm-charts
+type: application
+sources:
+  - https://github.com/OmniTrustILM/ilm
+  - https://omnitrust.com
+  - https://docs.otilm.com
+version: 2.22.0-develop

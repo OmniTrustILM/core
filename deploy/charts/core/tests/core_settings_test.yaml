@@ -1,0 +1,72 @@
+suite: Core image and environment
+release:
+  name: my-ilm
+  namespace: ilm
+templates:
+  - templates/core-deployment.yaml
+tests:
+  - it: Core runs the image of the ILM registry by default
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "core")].image
+          pattern: ^hub\.omnitrustregistry\.com/ilm/core:[^:]+$
+
+  - it: the image follows image.tag
+    set:
+      image.tag: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "core")].image
+          value: hub.omnitrustregistry.com/ilm/core:9.9.9
+
+  - it: the global registry replaces the registry of the image
+    set:
+      global.image.registry: registry.example.com
+      image.tag: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "core")].image
+          value: registry.example.com/ilm/core:9.9.9
+
+  - it: Core reads the client certificate from the ssl-client-cert header by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: HEADER_NAME, value: ssl-client-cert}
+
+  - it: the client certificate header follows the global value
+    set:
+      global.auth.header.certificate: X-Foo
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: HEADER_NAME, value: X-Foo}
+
+  - it: Core logs at INFO in its own default format
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: LOGGING_LEVEL_COM_OTILM, value: INFO}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: PLATFORM_LOG_FORMAT}
+          any: true
+
+  - it: the log level and format follow the logging values
+    set:
+      logging.level: DEBUG
+      logging.format: ecs
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: LOGGING_LEVEL_COM_OTILM, value: DEBUG}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: PLATFORM_LOG_FORMAT, value: ecs}
+
+  - it: an unknown log format is refused
+    set:
+      logging.format: xml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'logging.format must be one of "text", "ecs" or "logstash", got: xml'

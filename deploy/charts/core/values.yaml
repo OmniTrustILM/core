@@ -1,0 +1,609 @@
+# Global parameters. They take precedence over the local ones, and the ILM chart sets the same defaults.
+global:
+  # messagingService and mcpServer do not use it, they have their own replicaCount
+  replicaCount: 1
+  config:
+    enabled: true
+  image:
+    registry: ""
+    repository: ""
+    # array of secret names
+    pullSecrets: []
+  volumes:
+    ephemeral:
+      type: ""
+      sizeLimit: ""
+      storageClassName: ""
+      custom: {}
+  database:
+    # currently only postgresql is supported
+    type: ""
+    host: ""
+    port: ""
+    name: ""
+    username: ""
+    password: ""
+    pgBouncer:
+      enabled: true
+      host: "pg-bouncer-service"
+      port: 5432
+    # Seconds Core and the scheduler wait for a database reply before they give up on the
+    # connection, e.g. 30; their migrations keep no timeout. Empty: no timeout.
+    socketTimeoutSeconds: ""
+  trusted:
+    certificates: ""
+  httpProxy: ""
+  httpsProxy: ""
+  noProxy: ""
+  hostName: ""
+  keycloak:
+    enabled: false
+    # client secret must be set if keycloak is enabled
+    clientSecret: ""
+    # Namespace-local Secret reference takes precedence over clientSecret.
+    clientSecretRef: {}
+  mcp:
+    enabled: false
+    identity:
+      # managed: the bundled Keycloak; external: a provider set in mcpServer.security.
+      mode: managed
+    # Managed mode needs exactly one of clientSecret and clientSecretRef; the reference needs
+    # keycloakInternal.realmImport.existingSecret. External mode needs exactly one of clientSecret and
+    # mcpServer.security.clientSecretRef.name, and refuses clientSecretRef.
+    clientSecret: ""
+    clientSecretRef: {}
+    cimd:
+      enabled: true
+    delegation:
+      # Managed mode: empty lets MCP act for every user; a group name limits it to that group's members.
+      group: ""
+  messaging:
+    existingSecret: ""
+    external:
+      enabled: false
+      # Dialect of the external broker: rabbitmq or servicebus (Azure Service Bus). Empty means rabbitmq.
+      brokerType: ""
+      # How Core, the scheduler and the time-quality monitor authenticate to an external Service Bus: credentials (the
+      # SAS key name and key as the messaging username and password) or entraId (Entra ID, set up through Core's, the
+      # scheduler's and timeQualityMonitor's additionalEnv). Empty means credentials.
+      authentication: ""
+      host: ""
+      amqp:
+        port: ""
+    remoteAccess: false
+    username: ""
+    password: ""
+    provisionerUsername: ""
+    provisionerPassword: ""
+    proxyUsername: ""
+    proxyPassword: ""
+    coreUsername: ""
+    corePassword: ""
+    timeQualityMonitorUsername: ""
+    timeQualityMonitorPassword: ""
+    virtualHost: ""
+    # Enables Core's time-quality messaging integration. See messaging.timeQuality.enabled.
+    timeQuality:
+      enabled: false
+  provisioning:
+    apiUrl: ""
+    apiKey: ""
+    trustedCertificates:
+      # Set by the SaaS tenant deployment so Core manages platform trust through the provisioning
+      # service. Leave false on self-hosted installs.
+      enabled: false
+    queue:
+      # destination the per-instance queue is bound under, as understood by the
+      # provisioning service in use
+      exchange: "ilm-proxy"
+      # binding routing key; the literal ${HOSTNAME} token is replaced with the pod name at runtime
+      # (this substitution applies anywhere the token appears in the request body, not just here).
+      # Each pod provisions its own queue under its own name, so a restarted or rescheduled
+      # pod provisions a fresh one; the queue belonging to the replaced pod is left to expire
+      # on its own according to the arguments below. Re-provisioning an existing queue is a
+      # no-op, so a stable pod name (workloadType: StatefulSet) simply reuses its queue.
+      routingKey: "proxymessage.*.${HOSTNAME}"
+      # queue arguments forwarded verbatim to the provisioning API when the queue is
+      # created. The chart does not interpret them; the set of valid arguments is defined
+      # by the provisioning service implementation in use — see its documentation.
+      # A provisioning service ignores arguments it does not recognise and falls back to
+      # its own defaults, so a deployment using a different service should set its own
+      # entries here rather than rely on the default below.
+      # This is a list, not a map, so setting it REPLACES the default outright; use an
+      # empty list to send no arguments at all. Setting it to null does not work: Helm
+      # discards null values while merging, so the default below is restored. The literal
+      # ${HOSTNAME} token, if present in a value, is replaced with the pod name the same
+      # as elsewhere in the body.
+      properties:
+        - name: x-expires
+          value: 1800000
+  proxy:
+    enabled: false
+  admin:
+    username: ""
+    password: ""
+    name: ""
+    surname: ""
+    email: ""
+  # additional init containers that will be added to each pod
+  # - name: some-image
+  #   image: some-image
+  #   imagePullPolicy: IfNotPresent
+  #   securityContext:
+  #     runAsNonRoot: true
+  #   ports:
+  #     - name: port
+  #       containerPort: "{{ $.Values.container.port }}"
+  initContainers: []
+  # additional sidecar containers that will be added to each pod
+  # see the sample of init containers above
+  sidecarContainers: []
+  # additional volumes that will be added to each pod
+  # - name: additional-volume
+  #   configMap:
+  #     name: additional-volume
+  additionalVolumes: []
+  # additional volume mounts that will be added to each pod
+  # - name: additional-volume
+  #   mountPath: /opt/app
+  #   readOnly: true
+  additionalVolumeMounts: []
+  # additional service ports that will be added to each pod
+  # - name: other-port
+  #   port: 8080
+  #   targetPort: 8080
+  additionalPorts: []
+  # additional environment variables that will be added to each pod
+  additionalEnv:
+    # - name: SOME_ENV
+    #   value: "some-value"
+    variables: []
+    # list of config maps to be added as environment variables
+    configMaps: []
+    # list of secrets to be added as environment variables
+    secrets: []
+
+nameOverride: platform-core
+
+fullnameOverride: ""
+
+# workload type for the core deployment
+# Options: "Deployment", "StatefulSet"
+workloadType: "Deployment"
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 100
+  targetCPUUtilizationPercentage: 80
+  # targetMemoryUtilizationPercentage: 80
+
+replicaCount: 1
+
+service:
+  type: "ClusterIP"
+  port: 8080
+
+image:
+  # default registry name
+  registry: hub.omnitrustregistry.com
+  repository: ilm
+  name: core
+  tag: 2.21.0
+  # the digest to be used instead of the tag
+  digest: ""
+  pullPolicy: IfNotPresent
+  # array of secret names
+  pullSecrets: []
+  # custom command and args
+  command: []
+  args: []
+  # default security context
+  securityContext:
+    runAsNonRoot: true
+    # runAsUser: 10001
+    readOnlyRootFilesystem: true
+  # probes configuration
+  probes:
+    liveness:
+      enabled: false
+      # custom probe command, will override the default one
+      custom: {}
+      initialDelaySeconds: 60
+      timeoutSeconds: 5
+      periodSeconds: 10
+      successThreshold: 1
+      failureThreshold: 3
+    readiness:
+      enabled: true
+      # custom probe command, will override the default one
+      custom: {}
+      initialDelaySeconds: 15
+      timeoutSeconds: 5
+      periodSeconds: 10
+      successThreshold: 1
+      failureThreshold: 3
+    startup:
+      enabled: true
+      # custom probe command, will override the default one
+      custom: {}
+      initialDelaySeconds: 15
+      timeoutSeconds: 5
+      periodSeconds: 10
+      successThreshold: 1
+      # Core runs its database migrations before it answers the probe, and a migration that rewrites a large table
+      # can take minutes. A pod restarted mid-migration rolls it back and starts it over, so the budget leaves room
+      # for the largest tables. The value counts failed probes, so the budget is failureThreshold times periodSeconds:
+      # 180 probes 10 seconds apart, about 30 minutes. Raise it if a migration on your database takes longer.
+      failureThreshold: 180
+  resources: {}
+    # We follow recommendations and general guidelines to manage resources from:
+    # https://master.sdk.operatorframework.io/docs/best-practices/managing-resources/
+    # We recommend default requests for CPU and Memory, leaving the limits as a conscious
+    # choice for the user. If you do want to specify your own resources, uncomment the following
+    # lines, adjust them as necessary, and remove the curly braces after 'resources'.
+    # requests:
+    #   cpu: 200m
+    #   memory: 2000M
+    # limits: {}
+
+volumes:
+  ephemeral:
+    # available types are: memory, storage, custom
+    type: memory
+    sizeLimit: "1Mi"
+    storageClassName: ""
+    custom: {}
+    #  emptyDir:
+    #    sizeLimit: "10Mi"
+    #    medium: "Memory"
+
+curl:
+  image:
+    # default registry name
+    registry: hub.omnitrustregistry.com
+    repository: ilm
+    name: curl
+    tag: 8.24.0
+    # the digest to be used instead of the tag
+    digest: ""
+    pullPolicy: IfNotPresent
+    # array of secret names
+    pullSecrets: []
+    # custom command and args
+    command: []
+    args: []
+    # default security context
+    securityContext:
+      runAsNonRoot: true
+      # runAsUser: 100
+      readOnlyRootFilesystem: true
+    # it does not make sense to have probes for curl
+    resources: {}
+      # We follow recommendations and general guidelines to manage resources from:
+      # https://master.sdk.operatorframework.io/docs/best-practices/managing-resources/
+      # We recommend default requests for CPU and Memory, leaving the limits as a conscious
+      # choice for the user. If you do want to specify your own resources, uncomment the following
+      # lines, adjust them as necessary, and remove the curly braces after 'resources'.
+      # requests:
+      #   cpu: 50m
+      #   memory: 150M
+      # limits: {}
+
+opa:
+  image:
+    # default registry name
+    registry: hub.omnitrustregistry.com
+    repository: ilm
+    name: opa
+    tag: 1.23.3-static
+    # the digest to be used instead of the tag
+    digest: ""
+    pullPolicy: IfNotPresent
+    # array of secret names
+    pullSecrets: []
+    # custom command and args
+    command: []
+    args: []
+    # default security context
+    securityContext:
+      runAsNonRoot: true
+      # runAsUser: 1000
+      readOnlyRootFilesystem: true
+    # probes configuration
+    probes:
+      liveness:
+        enabled: false
+        # custom probe command, will override the default one
+        custom: {}
+        initialDelaySeconds: 5
+        timeoutSeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        failureThreshold: 3
+      readiness:
+        enabled: true
+        # custom probe command, will override the default one
+        custom: {}
+        initialDelaySeconds: 5
+        timeoutSeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        failureThreshold: 3
+      startup:
+        enabled: false
+        # custom probe command, will override the default one
+        custom: {}
+        initialDelaySeconds: 5
+        timeoutSeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        failureThreshold: 3
+    resources: {}
+      # We follow recommendations and general guidelines to manage resources from:
+      # https://master.sdk.operatorframework.io/docs/best-practices/managing-resources/
+      # We recommend default requests for CPU and Memory, leaving the limits as a conscious
+      # choice for the user. If you do want to specify your own resources, uncomment the following
+      # lines, adjust them as necessary, and remove the curly braces after 'resources'.
+      # requests:
+      #   cpu: 50m
+      #   memory: 150M
+      # limits: {}
+
+timeQualityMonitor:
+  # Enables the time-quality-monitor sidecar container.
+  # Core's time-quality messaging integration is enabled separately via messaging.timeQuality.enabled.
+  enabled: false
+  image:
+    # default registry name
+    registry: hub.omnitrustregistry.com
+    repository: ilm-private
+    name: time-quality-monitor
+    tag: 1.0.3
+    # the digest to be used instead of the tag
+    digest: ""
+    pullPolicy: IfNotPresent
+    # array of secret names
+    pullSecrets: []
+    # custom command and args
+    command: []
+    args: []
+    # default security context
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      runAsGroup: 10001
+      readOnlyRootFilesystem: true
+    # probes configuration
+    probes:
+      liveness:
+        enabled: true
+        # custom probe command, will override the default one
+        custom: {}
+        initialDelaySeconds: 5
+        timeoutSeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        failureThreshold: 3
+      readiness:
+        enabled: true
+        # custom probe command, will override the default one
+        custom: {}
+        initialDelaySeconds: 5
+        timeoutSeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        failureThreshold: 3
+      startup:
+        enabled: false
+        # custom probe command, will override the default one
+        custom: {}
+        initialDelaySeconds: 5
+        timeoutSeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        failureThreshold: 3
+    resources: {}
+      # We follow recommendations and general guidelines to manage resources from:
+      # https://master.sdk.operatorframework.io/docs/best-practices/managing-resources/
+      # We recommend default requests for CPU and Memory, leaving the limits as a conscious
+      # choice for the user. If you do want to specify your own resources, uncomment the following
+      # lines, adjust them as necessary, and remove the curly braces after 'resources'.
+      # requests:
+      #   cpu: 50m
+      #   memory: 150M
+      # limits: {}
+  logging:
+    level: INFO
+  # Environment of the sidecar alone, in the form of Core's additionalEnv. With
+  # global.messaging.external.authentication: entraId it carries the monitor's Entra ID settings
+  # (BROKER_AZURE_*); global.additionalEnv and Core's additionalEnv do not reach the sidecar.
+  additionalEnv:
+    variables: []
+    configMaps: []
+    secrets: []
+
+# customization of the chart
+initContainers: []
+
+sidecarContainers: []
+
+additionalVolumes: []
+
+additionalVolumeMounts: []
+
+additionalPorts: []
+
+additionalEnv:
+  variables: []
+  configMaps: []
+  secrets: []
+
+logging:
+  level: "INFO"
+  # Format of Core's console log (PLATFORM_LOG_FORMAT): "text" (Core's default), or one JSON object per line
+  # with "ecs" or "logstash". Empty leaves Core's default. The OpenTelemetry log export is the same in every format.
+  format: ""
+
+# Explicit instance ID (0-65535), exported as PLATFORM_INSTANCE_ID for Core's serial number
+# generator. Set this only on a single-replica workload, when you want the ID under your own
+# control instead of having it generated from the pod's IP address. Setting it on any
+# multi-replica workload is rejected at template time: one explicit value is shared by every
+# replica, which would guarantee duplicate certificate serial numbers.
+#
+# Behavior when left empty:
+#   * workloadType "StatefulSet": each replica derives a unique ID from its pod ordinal
+#     (apps.kubernetes.io/pod-index) — recommended for multi-replica signing.
+#   * workloadType "Deployment": Core derives the ID from the last two octets of the pod's
+#     IPv4. Two pods that share those octets get the same ID, so their serial numbers may
+#     collide. This can happen across separate clusters, or within a pod network whose prefix
+#     is smaller than /16 (e.g. /8 or /12).
+platformInstanceId: ""
+
+javaOpts: ""
+
+messaging:
+  existingSecret: ""
+  external:
+    enabled: false
+    host: ""
+    amqp:
+      port: ""
+  remoteAccess: false
+  username: "admin"
+  password: "admin"
+  host: "messaging-service"
+  amqp:
+    port: 5672
+  virtualHost: "/"
+  # Enables Core's time-quality messaging integration; settable also via global.messaging.timeQuality.enabled.
+  timeQuality:
+    enabled: false
+
+trusted:
+  # Dummy Root CA
+  certificates: |
+    -----BEGIN CERTIFICATE-----
+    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
+    5jpC0vE01lJDVA==
+    -----END CERTIFICATE-----
+
+registerAdmin:
+  enabled: true
+  admin:
+    # PEM encoded certificate without chain
+    certificate: |
+      -----BEGIN CERTIFICATE-----
+      MIIEmDCCAoCgAwIBAgIUSpLD/+gTWhMxIlMog2Bdlm3CDjUwDQYJKoZIhvcNAQEN
+      BQAwGDEWMBQGA1UEAwwNRHVtbXkgUm9vdCBDQTAeFw0yNjA0MjAxNDQyMTdaFw00
+      NjA0MTUxNDQyMTdaMBgxFjAUBgNVBAMMDUFkbWluaXN0cmF0b3IwggEiMA0GCSqG
+      SIb3DQEBAQUAA4IBDwAwggEKAoIBAQC00ipGosoB9c+J0xNOZxeCBzVCO14OvQ1W
+      x1apYy6mIb9prbW+JDzzC9PV/Vq/3jARGe7n1nCklzGWESfGzBB+DXRO0z1A+BRJ
+      2jDh6/wym4atB45R9dkfDbhTFmWVmNPVrc5qYkC3JJhmeuhJcz71XBsSL7l9/3qd
+      ruXB/ZeBHSkJLkHVoEviacejKGi9ajuNY0Oo4wY7GDN+S8RQP4X84kKxzJRSwcT8
+      83/kHq2b83pwSygxfLUcz0FLfJeGNf0NtD+ACurznbUELrNDF/xYGJeCnxssmTOy
+      x4BtzA0RLINw4ews8+mPW0frBoCmx7KpQheT7hWYTGZaumVCVCMbAgMBAAGjgdkw
+      gdYwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCBeAwEwYDVR0lBAwwCgYIKwYB
+      BQUHAwIwHQYDVR0OBBYEFKP9zS5hQtIMB4Xhm3asjv/ZC0QpMB8GA1UdIwQYMBaA
+      FKrDVRKMwNLPigRWgvEnfgyfERiyMGEGA1UdIARaMFgwVgYEVR0gADBOMEwGCCsG
+      AQUFBwICMEAMPlRoaXMgaXMgYSBkdW1teSBhZG1pbmlzdHJhdG9yIGNlcnRpZmlj
+      YXRlIGZvciB0ZXN0aW5nIHB1cnBvc2VzMA0GCSqGSIb3DQEBDQUAA4ICAQBfCGjQ
+      PlYTy1J3o94tGlE26Jwy8b3z/x3zNjztZ4QX5wAIkiUoT24DcZsZp9rlKMHsr4Dc
+      v/JcBKnNrfYD+ESCEXcZcuUIBbv4oErY+fAsmp6gW62gQnDF6GZCfz+KiTy+vtB4
+      93yvbKFepNfI5lgnVh443iD3TSbFmQYfeWLYYyqwjgNxFnPffPZ6w2cV7xw5pmF3
+      FI5RM5SBhSEl0U3Aqbvnklw3A5mHis4t4joaptksg+yVExt38azhS34eIkGUbiGK
+      sfbgr7+qaaqX1MRSrjE5FVh9uCs5ALmHBiZ5iEX1i3NwmLoqth71+AD11yUgX6LG
+      p/kc85OIk1mjkom27ncY+wQ5lSZKuK8Ts1zQSD8iGalL7RSNnRALr+97mDBeZJYB
+      BGPiEYj7UUC0NKw7qcLQ5bowfHnBZUAZbXWdR5AJa7VsPDH6k9Cvy/R9h0miyQF2
+      QMs3+mYHLNdLTzqSkUq9XYnZWbm7CwprH1dW2iW78PdfOtDl90MhbGkVR50xpHNC
+      3hwdBe0hV9RIw46Qtwb8PZSJq8EFlNrSK0J7882JwG8CDhOBxgzQGAahv3wb0B1/
+      W3LRVbR1D9UyvDKN121uw025lJ+rCTUJ5T+fepyQxdvkH+IrmNvkh0kcZISG1If4
+      HASDWFN9OMjvNesiRFHgpNZ26Xh347DfNvNrXQ==
+      -----END CERTIFICATE-----
+    username: "ilm-admin"
+    password: "your-strong-password"
+    name: "admin"
+    surname: "admin"
+    email: "admin@ilm.local"
+    description: "ILM Admin"
+  # options: generated, external
+  source: external
+
+serviceAccount:
+  # Specifies whether a service account should be created
+  create: true
+  # Annotations to add to the service account
+  annotations: {}
+  # The name of the service account to use.
+  # If not set and create is true, a name is generated using the fullname template
+  name: "ilm-sa"
+
+podLabels: {}
+
+podAnnotations: {}
+
+podSecurityContext: {}
+  # fsGroup: 2000
+
+database:
+  # Existing namespace-local credential Secret; empty keeps chart-generated credentials.
+  existingSecret: ""
+  # currently only postgresql is supported
+  type: "postgresql"
+  host: "host.docker.internal"
+  port: 5432
+  name: "ilmdb"
+  username: "ilmuser"
+  password: "your-strong-password"
+  # Core's database socket timeout in seconds, used when global.database.socketTimeoutSeconds is empty
+  socketTimeoutSeconds: ""
+
+# Registers the bundled Keycloak as Core's OAuth2 provider when global.keycloak.enabled is true
+registerInternalKeycloak: true
+
+clustering:
+  domain: cluster.local
+
+# What Core has to know about the other platform services. Core cannot read their values, so the ILM chart
+# checks that these copies equal them.
+platform:
+  authService:
+    port: 8080
+  authOpaPolicies:
+    port: 8080
+  schedulerService:
+    port: 8080
+  provisioningRabbitMq:
+    port: 8077
+    # true when the provisioning service asks for an API key (its bootstrap.security.enabled)
+    securityEnabled: false
+  keycloakInternal:
+    port: 8080

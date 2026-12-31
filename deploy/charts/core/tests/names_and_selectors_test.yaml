@@ -1,0 +1,115 @@
+suite: object names and selectors
+release:
+  name: my-ilm
+  namespace: ilm
+tests:
+  - it: the Deployment is named core-deployment
+    template: templates/core-deployment.yaml
+    asserts:
+      - equal: {path: metadata.name, value: core-deployment}
+
+  - it: the Service is named core-service
+    template: templates/core-service.yaml
+    asserts:
+      - equal: {path: metadata.name, value: core-service}
+
+  - it: the database Secret is named core-secret
+    template: templates/core-secret.yaml
+    asserts:
+      - equal: {path: metadata.name, value: core-secret}
+
+  - it: the scripts ConfigMap is named core-scripts-configmap
+    template: templates/core-scripts-configmap.yaml
+    asserts:
+      - equal: {path: metadata.name, value: core-scripts-configmap}
+
+  - it: the test Pod is named after the release
+    template: templates/tests/test-connection.yaml
+    asserts:
+      - isKind: {of: Pod}
+      - equal: {path: metadata.name, value: my-ilm-platform-core-test-connection}
+
+  - it: the Deployment selects pods by the platform-core name and the release only
+    template: templates/core-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: platform-core
+            app.kubernetes.io/instance: my-ilm
+
+  - it: the Service selects pods by the platform-core name and the release only
+    template: templates/core-service.yaml
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: platform-core
+            app.kubernetes.io/instance: my-ilm
+
+  - it: the pods carry the labels the selectors look for
+    template: templates/core-deployment.yaml
+    asserts:
+      - isSubset:
+          path: spec.template.metadata.labels
+          content:
+            app.kubernetes.io/name: platform-core
+            app.kubernetes.io/instance: my-ilm
+
+  - it: the name label follows nameOverride in the Deployment selector and the pod labels
+    template: templates/core-deployment.yaml
+    set:
+      nameOverride: other-core
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: other-core
+            app.kubernetes.io/instance: my-ilm
+      - equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/name"]
+          value: other-core
+
+  - it: the name label follows nameOverride in the Service selector
+    template: templates/core-service.yaml
+    set:
+      nameOverride: other-core
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: other-core
+            app.kubernetes.io/instance: my-ilm
+
+  - it: the ServiceAccount is named ilm-sa
+    template: templates/rbac/service-account.yaml
+    asserts:
+      - equal: {path: metadata.name, value: ilm-sa}
+      - notExists: {path: metadata.annotations}
+
+  - it: the pods run as the ilm-sa ServiceAccount
+    template: templates/core-deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: ilm-sa}
+
+  - it: the ServiceAccount carries the configured annotations
+    template: templates/rbac/service-account.yaml
+    set:
+      serviceAccount.annotations:
+        example.com/role: core
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            example.com/role: core
+
+  - it: an empty nameOverride keeps the name ilm in the selector, as the ILM chart rendered it
+    template: templates/core-deployment.yaml
+    set:
+      nameOverride: ""
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: ilm
+            app.kubernetes.io/instance: my-ilm
