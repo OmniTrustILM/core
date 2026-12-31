@@ -179,8 +179,6 @@ chart").
 `deploy/charts/core` is Core's chart. It is installed only as a dependency of the `ilm` chart in the `helm-charts`
 repository, never alone.
 
-- Until the `ilm` chart takes Core from this chart, it renders Core from its own copy of these templates, scripts and
-  helpers. Make a change of them in both repositories, and tell the user that `helm-charts` needs the matching change.
 - Object names, labels and the selector never change: an upgrade cannot change a selector, and the templates of the
   `ilm` chart reach Core by these names.
 - Every named template starts with `core.`. Template names are global in Helm, and the parent chart's definition wins

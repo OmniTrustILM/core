@@ -18,3 +18,9 @@ jobs:
       # Core runs only as part of the ILM chart, which installs it in the helm-charts repository.
       install: false
       unittest: true
+
+  # Renders the ILM chart with this chart in place of the published one.
+  umbrella:
+    uses: OmniTrustILM/.github/.github/workflows/charts-umbrella-render.yml@main
+    with:
+      chart: deploy/charts/core
