@@ -1,0 +1,61 @@
+suite: node placement
+templates:
+  - templates/core-deployment.yaml
+release:
+  name: my-ilm
+  namespace: ilm
+capabilities:
+  majorVersion: 1
+  minorVersion: 30
+tests:
+  - it: the pod has no placement rules by default
+    asserts:
+      - notExists: {path: spec.template.spec.nodeSelector}
+      - notExists: {path: spec.template.spec.tolerations}
+      - notExists: {path: spec.template.spec.affinity}
+
+  - it: the Deployment places its pod by the configured rules
+    set: &placement
+      nodeSelector:
+        kubernetes.io/os: linux
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: ilm
+          effect: NoSchedule
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: [zone-a]
+    asserts: &placementAsserts
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            kubernetes.io/os: linux
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: dedicated
+              operator: Equal
+              value: ilm
+              effect: NoSchedule
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: topology.kubernetes.io/zone
+                        operator: In
+                        values: [zone-a]
+
+  - it: the StatefulSet places its pod by the configured rules
+    set:
+      <<: *placement
+      workloadType: StatefulSet
+    asserts: *placementAsserts

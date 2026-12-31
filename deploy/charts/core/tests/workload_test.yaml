@@ -41,6 +41,31 @@ tests:
             app.kubernetes.io/name: platform-core
             app.kubernetes.io/instance: my-ilm
 
+  - it: an unknown workload type is refused
+    template: templates/core-deployment.yaml
+    set:
+      workloadType: DaemonSet
+    asserts:
+      - failedTemplate:
+          errorMessage: 'workloadType must be either "Deployment" or "StatefulSet", got: DaemonSet'
+
+  - it: an instance ID out of range is refused
+    template: templates/core-deployment.yaml
+    set:
+      platformInstanceId: 65536
+    asserts:
+      - failedTemplate:
+          errorMessage: 'platformInstanceId must be an integer in 0-65535, got: 65536'
+
+  - it: autoscaling without a positive maximum is refused
+    template: templates/core-deployment.yaml
+    set:
+      autoscaling.enabled: true
+      autoscaling.maxReplicas: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: 'autoscaling.maxReplicas must be a positive integer, got: 0'
+
   - it: an explicit instance ID reaches a single-replica Core
     template: templates/core-deployment.yaml
     set:
@@ -57,7 +82,7 @@ tests:
       global.replicaCount: 2
     asserts:
       - failedTemplate: &sharedInstanceId
-          errorMessage: 'platformInstanceId is set together with multiple replicas (replicaCount > 1 or autoscaling.enabled with maxReplicas > 1). An explicit id is a single value shared by every replica, so all Core replicas would emit IDENTICAL certificate serial numbers. For multi-replica signing use workloadType: "StatefulSet" and LEAVE platformInstanceId UNSET so each replica derives a unique id from its pod ordinal; set platformInstanceId only for a single-replica workload.'
+          errorMessage: 'platformInstanceId is set together with multiple replicas (global.replicaCount or replicaCount > 1, or autoscaling.enabled with maxReplicas > 1). An explicit id is a single value shared by every replica, so all Core replicas would emit IDENTICAL certificate serial numbers. For multi-replica signing use workloadType: "StatefulSet" and LEAVE platformInstanceId UNSET so each replica derives a unique id from its pod ordinal; set platformInstanceId only for a single-replica workload.'
 
   - it: an explicit instance ID is refused with autoscaling to several replicas
     template: templates/core-deployment.yaml

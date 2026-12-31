@@ -5,6 +5,9 @@ on:
     branches: [ main ]
     # `edited` starts a run when the description changes: the job `umbrella` reads its `Depends-On` line.
     types: [ opened, synchronize, reopened, edited ]
+    paths:
+      - 'deploy/charts/**'
+      - '.github/workflows/test_chart.yaml'
 
 concurrency:
   group: pr-${{ github.event.pull_request.number || github.ref }}-chart-test

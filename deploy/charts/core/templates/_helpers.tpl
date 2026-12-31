@@ -25,6 +25,17 @@ If release name contains chart name it will be used as a full name.
 {{- end }}
 
 {{/*
+The path of one of this chart's own keys as the user writes it, for error messages: "core.<key>" when Core is a
+dependency of the ILM chart, "<key>" when this chart is rendered alone. Takes a list of the root context and the key.
+*/}}
+{{- define "core.valueKey" -}}
+{{- $root := index . 0 -}}
+{{- $key := index . 1 -}}
+{{- if not $root.Chart.IsRoot -}}core.{{- end -}}
+{{- $key -}}
+{{- end -}}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "core.chart" -}}
@@ -93,7 +104,7 @@ Validate autoscaling configuration. Call once from any template that processes a
 */}}
 {{- define "core.validateAutoscaling" -}}
 {{- if and .Values.autoscaling.enabled (lt (int .Values.autoscaling.maxReplicas) 1) -}}
-{{- fail (printf "autoscaling.maxReplicas must be a positive integer, got: %v" .Values.autoscaling.maxReplicas) -}}
+{{- fail (printf "%s must be a positive integer, got: %v" (include "core.valueKey" (list . "autoscaling.maxReplicas")) .Values.autoscaling.maxReplicas) -}}
 {{- end -}}
 {{- end -}}
 
@@ -368,7 +379,7 @@ fail the init container immediately.
 {{- $enabled := true -}}
 {{- if hasKey .Values "registerInternalKeycloak" -}}
 {{- if not (kindIs "bool" .Values.registerInternalKeycloak) -}}
-{{- fail "registerInternalKeycloak must be a boolean" -}}
+{{- fail (printf "%s must be a boolean" (include "core.valueKey" (list . "registerInternalKeycloak"))) -}}
 {{- end -}}
 {{- $enabled = .Values.registerInternalKeycloak -}}
 {{- end -}}
@@ -396,7 +407,8 @@ same reason Service Bus needs the global external switch rather than Core's own.
 {{- define "core.messaging.brokerType" -}}
 {{- range $key := list "brokerType" "authentication" -}}
 {{- if dig "external" $key "" $.Values.messaging -}}
-{{- fail (printf "Set global.messaging.external.%s instead of messaging.external.%s, so that Core and the scheduler agree" $key $key) -}}
+{{- $localKey := include "core.valueKey" (list $ (printf "messaging.external.%s" $key)) -}}
+{{- fail (printf "Set global.messaging.external.%s instead of %s, so that Core and the scheduler agree" $key $localKey) -}}
 {{- end -}}
 {{- end -}}
 {{- $type := .Values.global.messaging.external.brokerType | default "" -}}
@@ -470,7 +482,7 @@ start only with Entra ID settings of its own.
 {{- $variables := $own.variables | default list -}}
 {{- $entraId := include "core.messaging.entraId" $ctx -}}
 {{- if and $entraId (not (or $variables $own.configMaps $own.secrets)) -}}
-{{- fail "timeQualityMonitor.additionalEnv must give the time-quality monitor its Entra ID settings when global.messaging.external.authentication is entraId, as it then gets no broker username or password" -}}
+{{- fail (printf "%s must give the time-quality monitor its Entra ID settings when global.messaging.external.authentication is entraId, as it then gets no broker username or password" (include "core.valueKey" (list $ctx "timeQualityMonitor.additionalEnv"))) -}}
 {{- end -}}
 {{- $secretName := include "core.messagingSecretName" $ctx -}}
 {{- $env := list (dict "name" "LISTEN_PORT" "value" (toString .port)) -}}
