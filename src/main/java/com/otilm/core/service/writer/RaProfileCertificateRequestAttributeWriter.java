@@ -9,8 +9,6 @@ import com.otilm.core.dao.repository.RaProfileValueSourceBindingRepository;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer bean for the platform-owned RA-Profile static request-attribute set and the Core-side value-source bindings.
@@ -18,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>
  * No external HTTP call occurs on these write paths, so they are safe to run inside a transaction.
  */
-@Service
+@Writer
 public class RaProfileCertificateRequestAttributeWriter {
 
     private final RaProfileCertificateRequestAttributeRepository requestAttributeRepository;
@@ -36,7 +34,6 @@ public class RaProfileCertificateRequestAttributeWriter {
      * Upserts the single request-attribute config row for the RA Profile (one row per profile, enforced by the unique
      * constraint): the serialized static definitions, the merge mode, and the external-CSR strictness flag.
      */
-    @Transactional
     public void saveStaticSet(RaProfile raProfile, String serializedDefinitions, AttributeSetMergeMode mergeMode,
             Boolean externalCsrValidationStrict) {
         RaProfileCertificateRequestAttribute set = requestAttributeRepository
@@ -52,7 +49,6 @@ public class RaProfileCertificateRequestAttributeWriter {
     /**
      * Clears the static-set definitions for the RA Profile (keeps the row, nulls the payload).
      */
-    @Transactional
     public void clearStaticSet(UUID raProfileUuid) {
         requestAttributeRepository.findByRaProfileUuid(raProfileUuid).ifPresent(set -> {
             set.setRequestAttributes(null);
@@ -64,7 +60,6 @@ public class RaProfileCertificateRequestAttributeWriter {
      * Replaces all value-source-binding rows for the RA Profile atomically: delete the existing rows, insert the
      * supplied ones.
      */
-    @Transactional
     public void replaceValueSourceBindings(UUID raProfileUuid, List<RaProfileValueSourceBinding> bindings) {
         valueSourceBindingRepository.deleteByRaProfileUuid(raProfileUuid);
         if (bindings != null) {

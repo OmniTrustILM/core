@@ -5,10 +5,8 @@ import com.otilm.core.dao.repository.ListViewRepository;
 import jakarta.persistence.EntityManager;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-@Service
+@Writer
 public class ListViewWriter {
 
     private final ListViewRepository listViewRepository;
@@ -26,7 +24,6 @@ public class ListViewWriter {
      * default row exists. The uuid is assigned here rather than at persist time so the statement that clears the others
      * can name the row being kept.
      */
-    @Transactional
     public ListView save(ListView view) {
         if (view.getUuid() == null) {
             view.setUuid(UUID.randomUUID());
@@ -42,12 +39,10 @@ public class ListViewWriter {
         return listViewRepository.saveAndFlush(view);
     }
 
-    @Transactional
     public void delete(UUID uuid) {
         listViewRepository.deleteById(uuid);
     }
 
-    @Transactional
     public int deleteAllForUser(UUID userUuid) {
         return listViewRepository.deleteByUserUuid(userUuid);
     }

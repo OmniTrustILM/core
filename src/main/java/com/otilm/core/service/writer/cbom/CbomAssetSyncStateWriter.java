@@ -6,14 +6,13 @@ import com.otilm.core.cluster.ClusterOperationSynchronizer;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetSourceRepository;
 import com.otilm.core.events.handlers.CbomSyncedEventHandler;
+import com.otilm.core.service.writer.Writer;
 import com.otilm.core.util.AuthHelper;
 import java.time.OffsetDateTime;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Short transactional writes to a CBOM row's cryptographic-asset ingest state.
@@ -24,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  * promise that holds only if {@link #markFailed} is called from outside the transaction that failed. See its
  * documentation.
  */
-@Service
+@Writer
 public class CbomAssetSyncStateWriter {
 
     private final CbomRepository cbomRepository;
@@ -75,7 +74,6 @@ public class CbomAssetSyncStateWriter {
      *
      * @return 1 if the claim was written, 0 if the CBOM had been synced in the meantime
      */
-    @Transactional
     public int markInProgress(UUID cbomUuid) {
         return cbomRepository
                 .updateAssetSyncState(cbomUuid, CbomAssetSyncState.IN_PROGRESS, null, null, NOT_YET_SYNCED);
@@ -91,7 +89,6 @@ public class CbomAssetSyncStateWriter {
      *
      * @return 1 when the caller may proceed, 0 when another node claimed the row first
      */
-    @Transactional
     public int claimForIngest(UUID cbomUuid, CbomAssetSyncState expectedState, OffsetDateTime expectedAttemptedAt) {
         return cbomRepository
                 .claimAssetIngest(cbomUuid, CbomAssetSyncState.IN_PROGRESS, expectedState,
@@ -105,7 +102,6 @@ public class CbomAssetSyncStateWriter {
      * For the one case where the claim buys nothing: the CBOM repository answered no document read of the run at all,
      * which is not a verdict on any document. See {@link #claimForIngest}.
      */
-    @Transactional
     public int releaseClaim(UUID cbomUuid, CbomAssetSyncState previousState) {
         return cbomRepository.releaseAssetIngestClaim(cbomUuid, CbomAssetSyncState.IN_PROGRESS, previousState);
     }
@@ -132,7 +128,6 @@ public class CbomAssetSyncStateWriter {
      * @return 1 if the row was marked SYNCED, 0 if ineligible, a written source is missing or an earlier revision still
      * contributes sources
      */
-    @Transactional
     public int markSynced(UUID cbomUuid, OffsetDateTime syncedAt, Set<UUID> writtenSources) {
         String serialNumber = cbomRepository.findSerialNumberByUuid(cbomUuid).orElse(null);
         if (serialNumber == null) {
@@ -181,7 +176,6 @@ public class CbomAssetSyncStateWriter {
      * of which now read {@code SYNCED} while sourcing nothing. Telling them apart needs a state constant, and
      * {@code CbomAssetSyncState} lives in the {@code interfaces} artifact -- recorded as open work on core#2073.
      */
-    @Transactional
     public int markSuperseded(UUID cbomUuid) {
         return cbomRepository.updateAssetSyncState(cbomUuid, CbomAssetSyncState.SYNCED, null, null, null);
     }
@@ -213,7 +207,6 @@ public class CbomAssetSyncStateWriter {
      *
      * @return 1 if the failure was recorded, 0 if the CBOM owed an ingest it had not started
      */
-    @Transactional
     public int markWithdrawnButNotDeleted(UUID cbomUuid) {
         return cbomRepository
                 .updateAssetSyncStateKeepingAttempt(cbomUuid, CbomAssetSyncState.FAILED,
@@ -238,7 +231,6 @@ public class CbomAssetSyncStateWriter {
      * @return 1 if the failure was recorded, 0 if the CBOM had been synced in the meantime -- see
      * {@link #NOT_YET_SYNCED}
      */
-    @Transactional
     public int markFailed(UUID cbomUuid, String operatorSafeError) {
         return cbomRepository
                 .updateAssetSyncState(cbomUuid, CbomAssetSyncState.FAILED, operatorSafeError, null, NOT_YET_SYNCED);
@@ -254,7 +246,6 @@ public class CbomAssetSyncStateWriter {
      *
      * @return 1 if the refusal was recorded, 0 if the CBOM had been synced in the meantime
      */
-    @Transactional
     public int markRefusedForContent(UUID cbomUuid, String operatorSafeError) {
         return cbomRepository
                 .recordContentRefusal(cbomUuid, CbomAssetSyncState.FAILED, operatorSafeError, NOT_YET_SYNCED);

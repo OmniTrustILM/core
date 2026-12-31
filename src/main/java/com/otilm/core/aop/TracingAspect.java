@@ -9,6 +9,7 @@ import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Scope;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.util.Arrays;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
@@ -27,8 +28,10 @@ public class TracingAspect {
         this.tracer = openTelemetry.getTracer("application");
     }
 
-    // only trace public methods in classes annotated with @Service
-    @Around("execution(public * (@org.springframework.stereotype.Service *).*(..))")
+    // A type pattern matches only a direct annotation, so @Writer and @Store need clauses of their own
+    @Around("execution(public * (@org.springframework.stereotype.Service *).*(..))"
+            + " || execution(public * (@com.otilm.core.service.writer.Writer *).*(..))"
+            + " || execution(public * (@com.otilm.core.service.store.Store *).*(..))")
     public Object traceMethod(ProceedingJoinPoint joinPoint) throws Throwable {
         MethodSignature signature = (MethodSignature) joinPoint.getSignature();
         Method method = signature.getMethod();
@@ -73,11 +76,25 @@ public class TracingAspect {
 
             return result;
         } catch (Exception e) {
-            span.setStatus(StatusCode.ERROR, "Exception occurred");
-            span.recordException(e);
+            if (takesSensitiveArguments(method)) {
+                span.setStatus(StatusCode.ERROR, e.getClass().getName());
+            } else {
+                span.setStatus(StatusCode.ERROR, "Exception occurred");
+                span.recordException(e);
+            }
             throw e;
         } finally {
             span.end();
         }
+    }
+
+    /**
+     * An exception from such a method may quote a sensitive argument in its message, as a database error quotes its
+     * row.
+     */
+    private static boolean takesSensitiveArguments(Method method) {
+        return Arrays
+                .stream(method.getParameters())
+                .anyMatch(parameter -> parameter.isAnnotationPresent(Sensitive.class));
     }
 }

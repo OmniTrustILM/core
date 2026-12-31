@@ -20,10 +20,12 @@ import lombok.ToString;
 @Entity
 @Table(name = "tsp_profile_basic_credential",
         uniqueConstraints = {
-                @UniqueConstraint(name = "tsp_profile_basic_credential_username",
+                @UniqueConstraint(name = TspProfileBasicCredential.UNIQUE_USERNAME_CONSTRAINT,
                         columnNames = {"tsp_profile_uuid", "username"}),
                 @UniqueConstraint(name = "tsp_profile_basic_credential_secret_uuid", columnNames = {"secret_uuid"})})
 public class TspProfileBasicCredential extends UniquelyIdentified {
+
+    public static final String UNIQUE_USERNAME_CONSTRAINT = "tsp_profile_basic_credential_username";
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "tsp_profile_uuid", insertable = false, updatable = false)

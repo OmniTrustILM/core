@@ -10,6 +10,7 @@ import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.enums.BitMaskEnum;
 import com.otilm.api.model.connector.v3.certificate.X509RequestContent;
+import com.otilm.api.model.core.certificate.Asn1NodeDto;
 import com.otilm.api.model.core.certificate.CertificateDetail;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
@@ -385,6 +386,16 @@ public class X509CertificateTypeHandler implements CertificateTypeHandler {
         } catch (Exception e) {
             throw new CertificateTypeHandlerException(
                     "Could not encode the X.509 certificate as " + format + ": " + e.getMessage());
+        }
+    }
+
+    @Override
+    public Asn1NodeDto asn1Structure(byte[] der) {
+        try {
+            return Asn1StructureReader.read(der);
+        } catch (IOException | RuntimeException e) {
+            // some parts are parsed only when they are read, and what fails then is unchecked
+            throw CertificateTypeHandlerException.unreadableAsn1();
         }
     }
 

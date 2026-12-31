@@ -6,8 +6,6 @@ import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.service.CertificateChainService;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer bean for issuer-reference mutations on {@link Certificate}.
@@ -18,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * @see CertificateChainService
  */
-@Service
+@Writer
 public class CertificateChainWriter {
 
     private final X509CertificateRepository x509CertificateRepository;
@@ -32,22 +30,18 @@ public class CertificateChainWriter {
     }
 
     /** Sets the issuer of a certificate whose type tells its issuer by reference only, so it has no issuer serial. */
-    @Transactional
     public void applyIssuerReference(UUID uuid, UUID issuerCertificateUuid) {
         certificateRepository.updateIssuerCertificate(uuid, issuerCertificateUuid);
     }
 
-    @Transactional
     public void applySignatureAlgorithm(UUID uuid, String signatureAlgorithm) {
         certificateRepository.updateSignatureAlgorithm(uuid, signatureAlgorithm);
     }
 
-    @Transactional
     public void applyIssuerReference(UUID uuid, String issuerSerialNumber, UUID issuerCertificateUuid) {
         x509CertificateRepository.updateIssuerReference(uuid, issuerSerialNumber, issuerCertificateUuid);
     }
 
-    @Transactional
     public void clearIssuerReference(UUID uuid) {
         x509CertificateRepository.clearIssuerReference(uuid);
     }

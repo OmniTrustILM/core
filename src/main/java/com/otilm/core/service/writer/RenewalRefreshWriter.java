@@ -7,12 +7,9 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.IntFunction;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /** Writes the refresh state of the renewal information of certificates, each write one atomic statement. */
-@Service
-@Transactional
+@Writer
 public class RenewalRefreshWriter {
 
     private final CertificateRenewalInfoRepository renewalInfoRepository;

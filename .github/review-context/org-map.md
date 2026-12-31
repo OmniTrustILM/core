@@ -13,16 +13,15 @@ Hand-curated catalog of repositories in the OmniTrustILM GitHub organization, gr
 - **auth** — Authentication service for the platform. (C#, public)
 - **auth-opa-policies** — OPA policies for evaluating access control permissions. (Open Policy Agent / Rego, public)
 - **scheduler** — Scheduler of activities and tasks. (Java, public)
-- **utils-service** — Utils service to support various certificate and key handling. (Java, public)
 - **csc-api** — ILM CSC API — component implementing the Cloud Signature Consortium API. (Java, public)
 - **provisioning-rabbitmq** — Provisioning service for RabbitMQ. (Java, public)
 - **cert-manager-issuer** — ILM cert-manager external issuer (Kubernetes cert-manager integration). (Go, public)
 
 ## Contracts
 
-- **interfaces** — Authoritative contracts of the platform: the provider (connector) interfaces every connector implements, the API clients core uses to call connectors, and most of Core's platform API, which core implements. Legacy connectors implement `AttributesController`, `HealthController` and `InfoController` plus the controllers of their Function Group, named in each section below. Newer connectors declare versioned `ConnectorInterface` codes on `/v2/info` instead: the common `info`, `health`, `metrics` and `attributes`, plus functional codes such as `authority`, `discovery`, `cryptography`, `secret`, `signatureFormatting` and one content-signing code per AdES family. (Java, public)
+- **interfaces** — Authoritative contracts of the platform: the provider (connector) interfaces every connector implements, the API clients core uses to call connectors, and most of Core's platform API, which core implements. Legacy connectors implement `AttributesController`, `HealthController` and `InfoController` plus the controllers of their Function Group, named in each section below. Newer connectors declare versioned `ConnectorInterface` codes on `/v2/info` instead: the common `info`, `health`, `metrics` and `attributes`, plus functional codes such as `authority`, `discovery`, `cryptography`, `secret` and `signatureFormatting`. (Java, public)
   - **Authority Provider** has three contract generations: the original *Legacy* Function Group, the *v2* contract and a *v3* stateless interface.
-  - **Signature formatting** (`signatureFormatting`) is the interface for stateless signature assembly, e.g. RFC 3161 timestamp tokens whose private key lives in an external signer. Content-signing formatting (`padesFormatting`, `cadesFormatting`, `jadesFormatting`, `xadesFormatting`) is its sibling for AdES signatures.
+  - **Signature formatting** (`signatureFormatting`) is the interface for stateless signature assembly, where the private key lives in an external signer. A content-signing connector, such as an AdES one, advertises `signatureFormatting` v2 with the `contentSigning` feature on `/v2/info` and lists its signature families on the formatting declaration endpoint. A timestamping connector, which assembles RFC 3161 timestamp tokens, advertises `signatureFormatting` v1 with the `timestamping` feature.
 - **interface-documentation** — Generates the OpenAPI documents for the contracts in `interfaces` and publishes them, with authored pages, as the public API reference at api.otilm.com. (Java, public)
 
 ## Frontend

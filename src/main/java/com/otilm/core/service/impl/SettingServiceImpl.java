@@ -103,7 +103,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class SettingServiceImpl implements SettingExternalService, SettingInternalService {
     private static final int DELEGATE_IDENTIFIER_MAX_LENGTH = 255;
 
-    public static final String UTILS_SERVICE_URL_NAME = "utilsServiceUrl";
     public static final String CBOM_REPOSITORY_URL_NAME = "cbomRepositoryUrl";
     public static final String CBOM_SYNC_OVERLAP_SECONDS_NAME = "cbomSyncOverlapSeconds";
     public static final String CBOM_SYNC_SKIPPED_RETRY_RUNS_NAME = "cbomSyncSkippedRetryRuns";
@@ -210,7 +209,6 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
         // Utils
         Map<String, Setting> utilsSettings = mappedSettings.get(SettingsSectionCategory.PLATFORM_UTILS.getCode());
         UtilsSettingsDto utilsSettingsDto = new UtilsSettingsDto();
-        utilsSettingsDto.setUtilsServiceUrl(storedValue(utilsSettings, UTILS_SERVICE_URL_NAME));
         utilsSettingsDto.setCbomRepositoryUrl(storedValue(utilsSettings, CBOM_REPOSITORY_URL_NAME));
         // The CBOM sync policy reads back with its defaults filled in, so a form shows what the sync will use.
         utilsSettingsDto
@@ -532,14 +530,12 @@ public class SettingServiceImpl implements SettingExternalService, SettingIntern
         cacheAfterCommit(() -> settingsCache.cacheSettings(SettingsSection.PLATFORM, getPlatformSettings()));
     }
 
-    // Auxiliary services: utils service and cbom repository, plus the CBOM sync policy the sync reads per run
+    // Auxiliary services: the cbom repository, plus the CBOM sync policy the sync reads per run
     private void updateUtilsSettings(PlatformSettingsUpdateDto platformSettings,
             Map<String, Map<String, Setting>> mappedSettings) {
         Map<String, Setting> platformUtilsSettings = mappedSettings
                 .get(SettingsSectionCategory.PLATFORM_UTILS.getCode());
         UtilsSettingsDto utils = platformSettings.getUtils();
-        writePlatformSetting(platformUtilsSettings, SettingsSectionCategory.PLATFORM_UTILS, UTILS_SERVICE_URL_NAME,
-                utils.getUtilsServiceUrl());
         writePlatformSetting(platformUtilsSettings, SettingsSectionCategory.PLATFORM_UTILS, CBOM_REPOSITORY_URL_NAME,
                 utils.getCbomRepositoryUrl());
         // Stored as text like every setting. An unset value removes the row, and the read falls back to the default.

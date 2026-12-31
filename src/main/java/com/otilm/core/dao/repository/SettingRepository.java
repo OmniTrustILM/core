@@ -34,7 +34,7 @@ public interface SettingRepository extends SecurityFilterRepository<Setting, UUI
     @Query(value = "SELECT pg_advisory_xact_lock(hashtext('platform-branding-settings'))", nativeQuery = true)
     Object lockBrandingWrites();
 
-    // The same for the utils rows (two URLs and the CBOM sync policy), written the same way: find the row, insert when
+    // The same for the utils rows (the CBOM URL and sync policy), written the same way: find the row, insert when
     // there is none, delete when the value is unset. Without it two concurrent first updates insert one name twice.
     @Query(value = "SELECT pg_advisory_xact_lock(hashtext('platform-utils-settings'))", nativeQuery = true)
     Object lockUtilsWrites();

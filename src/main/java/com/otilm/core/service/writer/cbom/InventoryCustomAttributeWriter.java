@@ -5,19 +5,20 @@ import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.attribute.common.AttributeContent;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.dao.entity.Cbom;
 import com.otilm.core.dao.entity.cbom.CryptoAsset;
 import com.otilm.core.dao.repository.CbomRepository;
 import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.security.authz.SecurityResourceFilter;
+import com.otilm.core.service.writer.Writer;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-@Component
+@Writer
 public class InventoryCustomAttributeWriter {
 
     private final CbomRepository cbomRepository;
@@ -34,7 +35,7 @@ public class InventoryCustomAttributeWriter {
     @Transactional(propagation = Propagation.REQUIRES_NEW,
             rollbackFor = {NotFoundException.class, AttributeException.class})
     public void updateAttributeContent(Resource resource, UUID objectUuid, String attributeName,
-            List<? extends AttributeContent> content, SecurityResourceFilter securityFilter)
+            @Sensitive List<? extends AttributeContent> content, SecurityResourceFilter securityFilter)
             throws NotFoundException, AttributeException {
         lockParent(resource, objectUuid);
         attributeEngine
@@ -43,8 +44,9 @@ public class InventoryCustomAttributeWriter {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW,
             rollbackFor = {NotFoundException.class, AttributeException.class})
-    public void updateAttributesContent(Resource resource, UUID objectUuid, List<RequestAttribute> attributes,
-            SecurityResourceFilter securityFilter) throws NotFoundException, AttributeException {
+    public void updateAttributesContent(Resource resource, UUID objectUuid,
+            @Sensitive List<RequestAttribute> attributes, SecurityResourceFilter securityFilter)
+            throws NotFoundException, AttributeException {
         lockParent(resource, objectUuid);
         attributeEngine.updateObjectCustomAttributesContent(resource, objectUuid, attributes, securityFilter);
     }

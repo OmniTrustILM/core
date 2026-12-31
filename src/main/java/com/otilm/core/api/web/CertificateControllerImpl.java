@@ -26,6 +26,7 @@ import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.certificate.BulkEarlyRenewalRequestDto;
 import com.otilm.api.model.core.certificate.BulkOperationStatus;
+import com.otilm.api.model.core.certificate.CertificateAsn1Dto;
 import com.otilm.api.model.core.certificate.CertificateChainDownloadResponseDto;
 import com.otilm.api.model.core.certificate.CertificateChainResponseDto;
 import com.otilm.api.model.core.certificate.CertificateContentDto;
@@ -120,6 +121,12 @@ public class CertificateControllerImpl implements CertificateController {
             CertificateFormat certificateFormat, CertificateFormatEncoding encoding)
             throws CertificateException, NotFoundException, IOException {
         return certificateService.downloadCertificate(SecuredUUID.fromUUID(uuid), certificateFormat, encoding);
+    }
+
+    @Override
+    @AuditLogged(module = Module.CERTIFICATES, resource = Resource.CERTIFICATE, operation = Operation.GET_CONTENT)
+    public CertificateAsn1Dto getCertificateAsn1(@LogResource(uuid = true) UUID uuid) throws NotFoundException {
+        return certificateService.getCertificateAsn1(SecuredUUID.fromUUID(uuid));
     }
 
     @Override

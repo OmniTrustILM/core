@@ -2,9 +2,9 @@ package com.otilm.core.service.writer.statuspoll;
 
 import com.otilm.core.dao.repository.CertificateStatusPollRepository;
 import com.otilm.core.service.handler.authority.CertificateOperation;
+import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.UUID;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
  * it composes inside, but does not extend, the sweeper's advisory-lock transaction or the listener's locked-certificate
  * transaction.
  */
-@Component
+@Writer
 public class CertificateStatusPollWriter {
 
     private final CertificateStatusPollRepository pollRepository;
@@ -37,7 +37,6 @@ public class CertificateStatusPollWriter {
      * joins the sweep claimer's lock-holding transaction — a row is claimed and rescheduled atomically, or neither. All
      * {@code @Modifying} writes go through this writer per the repository-boundary rule.
      */
-    @Transactional
     public void reschedule(UUID certificateUuid, int attempt, OffsetDateTime nextPollAt) {
         pollRepository.reschedule(certificateUuid, attempt, nextPollAt);
     }

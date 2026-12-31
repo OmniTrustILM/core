@@ -7,8 +7,6 @@ import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CvcCertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer bean carrying discovery's conflict-resolving inserts.
@@ -22,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>
  * {@code REQUIRED} propagation on purpose: these inserts belong to the caller's import unit and must roll back with it.
  */
-@Service
+@Writer
 public class DiscoveryCertificateContentWriter {
 
     private final CertificateContentRepository certificateContentRepository;
@@ -40,12 +38,10 @@ public class DiscoveryCertificateContentWriter {
      * @param normalizedContent already passed through {@code CertificateUtil.normalizeCertificateContent}, matching how
      * the existing atomic path stores content
      */
-    @Transactional
     public void insertContent(String fingerprint, String normalizedContent) {
         certificateContentRepository.insertWithFingerprintConflictResolve(fingerprint, normalizedContent);
     }
 
-    @Transactional
     public void insertCertificate(Certificate candidate) {
         switch (candidate) {
             case X509CertificateEntity x509 -> x509CertificateRepository.insertWithFingerprintConflictResolve(x509);

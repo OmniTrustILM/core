@@ -33,7 +33,7 @@ Reserve "won't fix" / "accept" markings for findings that are genuinely false po
 
 ## Coverage measurement parity
 
-Replicate the CI's coverage measurement locally before pushing. Read the project's `sonar.coverage.exclusions` from the build config (e.g. `pom.xml`) and apply the same exclusions when computing new-lines coverage against `git diff origin/main...HEAD`. The fast feedback avoids "passes locally but fails the gate" cycles.
+Replicate the CI's coverage measurement locally before pushing. Read the project's `sonar.coverage.exclusions` from `sonar-project.properties` and apply the same exclusions when computing new-lines coverage against `git diff origin/main...HEAD`. The fast feedback avoids "passes locally but fails the gate" cycles.
 
 SonarCloud's `new_coverage` metric counts both line coverage AND branch coverage:
 
@@ -55,22 +55,15 @@ For logic deep in private methods or complex Spring contexts, extract a static t
 
 **Don't hold a database transaction or row lock across an HTTP call to an external system.** A slow or unresponsive external dependency will hold locks and connections for its entire response time, blocking every other operation on the same resources.
 
-The standard pattern when a method must do both local writes and an external call:
+The standard pattern when a method must do both local writes and an external call hands the writes to a `@Writer`:
 
 ```java
 @OutsideTransaction  // method runs without ambient tx or the request's EntityManager
 public ... someMethod(...) {
     // 1. Read state, validate, build the request — outside any tx
     // 2. Make the external call — outside any tx
-    // 3. Open an explicit transaction for the local writes
-    TransactionStatus tx = transactionManager.getTransaction(new DefaultTransactionDefinition());
-    try {
-        // local writes
-        transactionManager.commit(tx);
-    } catch (RuntimeException e) {
-        transactionManager.rollback(tx);
-        throw e;
-    }
+    // 3. One writer call; its transaction has committed when it returns
+    someWriter.recordOutcome(uuid, outcome);
     // 4. Slow follow-up calls (e.g. cleanup, notifications) outside the tx
 }
 ```
@@ -85,7 +78,7 @@ in place of plain `NOT_SUPPORTED`: it runs the method with `NOT_SUPPORTED` and, 
 sets that EntityManager aside, so those transactions run on EntityManagers of their own. Inside an active scope, such as
 another `NOT_SUPPORTED` method's, the scope's EntityManager stays bound.
 
-A read-only method that callers run inside their transaction carries `@Transactional(propagation = Propagation.SUPPORTS)` when its class is `NOT_SUPPORTED`, as `CryptographicKeyServiceImpl.findKeyByFingerprint` does: the class-level annotation would suspend the caller's transaction, which keeps its connection, and run the read on another. For the same reason, do not call a `NOT_SUPPORTED` method such as `issueCertificate` from inside a transaction: suspended, that transaction keeps its connection while the method takes others.
+A read-only method that callers run inside their transaction carries `@Transactional(propagation = Propagation.SUPPORTS, readOnly = true)` when its class is `NOT_SUPPORTED`: the class-level annotation would suspend the caller's transaction, which keeps its connection, and run the read on another. For the same reason, do not call a `NOT_SUPPORTED` method such as `issueCertificate` from inside a transaction: suspended, that transaction keeps its connection while the method takes others.
 
 ## State divergence on post-external-commitment failures
 
@@ -138,9 +131,17 @@ The aggregate keeps the column its detail rows were access-controlled by, and **
 
 Align the live half's window to the aggregate's bucket boundary, not to the exact cutoff. Against an exact cutoff a row inside the first bucket but before the cutoff counts for nothing while live and for one once deleted — deleting it *raises* the figure. Floored on both sides the two are exactly equivalent, and deletion becomes invisible. Say on the API field that the window opens on a bucket boundary.
 
-## Transactional boundaries live on services, not repositories
+## Transactional boundaries: orchestrators, writers and stores
 
-Repositories in `com.otilm.core.dao.repository.*` must not carry `@Transactional`. Every guarded write uses a bean-pair: an **orchestrator** (no class-level `@Transactional`; HTTP-bearing methods carry `@OutsideTransaction`, so no lock or connection is held across external calls) and a **writer** bean (suffix `Writer`) whose short `@Transactional`(REQUIRED) methods each execute one `@Modifying @Query`. Two beans is mandatory — Spring proxy self-invocation silently skips advice. Writers use REQUIRED so they compose: joining an ambient tx if present, starting one otherwise. `@Modifying @Query` bypasses JPA dirty-checking; set audit columns (`c.updated = CURRENT_TIMESTAMP`) in the SQL.
+Repositories in `com.otilm.core.dao.repository.*` must not carry `@Transactional`. A guarded write spans three roles. An **orchestrator** holds no class-level `@Transactional`; it makes every external call outside a transaction, carrying `@OutsideTransaction` when it calls out between short transactions. A **writer** (`@Writer`) runs one atomic unit per method, by default joining the caller's transaction or opening its own. A **store** (`@Store`) holds a persistence step several writers share and runs only inside a writer's transaction (`MANDATORY`). Orchestrator and writer are separate beans because Spring proxy self-invocation silently skips advice. `TransactionalBoundaryArchTest` enforces the roles. `@Modifying @Query` bypasses JPA dirty-checking, so set audit columns (`c.updated = CURRENT_TIMESTAMP`) in the SQL.
+
+Violations that predate these rules are frozen in `src/test/resources/archunit_store`. After you remove one or add a rule, regenerate the stores and commit them:
+
+```bash
+mvn test -Dtest='*ArchTest' -Darchunit.freeze.store.default.allowStoreUpdate=true
+```
+
+A new violation of an existing rule still fails with that flag. After you reword a rule, rename its key in `stored.rules` by hand instead: the flag would freeze every violation of the reworded rule afresh.
 
 ## Race conditions on multi-actor endpoints
 
@@ -170,8 +171,27 @@ current uniform answer. Migrating a block to the Settings subsystem is its own d
 a change that adds one key to it. A new operator-facing capability still goes to Settings, wherever its neighbours
 live.
 
-A deploy-time env-var override (`${ENV_VAR_NAME:default}`) also needs wiring in the Helm charts, which live in a
-separate repository. When you implement one, tell the user that the charts need a matching change.
+A deploy-time env-var override (`${ENV_VAR_NAME:default}`) also needs wiring in Core's Helm chart (see "The Helm
+chart").
+
+## The Helm chart
+
+`deploy/charts/core` is Core's chart. It is installed only as a dependency of the `ilm` chart in the `helm-charts`
+repository, never alone.
+
+- Object names, labels and the selector never change: an upgrade cannot change a selector, and the templates of the
+  `ilm` chart reach Core by these names.
+- Every named template starts with `core.`. Template names are global in Helm, and the parent chart's definition wins
+  inside a subchart.
+- `values.yaml` gives a `global` key a default only when the `ilm` chart has the same key with the same value. A
+  `global` default of a subchart reaches the parent and every sibling chart as soon as a user sets another key of the
+  same map.
+- Core cannot read the values of sibling charts. What it needs from them is a copy under `platform.*`, and the `ilm`
+  chart checks that the copies are equal. A check that compares with a sibling's value belongs in the `ilm` chart.
+- The logging variable in `templates/core-deployment.yaml` has to name Core's Java package
+  (`LOGGING_LEVEL_COM_OTILM`), otherwise `logging.level` silently has no effect.
+- A tag `X.Y.Z` publishes the image and the chart, a tag `X.Y.Z-N` the chart only. Before tagging, set the versions as
+  the chart's README says; a chart version with `-develop` is not published from a tag.
 
 ## Don't leak runtime details to the wire
 
