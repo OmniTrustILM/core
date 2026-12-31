@@ -2929,7 +2929,89 @@ public class AttributeEngine {
             throws ValidationException {
         logger.debug("Validating custom attributes: {}", attributes);
         SecurityResourceFilter securityResourceFilter = loadCustomAttributesSecurityResourceFilter();
+        validateCustomAttributesContent(resource, attributes, securityResourceFilter);
+    }
+
+    public void validateCustomAttributesContent(Resource resource, List<RequestAttribute> attributes,
+            SecurityResourceFilter securityResourceFilter) throws ValidationException {
         customAttributeValidation.validateContent(resource, attributes, securityResourceFilter);
+    }
+
+    /**
+     * A filter that allows only the custom attributes of the resource that the request names, for a caller without
+     * attribute permissions. Refuses content of another type than its attribute declares.
+     */
+    public SecurityResourceFilter createFilterOfSentCustomAttributes(Resource resource,
+            List<RequestAttribute> attributes) throws ValidationException {
+        List<String> sentDefinitionUuids = new ArrayList<>();
+        List<ValidationError> errors = new ArrayList<>();
+        if (attributes != null && !attributes.isEmpty()) {
+            Map<String, AttributeDefinition> definitions = attributeRelationRepository
+                    .findByResourceAndAttributeDefinitionType(resource, AttributeType.CUSTOM)
+                    .stream()
+                    .map(AttributeRelation::getAttributeDefinition)
+                    .collect(Collectors.toMap(AttributeDefinition::getName, Function.identity()));
+            // the content validation refuses the attributes that the resource does not have
+            for (RequestAttribute attribute : attributes) {
+                if (attribute == null) {
+                    errors.add(ValidationError.create("Custom attribute must not be null"));
+                    continue;
+                }
+                AttributeDefinition definition = definitions.get(attribute.getName());
+                if (definition != null) {
+                    sentDefinitionUuids.add(definition.getUuid().toString());
+                    if (!isContentOfType(definition.getContentType(), attribute)) {
+                        errors
+                                .add(ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Content for custom attribute {} is not of type {}",
+                                                attribute.getName(), definition.getContentType().getLabel()));
+                    }
+                }
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new ValidationException(errors);
+        }
+        return new SecurityResourceFilter(sentDefinitionUuids, List.of(), true);
+    }
+
+    private static boolean isContentOfType(AttributeContentType declaredType, RequestAttribute attribute) {
+        if (attribute.getContentType() != null && attribute.getContentType() != declaredType) {
+            return false;
+        }
+        List<? extends AttributeContent> content = attribute.getContent();
+        return content == null || content.stream().allMatch(item -> isItemOfType(declaredType, item));
+    }
+
+    private static boolean isItemOfType(AttributeContentType declaredType, AttributeContent item) {
+        if (item == null) {
+            return false;
+        }
+        if (!(item instanceof BaseAttributeContentV2<?>)) {
+            return item.getContentType() == declaredType;
+        }
+        // a v2 item does not name its type and holds the plain JSON value, which the mapper would coerce
+        Object data = item.getData();
+        if (!jsonValueClass(declaredType).isInstance(data)) {
+            return false;
+        }
+        try {
+            ATTRIBUTES_OBJECT_MAPPER.convertValue(data, declaredType.getContentDataClass());
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static Class<?> jsonValueClass(AttributeContentType contentType) {
+        return switch (contentType) {
+            case STRING, TEXT, DATE, TIME, DATETIME -> String.class;
+            case INTEGER -> Integer.class;
+            case FLOAT -> Number.class;
+            case BOOLEAN -> Boolean.class;
+            default -> Object.class;
+        };
     }
 
     public void deleteConnectorAttributeDefinitionsContent(UUID connectorUuid) {

@@ -44,3 +44,6 @@ Taskfile.yml
 
 # local design/planning docs
 docs/superpowers/
+
+# chart dependencies fetched by helm dependency build
+deploy/charts/*/charts/
