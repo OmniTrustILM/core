@@ -1,0 +1,28 @@
+name: Test Chart
+
+on:
+  pull_request:
+    branches: [ main ]
+    # `edited` starts a run when the description changes: the job `umbrella` reads its `Depends-On` line.
+    types: [ opened, synchronize, reopened, edited ]
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number || github.ref }}-chart-test
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    uses: OmniTrustILM/.github/.github/workflows/charts-test.yml@main
+    with:
+      # Core runs only as part of the ILM chart, which installs it in the helm-charts repository.
+      install: false
+      unittest: true
+
+  # Renders the ILM chart with this chart in place of the published one.
+  umbrella:
+    uses: OmniTrustILM/.github/.github/workflows/charts-umbrella-render.yml@main
+    with:
+      chart: deploy/charts/core

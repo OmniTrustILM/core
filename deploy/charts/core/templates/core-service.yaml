@@ -1,0 +1,17 @@
+{{- $additionalPorts := (include "core.customization.ports" $) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: core-service
+  labels:
+    {{- include "core.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.port }}
+      protocol: "TCP"
+    {{- if $additionalPorts }}
+      {{- $additionalPorts | nindent 4 }}
+    {{- end }}
+  selector:
+    {{- include "core.selectorLabels" . | nindent 4 }}

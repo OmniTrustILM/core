@@ -1,0 +1,81 @@
+suite: workload type
+release:
+  name: my-ilm
+  namespace: ilm
+capabilities:
+  majorVersion: 1
+  minorVersion: 30
+tests:
+  - it: Core runs as a Deployment by default
+    template: templates/core-deployment.yaml
+    asserts:
+      - isKind: {of: Deployment}
+      - equal: {path: metadata.name, value: core-deployment}
+      - notExists: {path: spec.serviceName}
+
+  - it: the chart creates no headless Service for a Deployment
+    template: templates/core-service-headless.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: Core runs as a StatefulSet behind the headless Service when asked to
+    template: templates/core-deployment.yaml
+    set:
+      workloadType: StatefulSet
+    asserts:
+      - isKind: {of: StatefulSet}
+      - equal: {path: metadata.name, value: core}
+      - equal: {path: spec.serviceName, value: core-service-headless}
+
+  - it: the chart creates the headless Service for a StatefulSet
+    template: templates/core-service-headless.yaml
+    set:
+      workloadType: StatefulSet
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: metadata.name, value: core-service-headless}
+      - equal: {path: spec.clusterIP, value: None}
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: platform-core
+            app.kubernetes.io/instance: my-ilm
+
+  - it: an explicit instance ID reaches a single-replica Core
+    template: templates/core-deployment.yaml
+    set:
+      platformInstanceId: 7
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content: {name: PLATFORM_INSTANCE_ID, value: "7"}
+
+  - it: an explicit instance ID is refused with several replicas
+    template: templates/core-deployment.yaml
+    set:
+      platformInstanceId: 7
+      global.replicaCount: 2
+    asserts:
+      - failedTemplate: &sharedInstanceId
+          errorMessage: 'platformInstanceId is set together with multiple replicas (replicaCount > 1 or autoscaling.enabled with maxReplicas > 1). An explicit id is a single value shared by every replica, so all Core replicas would emit IDENTICAL certificate serial numbers. For multi-replica signing use workloadType: "StatefulSet" and LEAVE platformInstanceId UNSET so each replica derives a unique id from its pod ordinal; set platformInstanceId only for a single-replica workload.'
+
+  - it: an explicit instance ID is refused with autoscaling to several replicas
+    template: templates/core-deployment.yaml
+    set:
+      platformInstanceId: 7
+      autoscaling.enabled: true
+    asserts:
+      - failedTemplate: *sharedInstanceId
+
+  - it: a StatefulSet replica takes its instance ID from the pod index
+    template: templates/core-deployment.yaml
+    set:
+      workloadType: StatefulSet
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "core")].env
+          content:
+            name: PLATFORM_INSTANCE_ID
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.labels['apps.kubernetes.io/pod-index']

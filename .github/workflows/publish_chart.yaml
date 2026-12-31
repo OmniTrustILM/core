@@ -1,0 +1,28 @@
+name: Publish Chart
+
+on:
+  push:
+    paths:
+      - 'deploy/charts/**'
+    branches: [ main ]
+    tags:
+      - '*'
+
+# One publisher at a time per ref, and every push waits its turn: each run publishes only
+# the charts its own push changed.
+concurrency:
+  group: publish-chart-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    uses: OmniTrustILM/.github/.github/workflows/charts-publish.yml@main
+    secrets:
+      HELM_USERNAME: ${{ secrets.CONTAINER_REGISTRY_USERNAME }}
+      HELM_PASSWORD: ${{ secrets.CONTAINER_REGISTRY_PASSWORD }}
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
