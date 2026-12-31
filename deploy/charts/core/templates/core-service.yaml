@@ -14,4 +14,4 @@ spec:
       {{- $additionalPorts | nindent 4 }}
     {{- end }}
   selector:
-    {{- include "core.selectorLabels" . | nindent 4 }}{{ end }}
+    {{- include "core.selectorLabels" . | nindent 4 }}
