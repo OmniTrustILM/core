@@ -190,8 +190,8 @@ repository, never alone.
   chart checks that the copies are equal. A check that compares with a sibling's value belongs in the `ilm` chart.
 - The logging variable in `templates/core-deployment.yaml` has to name Core's Java package
   (`LOGGING_LEVEL_COM_OTILM`), otherwise `logging.level` silently has no effect.
-- A release tag publishes the chart together with the image, and only a chart version without `-develop`. Before
-  tagging, set `version` and `appVersion` in `Chart.yaml` and `image.tag` in `values.yaml` to the release version.
+- A tag `X.Y.Z` publishes the image and the chart, a tag `X.Y.Z-N` the chart only. Before tagging, set the versions as
+  the chart's README says; a chart version with `-develop` is not published from a tag.
 
 ## Don't leak runtime details to the wire
 

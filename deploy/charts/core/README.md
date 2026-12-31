@@ -171,9 +171,8 @@ are not checked, so a misspelled nested key is ignored without an error.
 | `fullnameOverride` | Full name, used for the test Pod and for the ServiceAccount without a name | `""` |
 | `workloadType` | `Deployment` or `StatefulSet`. A StatefulSet needs Kubernetes 1.28 or later, unless `platformInstanceId` is set | `Deployment` |
 | `replicaCount` | Number of replicas, used when `global.replicaCount` is not set | `1` |
-| `autoscaling.enabled` | Leaves `replicas` out of the workload, so that an autoscaler can control it. This chart does not render an autoscaler | `false` |
+| `autoscaling.enabled` | Leaves `replicas` out of the workload, so that an autoscaler of your own can control it. This chart does not render an autoscaler | `false` |
 | `autoscaling.maxReplicas` | Must be at least `1`. With autoscaling, a value above `1` counts as multiple replicas | `100` |
-| `autoscaling.minReplicas`, `autoscaling.targetCPUUtilizationPercentage` | Not read by the templates | `1`, `80` |
 | `platformInstanceId` | Instance ID (0-65535) for the serial number generator, for a single replica only. Empty: from the pod ordinal in a StatefulSet, from the pod IP address in a Deployment | `""` |
 | `service.type` | Type of `core-service` | `ClusterIP` |
 | `service.port` | Port of the Services and of the `core` container | `8080` |
@@ -182,6 +181,9 @@ are not checked, so a misspelled nested key is ignored without an error.
 | `serviceAccount.annotations` | Annotations of the ServiceAccount | `{}` |
 | `podLabels`, `podAnnotations` | Labels and annotations added to the pod | `{}` |
 | `podSecurityContext` | Security context of the pod | `{}` |
+| `nodeSelector` | Labels that a node must have to run the pod | `{}` |
+| `tolerations` | Taints of nodes that the pod tolerates | `[]` |
+| `affinity` | Affinity rules of the pod | `{}` |
 | `volumes.ephemeral.type` | Volume for `/tmp`: `memory`, `storage` or `custom` | `memory` |
 | `volumes.ephemeral.sizeLimit` | Size of the volume | `1Mi` |
 | `volumes.ephemeral.storageClassName` | Storage class for the type `storage` | `""` |
@@ -295,10 +297,13 @@ The chart `version` follows the version of Core:
 | Version | Meaning |
 |---------|---------|
 | `X.Y.Z-develop` | Development version on `main` |
-| `X.Y.Z` | Release |
-| `X.Y.Z-N` | Change of the chart only |
+| `X.Y.Z` | Release of the image and the chart |
+| `X.Y.Z-N` | Release of the chart only, for the image `X.Y.Z` |
 
-A push to `main` that changes the chart publishes the `-develop` version and moves the floating tag `0.0.0`. A release
-tag publishes the chart together with the image. Before you tag a release, set `version` and `appVersion` in `Chart.yaml`
-to the release version, and `image.tag` in `values.yaml` to the released image tag. A tag publishes only a chart version
-without `-develop`.
+A push to `main` that changes the chart publishes the `-develop` version and moves the floating tag `0.0.0`. A tag
+publishes only a chart version without `-develop`:
+
+- The tag `X.Y.Z` publishes the image and the chart. Before you tag, set `version` and `appVersion` in `Chart.yaml` and
+  `image.tag` in `values.yaml` to `X.Y.Z`.
+- The tag `X.Y.Z-N` publishes the chart and no image. Before you tag, set only `version` in `Chart.yaml` to `X.Y.Z-N`.
+  `appVersion` and `image.tag` stay at `X.Y.Z`.

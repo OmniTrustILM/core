@@ -19,8 +19,10 @@
 {{- $messagingEntraId := include "core.messaging.entraId" . }}
 {{- include "core.validateAutoscaling" . }}
 {{- $workloadType := include "core.workloadType" . }}
+{{- $workloadTypeKey := include "core.valueKey" (list . "workloadType") }}
+{{- $platformInstanceIdKey := include "core.valueKey" (list . "platformInstanceId") }}
 {{- if not (or (eq $workloadType "Deployment") (eq $workloadType "StatefulSet")) }}
-{{- fail (printf "workloadType must be either \"Deployment\" or \"StatefulSet\", got: %s" $workloadType) }}
+{{- fail (printf "%s must be either \"Deployment\" or \"StatefulSet\", got: %s" $workloadTypeKey $workloadType) }}
 {{- end }}
 {{- /* Explicit platform instance id (operator-assigned). */}}
 {{- $platformInstanceId := .Values.platformInstanceId }}
@@ -28,12 +30,12 @@
 {{- if $platformInstanceIdSet }}
 {{- $pid := toString $platformInstanceId }}
 {{- if or (not (regexMatch "^[0-9]+$" $pid)) (gt (int $platformInstanceId) 65535) }}
-{{- fail (printf "platformInstanceId must be an integer in 0-65535, got: %s" $pid) }}
+{{- fail (printf "%s must be an integer in 0-65535, got: %s" $platformInstanceIdKey $pid) }}
 {{- end }}
 {{- end }}
 {{- $multiReplica := eq (include "core.multiReplica" .) "true" }}
 {{- if and $platformInstanceIdSet $multiReplica }}
-{{- fail "platformInstanceId is set together with multiple replicas (replicaCount > 1 or autoscaling.enabled with maxReplicas > 1). An explicit id is a single value shared by every replica, so all Core replicas would emit IDENTICAL certificate serial numbers. For multi-replica signing use workloadType: \"StatefulSet\" and LEAVE platformInstanceId UNSET so each replica derives a unique id from its pod ordinal; set platformInstanceId only for a single-replica workload." }}
+{{- fail (printf "%[1]s is set together with multiple replicas (global.replicaCount or %[2]s > 1, or %[3]s with maxReplicas > 1). An explicit id is a single value shared by every replica, so all Core replicas would emit IDENTICAL certificate serial numbers. For multi-replica signing use %[4]s: \"StatefulSet\" and LEAVE %[1]s UNSET so each replica derives a unique id from its pod ordinal; set %[1]s only for a single-replica workload." $platformInstanceIdKey (include "core.valueKey" (list . "replicaCount")) (include "core.valueKey" (list . "autoscaling.enabled")) $workloadTypeKey) }}
 {{- end }}
 apiVersion: apps/v1
 kind: {{ $workloadType }}
@@ -85,6 +87,15 @@ spec:
       securityContext: {{- .Values.podSecurityContext | toYaml | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ template "core.serviceAccountName" . }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
       initContainers:
         - name: wait-for-auth-service
           image: {{ include "core.curl.image" . }}
@@ -243,7 +254,7 @@ spec:
               value: {{ .Values.logging.level | quote }}
             {{- with .Values.logging.format }}
             {{- if not (has (. | trim | lower) (list "text" "ecs" "logstash")) }}
-            {{- fail (printf "logging.format must be one of \"text\", \"ecs\" or \"logstash\", got: %s" .) }}
+            {{- fail (printf "%s must be one of \"text\", \"ecs\" or \"logstash\", got: %s" (include "core.valueKey" (list $ "logging.format")) .) }}
             {{- end }}
             - name: PLATFORM_LOG_FORMAT
               value: {{ . | quote }}
@@ -256,7 +267,7 @@ spec:
             {{- /* StatefulSet pods carry a stable 0-based ordinal exposed as the apps.kubernetes.io/pod-index */}}
             {{- /* downward-API label: a small integer in 0-65535, stable across restarts. */}}
             {{- if not (semverCompare ">=1.28.0-0" .Capabilities.KubeVersion.GitVersion) }}
-            {{- fail (printf "workloadType \"StatefulSet\" derives PLATFORM_INSTANCE_ID from the apps.kubernetes.io/pod-index label, which Kubernetes auto-stamps only on v1.28+ (got %s). On older clusters the id would silently resolve to \"\" and Core would fall back to IP-derivation, risking duplicate certificate serial numbers. Upgrade the cluster to v1.28+, or set an explicit platformInstanceId on a single-replica workload." .Capabilities.KubeVersion.GitVersion) }}
+            {{- fail (printf "%s \"StatefulSet\" derives PLATFORM_INSTANCE_ID from the apps.kubernetes.io/pod-index label, which Kubernetes auto-stamps only on v1.28+ (got %s). On older clusters the id would silently resolve to \"\" and Core would fall back to IP-derivation, risking duplicate certificate serial numbers. Upgrade the cluster to v1.28+, or set an explicit %s on a single-replica workload." $workloadTypeKey .Capabilities.KubeVersion.GitVersion $platformInstanceIdKey) }}
             {{- end }}
             - name: PLATFORM_INSTANCE_ID
               valueFrom:

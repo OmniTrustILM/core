@@ -173,10 +173,7 @@ workloadType: "Deployment"
 
 autoscaling:
   enabled: false
-  minReplicas: 1
   maxReplicas: 100
-  targetCPUUtilizationPercentage: 80
-  # targetMemoryUtilizationPercentage: 80
 
 replicaCount: 1
 
@@ -572,6 +569,13 @@ podAnnotations: {}
 
 podSecurityContext: {}
   # fsGroup: 2000
+
+# Node placement of the pod
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
 
 database:
   # Existing namespace-local credential Secret; empty keeps chart-generated credentials.
