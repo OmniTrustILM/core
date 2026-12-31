@@ -66,6 +66,8 @@ class JmsConfigTemplateTest {
 
     @Test
     void returnsTheSessionToThePool_whenASendFails() throws Exception {
+        // given — the pool hands out a broken session
+
         // when
         ThrowingCallable send = () -> jmsTemplate.convertAndSend(QUEUE, "lost");
 

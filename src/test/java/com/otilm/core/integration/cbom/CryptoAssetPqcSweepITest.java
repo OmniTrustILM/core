@@ -123,11 +123,11 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
         UUID uuid = upsert("RSA event", "rsa", "2048");
 
         // when
-        var firstNotReady = assetWriter
+        Optional<PqcVerdictWriteResult> firstNotReady = assetWriter
                 .applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
-        var unknown = assetWriter
+        Optional<PqcVerdictWriteResult> unknown = assetWriter
                 .applyPqcVerdict(uuid, PqcVerdict.UNKNOWN, "unresolved", "References unresolved", null);
-        var secondNotReady = assetWriter
+        Optional<PqcVerdictWriteResult> secondNotReady = assetWriter
                 .applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
 
         // then
@@ -258,7 +258,7 @@ class CryptoAssetPqcSweepITest extends BaseSpringBootTest {
         assertThat(verdictOf(uuid)).isEqualTo(PqcVerdict.UNKNOWN);
 
         // when
-        var notReadyAgain = assetWriter
+        Optional<PqcVerdictWriteResult> notReadyAgain = assetWriter
                 .applyPqcVerdict(uuid, PqcVerdict.NOT_READY, "classical", "RSA is not quantum resistant", null);
 
         // then

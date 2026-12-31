@@ -43,6 +43,8 @@ class AdvisoryLocksITest extends BaseSpringBootTest {
 
     @Test
     void leavesTheOperation_whenAnotherNodeHoldsItThroughAdvisoryLocks() {
+        // given — the sweep's lock starts free
+
         // when
         boolean taken = whileHeld(() -> advisoryLocks.tryLock(SWEEP), () -> advisoryLocks.tryLock(SWEEP));
 
@@ -52,6 +54,8 @@ class AdvisoryLocksITest extends BaseSpringBootTest {
 
     @Test
     void leavesTheOperation_whenAnotherNodeHoldsItThroughTheSynchronizer() {
+        // given — the sweep's lock starts free
+
         // when
         boolean taken = whileHeld(() -> synchronizer.tryLock(SWEEP), () -> advisoryLocks.tryLock(SWEEP));
 
@@ -61,6 +65,8 @@ class AdvisoryLocksITest extends BaseSpringBootTest {
 
     @Test
     void refusesToLock_whenNoTransactionIsActive() {
+        // given — no transaction is active
+
         // when
         ThrowingCallable lockOutsideATransaction = () -> advisoryLocks.tryLock(SWEEP);
 

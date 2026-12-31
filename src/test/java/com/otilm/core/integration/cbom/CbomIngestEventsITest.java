@@ -156,6 +156,8 @@ class CbomIngestEventsITest extends BaseSpringBootTest {
 
         @Test
         void isSentWithTheVerdict_whenTheIngestFindsAnAssetNotReady() {
+            // given — a CBOM that has never synced
+
             // when
             ingest();
 

@@ -11,6 +11,9 @@ public final class CryptoAssetAliasBuilder {
 
     private String absorbedKey = "absorbed-key";
     private String canonicalKey = "canonical-key";
+    private String reason = "duplicate";
+    private String decidedBy = "operator";
+    private OffsetDateTime decidedAt = OffsetDateTime.now();
 
     public static CryptoAssetAliasBuilder aCryptoAssetAlias() {
         return new CryptoAssetAliasBuilder();
@@ -30,9 +33,9 @@ public final class CryptoAssetAliasBuilder {
         CryptoAssetAlias alias = new CryptoAssetAlias();
         alias.setAbsorbedKey(absorbedKey);
         alias.setCanonicalKey(canonicalKey);
-        alias.setReason("duplicate");
-        alias.setDecidedBy("operator");
-        alias.setDecidedAt(OffsetDateTime.now());
+        alias.setReason(reason);
+        alias.setDecidedBy(decidedBy);
+        alias.setDecidedAt(decidedAt);
         return alias;
     }
 }

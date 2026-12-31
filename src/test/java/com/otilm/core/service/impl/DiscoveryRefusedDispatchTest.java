@@ -64,7 +64,7 @@ class DiscoveryRefusedDispatchTest {
     }
 
     @Test
-    void returnsTheDetailReadAfterTheRefusal() {
+    void returnsTheFailedRunsDetail_whenTheDispatchIsRefused() {
         // given
         var failedDetail = new DiscoveryDetailDto();
         when(discoveryWriter.markDispatchRefused(eq(RUN), anyString())).thenReturn(true);
