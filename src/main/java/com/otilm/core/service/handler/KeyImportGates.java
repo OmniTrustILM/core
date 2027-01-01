@@ -4,10 +4,12 @@ import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.cryptography.key.KeyRequestType;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.model.auth.ResourceAction;
@@ -18,7 +20,9 @@ import com.otilm.core.model.crypto.PublicKeyHolderSummary;
 import com.otilm.core.model.crypto.TokenProfileFullModel;
 import com.otilm.core.security.authz.AuthorizationEnforcer;
 import com.otilm.core.security.authz.SecuredUUID;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.writer.CryptographicKeyWriter;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -57,13 +61,28 @@ public class KeyImportGates {
     private final TokenProfileRepository tokenProfileRepository;
     private final KeyTransferCapabilityService keyTransferCapabilityService;
     private final CryptographicKeyWriter cryptographicKeyWriter;
+    private final AttributeEngine attributeEngine;
 
     public KeyImportGates(AuthorizationEnforcer authorizationEnforcer, TokenProfileRepository tokenProfileRepository,
-            KeyTransferCapabilityService keyTransferCapabilityService, CryptographicKeyWriter cryptographicKeyWriter) {
+            KeyTransferCapabilityService keyTransferCapabilityService, CryptographicKeyWriter cryptographicKeyWriter,
+            AttributeEngine attributeEngine) {
         this.authorizationEnforcer = authorizationEnforcer;
         this.tokenProfileRepository = tokenProfileRepository;
         this.keyTransferCapabilityService = keyTransferCapabilityService;
         this.cryptographicKeyWriter = cryptographicKeyWriter;
+        this.attributeEngine = attributeEngine;
+    }
+
+    /**
+     * Requires, before the connector is asked, that the caller may set the custom attributes a new key is registered
+     * with. A key the inventory holds already keeps its own, so an import of one does not require it.
+     *
+     * @throws ValidationException naming the attributes the caller may not set
+     */
+    public void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine
+                .validateWritableCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, customAttributes, permissions);
     }
 
     /**

@@ -7,12 +7,14 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.authority.AuthorityInstanceRequestDto;
 import com.otilm.api.model.client.authority.AuthorityInstanceUpdateRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.common.BulkActionMessageDto;
 import com.otilm.api.model.common.NameAndIdDto;
 import com.otilm.api.model.common.NameAndUuidDto;
+import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.authority.AuthorityInstanceDto;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.FunctionGroupCode;
@@ -24,6 +26,7 @@ import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.AuthorityInstanceExternalService;
@@ -31,13 +34,18 @@ import com.otilm.core.service.AuthorityInstanceInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.seeders.CustomAttributeSeeder;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AuthorityInstanceServiceITest extends BaseSpringBootTest {
 
@@ -57,6 +65,8 @@ class AuthorityInstanceServiceITest extends BaseSpringBootTest {
     private FunctionGroupRepository functionGroupRepository;
     @Autowired
     private Connector2FunctionGroupRepository connector2FunctionGroupRepository;
+    @Autowired
+    private CustomAttributeSeeder customAttributeSeeder;
 
     private AuthorityInstanceReference authorityInstance;
     private Connector connector;
@@ -410,5 +420,73 @@ class AuthorityInstanceServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(authorityInstance.getUuid().toString(), messages.getFirst().getUuid());
         Assertions.assertEquals(authorityInstance.getName(), messages.getFirst().getName());
         Assertions.assertNotNull(messages.getFirst().getMessage());
+    }
+
+    @Test
+    void refusesBeforeTheConnectorCreatesTheAuthority_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnCreate";
+        stubConnectorSavingTheAuthority();
+        AuthorityInstanceRequestDto request = new AuthorityInstanceRequestDto();
+        request.setName("refusedAuthority");
+        request.setConnectorUuid(connector.getUuid().toString());
+        request.setKind("ApiKey");
+        request.setAttributes(List.of());
+        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+
+        // when
+        ThrowingCallable create = () -> authorityInstanceService.createAuthorityInstance(request);
+
+        // then
+        assertThatThrownBy(create)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        mockServer.verify(0, WireMock.postRequestedFor(WireMock.urlPathEqualTo("/v1/authorityProvider/authorities")));
+        assertThat(authorityInstanceReferenceRepository.findByName(request.getName())).isEmpty();
+    }
+
+    @Test
+    void refusesBeforeTheConnectorUpdatesTheAuthority_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnUpdate";
+        stubConnectorSavingTheAuthority();
+        AuthorityInstanceUpdateRequestDto request = new AuthorityInstanceUpdateRequestDto();
+        request.setAttributes(List.of());
+        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+        SecuredUUID uuid = authorityInstance.getSecuredUuid();
+
+        // when
+        ThrowingCallable update = () -> authorityInstanceService.editAuthorityInstance(uuid, request);
+
+        // then
+        assertThatThrownBy(update)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        mockServer
+                .verify(0,
+                        WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/authorityProvider/authorities/[^/]+")));
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void stubConnectorSavingTheAuthority() {
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/authorityProvider/[^/]+/attributes"))
+                        .willReturn(WireMock.okJson("[]")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v1/authorityProvider/[^/]+/attributes/validate"))
+                        .willReturn(WireMock.okJson("true")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v1/authorityProvider/authorities(/[^/]+)?"))
+                        .willReturn(WireMock.okJson("{}")));
+    }
+
+    private RequestAttribute forbiddenAttribute(String name) throws Exception {
+        RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.AUTHORITY, name);
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
+        return attribute;
     }
 }

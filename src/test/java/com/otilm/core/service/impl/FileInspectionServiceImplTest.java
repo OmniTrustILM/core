@@ -16,6 +16,7 @@ import com.otilm.api.model.client.inspection.InspectionResponseDto;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.core.secret.UploadedFile;
+import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.container.Container;
 import com.otilm.core.container.ContainerReader;
 import com.otilm.core.container.KeyEntry;
@@ -69,7 +70,7 @@ class FileInspectionServiceImplTest {
             new KeyImportGates(authorizationEnforcer, profiles,
                     new KeyTransferCapabilityService(new ConnectorCapabilityService(), adapters, writer,
                             mock(TokenInstanceReferenceRepository.class), profiles),
-                    mock(CryptographicKeyWriter.class)),
+                    mock(CryptographicKeyWriter.class), mock(AttributeEngine.class)),
             containerReader);
 
     /** A file holding keys of several kinds asks the connector what the profile imports once, not once per kind. */

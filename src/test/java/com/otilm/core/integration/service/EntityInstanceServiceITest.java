@@ -7,11 +7,14 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.certificate.EntityInstanceResponseDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.entity.EntityInstanceRequestDto;
+import com.otilm.api.model.client.entity.EntityInstanceUpdateRequestDto;
 import com.otilm.api.model.common.NameAndUuidDto;
+import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.FunctionGroupCode;
 import com.otilm.api.model.core.entity.EntityInstanceDto;
@@ -23,6 +26,7 @@ import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.EntityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.EntityInstanceExternalService;
@@ -30,12 +34,17 @@ import com.otilm.core.service.EntityInstanceInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.seeders.CustomAttributeSeeder;
 import java.util.List;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EntityInstanceServiceITest extends BaseSpringBootTest {
 
@@ -53,6 +62,8 @@ class EntityInstanceServiceITest extends BaseSpringBootTest {
     private FunctionGroupRepository functionGroupRepository;
     @Autowired
     private Connector2FunctionGroupRepository connector2FunctionGroupRepository;
+    @Autowired
+    private CustomAttributeSeeder customAttributeSeeder;
 
     private EntityInstanceReference entityInstance;
     private Connector connector;
@@ -260,5 +271,79 @@ class EntityInstanceServiceITest extends BaseSpringBootTest {
         nameAndUuidDto = entityInstanceInternalService.getResourceObjectExternal(entityInstance.getSecuredUuid());
         Assertions.assertEquals(entityInstance.getUuid().toString(), nameAndUuidDto.getUuid());
         Assertions.assertEquals(entityInstance.getName(), nameAndUuidDto.getName());
+    }
+
+    @Test
+    void refusesBeforeTheConnectorCreatesTheEntity_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnCreate";
+        stubConnectorSavingTheEntity();
+        EntityInstanceRequestDto request = new EntityInstanceRequestDto();
+        request.setName("refusedEntity");
+        request.setConnectorUuid(connector.getUuid().toString());
+        request.setKind("TestKind");
+        request.setAttributes(List.of());
+        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+
+        // when
+        ThrowingCallable create = () -> entityInstanceService.createEntityInstance(request);
+
+        // then
+        assertThatThrownBy(create)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        mockServer.verify(0, WireMock.postRequestedFor(WireMock.urlPathEqualTo("/v1/entityProvider/entities")));
+        assertThat(entityInstanceReferenceRepository.findByName(request.getName())).isEmpty();
+    }
+
+    @Test
+    void refusesBeforeTheConnectorUpdatesTheEntity_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnUpdate";
+        stubConnectorSavingTheEntity();
+        EntityInstanceUpdateRequestDto request = new EntityInstanceUpdateRequestDto();
+        request.setAttributes(List.of());
+        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+        SecuredUUID uuid = entityInstance.getSecuredUuid();
+
+        // when
+        ThrowingCallable update = () -> entityInstanceService.editEntityInstance(uuid, request);
+
+        // then
+        assertThatThrownBy(update)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        mockServer.verify(0, WireMock.putRequestedFor(WireMock.urlPathMatching("/v1/entityProvider/entities/[^/]+")));
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void stubConnectorSavingTheEntity() {
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/entityProvider/entities/[^/]+"))
+                        .willReturn(WireMock.okJson("{}")));
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/entityProvider/[^/]+/attributes"))
+                        .willReturn(WireMock.okJson("[]")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v1/entityProvider/[^/]+/attributes/validate"))
+                        .willReturn(WireMock.okJson("true")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathEqualTo("/v1/entityProvider/entities"))
+                        .willReturn(WireMock.okJson("{}")));
+        mockServer
+                .stubFor(WireMock
+                        .put(WireMock.urlPathMatching("/v1/entityProvider/entities/[^/]+"))
+                        .willReturn(WireMock.okJson("{}")));
+    }
+
+    private RequestAttribute forbiddenAttribute(String name) throws Exception {
+        RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.ENTITY, name);
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
+        return attribute;
     }
 }

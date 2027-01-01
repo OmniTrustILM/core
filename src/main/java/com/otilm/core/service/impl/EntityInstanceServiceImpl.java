@@ -41,6 +41,7 @@ import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.CommentInternalService;
 import com.otilm.core.service.ConnectorExternalService;
 import com.otilm.core.service.ConnectorInternalService;
@@ -224,7 +225,7 @@ public class EntityInstanceServiceImpl implements EntityInstanceExternalService,
         ConnectorDto connector = connectorService.getConnector(SecuredUUID.fromUUID(connectorUuid));
 
         FunctionGroupCode codeToSearch = FunctionGroupCode.ENTITY_PROVIDER;
-        attributeEngine.validateCustomAttributesContent(Resource.ENTITY, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         connectorInternalService
                 .mergeAndValidateAttributes(SecuredUUID.fromUUID(connectorUuid), codeToSearch, request.getAttributes(),
                         request.getKind());
@@ -278,7 +279,7 @@ public class EntityInstanceServiceImpl implements EntityInstanceExternalService,
         Connector connector = entityInstanceRef.getConnector();
 
         FunctionGroupCode codeToSearch = FunctionGroupCode.ENTITY_PROVIDER;
-        attributeEngine.validateCustomAttributesContent(Resource.ENTITY, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         connectorInternalService
                 .mergeAndValidateAttributes(connector.getSecuredUuid(), codeToSearch, request.getAttributes(),
                         ref.getKind());
@@ -444,5 +445,15 @@ public class EntityInstanceServiceImpl implements EntityInstanceExternalService,
 
         logger.debug("Searchable Fields by Groups: {}", searchFieldDataByGroupDtos);
         return searchFieldDataByGroupDtos;
+    }
+
+    /**
+     * Refuses the custom attributes that the write would refuse, before the connector saves anything. The content check
+     * runs first because its errors carry the problem cause that names the attribute.
+     */
+    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine.validateCustomAttributesContent(Resource.ENTITY, customAttributes, permissions);
+        attributeEngine.validateWritableCustomAttributesContent(Resource.ENTITY, customAttributes, permissions);
     }
 }
