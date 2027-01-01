@@ -432,7 +432,7 @@ class AuthorityInstanceServiceITest extends BaseSpringBootTest {
         request.setConnectorUuid(connector.getUuid().toString());
         request.setKind("ApiKey");
         request.setAttributes(List.of());
-        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
 
         // when
         ThrowingCallable create = () -> authorityInstanceService.createAuthorityInstance(request);
@@ -452,7 +452,7 @@ class AuthorityInstanceServiceITest extends BaseSpringBootTest {
         stubConnectorSavingTheAuthority();
         AuthorityInstanceUpdateRequestDto request = new AuthorityInstanceUpdateRequestDto();
         request.setAttributes(List.of());
-        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
         SecuredUUID uuid = authorityInstance.getSecuredUuid();
 
         // when
@@ -484,7 +484,7 @@ class AuthorityInstanceServiceITest extends BaseSpringBootTest {
                         .willReturn(WireMock.okJson("{}")));
     }
 
-    private RequestAttribute forbiddenAttribute(String name) throws Exception {
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
         RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.AUTHORITY, name);
         forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
         return attribute;

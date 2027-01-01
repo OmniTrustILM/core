@@ -3456,6 +3456,34 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
         mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
     }
 
+    @Test
+    void refusesBeforeTheConnectorCreatesTheKey_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnCreate";
+        stubSecretKeyCreation();
+        KeyRequestDto request = aKeyPairRequest()
+                .withName("refusedKey")
+                .withCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)))
+                .build();
+        UUID tokenUuid = tokenInstanceReference.getUuid();
+        SecuredParentUUID tokenProfileUuid = tokenProfile.getSecuredParentUuid();
+
+        // when
+        ThrowingCallable createKey = () -> cryptographicKeyService
+                .createKey(tokenUuid, tokenProfileUuid, KeyRequestType.SECRET, request);
+
+        // then
+        assertThatThrownBy(createKey)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        assertThat(cryptographicKeyRepository.existsByName(request.getName())).isFalse();
+        mockServer
+                .verify(0,
+                        WireMock
+                                .postRequestedFor(
+                                        WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/secret")));
+    }
+
     // ── Helpers of the unused-key destruction tests ───────────────────────────
 
     /** Names the key in a new certificate request, as issuance does, within the caller's transaction. */
@@ -3489,34 +3517,6 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
         }
     }
 
-    @Test
-    void refusesBeforeTheConnectorCreatesTheKey_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
-        // given
-        var forbiddenName = "forbiddenOnCreate";
-        stubSecretKeyCreation();
-        KeyRequestDto request = new KeyRequestDto();
-        request.setName("refusedKey");
-        request.setAttributes(List.of());
-        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
-        UUID tokenUuid = tokenInstanceReference.getUuid();
-        SecuredParentUUID tokenProfileUuid = tokenProfile.getSecuredParentUuid();
-
-        // when
-        ThrowingCallable createKey = () -> cryptographicKeyService
-                .createKey(tokenUuid, tokenProfileUuid, KeyRequestType.SECRET, request);
-
-        // then
-        assertThatThrownBy(createKey)
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
-        assertThat(cryptographicKeyRepository.existsByName(request.getName())).isFalse();
-        mockServer
-                .verify(0,
-                        WireMock
-                                .postRequestedFor(
-                                        WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/secret")));
-    }
-
     // ── Helpers of the forbidden-attribute tests ──────────────────────────────
 
     private void stubSecretKeyCreation() {
@@ -3539,7 +3539,7 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
                                 """)));
     }
 
-    private RequestAttribute forbiddenAttribute(String name) throws Exception {
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
         RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.CRYPTOGRAPHIC_KEY, name);
         forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
         return attribute;

@@ -283,7 +283,7 @@ class EntityInstanceServiceITest extends BaseSpringBootTest {
         request.setConnectorUuid(connector.getUuid().toString());
         request.setKind("TestKind");
         request.setAttributes(List.of());
-        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
 
         // when
         ThrowingCallable create = () -> entityInstanceService.createEntityInstance(request);
@@ -303,7 +303,7 @@ class EntityInstanceServiceITest extends BaseSpringBootTest {
         stubConnectorSavingTheEntity();
         EntityInstanceUpdateRequestDto request = new EntityInstanceUpdateRequestDto();
         request.setAttributes(List.of());
-        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
         SecuredUUID uuid = entityInstance.getSecuredUuid();
 
         // when
@@ -341,7 +341,7 @@ class EntityInstanceServiceITest extends BaseSpringBootTest {
                         .willReturn(WireMock.okJson("{}")));
     }
 
-    private RequestAttribute forbiddenAttribute(String name) throws Exception {
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
         RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.ENTITY, name);
         forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
         return attribute;

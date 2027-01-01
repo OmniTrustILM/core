@@ -50,6 +50,7 @@ import org.springframework.test.annotation.Rollback;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.otilm.core.util.builders.TokenInstanceRequestDtoBuilder.aTokenInstanceRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -688,37 +689,18 @@ class TokenInstanceServiceITest extends BaseSpringBootTest {
                         "Entity must remain in DB because the connector returned 500 and the catch block absorbed the error");
     }
 
-    private void stubTokenInstanceCreation(UUID remoteTokenUuid, int statusCode) {
-        mockServer
-                .stubFor(WireMock
-                        .get(WireMock.urlPathMatching("/v1/cryptographyProvider/[^/]+/attributes"))
-                        .willReturn(WireMock.okJson("[]")));
-        mockServer
-                .stubFor(WireMock
-                        .post(WireMock.urlPathMatching("/v1/cryptographyProvider/[^/]+/attributes/validate"))
-                        .willReturn(WireMock.okJson("true")));
-        mockServer
-                .stubFor(WireMock
-                        .post(WireMock.urlPathEqualTo("/v1/cryptographyProvider/tokens"))
-                        .willReturn(WireMock.okJson("{\"uuid\":\"" + remoteTokenUuid + "\"}")));
-        mockServer
-                .stubFor(WireMock
-                        .get(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/status"))
-                        .willReturn(WireMock.aResponse().withStatus(statusCode)));
-    }
-
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void refusesBeforeTheConnectorCreatesTheToken_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
         // given
         var forbiddenName = "forbiddenOnCreate";
         stubTokenInstanceCreation(UUID.randomUUID(), 200);
-        TokenInstanceRequestDto request = new TokenInstanceRequestDto();
-        request.setName("refusedToken");
-        request.setConnectorUuid(connector.getUuid().toString());
-        request.setKind("Soft");
-        request.setAttributes(List.of());
-        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+        TokenInstanceRequestDto request = aTokenInstanceRequest()
+                .withName("refusedToken")
+                .withConnector(connector.getUuid().toString())
+                .withKind("Soft")
+                .build();
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
 
         // when
         ThrowingCallable create = () -> tokenInstanceService.createTokenInstance(request);
@@ -741,10 +723,8 @@ class TokenInstanceServiceITest extends BaseSpringBootTest {
                 .stubFor(WireMock
                         .post(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+"))
                         .willReturn(WireMock.okJson("{}")));
-        TokenInstanceRequestDto request = new TokenInstanceRequestDto();
-        request.setKind("Soft");
-        request.setAttributes(List.of());
-        request.setCustomAttributes(List.of(forbiddenAttribute(forbiddenName)));
+        TokenInstanceRequestDto request = aTokenInstanceRequest().withName(null).withKind("Soft").build();
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
         SecuredUUID uuid = tokenInstanceReference.getSecuredUuid();
 
         // when
@@ -759,7 +739,26 @@ class TokenInstanceServiceITest extends BaseSpringBootTest {
                         WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+")));
     }
 
-    private RequestAttribute forbiddenAttribute(String name) throws Exception {
+    private void stubTokenInstanceCreation(UUID remoteTokenUuid, int statusCode) {
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/cryptographyProvider/[^/]+/attributes"))
+                        .willReturn(WireMock.okJson("[]")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v1/cryptographyProvider/[^/]+/attributes/validate"))
+                        .willReturn(WireMock.okJson("true")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathEqualTo("/v1/cryptographyProvider/tokens"))
+                        .willReturn(WireMock.okJson("{\"uuid\":\"" + remoteTokenUuid + "\"}")));
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/status"))
+                        .willReturn(WireMock.aResponse().withStatus(statusCode)));
+    }
+
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
         RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.TOKEN, name);
         forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
         return attribute;
