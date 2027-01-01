@@ -1,6 +1,5 @@
 package com.otilm.core.security.authn.client;
 
-import com.otilm.api.model.core.auth.RoleDto;
 import com.otilm.api.model.core.auth.SubjectPermissionsDto;
 import com.otilm.api.model.core.auth.UserDetailDto;
 import com.otilm.api.model.core.auth.UserRequestDto;
@@ -85,14 +84,6 @@ public class UserManagementApiClient extends PlatformBaseAuthenticationClient {
         WebClient.RequestBodyUriSpec request = prepareRequest(HttpMethod.DELETE);
 
         processRequest(r -> r.uri(USER_DETAIL_CONTEXT, userUuid).retrieve().toEntity(Void.class).block().getBody(),
-                request);
-    }
-
-    public List<RoleDto> getUserRoles(String userUuid) {
-        WebClient.RequestBodyUriSpec request = prepareRequest(HttpMethod.GET);
-
-        return processRequest(
-                r -> r.uri(USER_ROLE_CONTEXT, userUuid).retrieve().toEntityList(RoleDto.class).block().getBody(),
                 request);
     }
 

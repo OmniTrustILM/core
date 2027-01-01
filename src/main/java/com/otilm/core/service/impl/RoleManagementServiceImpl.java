@@ -26,11 +26,13 @@ import com.otilm.core.security.authz.RoleAssignmentGuard;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.security.authz.opa.AuthorizationCache;
+import com.otilm.core.security.exception.AuthenticationServiceException;
 import com.otilm.core.service.RoleManagementExternalService;
 import com.otilm.core.service.RoleManagementInternalService;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -197,7 +199,8 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
     @Override
     @ExternalAuthorization(resource = Resource.ROLE, action = ResourceAction.DETAIL)
     public List<UserDto> getRoleUsers(String roleUuid) {
-        return roleManagementApiClient.getRoleUsers(roleUuid);
+        // The Auth service answers its list of a role's users with an empty list when the role does not exist.
+        return roleManagementApiClient.getRoleDetail(roleUuid).getUsers();
     }
 
     @Override
@@ -211,8 +214,19 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
 
     @Override
     public NameAndUuidDto getResourceObjectInternal(UUID objectUuid) throws NotFoundException {
-        RoleDetailDto roleDetailDto = roleManagementApiClient.getRoleDetail(objectUuid.toString());
+        RoleDetailDto roleDetailDto = findRole(objectUuid.toString());
         return new NameAndUuidDto(roleDetailDto.getUuid(), roleDetailDto.getName());
+    }
+
+    private RoleDetailDto findRole(String roleUuid) throws NotFoundException {
+        try {
+            return roleManagementApiClient.getRoleDetail(roleUuid);
+        } catch (AuthenticationServiceException e) {
+            if (e.getException().getStatusCode() == HttpStatus.NOT_FOUND.value()) {
+                throw new NotFoundException("Role", roleUuid);
+            }
+            throw e;
+        }
     }
 
     @Override
