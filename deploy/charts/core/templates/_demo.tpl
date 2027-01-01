@@ -92,10 +92,27 @@ administrator when the demo is on.
 {{- end -}}
 
 {{/*
-The Base64 text of PEM certificates without markers, white space and padding, so that these do not count in a comparison.
+The Base64 text of PEM certificates without markers and white space, so that line breaks do not count in a comparison.
 */}}
 {{- define "core.certificateBody" -}}
-{{- regexReplaceAll "-----[A-Z ]+-----|[\\s=]" (toString .) "" -}}
+{{- regexReplaceAll "-----[A-Z ]+-----|\\s" (toString .) "" -}}
+{{- end -}}
+
+{{/*
+Without the demo, refuse certificates that contain a test certificate. Call with
+(list . "the.key" certificates). The ILM chart calls it for the certificates of its other components.
+The first 64 characters identify a certificate, because they contain its random serial number.
+*/}}
+{{- define "core.refuseTestCertificates" -}}
+{{- $context := index . 0 -}}
+{{- if not ($context.Values.demo).enabled -}}
+{{- $body := include "core.certificateBody" (index . 2) -}}
+{{- range list "core.demo.rootCa" "core.demo.adminCertificate" -}}
+{{- if contains (include . $context | include "core.certificateBody" | trunc 64) $body -}}
+{{- fail (printf "%s holds a test certificate whose private key is public. Replace it with your own certificate. For a demo, set %s to true" (index $ 1) (include "core.valueKey" (list $context "demo.enabled"))) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -106,16 +123,9 @@ Without the demo, refuse the test certificates and a missing certificate. Call o
 {{- $demoKey := include "core.valueKey" (list . "demo.enabled") -}}
 {{- $trustedKey := include "core.valueKey" (list . "trusted.certificates") -}}
 {{- $adminKey := include "core.valueKey" (list . "registerAdmin.admin.certificate") -}}
-{{- $certificates := dict "global.trusted.certificates" (.Values.global.trusted).certificates $trustedKey (.Values.trusted).certificates $adminKey (.Values.registerAdmin.admin).certificate -}}
-{{- range $key, $value := $certificates -}}
-{{- $body := include "core.certificateBody" $value -}}
-{{- range list "core.demo.rootCa" "core.demo.adminCertificate" -}}
-{{- /* The last character has bits that the decoder ignores, so the same certificate can end with another one. */ -}}
-{{- if contains (regexReplaceAll ".$" (include "core.certificateBody" (include . $)) "") $body -}}
-{{- fail (printf "%s holds a test certificate whose private key is public. Replace it with your own certificate. For a demo, set %s to true" $key $demoKey) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
+{{- include "core.refuseTestCertificates" (list . "global.trusted.certificates" (.Values.global.trusted).certificates) -}}
+{{- include "core.refuseTestCertificates" (list . $trustedKey (.Values.trusted).certificates) -}}
+{{- include "core.refuseTestCertificates" (list . $adminKey (.Values.registerAdmin.admin).certificate) -}}
 {{- if not (include "core.trustedCertificates" .) -}}
 {{- fail (printf "Set global.trusted.certificates or %s to the CA certificates that the platform trusts. The test CA is no longer the default. For a demo, set %s to true" $trustedKey $demoKey) -}}
 {{- end -}}
