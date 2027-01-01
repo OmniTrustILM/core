@@ -19,6 +19,7 @@ import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
 import com.otilm.api.model.common.attribute.v3.CustomAttributeV3;
+import com.otilm.api.model.common.attribute.v3.DataAttributeV3;
 import com.otilm.api.model.common.attribute.v3.content.StringAttributeContentV3;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyFormat;
@@ -52,6 +53,7 @@ import com.otilm.api.model.core.settings.logging.LoggingSettingsDto;
 import com.otilm.api.model.core.settings.logging.ResourceLoggingSettingsDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.OutboundSecretContainment;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.AuditLog;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyEventHistory;
@@ -89,6 +91,7 @@ import com.otilm.core.util.CryptographyUtil;
 import com.otilm.core.util.ExportEnvelopeFixtures;
 import com.otilm.core.util.SecretLeakProbe;
 import com.otilm.core.util.mocks.CryptographyProviderV2ConnectorMock;
+import com.otilm.core.util.seeders.CustomAttributeSeeder;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
@@ -105,6 +108,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.KeyGenerator;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.awaitility.Awaitility;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8DecryptorProviderBuilder;
@@ -125,7 +129,10 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.concurrent.DelegatingSecurityContextCallable;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -174,6 +181,8 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
     private AttributeEngine attributeEngine;
     @Autowired
     private GroupRepository groupRepository;
+    @Autowired
+    private CustomAttributeSeeder customAttributeSeeder;
 
     private WireMockServer authService;
     private V2TokenFixture.V2Token v2Token;
@@ -589,6 +598,24 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void refusesAsExisting_whenTheCallerMayNotSeeTheMembersOfTheHoldingToken() throws Exception {
+        // given
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyDetailDto held = importKey(plainRequest("imported key"));
+        UUID holdingToken = moveToAnotherToken(UUID.fromString(held.getUuid()));
+        denyResourceAccess(Resource.TOKEN, ResourceAction.MEMBERS, holdingToken);
+        KeyImportRequestDto sameKeyAnotherFile = protectedRequest("the same key again");
+
+        // when
+        ThrowingCallable importAgain = () -> importKey(sameKeyAnotherFile);
+
+        // then
+        assertThatThrownBy(importAgain)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(CryptographicKeyImportServiceImpl.KEY_EXISTS);
+    }
+
+    @Test
     void importKey_refusesAKeyThePlatformHoldsDeactivated() throws Exception {
         // given
         connectorMock.stubImportKey(200, imported(pair.getPublic()));
@@ -822,6 +849,32 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
 
         // then
         assertThat(detail.isRemovableFromInventory()).isEqualTo(tokenListsKeys);
+    }
+
+    @Test
+    void answersEmptyAttributes_whenTheKeyIsNew() throws Exception {
+        // given
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+
+        // when
+        KeyDetailDto detail = importKey(plainRequest("imported key"));
+
+        // then
+        assertThat(detail.getAttributes()).isNotNull().isEmpty();
+    }
+
+    @Test
+    void answersTheStoredAttributes_whenThePlatformHoldsTheKey() throws Exception {
+        // given
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyDetailDto held = importKey(plainRequest("imported key"));
+        DataAttributeV3 keyLabel = storeKeyLabel(UUID.fromString(held.getUuid()), "payments");
+
+        // when
+        KeyDetailDto again = importKey(protectedRequest("the same key again"));
+
+        // then
+        assertThat(again.getAttributes()).extracting(ResponseAttribute::getName).containsExactly(keyLabel.getName());
     }
 
     @Test
@@ -1289,6 +1342,59 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
         assertThat(keyImportRepository.count()).isZero();
     }
 
+    @Test
+    void refusesBeforeTheConnectorImports_whenANewKeyCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnImport";
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyImportRequestDto request = plainRequest("refused key");
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
+
+        // when
+        ThrowingCallable importKey = () -> importKey(request);
+
+        // then
+        assertThatThrownBy(importKey)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        connectorMock.verifyImportKeyRequests(0);
+        assertThat(onlyAttempt().getState()).isEqualTo(KeyImportState.FAILED);
+    }
+
+    /** The custom attributes of a repeat are not applied, so one the caller may not set does not refuse it. */
+    @Test
+    void answersWithTheKeyItHolds_whenTheRepeatCarriesAForbiddenAttribute() throws Exception {
+        // given
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyDetailDto first = importKey(plainRequest("imported key"));
+        KeyImportRequestDto repeat = plainRequest("imported key");
+        repeat.setCustomAttributes(List.of(seedForbiddenAttribute("forbiddenOnRepeat")));
+
+        // when
+        KeyDetailDto repeated = importKey(repeat);
+
+        // then
+        assertThat(repeated.getUuid()).isEqualTo(first.getUuid());
+    }
+
+    /** An adopted record keeps its custom attributes, so one the caller may not set does not refuse the adoption. */
+    @Test
+    void adoptsTheRecord_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        authServiceKnowsTheRequester();
+        UUID recordUuid = certificatePublicKey();
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyImportRequestDto request = plainRequest("imported key");
+        request.setCustomAttributes(List.of(seedForbiddenAttribute("forbiddenOnAdoption")));
+
+        // when
+        ImportedKey adopted = importKeyWithOutcome(KeyRequestType.KEY_PAIR, request);
+
+        // then
+        assertThat(adopted.outcome()).isEqualTo(ImportOutcome.ADOPTED);
+        assertThat(adopted.key().uuid()).isEqualTo(recordUuid);
+    }
+
     // ---- fixtures ----
 
     private KeyDetailDto importKey(KeyImportRequestDto request) throws Exception {
@@ -1554,12 +1660,45 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
         return department;
     }
 
+    /** Moves the key into another token, whose provider is never asked, and returns that token's UUID. */
+    private UUID moveToAnotherToken(UUID keyUuid) {
+        V2TokenFixture.V2Token another = v2TokenFixture.start();
+        another.connectorMock().stop();
+        CryptographicKey key = cryptographicKeyRepository.findByUuid(keyUuid).orElseThrow();
+        key.setTokenProfileUuid(another.profile().getUuid());
+        key.setTokenInstanceReferenceUuid(another.token().getUuid());
+        cryptographicKeyRepository.saveAndFlush(key);
+        return another.token().getUuid();
+    }
+
+    private DataAttributeV3 storeKeyLabel(UUID keyUuid, String value) throws Exception {
+        DataAttributeV3 keyLabel = aDataAttribute().withName("keyLabel").withLabel("Key label").build();
+        attributeEngine.updateDataAttributeDefinitions(token.getConnectorUuid(), null, List.of(keyLabel));
+        RequestAttribute content = aDataAttributeValue()
+                .withUuid(keyLabel.getUuid())
+                .withName(keyLabel.getName())
+                .withStringContent(value)
+                .build();
+        attributeEngine
+                .updateObjectDataAttributesContent(ObjectAttributeContentInfo
+                        .builder(Resource.CRYPTOGRAPHIC_KEY, keyUuid)
+                        .connector(token.getConnectorUuid())
+                        .build(), List.of(content));
+        return keyLabel;
+    }
+
     private static RequestAttribute departmentValue(CustomAttributeV3 department, String value) {
         RequestAttributeV3 attribute = new RequestAttributeV3();
         attribute.setUuid(UUID.fromString(department.getUuid()));
         attribute.setName(department.getName());
         attribute.setContentType(AttributeContentType.STRING);
         attribute.setContent(List.of(new StringAttributeContentV3(value)));
+        return attribute;
+    }
+
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
+        RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.CRYPTOGRAPHIC_KEY, name);
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
         return attribute;
     }
 }

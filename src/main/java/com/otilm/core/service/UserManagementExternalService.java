@@ -1,5 +1,6 @@
 package com.otilm.core.service;
 
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.auth.AddUserRequestDto;
@@ -20,7 +21,7 @@ public interface UserManagementExternalService {
     UserDetailDto getUser(String userUuid) throws NotFoundException;
 
     UserDetailDto createUser(AddUserRequestDto request)
-            throws CertificateException, NotFoundException, AttributeException;
+            throws AlreadyExistException, CertificateException, NotFoundException, AttributeException;
 
     UserDetailDto updateUser(String userUuid, UpdateUserRequestDto request)
             throws NotFoundException, CertificateException, AttributeException;

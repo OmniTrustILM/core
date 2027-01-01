@@ -17,6 +17,7 @@ import com.otilm.api.model.core.certificate.CertificateDto;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.api.model.core.v2.ClientCertificateRequestDto;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
 import com.otilm.core.certificate.type.ParsedCertificate;
 import com.otilm.core.config.cache.CacheConfig;
@@ -45,9 +46,6 @@ public interface CertificateInternalService extends ResourceExtensionService {
     Certificate getCertificateEntity(SecuredUUID uuid) throws NotFoundException;
 
     Certificate getCertificateEntityByFingerprint(String fingerprint) throws NotFoundException;
-
-    Certificate getCertificateEntityByIssuerDnNormalizedAndSerialNumber(String issuerDn, String serialNumber)
-            throws NotFoundException;
 
     Optional<Certificate> findCertificateEntityByUserUuid(UUID userUuid);
 
@@ -131,6 +129,9 @@ public interface CertificateInternalService extends ResourceExtensionService {
      */
     List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
 
+    /** Returns no issuers unless the inventory has an acceptable path all the way to a root. */
+    List<CertificateDetail> getCompleteIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException;
+
     /**
      * Hot-path variant for digital signing. Best-effort (no AIA fetch, no DB writes), no authorization — must not be
      * called from REST controllers. Returns an empty list if UUID is unknown or cert has no stored content; the empty
@@ -158,6 +159,15 @@ public interface CertificateInternalService extends ResourceExtensionService {
     SigningCertificate getSigningCertificate(UUID certificateUuid) throws NotFoundException;
 
     void validate(Certificate certificate);
+
+    /**
+     * Validates the certificate now, unless the checks that decide whether scheduled validation validates a certificate
+     * exclude it, as they do when its RA profile disables validation. An excluded certificate keeps its stored status.
+     * No authorization check. Call it outside a transaction: validation may query OCSP responders and fetch CRLs.
+     *
+     * @throws NotFoundException if no certificate exists for the UUID
+     */
+    void validateIfEnabled(UUID certificateUuid) throws NotFoundException;
 
     /**
      * Creates the Certificate entity
@@ -352,7 +362,7 @@ public interface CertificateInternalService extends ResourceExtensionService {
      * @param keyUuid UUID of the key used to sign the CSR
      * @param altKeyUuid UUID of the alternative key used to sign the hybrid CSR
      * @param raProfileUuid UUID of the RA profile to be used to issue certificate
-     * @param predecessorCertificateUuid UUID of the predecessor certificate specified in case of renew/rekey operation
+     * @param predecessorCertificateUuid UUID of a certificate to relate to the new request, if supplied
      * @param certificateType the type whose handler reads the request and supplies the entities, or null for X.509
      * return Certificate detail DTO
      */
@@ -362,6 +372,18 @@ public interface CertificateInternalService extends ResourceExtensionService {
             UUID raProfileUuid, UUID predecessorCertificateUuid, CertificateProtocolInfo protocolInfo,
             CertificateType certificateType) throws NoSuchAlgorithmException, ConnectorException, AttributeException,
             CertificateRequestException, NotFoundException;
+
+    /** The verified predecessor of a renew or rekey and the authority the operation requested. */
+    record SuccessorSource(UUID predecessorUuid, UUID authorityUuid) {
+    }
+
+    /**
+     * Stores a renew or rekey request together with its relation, inherited inventory metadata and protocol attribution
+     * in the caller's submission transaction.
+     */
+    CertificateDetail submitSuccessorRequest(String csr, ClientCertificateRequestDto request, SuccessorSource source,
+            CertificateProtocolInfo protocolInfo, CertificateType certificateType) throws NoSuchAlgorithmException,
+            ConnectorException, AttributeException, CertificateRequestException, NotFoundException;
 
     /**
      * Function to change the Certificate Entity from CSR to Certificate

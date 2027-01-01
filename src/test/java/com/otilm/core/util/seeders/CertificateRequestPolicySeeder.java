@@ -3,6 +3,7 @@ package com.otilm.core.util.seeders;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.model.client.compliance.v2.ComplianceInternalRuleRequestDto;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.search.FilterConditionOperator;
 import com.otilm.api.model.core.search.FilterFieldSource;
 import com.otilm.api.model.core.settings.SettingsSection;
@@ -69,8 +70,27 @@ public class CertificateRequestPolicySeeder {
         condition.setFieldIdentifier("CERT_REQUEST_PUBLIC_KEY_ALGORITHM");
         condition.setOperator(FilterConditionOperator.EQUALS);
         condition.setValue(List.of("RSA"));
+        requireOfRequests(raProfile, "rsa-requests", condition);
+    }
+
+    /**
+     * Gives the RA Profile a compliance profile whose rule wants requests that do not ask for the key usage, so that a
+     * request asking for it makes the certificate that it asks for rejected once it is stored.
+     */
+    public void excludeRequestedKeyUsage(RaProfile raProfile, CertificateKeyUsage excluded)
+            throws AlreadyExistException {
+        ConditionItemRequestDto condition = new ConditionItemRequestDto();
+        condition.setFieldSource(FilterFieldSource.PROPERTY);
+        condition.setFieldIdentifier("CERT_REQUEST_KEY_USAGE");
+        condition.setOperator(FilterConditionOperator.NOT_EQUALS);
+        condition.setValue(List.of(excluded.getCode()));
+        requireOfRequests(raProfile, "requests-without-" + excluded.getCode(), condition);
+    }
+
+    private void requireOfRequests(RaProfile raProfile, String ruleName, ConditionItemRequestDto condition)
+            throws AlreadyExistException {
         ComplianceInternalRuleRequestDto rule = new ComplianceInternalRuleRequestDto();
-        rule.setName("rsa-requests");
+        rule.setName(ruleName);
         rule.setResource(Resource.CERTIFICATE_REQUEST);
         rule.setConditionItems(List.of(condition));
         UUID ruleUuid = complianceProfileService.createComplianceInternalRule(rule).getUuid();

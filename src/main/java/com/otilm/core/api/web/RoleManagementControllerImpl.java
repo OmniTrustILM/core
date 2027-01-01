@@ -1,5 +1,6 @@
 package com.otilm.core.api.web;
 
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.interfaces.core.web.RoleManagementController;
@@ -50,7 +51,7 @@ public class RoleManagementControllerImpl implements RoleManagementController {
     @Override
     @AuditLogged(module = Module.AUTH, resource = Resource.ROLE, operation = Operation.CREATE)
     public ResponseEntity<RoleDetailDto> createRole(com.otilm.api.model.client.auth.RoleRequestDto request)
-            throws NotFoundException, AttributeException {
+            throws AlreadyExistException, NotFoundException, AttributeException {
         RoleDetailDto dto = roleManagementService.createRole(request);
         URI location = ServletUriComponentsBuilder
                 .fromCurrentRequest()

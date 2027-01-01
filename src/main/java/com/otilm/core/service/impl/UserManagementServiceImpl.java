@@ -1,6 +1,7 @@
 package com.otilm.core.service.impl;
 
 import com.nimbusds.jwt.SignedJWT;
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationError;
@@ -45,6 +46,7 @@ import com.otilm.core.security.authz.RoleAssignmentGuard;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.security.authz.SecurityResourceFilter;
+import com.otilm.core.security.exception.AuthenticationServiceException;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.GroupExternalService;
@@ -65,10 +67,12 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 import org.springframework.stereotype.Service;
@@ -175,19 +179,30 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @Override
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.DETAIL)
     public UserDetailDto getUser(String userUuid) throws NotFoundException {
-        UserDetailDto dto = userManagementApiClient.getUserDetail(userUuid);
+        UserDetailDto dto = findUser(userUuid);
         dto
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.USER, UUID.fromString(userUuid)));
         return dto;
     }
 
+    private UserDetailDto findUser(String userUuid) throws NotFoundException {
+        try {
+            return userManagementApiClient.getUserDetail(userUuid);
+        } catch (AuthenticationServiceException e) {
+            if (e.getException().getStatusCode() == HttpStatus.NOT_FOUND.value()) {
+                throw new NotFoundException("User", userUuid);
+            }
+            throw e;
+        }
+    }
+
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.CREATE)
     public UserDetailDto createUser(AddUserRequestDto request)
-            throws CertificateException, NotFoundException, AttributeException {
-        attributeEngine.validateCustomAttributesContent(Resource.USER, request.getCustomAttributes());
+            throws AlreadyExistException, CertificateException, NotFoundException, AttributeException {
+        requireWritableCustomAttributes(request.getCustomAttributes());
         if (StringUtils.isBlank(request.getUsername())) {
             throw new ValidationException(ValidationError.create("username must not be empty"));
         }
@@ -209,7 +224,7 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
         requestDto.setLastName(request.getLastName());
         requestDto.setDescription(request.getDescription());
 
-        UserDetailDto response = userManagementApiClient.createUser(requestDto);
+        UserDetailDto response = createInAuthService(requestDto);
 
         ResolvedCertificate assigned = resolved;
         if (assigned != null) {
@@ -235,9 +250,12 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.UPDATE)
     public UserDetailDto updateUser(String userUuid, UpdateUserRequestDto request)
             throws NotFoundException, CertificateException, AttributeException {
-        attributeEngine.validateCustomAttributesContent(Resource.USER, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         try {
-            UserDetailDto dto = getUserUpdateRequestPayload(userUuid, request, "", "");
+            List<NameAndUuidDto> groups = request.getGroupUuids() != null
+                    ? resolveGroups(request.getGroupUuids())
+                    : null;
+            UserDetailDto dto = getUserUpdateRequestPayload(userUuid, request, groups, "", "");
             dto
                     .setCustomAttributes(attributeEngine
                             .updateObjectCustomAttributesContent(Resource.USER, UUID.fromString(userUuid),
@@ -253,12 +271,19 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     // Internal Use Only -- For Auth Profile Update API
-    public UserDetailDto updateUserInternal(String userUuid, UpdateUserRequestDto request, String certificateUuid,
-            String certificateFingerprint) throws NotFoundException, CertificateException {
+    public UserDetailDto updateUserInternal(UserDetailDto user, UpdateUserRequestDto request)
+            throws NotFoundException, CertificateException {
+        String certificateUuid = "";
+        String certificateFingerprint = "";
+        if (user.getCertificate() != null) {
+            certificateUuid = Objects.requireNonNullElse(user.getCertificate().getUuid(), "");
+            certificateFingerprint = Objects.requireNonNullElse(user.getCertificate().getFingerprint(), "");
+        }
         try {
-            return getUserUpdateRequestPayload(userUuid, request, certificateUuid, certificateFingerprint);
+            return getUserUpdateRequestPayload(user.getUuid(), request, user.getGroups(), certificateUuid,
+                    certificateFingerprint);
         } finally {
-            authenticationCache.evictByUserUuid(UUID.fromString(userUuid));
+            authenticationCache.evictByUserUuid(UUID.fromString(user.getUuid()));
         }
     }
 
@@ -368,7 +393,8 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @Override
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.DETAIL)
     public List<RoleDto> getUserRoles(String userUuid) {
-        return userManagementApiClient.getUserRoles(userUuid);
+        // The Auth service answers its list of a user's roles with an empty list when the user does not exist.
+        return userManagementApiClient.getUserDetail(userUuid).getRoles();
     }
 
     @Override
@@ -402,16 +428,49 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
             throw new ValidationException("User cannot be identified without providing certificate or JWT token");
         }
 
-        UserDetailDto dto = userManagementApiClient.identifyUser(authenticationRequest);
+        UserDetailDto dto = identify(authenticationRequest);
         dto
                 .setCustomAttributes(attributeEngine
                         .getObjectCustomAttributesContent(Resource.USER, UUID.fromString(dto.getUuid())));
         return dto;
     }
 
+    /** A 401 here refuses the identity to look up, and passed on it would tell the caller that its own login failed. */
+    private UserDetailDto identify(AuthenticationRequestDto request) {
+        try {
+            return userManagementApiClient.identifyUser(request);
+        } catch (AuthenticationServiceException e) {
+            if (e.getException().getStatusCode() == HttpStatus.UNAUTHORIZED.value()) {
+                throw new ValidationException(e.getException().getMessage());
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Refuses the custom attributes that the write would refuse, before the Auth service saves anything. The content
+     * check runs first because its errors carry the problem cause that names the attribute.
+     */
+    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine.validateCustomAttributesContent(Resource.USER, customAttributes, permissions);
+        attributeEngine.validateWritableCustomAttributesContent(Resource.USER, customAttributes, permissions);
+    }
+
+    private UserDetailDto createInAuthService(UserRequestDto user) throws AlreadyExistException {
+        try {
+            return userManagementApiClient.createUser(user);
+        } catch (AuthenticationServiceException e) {
+            if (e.isNameTaken()) {
+                throw new AlreadyExistException("User with username '" + user.getUsername() + "' already exists");
+            }
+            throw e;
+        }
+    }
+
     @Override
     public NameAndUuidDto getResourceObjectInternal(UUID objectUuid) throws NotFoundException {
-        UserDetailDto dto = userManagementApiClient.getUserDetail(objectUuid.toString());
+        UserDetailDto dto = findUser(objectUuid.toString());
         return new NameAndUuidDto(dto.getUuid(), dto.getUsername());
     }
 
@@ -592,11 +651,12 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     }
 
     private UserDetailDto getUserUpdateRequestPayload(String userUuid, UpdateUserRequestDto request,
-            String certificateUuid, String certificateFingerPrint) throws NotFoundException, CertificateException {
+            List<NameAndUuidDto> groups, String certificateUuid, String certificateFingerPrint)
+            throws NotFoundException, CertificateException {
         ResolvedCertificate resolved = null;
         UserUpdateRequestDto requestDto = new UserUpdateRequestDto();
-        if (request.getGroupUuids() != null) {
-            requestDto.setGroups(resolveGroups(request.getGroupUuids()));
+        if (groups != null) {
+            requestDto.setGroups(groups);
         }
 
         if (StringUtils.isNotBlank(request.getCertificateUuid())

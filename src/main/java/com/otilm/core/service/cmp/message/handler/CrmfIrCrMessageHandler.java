@@ -13,6 +13,7 @@ import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.core.certificate.request.NonCompliantCertificateRequestException;
 import com.otilm.core.certificate.request.RequestAttributePolicyViolationException;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.dao.entity.Certificate;
@@ -174,9 +175,8 @@ public class CrmfIrCrMessageHandler implements MessageHandler<ClientCertificateD
                             configuration::setSubmittedRequestUuid);
             applyProtocolAssociationBestEffort(matched, configuration);
             return response;
-        } catch (RequestAttributePolicyViolationException e) {
-            // A policy violation concerns CRMF content, not registration identity, so it is not an enumeration
-            // oracle and carries its platform-authored detail — matching the plain ir/cr path above.
+        } catch (RequestAttributePolicyViolationException | NonCompliantCertificateRequestException e) {
+            // Both refusals follow challenge verification and carry platform-authored request details.
             throw new CmpProcessingException(tid, PKIFailureInfo.badCertTemplate, e.getMessage());
         } catch (ValidationException | NotFoundException e) {
             // Challenge/gate denial, or the registration raced away (cert/RA profile gone mid-flight): both

@@ -119,6 +119,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
+import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyNotEqualsFilter;
+import static com.otilm.core.util.builders.SearchRequestDtoBuilder.aSearchRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -350,6 +352,54 @@ class SecretServiceITest extends BaseSpringBootTest {
         // then
         assertThatThrownBy(createSecret).isInstanceOf(ValidationException.class);
         assertThat(secretRepository.existsByName(request.getName())).isFalse();
+    }
+
+    @Test
+    void refusesToPrepareAnOwnedSecret_whenTheNameIsTaken() {
+        // given
+        String takenName = secret.getName();
+        var content = new BasicAuthSecretContent("user", "secret");
+        SecuredParentUUID vaultUuid = vaultInstance.getSecuredParentUuid();
+        UUID vaultProfileUuid = vaultProfile.getUuid();
+
+        // when
+        ThrowingCallable prepareSecret = () -> secretService
+                .prepareOwnedSecret(takenName, content, vaultUuid, vaultProfileUuid);
+
+        // then
+        assertThatThrownBy(prepareSecret).isInstanceOf(AlreadyExistException.class);
+    }
+
+    @Test
+    void refusesToPrepareAnOwnedSecret_whenTheVaultProfileDoesNotExist() {
+        // given
+        var content = new BasicAuthSecretContent("user", "secret");
+        SecuredParentUUID vaultUuid = vaultInstance.getSecuredParentUuid();
+        UUID missingVaultProfileUuid = UUID.randomUUID();
+
+        // when
+        ThrowingCallable prepareSecret = () -> secretService
+                .prepareOwnedSecret("newSecret", content, vaultUuid, missingVaultProfileUuid);
+
+        // then
+        assertThatThrownBy(prepareSecret).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void refusesToPrepareAnOwnedSecret_whenTheVaultProfileBelongsToAnotherVault() {
+        // given
+        var content = new BasicAuthSecretContent("user", "secret");
+        SecuredParentUUID otherVaultUuid = SecuredParentUUID.fromUUID(UUID.randomUUID());
+        UUID vaultProfileUuid = vaultProfile.getUuid();
+
+        // when
+        ThrowingCallable prepareSecret = () -> secretService
+                .prepareOwnedSecret("newSecret", content, otherVaultUuid, vaultProfileUuid);
+
+        // then
+        assertThatThrownBy(prepareSecret)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("is not a member of Vault Instance");
     }
 
     @Test
@@ -678,11 +728,7 @@ class SecretServiceITest extends BaseSpringBootTest {
         newVaultProfile.setName("newVaultProfile");
         newVaultProfile.setVaultInstance(vaultInstance1);
         vaultProfileRepository.save(newVaultProfile);
-        Secret2SyncVaultProfile secret2SyncVaultProfile = new Secret2SyncVaultProfile();
-        secret2SyncVaultProfile.setId(new Secret2SyncVaultProfileId(secret.getUuid(), newVaultProfile.getUuid()));
-        secret2SyncVaultProfile.setSecret(secret);
-        secret2SyncVaultProfile.setVaultProfile(newVaultProfile);
-        secret2SyncVaultProfileRepository.save(secret2SyncVaultProfile);
+        linkSyncProfile(secret, newVaultProfile);
     }
 
     @Test
@@ -1061,6 +1107,24 @@ class SecretServiceITest extends BaseSpringBootTest {
     }
 
     @Test
+    void excludesSecret_whenOneOfSeveralSyncProfilesIsExcluded() {
+        // given
+        addSyncVaultProfile(secret);
+        var excluded = persistVaultProfileOnAnotherVault();
+        linkSyncProfile(secret, excluded);
+        var request = aSearchRequest()
+                .withFilter(aPropertyNotEqualsFilter(FilterField.SECRET_SYNC_VAULT_PROFILE, excluded.getName()))
+                .build();
+
+        // when
+        PaginationResponseDto<SecretDto> result = secretService.listSecrets(request, SecurityFilter.create());
+
+        // then
+        assertThat(result.getItems()).isEmpty();
+        assertThat(result.getTotalItems()).isZero();
+    }
+
+    @Test
     void testListSecrets() {
         SearchRequestDto searchRequest = new SearchRequestDto();
         searchRequest
@@ -1345,6 +1409,14 @@ class SecretServiceITest extends BaseSpringBootTest {
         } catch (NotFoundException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private void linkSyncProfile(Secret secret, VaultProfile profile) {
+        var link = new Secret2SyncVaultProfile();
+        link.setId(new Secret2SyncVaultProfileId(secret.getUuid(), profile.getUuid()));
+        link.setSecret(secret);
+        link.setVaultProfile(profile);
+        secret2SyncVaultProfileRepository.save(link);
     }
 
     private VaultProfile persistVaultProfileOnAnotherVault() {

@@ -1558,6 +1558,24 @@ class ComplianceServiceITest extends BaseComplianceTest {
     }
 
     @Test
+    void marksACertificateCompliant_whenItsKeyHoldsThePrivateKeyAnInternalRuleRequires() throws Exception {
+        // given — the shared internal rule that requires a private key, and an uploaded certificate whose key has one
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.RA_PROFILE, unassociatedRaProfileUuid);
+        associateInternalRule(profile, internalCertificateRule2Uuid);
+        Certificate certificate = uploadCertificateWithStaleResult("CN=Test-PrivateKey", unassociatedRaProfileUuid);
+        addPrivateKeyItem(certificate.getKeyUuid());
+
+        // when
+        complianceService.checkResourceObjectCompliance(Resource.CERTIFICATE, certificate.getUuid());
+
+        // then
+        assertThat(certificateRepository.findByUuid(certificate.getUuid()).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+    }
+
+    @Test
     void checksACvcAgainstAnInternalRule_whenOnlyTheCvcTypeIsChecked() throws Exception {
         // given — a rule on the key size, which is stored without a type and which the CVC does not satisfy
         var profile = ComplianceProfileFixtures
@@ -2200,6 +2218,16 @@ class ComplianceServiceITest extends BaseComplianceTest {
         boolean v1 = KIND_V1.equals(kind);
         providerMock.stubKeyLengthRule(kind, v1, complianceV2RuleUuid);
         return (v1 ? "/v1" : "/v2") + "/complianceProvider/" + kind + "/compliance";
+    }
+
+    private void addPrivateKeyItem(UUID keyUuid) {
+        CryptographicKeyItem privateKey = aKeyItem()
+                .withName("CertificatePrivateKey")
+                .withType(KeyType.PRIVATE_KEY)
+                .withState(KeyState.ACTIVE)
+                .build();
+        privateKey.setKeyUuid(keyUuid);
+        cryptographicKeyItemRepository.save(privateKey);
     }
 
     private void associateX509ProviderRule(ComplianceProfile profile) {

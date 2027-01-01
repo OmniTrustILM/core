@@ -1,6 +1,7 @@
 package com.otilm.core.messaging.jms.listeners;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.otilm.api.exception.MessageHandlingException;
 import com.otilm.core.logging.LoggingHelper;
 import com.otilm.core.messaging.jms.configuration.JmsRetryListener;
 import com.otilm.core.messaging.jms.configuration.MessagingProperties;
@@ -106,6 +107,11 @@ public abstract class AbstractJmsEndpointConfig<T> {
                     // Non-retryable - bad message format, validation
                     logger.error("Invalid message in endpoint '{}', will not retry: {}", endpointId, e.getMessage());
                     throw e; // Don't wrap, don't retry
+                } catch (MessageHandlingException e) {
+                    // Logged by message only: the exception holds the handled message, which can carry secrets.
+                    logger
+                            .error("Failed to handle message from '{}' in endpoint '{}': {}", destination, endpointId,
+                                    e.getMessage());
                 } catch (Exception e) {
                     logger.error("Unexpected error in endpoint '{}'", endpointId, e);
                 } finally {

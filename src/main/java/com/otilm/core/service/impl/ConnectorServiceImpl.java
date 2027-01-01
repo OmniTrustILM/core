@@ -42,12 +42,13 @@ import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.ConnectorExternalService;
 import com.otilm.core.service.ConnectorInternalService;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -388,43 +389,42 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
     }
 
     private List<ConnectorDto> filterByFunctionGroup(List<ConnectorDto> connectors, FunctionGroupCode code) {
+        Set<FunctionGroupCode> acceptedCodes = code == FunctionGroupCode.AUTHORITY_PROVIDER
+                ? EnumSet.of(FunctionGroupCode.AUTHORITY_PROVIDER, FunctionGroupCode.LEGACY_AUTHORITY_PROVIDER)
+                : EnumSet.of(code);
         List<ConnectorDto> connectorDtos = new ArrayList<>();
         for (ConnectorDto connectorDto : connectors) {
-            for (FunctionGroupDto fg : connectorDto.getFunctionGroups()) {
-                if (code == FunctionGroupCode.AUTHORITY_PROVIDER) {
-                    if (Arrays
-                            .asList(FunctionGroupCode.AUTHORITY_PROVIDER, FunctionGroupCode.LEGACY_AUTHORITY_PROVIDER)
-                            .contains(fg.getFunctionGroupCode())) {
-                        connectorDto.setFunctionGroups(List.of(fg));
-                        connectorDtos.add(connectorDto);
-                    }
-                } else {
-                    if (fg.getFunctionGroupCode() == code) {
-                        connectorDto.setFunctionGroups(List.of(fg));
-                        connectorDtos.add(connectorDto);
-                    }
-                }
+            List<FunctionGroupDto> matchingGroups = connectorDto
+                    .getFunctionGroups()
+                    .stream()
+                    .filter(fg -> acceptedCodes.contains(fg.getFunctionGroupCode()))
+                    .toList();
+            if (!matchingGroups.isEmpty()) {
+                connectorDto.setFunctionGroups(matchingGroups);
+                connectorDtos.add(connectorDto);
             }
         }
         return connectorDtos;
     }
 
+    /**
+     * Keeps a connector once when any of its remaining function groups offers the kind, and leaves its list of groups
+     * unchanged. A group with null kinds offers none.
+     */
     private List<ConnectorDto> filterByKind(List<ConnectorDto> connectors, String kind) {
-        List<ConnectorDto> connectorDtos = new ArrayList<>();
-        for (ConnectorDto connectorDto : connectors) {
-            for (FunctionGroupDto fg : connectorDto.getFunctionGroups()) {
-                if (fg.getKinds().contains(kind)) {
-                    connectorDtos.add(connectorDto);
-                }
-            }
-        }
-        return connectorDtos;
+        return connectors
+                .stream()
+                .filter(connectorDto -> connectorDto
+                        .getFunctionGroups()
+                        .stream()
+                        .anyMatch(fg -> fg.getKinds() != null && fg.getKinds().contains(kind)))
+                .toList();
     }
 
     private List<ConnectorDto> filterByStatus(List<ConnectorDto> connectors, ConnectorStatus status) {
         List<ConnectorDto> connectorDtos = new ArrayList<>();
         for (ConnectorDto connectorDto : connectors) {
-            if (connectorDto.getStatus().equals(status)) {
+            if (connectorDto.getStatus() == status) {
                 connectorDtos.add(connectorDto);
             }
         }

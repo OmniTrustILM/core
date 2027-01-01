@@ -36,6 +36,7 @@ com/otilm/core/integration/messaging/jms/listeners/CertificateUploadMessagingITe
 com/otilm/core/integration/messaging/jms/listeners/JmsListenerITest.java
 com/otilm/core/integration/messaging/jms/listeners/SchedulerListenerITest.java
 com/otilm/core/integration/messaging/jms/listeners/poll/PendingIssueReaperITest.java
+com/otilm/core/integration/messaging/proxy/ConnectorRegistrationHandlerITest.java
 com/otilm/core/integration/messaging/proxy/ProxyClientITest.java
 com/otilm/core/integration/messaging/proxy/ProxyMessageCorrelatorITest.java
 com/otilm/core/integration/messaging/proxy/ProxyRequestExpiryITest.java
@@ -103,6 +104,7 @@ com/otilm/core/integration/service/TokenInstanceServiceV2ITest.java
 com/otilm/core/integration/service/TokenKeyOnboardingServiceITest.java
 com/otilm/core/integration/service/TokenProfileImportableFilterITest.java
 com/otilm/core/integration/service/TrustedCertificateSelfHostedITest.java
+com/otilm/core/integration/service/TspProfileBasicCredentialCreateITest.java
 com/otilm/core/integration/service/TspProfileBasicCredentialServiceImplITest.java
 com/otilm/core/integration/service/TspProfileServiceImplITest.java
 com/otilm/core/integration/service/UserManagementServiceCacheEvictionITest.java
@@ -117,3 +119,4 @@ com/otilm/core/integration/service/writer/registration/CertificateRegistrationWr
 com/otilm/core/integration/tasks/CbomSyncTaskITest.java
 com/otilm/core/integration/tasks/SessionExpirationPublisherITest.java
 com/otilm/core/integration/tasks/UpdateCertificateStatusTaskITest.java
+com/otilm/core/integration/tasks/UpdateIntuneRevocationRequestsTaskITest.java

@@ -67,6 +67,7 @@ import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.mockbeans.PollMocks;
 import com.otilm.core.util.mocks.ConnectorMockFactory;
 import com.otilm.core.util.mocks.CryptographyProviderConnectorMock;
+import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import com.otilm.core.util.seeders.CryptographicKeySeeder;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -189,6 +190,9 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
 
     private WireMockServer mockServer;
     private CryptographyProviderConnectorMock cryptographyProvider;
+    @Autowired
+    private CertificateRequestPolicySeeder requestPolicies;
+
     private RaProfile raProfile;
     private CmpProfile cmpProfile;
 
@@ -415,6 +419,23 @@ class CmpRegistrationEnrolmentITest extends BaseSpringBootTest {
                 .withState(CertificateState.ISSUED)
                 .withCertificateContent(plainContent)
                 .build();
+    }
+
+    @Test
+    void rejectsTheTemplate_whenTheRegistrationRequestFailsCompliance() throws Exception {
+        // given
+        Certificate registration = seedRegistration(SUBJECT_DN, null, CertificateState.REGISTERED);
+        requestPolicies.requireRsaRequests(raProfile);
+        PKIMessage ecRequest = irMessage(SUBJECT_DN, null, CHALLENGE, registration.getUuid());
+
+        // when
+        ResponseEntity<byte[]> response = post(ecRequest);
+
+        // then
+        assertThat(failInfo(response.getBody())).isEqualTo(PKIFailureInfo.badCertTemplate);
+        assertThat(failText(response.getBody())).contains("Certificate request is not compliant");
+        assertThat(certificateRepository.findByUuid(registration.getUuid()).orElseThrow().getCertificateRequestUuid())
+                .isNull();
     }
 
     @Test

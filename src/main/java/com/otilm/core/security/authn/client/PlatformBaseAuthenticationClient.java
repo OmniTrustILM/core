@@ -1,12 +1,13 @@
 package com.otilm.core.security.authn.client;
 
 import com.otilm.api.clients.PlatformBaseApiClient;
+import com.otilm.api.model.common.AuthenticationServiceExceptionDto;
 import com.otilm.core.security.exception.AuthenticationServiceException;
 import java.util.function.Function;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -33,18 +34,36 @@ public class PlatformBaseAuthenticationClient extends PlatformBaseApiClient {
     public PlatformBaseAuthenticationClient() {
     }
 
+    /**
+     * Names the service URL even when it is the default one, since the base class ignores the error handler without it.
+     */
+    @Override
+    public WebClient getClient(String customServiceUrl) {
+        return super.getClient(customServiceUrl == null ? getServiceUrl() : customServiceUrl);
+    }
+
     @Override
     protected Function<ClientResponse, Mono<ClientResponse>> getHttpExceptionHandler() {
-        return PlatformAuthenticationClient::handleHttpExceptions;
+        return response -> handleHttpExceptions(response)
+                .doOnError(AuthenticationServiceException.class, PlatformBaseAuthenticationClient::logRefusal);
+    }
+
+    private static void logRefusal(AuthenticationServiceException refusal) {
+        AuthenticationServiceExceptionDto detail = refusal.getException();
+        logger
+                .warn("Authentication service answered %d %s: %s"
+                        .formatted(detail.getStatusCode(), detail.getCode(),
+                                StringUtils.normalizeSpace(detail.getMessage())));
     }
 
     static Mono<ClientResponse> handleHttpExceptions(ClientResponse clientResponse) {
 
-        if (HttpStatus.INTERNAL_SERVER_ERROR.equals(clientResponse.statusCode())) {
+        if (clientResponse.statusCode().is5xxServerError()) {
             return clientResponse
-                    .bodyToMono(String.class)
-                    .flatMap(body -> Mono
-                            .error(new AuthenticationServiceException(500, "Internal Server Error from Auth Service")));
+                    .releaseBody()
+                    .then(Mono
+                            .error(new AuthenticationServiceException(clientResponse.statusCode().value(),
+                                    "Internal Server Error from Auth Service")));
         }
 
         if (clientResponse.statusCode().isError()) {

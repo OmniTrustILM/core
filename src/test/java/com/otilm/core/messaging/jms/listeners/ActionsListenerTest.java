@@ -218,9 +218,8 @@ class ActionsListenerTest {
         ActionMessage msg = newMessage(Resource.CERTIFICATE, ResourceAction.ISSUE, resourceUuid, UUID.randomUUID(),
                 null, null, null);
         stubApprovalProfileRelation();
-        doThrow(new RuntimeException("approval creation exploded"))
-                .when(clientOperationService)
-                .requestApproval(any(), any());
+        var approvalFailure = "approval creation exploded";
+        doThrow(new RuntimeException(approvalFailure)).when(clientOperationService).requestApproval(any(), any());
 
         // when
         ThrowingCallable process = () -> listener.processMessage(msg);
@@ -228,7 +227,8 @@ class ActionsListenerTest {
         // then
         assertThatThrownBy(process)
                 .isInstanceOf(MessageHandlingException.class)
-                .hasMessageContaining("approval creation failed");
+                .hasMessageContaining("Requesting approval for the Certificate issue action on " + resourceUuid)
+                .hasMessageContaining(approvalFailure);
         verify(notificationProducer)
                 .produceInternalNotificationMessage(eq(Resource.CERTIFICATE), eq(resourceUuid), any(), any(), any());
     }
@@ -314,22 +314,66 @@ class ActionsListenerTest {
     // ==================== Authentication failure ====================
 
     @Test
-    void processMessage_authenticateAsUserFails_producesErrorNotificationAndThrowsMessageHandlingException()
-            throws Exception {
+    void rejectsTheMessageWithANotification_whenAuthenticatingAsTheRequesterFails() {
+        // given
         UUID resourceUuid = UUID.randomUUID();
         UUID userUuid = UUID.randomUUID();
         ActionMessage msg = newMessage(Resource.CERTIFICATE, ResourceAction.ISSUE, resourceUuid, userUuid,
                 UUID.randomUUID(), ApprovalStatusEnum.APPROVED, null);
+        var authenticationFailure = "auth blew up";
+        doThrow(new RuntimeException(authenticationFailure)).when(authHelper).authenticateAsUser(userUuid);
 
-        doThrow(new RuntimeException("auth blew up")).when(authHelper).authenticateAsUser(userUuid);
+        // when
+        ThrowingCallable process = () -> listener.processMessage(msg);
 
-        assertThatThrownBy(() -> listener.processMessage(msg))
+        // then
+        assertThatThrownBy(process)
                 .isInstanceOf(MessageHandlingException.class)
-                .hasMessageContaining("Unable to process action");
-
+                .hasMessageContaining("Processing the Certificate issue action on " + resourceUuid)
+                .hasMessageContaining(authenticationFailure);
         verify(notificationProducer)
                 .produceInternalNotificationMessage(eq(Resource.CERTIFICATE), eq(resourceUuid), any(), any(), any());
         verifyNoInteractions(clientOperationService);
+    }
+
+    @Test
+    void throwsProcessingFailure_whenAnActionWithoutApprovalFails() throws Exception {
+        // given — no approval profile for the resource
+        UUID resourceUuid = UUID.randomUUID();
+        ActionMessage msg = newMessage(Resource.CERTIFICATE, ResourceAction.ISSUE, resourceUuid, UUID.randomUUID(),
+                null, null, null);
+        when(approvalProfileRelationRepository.findByResourceUuidAndResource(any(), any()))
+                .thenReturn(Optional.of(List.of()));
+        doThrow(new RuntimeException("issue blew up"))
+                .when(clientOperationService)
+                .issueCertificateAction(resourceUuid, null, false);
+
+        // when
+        ThrowingCallable process = () -> listener.processMessage(msg);
+
+        // then
+        assertThatThrownBy(process)
+                .isInstanceOf(MessageHandlingException.class)
+                .hasMessageContaining("Processing the Certificate issue action on " + resourceUuid);
+    }
+
+    @Test
+    void throwsRejectionFailure_whenUndoingARejectedActionFails() throws Exception {
+        // given
+        UUID resourceUuid = UUID.randomUUID();
+        ActionMessage msg = newMessage(Resource.CERTIFICATE, ResourceAction.REVOKE, resourceUuid, UUID.randomUUID(),
+                UUID.randomUUID(), ApprovalStatusEnum.REJECTED, null);
+        doThrow(new RuntimeException("undo blew up"))
+                .when(clientOperationService)
+                .revokeCertificateRejectedAction(resourceUuid);
+
+        // when
+        ThrowingCallable process = () -> listener.processMessage(msg);
+
+        // then
+        assertThatThrownBy(process)
+                .isInstanceOf(MessageHandlingException.class)
+                .hasMessageContaining("Rejecting the Certificate revoke action on " + resourceUuid);
     }
 
     // ==================== Helpers ====================

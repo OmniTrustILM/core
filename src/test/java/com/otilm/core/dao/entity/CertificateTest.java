@@ -1,0 +1,44 @@
+package com.otilm.core.dao.entity;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import org.junit.jupiter.api.Test;
+
+import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class CertificateTest {
+
+    private static final Duration PART_OF_A_DAY = Duration.ofHours(1);
+
+    @Test
+    void returnsWholeDaysLeft_whenTheCertificateIsStillValid() {
+        // given
+        long daysLeft = 5;
+        Certificate certificate = aCertificate()
+                .withNotAfter(Date.from(Instant.now().plus(Duration.ofDays(daysLeft)).plus(PART_OF_A_DAY)))
+                .build();
+
+        // when
+        Long expiryInDays = certificate.getExpiryInDays();
+
+        // then
+        assertThat(expiryInDays).isEqualTo(daysLeft);
+    }
+
+    @Test
+    void returnsNegativeDays_whenTheCertificateHasExpired() {
+        // given
+        long daysSinceExpiry = 5;
+        Certificate certificate = aCertificate()
+                .withNotAfter(Date.from(Instant.now().minus(Duration.ofDays(daysSinceExpiry)).minus(PART_OF_A_DAY)))
+                .build();
+
+        // when
+        Long expiryInDays = certificate.getExpiryInDays();
+
+        // then
+        assertThat(expiryInDays).isEqualTo(-daysSinceExpiry);
+    }
+}

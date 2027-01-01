@@ -149,8 +149,7 @@ public class ExternalServiceAuthorizationArchTest {
     /**
      * Ratchet: no method on an *ExternalService implementation may carry @ExternalAuthorizationMissing beyond the set
      * frozen at the time this rule was last updated. The store in src/test/resources/archunit_store/ records
-     * outstanding violations by method name. When a violation is resolved the store auto-shrinks on the next run; new
-     * violations fail the build immediately.
+     * outstanding violations by method name.
      */
     @ArchTest
     static final ArchRule no_new_external_authorization_missing = FreezingArchRule

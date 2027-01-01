@@ -1,5 +1,6 @@
 package com.otilm.core.api.web;
 
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.interfaces.core.web.UserManagementController;
@@ -49,7 +50,7 @@ public class UserManagementControllerImpl implements UserManagementController {
     @Override
     @AuditLogged(module = Module.AUTH, resource = Resource.USER, operation = Operation.CREATE)
     public ResponseEntity<UserDetailDto> createUser(AddUserRequestDto request)
-            throws NotFoundException, CertificateException, AttributeException {
+            throws AlreadyExistException, NotFoundException, CertificateException, AttributeException {
         UserDetailDto userDto = userManagementService.createUser(request);
 
         URI location = ServletUriComponentsBuilder

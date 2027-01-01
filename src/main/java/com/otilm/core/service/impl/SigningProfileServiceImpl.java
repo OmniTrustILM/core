@@ -502,6 +502,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         validateContentSigningWorkflow(request, null);
         validateSigningKeyWorkflowBinding(request);
         validateRawSigningWorkflow(request);
+        revalidateSigningCertificate(request.getSigningScheme());
         List<BaseAttribute> formattingDefinitions = fetchFormattingAttributeDefinitions(request.getWorkflow(),
                 request.getSigningScheme().getSigningScheme());
         AttributesWithOwner signingSchema = fetchValidatedSigningOperationSchema(request.getSigningScheme());
@@ -558,6 +559,7 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
         validateContentSigningWorkflow(request, uuid.getValue());
         validateSigningKeyWorkflowBinding(request);
         validateRawSigningWorkflow(request);
+        revalidateSigningCertificate(request.getSigningScheme());
         List<BaseAttribute> formattingDefinitions = fetchFormattingAttributeDefinitions(request.getWorkflow(),
                 request.getSigningScheme().getSigningScheme());
         AttributesWithOwner signingSchema = fetchValidatedSigningOperationSchema(request.getSigningScheme());
@@ -1370,6 +1372,18 @@ public class SigningProfileServiceImpl implements SigningProfileExternalService,
             return;
         }
         refuseSharedSigningKey(request.getWorkflow().getType(), certificateUuid, keyUuid);
+    }
+
+    /**
+     * Validates a static-key certificate again, so that, unless validation is disabled for the certificate, the
+     * eligibility check reads a status computed from its chain as it is now. The stored status lags any change on the
+     * chain, such as an issuer losing trust, until the certificate's own validation runs. Runs outside the persistence
+     * transaction, as {@link CertificateInternalService#validateIfEnabled} requires.
+     */
+    private void revalidateSigningCertificate(SigningSchemeRequestDto scheme) throws NotFoundException {
+        if (scheme instanceof StaticKeyManagedSigningRequestDto staticKey) {
+            certificateService.validateIfEnabled(staticKey.getCertificateUuid());
+        }
     }
 
     private void refuseSharedSigningKey(SigningWorkflowType workflowType, UUID certificateUuid, UUID keyUuid) {

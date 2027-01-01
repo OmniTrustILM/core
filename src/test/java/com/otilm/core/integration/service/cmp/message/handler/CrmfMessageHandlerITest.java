@@ -7,6 +7,7 @@ import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.core.certificate.CertificateState;
+import com.otilm.api.model.core.certificate.CertificateValidationStatus;
 import com.otilm.api.model.core.cmp.CmpTransactionState;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.FunctionGroupCode;
@@ -36,6 +37,7 @@ import com.otilm.core.dao.repository.FunctionGroupRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.cmp.CmpProfileRepository;
+import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.cmp.CmpEntityUtil;
 import com.otilm.core.service.cmp.CmpTestUtil;
 import com.otilm.core.service.cmp.configurations.variants.Mobile3gppProfileContext;
@@ -51,6 +53,9 @@ import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.PkiFixtures;
+import com.otilm.core.util.PkiFixtures.Ca;
+import com.otilm.core.util.PkiFixtures.RevocationSources;
 import com.otilm.core.util.mockbeans.PollMocks;
 import java.math.BigInteger;
 import java.security.KeyPair;
@@ -61,6 +66,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.bouncycastle.asn1.DEROctetString;
 import org.bouncycastle.asn1.cmp.CMPCertificate;
 import org.bouncycastle.asn1.cmp.CertRepMessage;
@@ -78,6 +84,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -110,6 +117,8 @@ class CrmfMessageHandlerITest extends BaseSpringBootTest {
     private RaProfileRepository raProfileRepository;
     @Autowired
     private CertificateKeyServiceImpl certificateKeyService;
+    @Autowired
+    private CertificateInternalService certificateService;
     @Autowired
     private CryptographicKeyRepository cryptographicKeyRepository;
     @Autowired
@@ -260,6 +269,73 @@ class CrmfMessageHandlerITest extends BaseSpringBootTest {
         if (certificateRepository != null) {
             certificateRepository.deleteAll();
         }
+    }
+
+    @Test
+    void deliversIssuedLeaf_whenOnlyItsCrlIsUnavailable() throws Exception {
+        // given
+        Ca issuer = PkiFixtures.rootCa("CMP issuer");
+        X509CertificateEntity root = X509CertificateEntity
+                .from(certificateService.createCertificateEntity(issuer.certificate()));
+        root.setTrustedCa(true);
+        certificateRepository.save(root);
+        String unavailableCrl = LoopbackWireMock.url(mockServer) + "/unavailable.crl";
+        X509Certificate certificate = PkiFixtures.clientCertificate(issuer, RevocationSources.crl(unavailableCrl));
+        Certificate leaf = certificateRepository.save(certificateService.createCertificateEntity(certificate));
+        PKIBody body = CmpTestUtil.createCrmfBody(CmpTestUtil.generateKeyPairEC(), 123456789L);
+        PKIMessage request = CmpTestUtil.createMacBasedMessage("782", sharedSecret, body).toASN1Structure();
+        given(pollFeature.pollCertificate(any(), any(), any(), any())).willReturn(new PollResult.Reached(leaf));
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        certificateService.validate(leaf);
+        TestTransaction.start();
+
+        // when
+        PKIMessage response = testedHandler
+                .handle(request, new Mobile3gppProfileContext(cmpProfileMacPrt, raProfile, request,
+                        certificateKeyService, null, null));
+
+        // then
+        assertThat(leaf.getValidationStatus()).isEqualTo(CertificateValidationStatus.FAILED);
+        CertRepMessage reply = (CertRepMessage) response.getBody().getContent();
+        assertThat(reply.getResponse()[0]
+                .getCertifiedKeyPair()
+                .getCertOrEncCert()
+                .getCertificate()
+                .getX509v3PKCert()
+                .getSerialNumber()
+                .getValue()).isEqualTo(certificate.getSerialNumber());
+        assertThat(reply.getCaPubs())
+                .extracting(ca -> ca.getX509v3PKCert().getSerialNumber().getValue())
+                .containsExactly(issuer.certificate().getSerialNumber());
+        assertThat(cmpTransactionService.findByTransactionId(request.getHeader().getTransactionID().toString()))
+                .singleElement()
+                .satisfies(trx -> assertThat(trx.getCertificateUuid()).isEqualTo(leaf.getUuid()));
+    }
+
+    @Test
+    void retainsTransaction_whenIssuedLeafValidationFailedWithoutChecks() throws Exception {
+        // given
+        issuedCertificate.setValidationStatus(CertificateValidationStatus.FAILED);
+        issuedCertificate.setCertificateValidationResult(null);
+        certificateRepository.saveAndFlush(issuedCertificate);
+        PKIBody body = CmpTestUtil.createCrmfBody(CmpTestUtil.generateKeyPairEC(), 123456789L);
+        PKIMessage request = CmpTestUtil.createMacBasedMessage("783", sharedSecret, body).toASN1Structure();
+        given(pollFeature.pollCertificate(any(), any(), any(), any()))
+                .willReturn(new PollResult.Reached(issuedCertificate));
+
+        // when
+        ThrowingCallable deliver = () -> testedHandler
+                .handle(request, new Mobile3gppProfileContext(cmpProfileMacPrt, raProfile, request,
+                        certificateKeyService, null, null));
+
+        // then
+        assertThatThrownBy(deliver)
+                .isInstanceOf(CmpCrmfValidationException.class)
+                .hasMessageContaining("Status: Failed");
+        assertThat(cmpTransactionService.findByTransactionId(request.getHeader().getTransactionID().toString()))
+                .singleElement()
+                .satisfies(trx -> assertThat(trx.getCertificateUuid()).isEqualTo(issuedCertificate.getUuid()));
     }
 
     @Test

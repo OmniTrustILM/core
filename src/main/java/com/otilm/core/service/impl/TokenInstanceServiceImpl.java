@@ -33,6 +33,7 @@ import com.otilm.core.model.crypto.TokenProfileBasicModel;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.CredentialInternalService;
 import com.otilm.core.service.ResourceInternalService;
 import com.otilm.core.service.TokenInstanceExternalService;
@@ -204,7 +205,7 @@ public class TokenInstanceServiceImpl implements TokenInstanceExternalService, T
         TokenProviderBinding binding = tokenProviderAdapterFactory.forConnectorWithBinding(connector);
         TokenProviderAdapter adapter = binding.adapter();
 
-        attributeEngine.validateCustomAttributesContent(Resource.TOKEN, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         validateAndMergeTokenRequestAttributes(connector, adapter, request.getAttributes(), request.getKind());
 
         com.otilm.api.model.connector.cryptography.token.TokenInstanceDto creationResult = null;
@@ -245,7 +246,7 @@ public class TokenInstanceServiceImpl implements TokenInstanceExternalService, T
                 .getConnectorFullModelForApiClient(tokenInstance.connectorUuid());
         TokenProviderAdapter adapter = tokenProviderAdapterFactory.forToken(tokenInstance);
 
-        attributeEngine.validateCustomAttributesContent(Resource.TOKEN, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         validateAndMergeTokenRequestAttributes(connector, adapter, request.getAttributes(), request.getKind());
 
         com.otilm.api.model.connector.cryptography.token.TokenInstanceDto remoteResult = null;
@@ -559,5 +560,15 @@ public class TokenInstanceServiceImpl implements TokenInstanceExternalService, T
                 .atDebug()
                 .addArgument(tokenInstanceReference::toIdentifierString)
                 .log("Token instance '{}' has been deleted");
+    }
+
+    /**
+     * Refuses the custom attributes that the write would refuse, before the connector or Core saves anything. The
+     * content check runs first because its errors carry the problem cause that names the attribute.
+     */
+    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine.validateCustomAttributesContent(Resource.TOKEN, customAttributes, permissions);
+        attributeEngine.validateWritableCustomAttributesContent(Resource.TOKEN, customAttributes, permissions);
     }
 }

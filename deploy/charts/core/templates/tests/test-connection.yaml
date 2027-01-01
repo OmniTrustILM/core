@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ include "core.fullname" . }}-test-connection"
+  labels:
+    {{- /* without the selector labels, so that the pod does not become an endpoint of the Service it tests */}}
+    helm.sh/chart: {{ include "core.chart" . }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    "helm.sh/hook": test
+spec:
+  containers:
+    - name: curl
+      image: {{ include "core.curl.image" . }}
+      command:
+        - /bin/sh
+        - -c
+        - |
+          curl --silent --fail --retry 10 --retry-delay 5 --retry-all-errors core-service:{{ .Values.service.port }}/api/v1/health/liveness
+  restartPolicy: Never

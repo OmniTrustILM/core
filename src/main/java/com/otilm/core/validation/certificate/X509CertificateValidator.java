@@ -28,6 +28,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.bouncycastle.asn1.x509.Extension;
@@ -79,19 +80,37 @@ public class X509CertificateValidator implements ICertificateValidator {
         CertificateValidationStatus previousCertStatus = CertificateValidationStatus.NOT_CHECKED;
         Map<CertificateValidationCheck, CertificateValidationCheckDto> validationOutput;
         for (int i = certificateChain.size() - 1; i >= 0; i--) {
-            // initialization by preparing X509Certificate object
-            x509Certificate = CertificateUtil
-                    .getX509Certificate(certificateChain.get(i).getCertificateContent().getContent());
+            Certificate current = certificateChain.get(i);
+            x509Certificate = CertificateUtil.getX509Certificate(current.getCertificateContent().getContent());
+            Boolean trustedCa = X509CertificateEntity.from(current).getTrustedCa();
+            boolean trustedRoot = isCompleteChain && x509IssuerCertificate == null
+                    && current.getSubjectType() == CertificateSubjectType.ROOT_CA && Boolean.TRUE.equals(trustedCa);
+            validationOutput = validatePathCertificate(x509Certificate, x509IssuerCertificate, trustedCa,
+                    previousCertStatus, isCompleteChain, i == 0, current.getSubjectType(), certificate.getRaProfile());
+            CertificateValidationStatus revocation = combineRevocationStatus(
+                    validationOutput.get(CertificateValidationCheck.OCSP_VERIFICATION).getStatus(),
+                    validationOutput.get(CertificateValidationCheck.CRL_VERIFICATION).getStatus());
+            CertificateValidationStatus pathStatus = calculatePathStatus(validationOutput, revocation, trustedRoot);
+            CertificateValidationStatus validity = validationOutput
+                    .get(CertificateValidationCheck.CERTIFICATE_VALIDITY)
+                    .getStatus();
+            // The certificate keeps its date result. Its child still needs the issuer's revocation outcome.
+            CertificateValidationStatus resultStatus = pathStatus != CertificateValidationStatus.INVALID
+                    && (validity == CertificateValidationStatus.INACTIVE
+                            || validity == CertificateValidationStatus.EXPIRED) ? validity : pathStatus;
+            finalizeValidation(current, resultStatus, validationOutput,
+                    revocation == CertificateValidationStatus.REVOKED);
 
-            boolean isEndCertificate = i == 0;
-            validationOutput = validatePathCertificate(x509Certificate, x509IssuerCertificate,
-                    X509CertificateEntity.from(certificateChain.get(i)).getTrustedCa(), previousCertStatus,
-                    isCompleteChain, isEndCertificate, certificateChain.get(i).getSubjectType(),
-                    certificate.getRaProfile());
-            CertificateValidationStatus resultStatus = calculateResultStatus(validationOutput);
-            finalizeValidation(certificateChain.get(i), resultStatus, validationOutput);
-
-            previousCertStatus = resultStatus;
+            previousCertStatus = i == 0 ? resultStatus : pathStatus;
+            if (i > 0) {
+                // Revocation may have committed during the responder calls. Keep the issuer's own diagnostics.
+                Optional<CertificateState> issuerState = certificateRepository.findStateByUuid(current.getUuid());
+                if (issuerState.isEmpty()) {
+                    previousCertStatus = CertificateValidationStatus.INVALID;
+                } else if (issuerState.get() == CertificateState.REVOKED) {
+                    previousCertStatus = CertificateValidationStatus.REVOKED;
+                }
+            }
             x509IssuerCertificate = x509Certificate;
         }
 
@@ -194,6 +213,11 @@ public class X509CertificateValidator implements ICertificateValidator {
                         && (trustedCaMessage.isEmpty() || Boolean.TRUE.equals(isTrustedCa))
                                 ? CertificateValidationStatus.VALID
                                 : CertificateValidationStatus.INVALID;
+                if (chainValidationStatus == CertificateValidationStatus.VALID
+                        && issuerCertificateStatus == CertificateValidationStatus.FAILED) {
+                    chainValidationStatus = CertificateValidationStatus.FAILED;
+                    issuerStatusMessage = " The issuer's revocation status could not be established along the chain.";
+                }
                 return new CertificateValidationCheckDto(CertificateValidationCheck.CERTIFICATE_CHAIN,
                         chainValidationStatus, "Certificate chain is complete.%s%s%s"
                                 .formatted(trustedCaMessage, issuerNameEqualityMessage, issuerStatusMessage));
@@ -295,35 +319,27 @@ public class X509CertificateValidator implements ICertificateValidator {
         StringBuilder ocspMessage = new StringBuilder();
         CertificateValidationStatus ocspOutputStatus = CertificateValidationStatus.NOT_CHECKED;
         for (String ocspUrl : ocspUrls) {
+            CertificateValidationStatus ocspStatus;
             try {
-                CertificateValidationStatus ocspStatus = OcspUtil.checkOcsp(certificate, issuerCertificate, ocspUrl);
-                if (ocspStatus.equals(CertificateValidationStatus.VALID)) {
-                    if (ocspOutputStatus.equals(CertificateValidationStatus.NOT_CHECKED)) {
-                        ocspOutputStatus = ocspStatus;
-                    }
-                    ocspMessage.append("OCSP verification successful from URL ");
-                    ocspMessage.append(ocspUrl);
-                    ocspMessage.append(". ");
-                } else if (ocspStatus.equals(CertificateValidationStatus.REVOKED)) {
-                    ocspOutputStatus = ocspStatus;
-                    ocspMessage.append("Certificate was revoked according to information from OCSP URL ");
-                    ocspMessage.append(ocspUrl);
-                    ocspMessage.append(". ");
-                    break;
-                } else {
-                    ocspOutputStatus = ocspStatus;
-                    ocspMessage.append("OCSP Check result is unknown from URL ");
-                    ocspMessage.append(ocspUrl);
-                    ocspMessage.append(". ");
-                }
+                ocspStatus = OcspUtil.checkOcsp(certificate, issuerCertificate, ocspUrl);
+                String prefix = switch (ocspStatus) {
+                    case VALID -> "OCSP verification successful from URL ";
+                    case REVOKED -> "Certificate was revoked according to information from OCSP URL ";
+                    default -> "OCSP Check result is unknown from URL ";
+                };
+                ocspMessage.append(prefix).append(ocspUrl).append(". ");
             } catch (Exception e) {
                 logger.debug("Not able to check OCSP: {}", e.getMessage());
-                ocspOutputStatus = CertificateValidationStatus.FAILED;
+                ocspStatus = CertificateValidationStatus.FAILED;
                 ocspMessage.append("Error while checking OCSP URL ");
                 ocspMessage.append(ocspUrl);
                 ocspMessage.append(". Error: ");
                 ocspMessage.append(e.getMessage());
                 ocspMessage.append(". ");
+            }
+            ocspOutputStatus = combineRevocationStatus(ocspOutputStatus, ocspStatus);
+            if (ocspOutputStatus == CertificateValidationStatus.REVOKED) {
+                break;
             }
         }
 
@@ -427,47 +443,43 @@ public class X509CertificateValidator implements ICertificateValidator {
         }
     }
 
-    private CertificateValidationStatus calculateResultStatus(
-            Map<CertificateValidationCheck, CertificateValidationCheckDto> validationOutput) {
-        CertificateValidationCheckDto certificateValidationDto = validationOutput
-                .get(CertificateValidationCheck.CERTIFICATE_CHAIN);
-        if (!certificateValidationDto.getStatus().equals(CertificateValidationStatus.VALID)) {
-            return CertificateValidationStatus.INVALID;
-        }
-        certificateValidationDto = validationOutput.get(CertificateValidationCheck.SIGNATURE_VERIFICATION);
-        if (!certificateValidationDto.getStatus().equals(CertificateValidationStatus.VALID)) {
-            return CertificateValidationStatus.INVALID;
-        }
-
-        CertificateValidationCheckDto validityCertificateValidationDto = validationOutput
-                .get(CertificateValidationCheck.CERTIFICATE_VALIDITY);
-        if (validityCertificateValidationDto.getStatus().equals(CertificateValidationStatus.INACTIVE)) {
-            return CertificateValidationStatus.INACTIVE;
-        }
-        if (validityCertificateValidationDto.getStatus().equals(CertificateValidationStatus.EXPIRED)) {
-            return CertificateValidationStatus.EXPIRED;
-        }
-
-        if (validationOutput
-                .get(CertificateValidationCheck.OCSP_VERIFICATION)
-                .getStatus()
-                .equals(CertificateValidationStatus.REVOKED)
-                || validationOutput
-                        .get(CertificateValidationCheck.CRL_VERIFICATION)
-                        .getStatus()
-                        .equals(CertificateValidationStatus.REVOKED)) {
+    /** One trusted answer suffices, but a revocation from any source takes precedence. */
+    private static CertificateValidationStatus combineRevocationStatus(CertificateValidationStatus first,
+            CertificateValidationStatus second) {
+        if (first == CertificateValidationStatus.REVOKED || second == CertificateValidationStatus.REVOKED) {
             return CertificateValidationStatus.REVOKED;
         }
-
-        if (validityCertificateValidationDto.getStatus().equals(CertificateValidationStatus.EXPIRING)) {
-            return CertificateValidationStatus.EXPIRING;
+        if (first == CertificateValidationStatus.VALID || second == CertificateValidationStatus.VALID) {
+            return CertificateValidationStatus.VALID;
         }
+        if (first == CertificateValidationStatus.FAILED || second == CertificateValidationStatus.FAILED) {
+            return CertificateValidationStatus.FAILED;
+        }
+        return CertificateValidationStatus.NOT_CHECKED;
+    }
 
-        return CertificateValidationStatus.VALID;
+    private static CertificateValidationStatus calculatePathStatus(
+            Map<CertificateValidationCheck, CertificateValidationCheckDto> checks,
+            CertificateValidationStatus revocation, boolean trustedRoot) {
+        CertificateValidationStatus chain = checks.get(CertificateValidationCheck.CERTIFICATE_CHAIN).getStatus();
+        if (chain == CertificateValidationStatus.INVALID || checks
+                .get(CertificateValidationCheck.SIGNATURE_VERIFICATION)
+                .getStatus() != CertificateValidationStatus.VALID) {
+            return CertificateValidationStatus.INVALID;
+        }
+        if (revocation == CertificateValidationStatus.REVOKED) {
+            return CertificateValidationStatus.REVOKED;
+        }
+        // Keep the trust anchor's diagnostic, but only a confirmed revocation can disqualify it here.
+        if (chain == CertificateValidationStatus.FAILED
+                || (!trustedRoot && revocation == CertificateValidationStatus.FAILED)) {
+            return CertificateValidationStatus.FAILED;
+        }
+        return checks.get(CertificateValidationCheck.CERTIFICATE_VALIDITY).getStatus();
     }
 
     private void finalizeValidation(Certificate certificate, CertificateValidationStatus resultStatus,
-            Map<CertificateValidationCheck, CertificateValidationCheckDto> validationOutput)
+            Map<CertificateValidationCheck, CertificateValidationCheckDto> validationOutput, boolean revoked)
             throws CertificateException {
         OffsetDateTime now = OffsetDateTime.now();
         String resultJson;
@@ -477,15 +489,7 @@ public class X509CertificateValidator implements ICertificateValidator {
             throw new CertificateException("Error in serialization of validation output for " + certificate);
         }
 
-        boolean ocspOrCrlSaysRevoked = validationOutput
-                .get(CertificateValidationCheck.OCSP_VERIFICATION)
-                .getStatus()
-                .equals(CertificateValidationStatus.REVOKED)
-                || validationOutput
-                        .get(CertificateValidationCheck.CRL_VERIFICATION)
-                        .getStatus()
-                        .equals(CertificateValidationStatus.REVOKED);
-        boolean attemptRevoke = certificate.getState() == CertificateState.ISSUED && ocspOrCrlSaysRevoked;
+        boolean attemptRevoke = certificate.getState() == CertificateState.ISSUED && revoked;
 
         int revokeRows = validationWriter
                 .applyValidationResultAndMaybeRevoke(certificate.getUuid(), resultStatus, now, resultJson,

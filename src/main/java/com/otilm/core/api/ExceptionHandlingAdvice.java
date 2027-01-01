@@ -52,6 +52,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -71,6 +72,9 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 public class ExceptionHandlingAdvice {
 
     private static final Logger LOG = LoggerFactory.getLogger(ExceptionHandlingAdvice.class);
+
+    static final String CONCURRENT_MODIFICATION_MESSAGE = "The object was changed by another request at the same time. "
+            + "Load it again and retry.";
 
     /**
      * Handler for {@link NotFoundException}.
@@ -139,6 +143,19 @@ public class ExceptionHandlingAdvice {
     public ErrorMessageDto handleAlreadyExistException(AlreadyExistException ex) {
         LOG.info("HTTP 409: {}", ex.getMessage());
         return ErrorMessageDto.getInstance(ex.getMessage());
+    }
+
+    /**
+     * Handler for {@link OptimisticLockingFailureException}: the object was changed by another request after this one
+     * read it, and this request's change was not saved.
+     *
+     * @return {@link ErrorMessageDto}
+     */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorMessageDto handleOptimisticLockingFailureException(OptimisticLockingFailureException ex) {
+        LOG.info("HTTP 409: concurrent modification: {}", ex.getMessage());
+        return ErrorMessageDto.getInstance(CONCURRENT_MODIFICATION_MESSAGE);
     }
 
     /**

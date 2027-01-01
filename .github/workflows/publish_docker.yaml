@@ -3,8 +3,10 @@ name: Publish Docker image
 on:
   push:
     branches: [ main ]
+    # A tag X.Y.Z-N releases only the chart.
     tags:
       - '*'
+      - '![0-9]+.[0-9]+.[0-9]+-[0-9]+'
   workflow_dispatch:
 
 concurrency:

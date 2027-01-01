@@ -1,11 +1,15 @@
 package com.otilm.core.integration.service;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
+import com.otilm.api.model.client.attribute.ResponseAttribute;
+import com.otilm.api.model.client.attribute.ResponseAttributeV3;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.scep.ScepProfileEditRequestDto;
 import com.otilm.api.model.client.scep.ScepProfileRequestDto;
@@ -31,6 +35,9 @@ import com.otilm.api.model.core.protocol.ProtocolChallengeSource;
 import com.otilm.api.model.core.scep.ScepProfileDetailDto;
 import com.otilm.api.model.core.scep.ScepProfileDto;
 import com.otilm.core.attribute.engine.AttributeEngine;
+import com.otilm.core.attribute.engine.AttributeOperation;
+import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
+import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.entity.Certificate;
 import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.Connector;
@@ -42,16 +49,19 @@ import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.entity.scep.ScepProfile;
+import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.dao.repository.CertificateContentRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.ProtocolCertificateAssociationsRepository;
+import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
 import com.otilm.core.dao.repository.scep.ScepProfileRepository;
 import com.otilm.core.intune.scepvalidation.IntuneConfigProperties;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.CertificateExternalService;
@@ -61,14 +71,20 @@ import com.otilm.core.service.ScepProfileInternalService;
 import com.otilm.core.service.model.SecuredItem;
 import com.otilm.core.service.model.SecuredList;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.mocks.AuthorityV2ConnectorStubs;
+import com.otilm.core.util.seeders.EstRouteSeeder;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -77,14 +93,24 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.DataAttributeV3Builder.aDataAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aCustomAttribute;
+import static com.otilm.core.util.builders.RequestAttributeV3Builder.aDataAttributeValue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 
 class ScepProfileServiceITest extends BaseSpringBootTest {
+
+    private static final String STORED_ISSUE_ATTRIBUTE = "storedIssueAttribute";
     @Autowired
     private AttributeEngine attributeEngine;
+
+    @Autowired
+    private AttributeDefinitionRepository attributeDefinitionRepository;
 
     @Autowired
     private CertificateExternalService certificateService;
@@ -124,6 +150,11 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
 
     @MockitoSpyBean
     private ScepProfileRepository scepProfileRepositorySpy;
+
+    @Autowired
+    private RaProfileRepository raProfileRepository;
+    @Autowired
+    private EstRouteSeeder estRouteSeeder;
 
     private ScepProfile scepProfile;
     private X509CertificateEntity certificate;
@@ -1049,5 +1080,464 @@ class ScepProfileServiceITest extends BaseSpringBootTest {
         Assertions.assertEquals(scepProfile.getIntuneApplicationKey(), properties.get("AAD_APP_KEY"));
         Assertions.assertEquals(scepProfile.getIntuneTenant(), properties.get("TENANT"));
         Assertions.assertNotNull(properties.get("PROVIDER_NAME_AND_VERSION"));
+    }
+
+    // ── DefaultRaProfileWithoutAuthority ─────────────────────────────────────
+
+    @Nested
+    class DefaultRaProfileWithoutAuthority {
+
+        @Test
+        void returnsDetailWithoutConnectorAttributes() throws Exception {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getRaProfile().getUuid()).isEqualTo(raProfileWithoutAuthority.getUuid().toString());
+            assertThat(dto.getRaProfile().getAuthorityInstanceUuid()).isNull();
+            assertThat(dto.getIssueCertificateAttributes()).isNullOrEmpty();
+        }
+
+        @Test
+        void removesDefaultRaProfile_whenEditOmitsIt() throws Exception {
+            // given
+            setUpDefaultRaProfileWithoutAuthority();
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(dto.getRaProfile()).isNull();
+        }
+
+        @Test
+        void keepsDefaultRaProfile_whenEditNamesIt() throws Exception {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            ScepProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(dto.getRaProfile().getUuid()).isEqualTo(raProfileWithoutAuthority.getUuid().toString());
+        }
+
+        @Test
+        void rejectsEdit_whenItSendsIssueAttributes() {
+            // given
+            RaProfile raProfileWithoutAuthority = setUpDefaultRaProfileWithoutAuthority();
+            ScepProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+            request.setIssueCertificateAttributes(List.of(domainAttrRequestAttribute));
+
+            // when
+            ThrowingCallable edit = () -> scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThatThrownBy(edit)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("authority has a connector");
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenEditRemovesTheRaProfile() throws Exception {
+            // given
+            UUID connectorOfTheLostAuthority = setUpDefaultRaProfileOnConnector();
+            removeAuthorityOfDefaultRaProfile();
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine
+                    .getObjectDataAttributesContent(buildIssueAttributesInfo(connectorOfTheLostAuthority))).isEmpty();
+        }
+
+        @Test
+        void rejectsCreate_whenItSendsIssueAttributes() {
+            // given
+            RaProfile raProfileWithoutAuthority = estRouteSeeder.seedRaProfileWithoutAuthority("raProfileOfNewProfile");
+            ScepProfileRequestDto request = createRequestForNewProfile();
+            request.setRaProfileUuid(raProfileWithoutAuthority.getUuid().toString());
+            request.setIssueCertificateAttributes(List.of(domainAttrRequestAttribute));
+
+            // when
+            ThrowingCallable create = () -> scepProfileService.createScepProfile(request);
+
+            // then
+            assertThatThrownBy(create)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(
+                            "Issue certificate attributes need an RA Profile whose authority has a connector");
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenEditKeepsTheRaProfile() throws Exception {
+            // given
+            UUID connectorOfTheLostAuthority = setUpDefaultRaProfileOnConnector();
+            removeAuthorityOfDefaultRaProfile();
+            ScepProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(scepProfile.getRaProfile().getUuid().toString());
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine
+                    .getObjectDataAttributesContent(buildIssueAttributesInfo(connectorOfTheLostAuthority))).isEmpty();
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenDefaultRaProfileIsSwitched() throws Exception {
+            // given
+            UUID connectorOfTheLostAuthority = setUpDefaultRaProfileOnConnector();
+            removeAuthorityOfDefaultRaProfile();
+            RaProfile replacement = estRouteSeeder.seedRaProfileWithoutAuthority("replacementRaProfile");
+
+            // when
+            scepProfileService.updateRaProfile(scepProfile.getSecuredUuid(), replacement.getUuid().toString());
+
+            // then
+            assertThat(attributeEngine
+                    .getObjectDataAttributesContent(buildIssueAttributesInfo(connectorOfTheLostAuthority))).isEmpty();
+        }
+
+        // ── Helpers ──────────────────────────────────────────────────────────
+
+        private RaProfile setUpDefaultRaProfileWithoutAuthority() {
+            RaProfile raProfile = estRouteSeeder.seedRaProfileWithoutAuthority("raProfileWithoutAuthority");
+            scepProfile.setRaProfile(raProfile);
+            scepProfileRepository.save(scepProfile);
+            return raProfile;
+        }
+
+        private void removeAuthorityOfDefaultRaProfile() {
+            RaProfile raProfile = scepProfile.getRaProfile();
+            raProfile.setAuthorityInstanceReference(null);
+            raProfileRepository.save(raProfile);
+        }
+    }
+
+    // ── DefaultRaProfileWithConnector ────────────────────────────────────────
+
+    @Nested
+    class DefaultRaProfileWithConnector {
+
+        private WireMockServer connectorServer;
+
+        @BeforeEach
+        void startConnector() {
+            connectorServer = LoopbackWireMock.start();
+        }
+
+        @AfterEach
+        void stopConnector() {
+            connectorServer.stop();
+        }
+
+        @Test
+        void returnsStoredIssueAttributes() throws Exception {
+            // given
+            setUpDefaultRaProfileOnConnector();
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getIssueCertificateAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(STORED_ISSUE_ATTRIBUTE);
+        }
+
+        @Test
+        void returnsWrittenIssueAttributes_whenEditSendsThem() throws Exception {
+            // given
+            RaProfile raProfileOnConnector = estRouteSeeder.seedRaProfile(connectorServer, "raProfileOnLiveConnector");
+            var attributeUuid = UUID.randomUUID();
+            AuthorityV2ConnectorStubs
+                    .on(connectorServer)
+                    .stubIssueAttributes(
+                            aDataAttribute().withUuid(attributeUuid).withName(STORED_ISSUE_ATTRIBUTE).build());
+            var writtenByTheEdit = "written by the edit";
+            ScepProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileOnConnector.getUuid().toString());
+            request
+                    .setIssueCertificateAttributes(List
+                            .of(aDataAttributeValue()
+                                    .withUuid(attributeUuid)
+                                    .withName(STORED_ISSUE_ATTRIBUTE)
+                                    .withStringContent(writtenByTheEdit)
+                                    .build()));
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getIssueCertificateAttributes())
+                    .singleElement()
+                    .extracting(ScepProfileServiceITest::readSingleContent)
+                    .isEqualTo(writtenByTheEdit);
+        }
+
+        @Test
+        void deletesStoredConnectorAttributes_whenEditMovesToAnotherConnector() throws Exception {
+            // given
+            UUID previousConnector = setUpDefaultRaProfileOnConnector();
+            RaProfile raProfileOnAnotherConnector = estRouteSeeder
+                    .seedRaProfile(connectorServer, "raProfileOnAnotherConnector");
+            AuthorityV2ConnectorStubs.on(connectorServer).stubIssueAttributes();
+            ScepProfileEditRequestDto request = createEditRequest();
+            request.setRaProfileUuid(raProfileOnAnotherConnector.getUuid().toString());
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(attributeEngine.getObjectDataAttributesContent(buildIssueAttributesInfo(previousConnector)))
+                    .isEmpty();
+        }
+    }
+
+    // ── CertificateAssociationAttributes ─────────────────────────────────────
+
+    @Nested
+    class CertificateAssociationAttributes {
+
+        @Test
+        void hidesAttribute_whenCallerIsNotItsMember() throws Exception {
+            // given
+            saveAssociationWithDomainAttribute();
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS);
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes()).isEmpty();
+        }
+
+        @Test
+        void hidesAttributes_whenTwoDefinitionsShareTheAttributeUuid() throws Exception {
+            // given
+            RequestAttributeV3 twinAttribute = defineCustomAttributeSharingTheDomainUuid("domainTwin");
+            saveAssociationWithAttributes(List.of(domainAttrRequestAttribute, twinAttribute));
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS);
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes()).isEmpty();
+        }
+
+        @Test
+        void returnsBothAttributes_whenTwoDefinitionsShareTheAttributeUuid() throws Exception {
+            // given
+            RequestAttributeV3 twinAttribute = defineCustomAttributeSharingTheDomainUuid("domainTwin");
+            saveAssociationWithAttributes(List.of(domainAttrRequestAttribute, twinAttribute));
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(domainAttrRequestAttribute.getName(), twinAttribute.getName());
+        }
+
+        @Test
+        void dropsAttributeWithoutADefinition_whenCallerWithRestrictedAccessEdits() throws Exception {
+            // given
+            RequestAttributeV3 attributeWithoutDefinition = aCustomAttribute()
+                    .withUuid(UUID.randomUUID())
+                    .withName("definitionDeleted")
+                    .withStringContent("orphan")
+                    .build();
+            saveAssociationWithAttributes(List.of(attributeWithoutDefinition));
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS);
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(scepProfileRepository
+                    .findByUuid(scepProfile.getUuid())
+                    .orElseThrow()
+                    .getCertificateAssociationsUuid()).isNull();
+        }
+
+        @Test
+        void returnsOnlyThePermittedAttribute_whenAnotherIsForbiddenToTheCaller() throws Exception {
+            // given
+            RequestAttributeV3 permittedAttribute = defineCustomAttribute("permitted");
+            saveAssociationWithAttributes(List.of(domainAttrRequestAttribute, permittedAttribute));
+            forbidDomainAttribute();
+
+            // when
+            ScepProfileDetailDto dto = scepProfileService.getScepProfile(scepProfile.getSecuredUuid());
+
+            // then
+            assertThat(dto.getCertificateAssociations().getCustomAttributes())
+                    .extracting(ResponseAttribute::getName)
+                    .containsExactly(permittedAttribute.getName());
+        }
+
+        @Test
+        void keepsForbiddenAttribute_whenCallerItIsForbiddenToEdits() throws Exception {
+            // given
+            UUID associationUuid = saveAssociationWithDomainAttribute();
+            forbidDomainAttribute();
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(protocolCertificateAssociationsRepository
+                    .findById(associationUuid)
+                    .orElseThrow()
+                    .getCustomAttributes())
+                    .extracting(RequestAttribute::getName)
+                    .containsExactly(domainAttrRequestAttribute.getName());
+        }
+
+        @Test
+        void keepsHiddenAttribute_whenCallerWhoIsNotItsMemberEdits() throws Exception {
+            // given
+            UUID associationUuid = saveAssociationWithDomainAttribute();
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS);
+            ScepProfileEditRequestDto request = createEditRequest();
+
+            // when
+            scepProfileService.editScepProfile(scepProfile.getSecuredUuid(), request);
+
+            // then
+            assertThat(protocolCertificateAssociationsRepository
+                    .findById(associationUuid)
+                    .orElseThrow()
+                    .getCustomAttributes())
+                    .extracting(RequestAttribute::getName)
+                    .containsExactly(domainAttrRequestAttribute.getName());
+        }
+
+        // ── Helpers ──────────────────────────────────────────────────────────
+
+        private UUID saveAssociationWithDomainAttribute() {
+            return saveAssociationWithAttributes(List.of(domainAttrRequestAttribute));
+        }
+
+        private RequestAttributeV3 defineCustomAttributeSharingTheDomainUuid(String name) {
+            CustomAttributeV3 definition = new CustomAttributeV3();
+            definition.setUuid(domainAttrRequestAttribute.getUuid().toString());
+            definition.setName(name);
+            definition.setType(AttributeType.CUSTOM);
+            definition.setContentType(AttributeContentType.STRING);
+            // Saved directly: the engine finds a custom definition by its UUID and would rename the existing one.
+            AttributeDefinition twin = new AttributeDefinition();
+            twin.setAttributeUuid(domainAttrRequestAttribute.getUuid());
+            twin.setName(name);
+            twin.setLabel(name);
+            twin.setType(AttributeType.CUSTOM);
+            twin.setContentType(AttributeContentType.STRING);
+            twin.setDefinition(definition);
+            attributeDefinitionRepository.save(twin);
+
+            return aCustomAttribute()
+                    .withUuid(domainAttrRequestAttribute.getUuid())
+                    .withName(name)
+                    .withStringContent("twin")
+                    .build();
+        }
+
+        private RequestAttributeV3 defineCustomAttribute(String name) throws AttributeException {
+            CustomAttributeV3 definition = new CustomAttributeV3();
+            definition.setUuid(UUID.randomUUID().toString());
+            definition.setName(name);
+            definition.setType(AttributeType.CUSTOM);
+            definition.setContentType(AttributeContentType.STRING);
+            CustomAttributeProperties properties = new CustomAttributeProperties();
+            properties.setLabel(name);
+            definition.setProperties(properties);
+            attributeEngine.updateCustomAttributeDefinition(definition, List.of(Resource.CERTIFICATE));
+            return aCustomAttribute().withUuid(definition.getUuid()).withName(name).withStringContent("open").build();
+        }
+
+        private void forbidDomainAttribute() {
+            UUID definitionUuid = attributeDefinitionRepository
+                    .findByAttributeUuid(domainAttrRequestAttribute.getUuid())
+                    .orElseThrow()
+                    .getUuid();
+            forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(definitionUuid));
+        }
+
+        private UUID saveAssociationWithAttributes(List<RequestAttribute> attributes) {
+            ProtocolCertificateAssociations associations = new ProtocolCertificateAssociations();
+            associations.setCustomAttributes(attributes);
+            protocolCertificateAssociationsRepository.save(associations);
+            scepProfile.setCertificateAssociations(associations);
+            scepProfile.setCertificateAssociationsUuid(associations.getUuid());
+            scepProfileRepository.save(scepProfile);
+            return associations.getUuid();
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private UUID setUpDefaultRaProfileOnConnector() throws Exception {
+        RaProfile raProfile = estRouteSeeder.seedRaProfile("raProfileOnConnector");
+        UUID connectorUuid = raProfileRepository
+                .findWithAuthorityByUuid(raProfile.getUuid())
+                .orElseThrow()
+                .getAuthorityInstanceReference()
+                .getConnectorUuid();
+        var attributeUuid = UUID.randomUUID();
+        attributeEngine
+                .updateDataAttributeDefinitions(connectorUuid, AttributeOperation.CERTIFICATE_ISSUE,
+                        List.of(aDataAttribute().withUuid(attributeUuid).withName(STORED_ISSUE_ATTRIBUTE).build()));
+        attributeEngine
+                .updateObjectDataAttributesContent(buildIssueAttributesInfo(connectorUuid),
+                        List
+                                .of(aDataAttributeValue()
+                                        .withUuid(attributeUuid)
+                                        .withName(STORED_ISSUE_ATTRIBUTE)
+                                        .withStringContent("stored")
+                                        .build()));
+        scepProfile.setRaProfile(raProfile);
+        scepProfileRepository.save(scepProfile);
+        return connectorUuid;
+    }
+
+    private ObjectAttributeContentInfo buildIssueAttributesInfo(UUID connectorUuid) {
+        return ObjectAttributeContentInfo
+                .builder(Resource.SCEP_PROFILE, scepProfile.getUuid())
+                .connector(connectorUuid)
+                .operation(AttributeOperation.CERTIFICATE_ISSUE)
+                .build();
+    }
+
+    private ScepProfileEditRequestDto createEditRequest() {
+        ScepProfileEditRequestDto request = new ScepProfileEditRequestDto();
+        request.setCaCertificateUuid(certificate.getUuid().toString());
+        return request;
+    }
+
+    private ScepProfileRequestDto createRequestForNewProfile() {
+        ScepProfileRequestDto request = new ScepProfileRequestDto();
+        request.setName("profileWithDefaultRaProfile");
+        request.setCaCertificateUuid(certificate.getUuid().toString());
+        return request;
+    }
+
+    private static Object readSingleContent(ResponseAttribute attribute) {
+        return ((ResponseAttributeV3) attribute).getContent().getFirst().getData();
     }
 }

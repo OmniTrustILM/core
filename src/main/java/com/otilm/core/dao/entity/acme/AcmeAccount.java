@@ -18,15 +18,18 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.io.Serializable;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.proxy.HibernateProxy;
 
 @Getter
@@ -35,6 +38,7 @@ import org.hibernate.proxy.HibernateProxy;
 @RequiredArgsConstructor
 @Entity
 @Table(name = "acme_account")
+@DynamicUpdate
 public class AcmeAccount extends UniquelyIdentifiedAndAudited implements Serializable, DtoMapper<Account> {
 
     @Column(name = "account_id")
@@ -89,6 +93,15 @@ public class AcmeAccount extends UniquelyIdentifiedAndAudited implements Seriali
 
     @Column(name = "acme_profile_uuid", nullable = false)
     private UUID acmeProfileUuid;
+
+    /**
+     * The account is changed both by its ACME client and by administrators. A write from a copy read before another
+     * write committed fails instead of putting back what that write changed, such as an administrator's Disable.
+     */
+    @Version
+    @Column(name = "version_lock", nullable = false)
+    @Setter(AccessLevel.NONE)
+    private long versionLock;
 
     @Override
     public Account mapToDto() {

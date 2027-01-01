@@ -9,6 +9,7 @@ import com.otilm.api.model.client.cryptography.tokenprofile.AddTokenProfileReque
 import com.otilm.api.model.client.cryptography.tokenprofile.EditTokenProfileRequestDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.dao.entity.TokenInstanceReference;
@@ -28,10 +29,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-@Service
+@Writer
 public class TokenProfileWriter {
 
     private final TokenProfileRepository tokenProfileRepository;
@@ -66,7 +66,7 @@ public class TokenProfileWriter {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public TokenProfileFullModel create(UUID tokenInstanceUuid, AddTokenProfileRequestDto request)
+    public TokenProfileFullModel create(UUID tokenInstanceUuid, @Sensitive AddTokenProfileRequestDto request)
             throws NotFoundException, AttributeException {
         TokenInstanceReference parent = tokenInstanceReferenceRepository
                 .findByUuid(tokenInstanceUuid)
@@ -91,7 +91,7 @@ public class TokenProfileWriter {
 
     @Transactional(rollbackFor = Exception.class)
     public TokenProfileFullModel update(UUID tokenInstanceUuid, UUID tokenProfileUuid,
-            EditTokenProfileRequestDto request) throws NotFoundException, AttributeException {
+            @Sensitive EditTokenProfileRequestDto request) throws NotFoundException, AttributeException {
         TokenProfile profile = findScopedLocked(tokenInstanceUuid, tokenProfileUuid);
         if (request.getDescription() != null) {
             profile.setDescription(request.getDescription());

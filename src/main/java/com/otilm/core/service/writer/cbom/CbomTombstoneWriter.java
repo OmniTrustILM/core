@@ -1,10 +1,9 @@
 package com.otilm.core.service.writer.cbom;
 
 import com.otilm.core.dao.repository.cbom.CbomTombstoneRepository;
+import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Records that a CBOM was deleted.
@@ -20,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
  * prevent. {@code CbomServiceImpl} is the caller, and reads it back through
  * {@code CbomTombstoneRepository.existsBySerialNumberAndVersion} before storing a feed entry.
  */
-@Service
+@Writer
 public class CbomTombstoneWriter {
 
     private final CbomTombstoneRepository tombstoneRepository;
@@ -48,7 +47,6 @@ public class CbomTombstoneWriter {
      * @param cbomUuid the deleted CBOM's own uuid, which is the tombstone's primary key -- so a retried deletion
      * records nothing new instead of failing
      */
-    @Transactional
     public void record(UUID cbomUuid, String serialNumber, int version, OffsetDateTime deletedAt, String deletedBy) {
         tombstoneRepository.recordTombstone(cbomUuid, serialNumber, version, deletedAt, deletedBy);
     }

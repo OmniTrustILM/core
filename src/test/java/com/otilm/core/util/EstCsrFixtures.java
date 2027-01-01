@@ -7,6 +7,7 @@ import com.otilm.core.service.est.message.EstRequestDecoder;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.spec.ECGenParameterSpec;
@@ -37,6 +38,7 @@ public final class EstCsrFixtures {
 
     private static final String SUBJECT = "CN=device-1";
     private static final String SIGNATURE_ALGORITHM = "SHA256withECDSA";
+    private static final String RSA_SIGNATURE_ALGORITHM = "SHA256withRSA";
     private static final String CURVE = "secp256r1";
     private static final ASN1ObjectIdentifier CHANGE_SUBJECT_NAME = new ASN1ObjectIdentifier("1.3.6.1.5.5.7.7.36");
 
@@ -47,6 +49,14 @@ public final class EstCsrFixtures {
     public static byte[] signedRequestBody() throws Exception {
         KeyPair keyPair = keyPair();
         return requestBody(keyPair.getPrivate(), keyPair.getPublic(), SUBJECT);
+    }
+
+    /** A request for the subject signed with a fresh RSA key pair. */
+    public static byte[] signedRsaRequestBody(String subject) throws Exception {
+        KeyPair rsa = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        return CertificateGeneratorHelper
+                .generateCsrBase64Der(rsa.getPrivate(), rsa.getPublic(), subject, RSA_SIGNATURE_ALGORITHM)
+                .getBytes(StandardCharsets.US_ASCII);
     }
 
     /** A request that carries one key and is signed with another, so its signature does not verify. */

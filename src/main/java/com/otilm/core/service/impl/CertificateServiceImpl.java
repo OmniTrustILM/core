@@ -34,6 +34,8 @@ import com.otilm.api.model.common.attribute.v3.content.data.ResourceObjectConten
 import com.otilm.api.model.common.events.data.InternalNotificationEventData;
 import com.otilm.api.model.connector.v3.certificate.X509RequestContent;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.api.model.core.certificate.Asn1NodeDto;
+import com.otilm.api.model.core.certificate.CertificateAsn1Dto;
 import com.otilm.api.model.core.certificate.CertificateChainDownloadResponseDto;
 import com.otilm.api.model.core.certificate.CertificateChainResponseDto;
 import com.otilm.api.model.core.certificate.CertificateComplianceResultDto;
@@ -65,6 +67,7 @@ import com.otilm.api.model.core.certificate.FingerprintDto;
 import com.otilm.api.model.core.certificate.group.GroupDto;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.compliance.v2.ComplianceCheckResultDto;
+import com.otilm.api.model.core.enums.CertificateProtocol;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.location.LocationDto;
 import com.otilm.api.model.core.scheduler.PaginationRequestDto;
@@ -75,6 +78,8 @@ import com.otilm.api.model.core.settings.CertificateValidationSettingsDto;
 import com.otilm.api.model.core.settings.PlatformSettingsDto;
 import com.otilm.api.model.core.settings.SettingsSection;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
+import com.otilm.api.model.core.v2.ClientCertificateRequestDto;
+import com.otilm.core.aop.OutsideTransaction;
 import com.otilm.core.attribute.engine.AttributeColumnProjector;
 import com.otilm.core.attribute.engine.AttributeContentPurpose;
 import com.otilm.core.attribute.engine.AttributeEngine;
@@ -85,6 +90,7 @@ import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
 import com.otilm.core.certificate.request.IssuanceDefinitionResolver;
 import com.otilm.core.certificate.type.AuthorityCertificateTypes;
 import com.otilm.core.certificate.type.CertificateTypeHandler;
+import com.otilm.core.certificate.type.CertificateTypeHandlerException;
 import com.otilm.core.certificate.type.CertificateTypeHandlerRegistry;
 import com.otilm.core.certificate.type.IssuedCertificateRefusedException;
 import com.otilm.core.certificate.type.ParsedCertificate;
@@ -254,6 +260,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.AuditorAware;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -948,14 +955,6 @@ public class CertificateServiceImpl
     }
 
     @Override
-    public Certificate getCertificateEntityByIssuerDnNormalizedAndSerialNumber(String issuerDn, String serialNumber)
-            throws NotFoundException {
-        return x509CertificateRepository
-                .findByIssuerDnNormalizedAndSerialNumber(issuerDn, serialNumber)
-                .orElseThrow(() -> new NotFoundException(Certificate.class, issuerDn + " " + serialNumber));
-    }
-
-    @Override
     public Optional<Certificate> findCertificateEntityByUserUuid(UUID userUuid) {
         return certificateRepository.findByUserUuid(userUuid);
     }
@@ -1519,6 +1518,18 @@ public class CertificateServiceImpl
     @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<CertificateDetail> getIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        return readIssuerChain(uuid, false);
+    }
+
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public List<CertificateDetail> getCompleteIssuerChainFromInventory(SecuredUUID uuid) throws NotFoundException {
+        return readIssuerChain(uuid, true);
+    }
+
+    private List<CertificateDetail> readIssuerChain(SecuredUUID uuid, boolean requireComplete)
+            throws NotFoundException {
         // The permission is checked before the transaction starts, so the check holds no database connection.
         Certificate certificate = certificateRepository
                 .findByUuid(uuid)
@@ -1532,7 +1543,10 @@ public class CertificateServiceImpl
         return readOnly
                 .execute(status -> certificateRepository
                         .findByUuid(certificate.getUuid())
-                        .map(stored -> toChainDetails(issuerPathFinder.find(stored)))
+                        .map(stored -> requireComplete
+                                ? issuerPathFinder.findCompleteIssuerPath(stored)
+                                : issuerPathFinder.find(stored))
+                        .map(this::toChainDetails)
                         .orElse(List.of()));
     }
 
@@ -1616,6 +1630,36 @@ public class CertificateServiceImpl
         return certificateDownloadResponseDto;
     }
 
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.DETAIL)
+    public CertificateAsn1Dto getCertificateAsn1(SecuredUUID uuid) throws NotFoundException {
+        Certificate certificate = getCertificateEntityWithAssociations(uuid);
+        CertificateTypeHandler handler = typeHandlerRegistry.require(certificate.getCertificateType().getCode());
+        CertificateContent content = certificate.getCertificateContent();
+        CertificateRequestEntity request = certificate.getCertificateRequest();
+        CertificateAsn1Dto asn1 = new CertificateAsn1Dto();
+        if (content != null) {
+            asn1
+                    .setCertificate(asn1StructureOf(handler,
+                            () -> CertificateUtil.decodeCertificateContent(content.getContent())));
+        }
+        if (request != null) {
+            asn1.setCertificateRequest(asn1StructureOf(handler, request::getContentDecoded));
+        }
+        return asn1;
+    }
+
+    private static Asn1NodeDto asn1StructureOf(CertificateTypeHandler handler, Supplier<byte[]> storedContent) {
+        byte[] der;
+        try {
+            der = storedContent.get();
+        } catch (IllegalArgumentException e) {
+            // the stored text is not Base64
+            throw CertificateTypeHandlerException.unreadableAsn1();
+        }
+        return handler.asn1Structure(der);
+    }
+
     private String getDownloadedContent(CertificateType certificateType, List<CertificateDetail> certificates,
             CertificateFormat certificateFormat, CertificateFormatEncoding encoding, boolean downloadingChain)
             throws NotFoundException {
@@ -1645,6 +1689,21 @@ public class CertificateServiceImpl
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void validate(Certificate certificate) {
+        validateWhenItsTypeIsValidated(certificate);
+    }
+
+    @Override
+    @OutsideTransaction
+    public void validateIfEnabled(UUID certificateUuid) throws NotFoundException {
+        Certificate certificate = certificateRepository
+                .findWithAssociationsByUuid(certificateUuid)
+                .orElseThrow(() -> new NotFoundException(Certificate.class, certificateUuid));
+        if (CertificateUtil.isValidationEnabled(certificate, null)) {
+            validateWhenItsTypeIsValidated(certificate);
+        }
+    }
+
+    private void validateWhenItsTypeIsValidated(Certificate certificate) {
         if (!isValidated(certificate.getCertificateType())) {
             log.debug("Skipping validation of certificate {}: its type has no validation", certificate.getUuid());
             return;
@@ -1919,6 +1978,7 @@ public class CertificateServiceImpl
         // CSR-attach path; the request entity is managed here, so its alt-key fields flush at commit.
         setCertificateRequestAltKey(altKeyUuid, certificateRequestEntity,
                 handler.alternativePublicKey(request).orElse(null));
+        lockRequestKeys(certificateRequestEntity);
         certificateRepository.save(certificate);
         // The issue attributes commit with the request they were sent for; replacing them drops those of a completion
         // whose approval was refused.
@@ -2747,14 +2807,42 @@ public class CertificateServiceImpl
             UUID predecessorCertificateUuid, CertificateProtocolInfo protocolInfo, CertificateType certificateType)
             throws NoSuchAlgorithmException, ConnectorException, AttributeException, CertificateRequestException,
             NotFoundException {
+        ClientCertificateRequestDto request = new ClientCertificateRequestDto();
+        request.setFormat(certificateRequestFormat);
+        request.setSignatureAttributes(signatureAttributes);
+        request.setAltSignatureAttributes(altSignatureAttributes);
+        request.setCsrAttributes(csrAttributes);
+        request.setIssueAttributes(issueAttributes);
+        request.setKeyUuid(keyUuid);
+        request.setAltKeyUuid(altKeyUuid);
+        request.setRaProfileUuid(raProfileUuid);
+        request.setSourceCertificateUuid(predecessorCertificateUuid);
+        return storeCertificateRequest(certificateRequest, request, protocolInfo, certificateType, null);
+    }
+
+    @Override
+    @ExternalAuthorization(resource = Resource.CERTIFICATE, action = ResourceAction.CREATE)
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public CertificateDetail submitSuccessorRequest(String certificateRequest, ClientCertificateRequestDto request,
+            SuccessorSource source, CertificateProtocolInfo protocolInfo, CertificateType certificateType)
+            throws NoSuchAlgorithmException, ConnectorException, AttributeException, CertificateRequestException,
+            NotFoundException {
+        return storeCertificateRequest(certificateRequest, request, protocolInfo, certificateType, source);
+    }
+
+    private CertificateDetail storeCertificateRequest(String certificateRequest,
+            ClientCertificateRequestDto requestData, CertificateProtocolInfo protocolInfo,
+            CertificateType certificateType, SuccessorSource successorSource) throws NoSuchAlgorithmException,
+            ConnectorException, AttributeException, CertificateRequestException, NotFoundException {
         // Issue-attribute merge/validation is performed by the caller before the request transaction opens,
         // so no connector round-trip runs while this transaction (and its DB connection) is held.
+        UUID raProfileUuid = requestData.getRaProfileUuid();
         RaProfile raProfile = raProfileService.getRaProfileEntity(SecuredUUID.fromUUID(raProfileUuid));
         CertificateTypeHandler handler = requestHandlerOf(certificateType);
 
         // create certificate request from CSR and parse the data; content that is not Base64 is refused by the decoder
         Base64.getDecoder().decode(certificateRequest);
-        ParsedRequest request = handler.readRequest(certificateRequest, certificateRequestFormat);
+        ParsedRequest request = handler.readRequest(certificateRequest, requestData.getFormat());
 
         // prepare certificate request data for certificate
         Certificate certificate = handler.stampRequested(handler.newCertificate(), request);
@@ -2765,6 +2853,10 @@ public class CertificateServiceImpl
         certificate.setRaProfileUuid(raProfileUuid);
 
         // Signature attributes are written under the connector of the key they belong to.
+        UUID keyUuid = requestData.getKeyUuid();
+        UUID altKeyUuid = requestData.getAltKeyUuid();
+        List<RequestAttribute> signatureAttributes = requestData.getSignatureAttributes();
+        List<RequestAttribute> altSignatureAttributes = requestData.getAltSignatureAttributes();
         CertificateRequestKeys signingKeys = isEmpty(signatureAttributes) && isEmpty(altSignatureAttributes)
                 ? new CertificateRequestKeys(null, null)
                 : requestKeys(handler, request, keyUuid, altKeyUuid);
@@ -2780,6 +2872,7 @@ public class CertificateServiceImpl
         certificateRequestEntity.setContent(Base64.getEncoder().encodeToString(request.encoded()));
         certificateRequestRepository.save(certificateRequestEntity);
 
+        List<RequestAttribute> csrAttributes = requestData.getCsrAttributes();
         List<ResponseAttribute> requestAttributes = attributeEngine
                 .createObjectDataAttributesContent(ObjectAttributeContentInfo
                         .builder(Resource.CERTIFICATE_REQUEST, certificateRequestEntity.getUuid())
@@ -2812,20 +2905,17 @@ public class CertificateServiceImpl
         certificate.setKeyUuid(keyUuid);
         certificate = certificateRepository.save(certificate);
 
-        if (predecessorCertificateUuid != null) {
-            associateCertificates(certificate.getSecuredUuid(), SecuredUUID.fromUUID(predecessorCertificateUuid));
-        }
-
-        if (protocolInfo != null) {
-            setProtocolAssociations(protocolInfo, certificate);
-        } else {
-            // set owner of certificate to logged user when there is not protocol involved
-            objectAssociationService.setOwnerFromProfile(Resource.CERTIFICATE, certificate.getUuid());
-        }
+        UUID predecessorCertificateUuid = successorSource == null
+                ? requestData.getSourceCertificateUuid()
+                : successorSource.predecessorUuid();
+        setRequestAssociations(certificate, predecessorCertificateUuid, protocolInfo, successorSource);
 
         boolean tookOverPredecessorAttributes = isEmpty(csrAttributes) && isEmpty(signatureAttributes)
                 && isEmpty(altSignatureAttributes)
                 && takeOverReplayedRequestAttributes(predecessorCertificateUuid, certificateRequestEntity);
+        if (successorSource == null) {
+            lockRequestKeys(certificateRequestEntity);
+        }
 
         CertificateDetail dto = certificate.mapToDto();
         typeHandlerRegistry.declareSupportedOperations(dto);
@@ -2842,7 +2932,7 @@ public class CertificateServiceImpl
                                 .builder(Resource.CERTIFICATE, certificate.getUuid())
                                 .connector(raProfile.getAuthorityInstanceReference().getConnectorUuid())
                                 .operation(AttributeOperation.CERTIFICATE_ISSUE)
-                                .build(), issueAttributes));
+                                .build(), requestData.getIssueAttributes()));
         certificateEventHistoryService
                 .addEventHistory(certificate.getUuid(), CertificateEvent.REQUEST, CertificateEventStatus.SUCCESS,
                         "Certificate request created", "");
@@ -2850,6 +2940,67 @@ public class CertificateServiceImpl
         log.info("Certificate request submitted and certificate created {}", certificate);
 
         return dto;
+    }
+
+    private void setRequestAssociations(Certificate certificate, UUID predecessorCertificateUuid,
+            CertificateProtocolInfo protocolInfo, SuccessorSource successorSource)
+            throws NotFoundException, AttributeException {
+        if (successorSource != null) {
+            setSuccessorAssociations(certificate, protocolInfo, successorSource);
+            return;
+        }
+        if (predecessorCertificateUuid != null) {
+            associateCertificates(certificate.getSecuredUuid(), SecuredUUID.fromUUID(predecessorCertificateUuid));
+        }
+        if (protocolInfo != null) {
+            setProtocolAssociations(protocolInfo, certificate);
+        } else {
+            objectAssociationService.setOwnerFromProfile(Resource.CERTIFICATE, certificate.getUuid());
+        }
+    }
+
+    private void setSuccessorAssociations(Certificate successor, CertificateProtocolInfo protocolInfo,
+            SuccessorSource source) throws NotFoundException {
+        // The relation's read checks may call the policy service. After them, take key locks before the predecessor
+        // lock, as inventory key removal locks the key before clearing its certificate references.
+        getCertificateEntity(successor.getSecuredUuid());
+        getCertificateEntity(SecuredUUID.fromUUID(source.predecessorUuid()));
+        lockRequestKeys(successor.getCertificateRequest());
+        UUID raProfileUuid = successor.getRaProfileUuid();
+        Certificate predecessor = lockReplacementSource(raProfileUuid, source);
+        if (!raProfileUuid.equals(predecessor.getRaProfileUuid())) {
+            throw new ValidationException("The predecessor's RA profile changed during renewal or rekey.");
+        }
+        if (predecessor.isArchived() || predecessor.getState() != CertificateState.ISSUED) {
+            throw new ValidationException(
+                    "The predecessor must be issued and cannot be archived for renewal or rekey.");
+        }
+        associateCertificateEntities(successor, predecessor);
+        objectAssociationService
+                .copyObjectAssociations(Resource.CERTIFICATE, predecessor.getUuid(), successor.getUuid());
+        attributeEngine
+                .copyObjectCustomAttributeContent(Resource.CERTIFICATE, predecessor.getUuid(), successor.getUuid());
+        if (protocolInfo != null) {
+            recordProtocolAssociation(protocolInfo, successor, source.authorityUuid());
+        }
+    }
+
+    private Certificate lockReplacementSource(UUID raProfileUuid, SuccessorSource source) throws NotFoundException {
+        // RA profile deletion can hold the predecessor before deleting the profile. The successor already references
+        // the profile, so either conflicting lock must fail fast to let the submission release its locks.
+        try {
+            if (raProfileRepository
+                    .findEnabledUnderAuthorityForShareNoWait(raProfileUuid, source.authorityUuid())
+                    .isEmpty()) {
+                throw new ValidationException(
+                        "The renewal or rekey RA profile is disabled or no longer belongs to the requested authority.");
+            }
+            return certificateRepository
+                    .findAndShareFreshByUuidNoWait(source.predecessorUuid())
+                    .orElseThrow(() -> new NotFoundException(Certificate.class, source.predecessorUuid()));
+        } catch (PessimisticLockingFailureException e) {
+            throw new ValidationException("The renewal or rekey source is being changed. Retry the request.");
+        }
     }
 
     /**
@@ -2889,18 +3040,8 @@ public class CertificateServiceImpl
 
     private void setProtocolAssociations(CertificateProtocolInfo protocolInfo, Certificate certificate)
             throws NotFoundException, AttributeException {
-        // A certificate keeps one association: completing a registration again after a refused approval, through any
-        // protocol, re-attributes it.
-        CertificateProtocolAssociation protocolAssociation = certificateProtocolAssociationRepository
-                .findByCertificateUuid(certificate.getUuid())
-                .orElseGet(CertificateProtocolAssociation::new);
+        recordProtocolAssociation(protocolInfo, certificate, null);
         UUID protocolProfileUuid = protocolInfo.getProtocolProfileUuid();
-        protocolAssociation.setCertificate(certificate);
-        protocolAssociation.setProtocol(protocolInfo.getProtocol());
-        protocolAssociation.setProtocolProfileUuid(protocolProfileUuid);
-        protocolAssociation.setAdditionalProtocolUuid(protocolInfo.getAdditionalProtocolUuid());
-        certificateProtocolAssociationRepository.save(protocolAssociation);
-        certificate.setProtocolAssociation(protocolAssociation);
         ProtocolCertificateAssociations certificateAssociation = switch (protocolInfo.getProtocol()) {
             case ACME -> protocolCertificateAssociationsRepository.findByAcmeProfileUuid(protocolProfileUuid);
             case SCEP -> protocolCertificateAssociationsRepository.findByScepProfileUuid(protocolProfileUuid);
@@ -2922,6 +3063,41 @@ public class CertificateServiceImpl
                                 certificateAssociation.getCustomAttributes());
             }
             certificateRepository.save(certificate);
+        }
+    }
+
+    private void recordProtocolAssociation(CertificateProtocolInfo protocolInfo, Certificate certificate,
+            UUID successorAuthorityUuid) {
+        // A certificate keeps one association: completing a registration again after a refused approval, through any
+        // protocol, re-attributes it.
+        CertificateProtocolAssociation protocolAssociation = certificateProtocolAssociationRepository
+                .findByCertificateUuid(certificate.getUuid())
+                .orElseGet(CertificateProtocolAssociation::new);
+        protocolAssociation.setCertificate(certificate);
+        protocolAssociation.setProtocol(protocolInfo.getProtocol());
+        protocolAssociation.setProtocolProfileUuid(protocolInfo.getProtocolProfileUuid());
+        protocolAssociation.setAdditionalProtocolUuid(protocolInfo.getAdditionalProtocolUuid());
+        if (successorAuthorityUuid != null && protocolInfo.getProtocol() == CertificateProtocol.SCEP) {
+            protocolAssociation.setScepRenewalAuthorityUuid(successorAuthorityUuid);
+            protocolAssociation.setScepRenewalAuthorityRevision(protocolInfo.getScepRenewalAuthorityRevision());
+            protocolAssociation.setScepRenewalRaProfileUuid(certificate.getRaProfileUuid());
+        }
+        certificateProtocolAssociationRepository.save(protocolAssociation);
+        certificate.setProtocolAssociation(protocolAssociation);
+    }
+
+    /**
+     * Holds the keys the request is linked to against the destruction of an unused key until the request is stored.
+     * Called after every permission check of the request, so the locks are not held while one waits for a remote policy
+     * decision.
+     */
+    private void lockRequestKeys(CertificateRequestEntity certificateRequestEntity) {
+        if (certificateRequestEntity.getKeyUuid() != null) {
+            cryptographicKeyService.lockKeyForCertificateRequest(certificateRequestEntity.getKeyUuid());
+        }
+        X509CertificateRequestEntity x509Request = X509CertificateRequestEntity.fromOrNull(certificateRequestEntity);
+        if (x509Request != null && x509Request.getAltKeyUuid() != null) {
+            cryptographicKeyService.lockKeyForCertificateRequest(x509Request.getAltKeyUuid());
         }
     }
 
@@ -3054,7 +3230,8 @@ public class CertificateServiceImpl
 
         stateMachine
                 .transition(certificate, CertificateState.ISSUED, CertificateEvent.ISSUE,
-                        "Issued using RA Profile " + certificate.getRaProfile().getName());
+                        CertificateEventHistoryInternalService.ISSUED_USING_RA_PROFILE
+                                + certificate.getRaProfile().getName());
         // A pre-registered certificate's issuance window governed only this initial issuance; clear it so the
         // authorization retained for a later renew/rekey carries no stale deadline. No-op for non-registered certs.
         registrationAuthorizationWriter.clearIssuanceWindow(uuid);

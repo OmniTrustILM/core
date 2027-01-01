@@ -200,7 +200,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 21
           distribution: 'temurin'
@@ -224,7 +224,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 21
           distribution: 'temurin'
@@ -258,14 +258,6 @@ jobs:
             exit 1
           fi
           printf 'mvnarg=-Dinterfaces.version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          printf -- '-Dinterfaces.version=%s\n' "$version" > "$RUNNER_TEMP/mvnarg.txt"
-
-      - name: Upload the compiled Interfaces version for Sonar
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: interfaces-mvnarg
-          path: ${{ runner.temp }}/mvnarg.txt
-          if-no-files-found: error
 
       - name: Package compiled output
         run: tar -czf compiled.tar.gz target/classes target/test-classes
@@ -289,7 +281,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 21
           distribution: 'temurin'
@@ -336,7 +328,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 21
           distribution: 'temurin'
@@ -373,33 +365,17 @@ jobs:
         run: >-
           mvn -B -U -ntp -Pmerge-coverage
           jar:jar@default-jar spring-boot:repackage@repackage
-          jacoco:merge@merge-results jacoco:report@report "$MVNARG"
+          jacoco:merge@merge-results jacoco:report@report
+          dependency:copy-dependencies -DincludeScope=test "$MVNARG"
 
-      # Write PR number to file
-      - name: Write PR number to file
-        run: echo "${{ github.event.pull_request.number }}" > pr-number.txt
-
-      # Upload PR number artifact
-      - name: Upload PR number artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Hand over the analysis inputs
+        uses: OmniTrustILM/.github/.github/actions/sonar-inputs@main
         with:
-          name: pr-number
-          path: pr-number.txt
-
-      # Upload compiled classes
-      - name: Upload Compiled Classes
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: compiled-classes
-          path: target/classes
-
-      # Upload Jacoco XML report(s)
-      - name: Upload Coverage Reports
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-reports
-          path: target/site/jacoco/jacoco.xml
-          if-no-files-found: error
+          paths: |
+            target/classes
+            target/test-classes
+            target/dependency/*.jar
+            target/site/jacoco/jacoco.xml
 
   generated:
     name: Generated artifacts
@@ -414,7 +390,7 @@ jobs:
       # of the script - it pins the interpreter the proof is carried out on, so a runner image
       # bump can never quietly become the reason the bytes changed.
       - name: Set up Python 3.13
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
 
@@ -458,7 +434,7 @@ jobs:
           fi
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 21
           distribution: 'temurin'

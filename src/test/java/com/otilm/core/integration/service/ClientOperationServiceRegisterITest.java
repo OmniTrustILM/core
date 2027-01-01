@@ -4,6 +4,7 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.CertificateOperationException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
+import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
@@ -32,6 +33,7 @@ import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateType;
 import com.otilm.api.model.core.certificate.GeneralNameType;
 import com.otilm.api.model.core.certificate.X509CertificateDetail;
+import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.api.model.core.logging.enums.AuthMethod;
@@ -114,8 +116,10 @@ import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateTestUtil;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.EstCsrFixtures;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
+import com.otilm.core.util.seeders.CertificateRequestPolicySeeder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -139,6 +143,8 @@ import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -205,6 +211,8 @@ class ClientOperationServiceRegisterITest extends BaseSpringBootTest {
     private ComplianceProfileRepository complianceProfileRepository;
     @Autowired
     private ComplianceProfileAssociationRepository complianceProfileAssociationRepository;
+    @Autowired
+    private CertificateRequestPolicySeeder requestPolicies;
     // Spied so most tests exercise the real copy while the compensation tests stub copyToSuccessor to fail.
     @MockitoSpyBean
     private CertificateRegistrationAuthorizationWriter registrationAuthorizationWriter;
@@ -706,23 +714,44 @@ class ClientOperationServiceRegisterITest extends BaseSpringBootTest {
     }
 
     @Test
-    void issueRequestedCertificateWithBlankCsrIsNotTreatedAsSuppliedCsr() throws Exception {
-        // A blank/whitespace request body must not be read as "a CSR was supplied": a REQUESTED cert
-        // carries its own (protocol-attached) CSR, so the issue proceeds rather than being rejected
-        // with "already has a signing request".
+    void queuesTheStoredRequest_whenTheSuppliedCsrIsBlank() throws Exception {
+        // given
+        CertificateRequestEntity stored = certificateRequestRepository
+                .save(CertificateRequestEntityBuilder.aCertificateRequest().withContent(generateCsrBase64()).build());
         X509CertificateEntity requested = aCertificate()
                 .withState(CertificateState.REQUESTED)
                 .withRaProfile(raProfile)
+                .withCertificateRequest(stored)
+                .withCertificateRequestUuid(stored.getUuid())
                 .build();
         requested = certificateRepository.save(requested);
         String certUuid = requested.getUuid().toString();
-
         ClientCertificateIssueRequestDto blank = new ClientCertificateIssueRequestDto();
         blank.setRequest("   ");
 
+        // when
         clientOperationService.issueExistingCertificate(authorityParent, securedRaProfile, certUuid, blank);
 
+        // then
         verify(actionProducer).produceMessage(Mockito.argThat(m -> m.getResourceAction() == ResourceAction.ISSUE));
+    }
+
+    @Test
+    void refusesToQueueAnIssue_whenTheRequestedCertificateHasNoStoredRequest() {
+        // given
+        X509CertificateEntity requested = certificateRepository
+                .save(aCertificate().withState(CertificateState.REQUESTED).withRaProfile(raProfile).build());
+        String certUuid = requested.getUuid().toString();
+
+        // when
+        ThrowingCallable issue = () -> clientOperationService
+                .issueExistingCertificate(authorityParent, securedRaProfile, certUuid, null);
+
+        // then
+        assertThatThrownBy(issue)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("no certificate request");
+        verify(actionProducer, never()).produceMessage(Mockito.any());
     }
 
     @Test
@@ -1723,6 +1752,131 @@ class ClientOperationServiceRegisterITest extends BaseSpringBootTest {
         Assertions
                 .assertEquals(0, authorizationRepository.count(),
                         "the operator register flow (no secret) must create no authorization");
+    }
+
+    @Test
+    void refusesToAttachARequest_whenTheRegistrationIsArchived() throws Exception {
+        // given
+        String certUuid = registerWithSecret(null);
+        certificateExternalService.archiveCertificate(SecuredUUID.fromString(certUuid));
+        var completion = new ClientCertificateIssueRequestDto();
+        completion.setRequest(generateCsrBase64());
+        completion.setAuthorizationSecret(CHALLENGE);
+
+        // when
+        ThrowingCallable complete = () -> clientOperationService
+                .issueExistingCertificate(authorityParent, securedRaProfile, certUuid, completion);
+
+        // then
+        assertThatThrownBy(complete).isInstanceOf(ValidationException.class).hasMessageContaining("archived");
+        assertThat(
+                certificateRepository.findByUuid(UUID.fromString(certUuid)).orElseThrow().getCertificateRequestUuid())
+                .isNull();
+        verify(actionProducer, never()).produceMessage(Mockito.any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, false", "true, true", "false, false", "false, true"})
+    void restoresTheRegistration_whenArchivedBeforeDispatch(boolean connectorBacked, boolean approved)
+            throws Exception {
+        // given
+        when(capabilityService
+                .supports(Mockito.any(AuthorityInstanceReference.class),
+                        Mockito.eq(FeatureFlag.CERTIFICATE_REGISTRATION)))
+                .thenReturn(connectorBacked);
+        RegisterCapability adapter = registeringAdapter();
+        when(adapter.register(Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenReturn(AdapterOperationResult.syncOk(null, null, CertificateType.X509));
+        ClientCertificateRegistrationDto request = registrationRequest();
+        request.setAuthorizationSecret(CHALLENGE);
+        String certUuid = clientOperationService
+                .registerCertificate(authorityParent, securedRaProfile, request)
+                .getUuid();
+        UUID registration = UUID.fromString(certUuid);
+        var completion = new ClientCertificateIssueRequestDto();
+        completion.setRequest(generateCsrBase64());
+        completion.setAuthorizationSecret(CHALLENGE);
+        clientOperationService.issueExistingCertificate(authorityParent, securedRaProfile, certUuid, completion);
+        UUID attached = certificateRepository.findByUuid(registration).orElseThrow().getCertificateRequestUuid();
+        if (approved) {
+            clientOperationInternalService.approvalCreatedAction(registration);
+        }
+        certificateExternalService.archiveCertificate(SecuredUUID.fromUUID(registration));
+
+        // when
+        clientOperationInternalService.issueCertificateAction(registration, attached, approved);
+
+        // then
+        verify(adapter, never()).issueRegistered(Mockito.any(), Mockito.any(), Mockito.any());
+        verify((AuthorityProviderAdapter) adapter, never()).issue(Mockito.any(), Mockito.any());
+        Certificate restored = certificateRepository.findByUuid(registration).orElseThrow();
+        assertThat(restored.isArchived()).isTrue();
+        assertThat(restored.getState()).isEqualTo(CertificateState.REGISTERED);
+        assertThat(restored.getCertificateRequestUuid()).isNull();
+        assertThat(restored.getKeyUuid()).isNull();
+        assertThat(certificateRequestRepository.findByUuid(attached)).isEmpty();
+        assertThat(registrationRepository.findByCertificateUuid(registration)).isPresent();
+        assertThat(authorizationRepository.findByCertificateUuid(registration).orElseThrow().getState())
+                .isEqualTo(RegistrationState.ACTIVE);
+
+        // when
+        certificateExternalService.unarchiveCertificate(SecuredUUID.fromUUID(registration));
+        clientOperationService.issueExistingCertificate(authorityParent, securedRaProfile, certUuid, completion);
+
+        // then
+        assertThat(certificateRepository.findByUuid(registration).orElseThrow().getCertificateRequestUuid())
+                .isNotNull()
+                .isNotEqualTo(attached);
+    }
+
+    @Test
+    void acceptsACorrectedRequestWithTheSameChallenge_whenComplianceRefusesACompletion() throws Exception {
+        // given
+        String certUuid = registerWithSecret(null);
+        UUID registration = UUID.fromString(certUuid);
+        requestPolicies.requireRsaRequests(raProfile);
+        var refused = new ClientCertificateIssueRequestDto();
+        refused.setAuthorizationSecret(CHALLENGE);
+        String ecCsr = new String(EstCsrFixtures.signedRequestBody("CN=device-1,O=Acme"), StandardCharsets.US_ASCII);
+        refused.setRequest(ecCsr);
+        long requestsBefore = certificateRequestRepository.count();
+        var corrected = new ClientCertificateIssueRequestDto();
+        corrected.setAuthorizationSecret(CHALLENGE);
+        corrected.setRequest(generateCsrBase64());
+
+        // when
+        ThrowingCallable complete = () -> clientOperationService
+                .issueExistingCertificate(authorityParent, securedRaProfile, certUuid, refused);
+
+        // then
+        assertThatThrownBy(complete)
+                .isInstanceOfSatisfying(ValidationException.class,
+                        refusal -> assertThat(refusal.getErrors())
+                                .extracting(ValidationError::getErrorDescription)
+                                .containsExactly("Certificate request is not compliant"));
+        verify(actionProducer, never()).produceMessage(Mockito.any());
+        Certificate restored = certificateRepository.findByUuid(registration).orElseThrow();
+        assertThat(restored.getState()).isEqualTo(CertificateState.REGISTERED);
+        assertThat(restored.getCertificateRequestUuid()).isNull();
+        assertThat(restored.getKeyUuid()).isNull();
+        assertThat(certificateRequestRepository.count()).isEqualTo(requestsBefore);
+        assertThat(registrationRepository.findByCertificateUuid(registration)).isPresent();
+        assertThat(authorizationRepository.findByCertificateUuid(registration).orElseThrow().getState())
+                .isEqualTo(RegistrationState.ACTIVE);
+        assertThat(eventHistoryRepository.findByCertificateOrderByCreatedDesc(restored))
+                .filteredOn(event -> event.getEvent() == CertificateEvent.ISSUE
+                        && event.getStatus() == CertificateEventStatus.FAILED)
+                .extracting(CertificateEventHistory::getMessage)
+                .containsExactly("Certificate request is not compliant");
+
+        // when
+        clientOperationService.issueExistingCertificate(authorityParent, securedRaProfile, certUuid, corrected);
+
+        // then
+        UUID accepted = certificateRepository.findByUuid(registration).orElseThrow().getCertificateRequestUuid();
+        assertThat(certificateRequestRepository.findByUuid(accepted).orElseThrow().getComplianceStatus())
+                .isEqualTo(ComplianceStatus.OK);
+        verify(actionProducer).produceMessage(Mockito.argThat(m -> m.getResourceAction() == ResourceAction.ISSUE));
     }
 
     @Test

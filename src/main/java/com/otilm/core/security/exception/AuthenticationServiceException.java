@@ -11,6 +11,8 @@ import org.springframework.security.core.AuthenticationException;
 
 public class AuthenticationServiceException extends AuthenticationException implements PlatformException {
 
+    private static final String ENTITY_NOT_UNIQUE = "ENTITY_NOT_UNIQUE";
+
     @Schema(description = "Exception Information", required = true)
     private AuthenticationServiceExceptionDto exception;
 
@@ -32,6 +34,11 @@ public class AuthenticationServiceException extends AuthenticationException impl
         dto.setMessage(message);
         dto.setStatusCode(statusCode);
         this.exception = dto;
+    }
+
+    /** Whether the Auth service refused to create an object because its name is taken. */
+    public boolean isNameTaken() {
+        return ENTITY_NOT_UNIQUE.equals(exception.getCode());
     }
 
     public AuthenticationServiceExceptionDto getException() {

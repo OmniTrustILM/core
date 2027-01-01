@@ -1,10 +1,9 @@
 package com.otilm.core.service.writer.scheduler;
 
 import com.otilm.core.dao.repository.ScheduledJobsRepository;
+import com.otilm.core.service.writer.Writer;
 import java.time.OffsetDateTime;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The one write to {@code scheduled_job} a run makes: the skip it declined, recorded in place. {@code REQUIRED} like
@@ -13,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
  * committed before the run's history row is removed. The row is removed only once this has committed; when it throws,
  * the row is closed as FAILED instead.
  */
-@Service
+@Writer
 public class ScheduledJobWriter {
 
     private final ScheduledJobsRepository repository;
@@ -27,7 +26,6 @@ public class ScheduledJobWriter {
      * longer exists is reported, not ignored. Runs of one job can be declined concurrently, so a skip whose time was
      * taken first may reach the row last; it finds the job but leaves the newer skip in place.
      */
-    @Transactional
     public void recordSkipped(UUID jobUuid, String reason) {
         if (repository.recordSkip(jobUuid, OffsetDateTime.now(), reason) == 0) {
             throw new IllegalStateException("scheduled_job row " + jobUuid + " vanished before its skip was recorded");

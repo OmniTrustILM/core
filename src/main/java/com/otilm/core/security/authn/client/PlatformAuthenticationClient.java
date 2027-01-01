@@ -19,6 +19,7 @@ import com.otilm.core.settings.SettingsCache;
 import com.otilm.core.util.AuthHelper;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,6 +30,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -52,6 +54,14 @@ public class PlatformAuthenticationClient extends PlatformBaseAuthenticationClie
         this.auditLogService = auditLogService;
         this.authenticationCache = authenticationCache;
         this.customAuthServiceBaseUrl = customAuthServiceBaseUrl;
+    }
+
+    /**
+     * Leaves logging to {@link #authenticate}, which keeps what the service says about a certificate out of the log.
+     */
+    @Override
+    protected Function<ClientResponse, Mono<ClientResponse>> getHttpExceptionHandler() {
+        return PlatformBaseAuthenticationClient::handleHttpExceptions;
     }
 
     public AuthenticationInfo authenticateSystemUser(String username) {

@@ -64,6 +64,8 @@ public class KeyImportSaga {
     public static final String CANCELLED = "The key import did not finish within %d seconds and was cancelled.";
     public static final String ALREADY_IMPORTING = "The same key is already being imported. Try again once that import has finished.";
 
+    static final String NOT_SENT = "The import was not sent to the connector.";
+
     private static final String IMPORT_FAILED = "Key import failed.";
 
     private static final String COMPLETED_MEANWHILE = "The same import completed meanwhile.";
@@ -102,9 +104,10 @@ public class KeyImportSaga {
      * already registered answers with its key, and so does a key pair whose public key the platform holds in an active
      * key of its own; a key pair whose public key an active public-key-only record holds is imported into the record
      * when the caller may update it, and refused otherwise; a key held but no longer active is refused; and a new key
-     * needs a name no other key has. An open attempt of the same import is resumed rather than a second one started.
-     * The items of a key imported into a record are registered under the record's name, which the record keeps. A
-     * failure of an import that would adopt a public-key-only record is recorded in that record's history.
+     * needs a name no other key has and custom attributes the caller may set. An open attempt of the same import is
+     * resumed rather than a second one started. The items of a key imported into a record are registered under the
+     * record's name, which the record keeps. A failure of an import that would adopt a public-key-only record is
+     * recorded in that record's history.
      *
      * @param idempotencyKey what makes a later request the same import
      * @return the registered key
@@ -169,6 +172,13 @@ public class KeyImportSaga {
         return holder;
     }
 
+    /** A key held already keeps its own custom attributes, so only a new key needs those of the request. */
+    private void requireWritableAttributesOfNewKey(Call call, Optional<PublicKeyHolder> holder) {
+        if (holder.isEmpty()) {
+            keyImportGates.requireWritableCustomAttributes(call.metadata().customAttributes());
+        }
+    }
+
     /** The key the inventory held already, which the import changed nothing of. */
     private static ImportedKey existing(CryptographicKeyFullModel key) {
         return new ImportedKey(key, ImportOutcome.EXISTING);
@@ -178,7 +188,8 @@ public class KeyImportSaga {
      * An open attempt of the same import, resumed from the connector's record of it: one the connector never accepted
      * is sent again under its own identifier, while the connector still keeps its records; one that ended without a key
      * is closed, so the import starts afresh, unless another request took it since this one resumed it, which settles
-     * it instead.
+     * it instead. An attempt not sent again because the caller may not set the custom attributes stays open: its first
+     * send may still be on its way.
      */
     private Optional<Progress> resumed(Call call, String idempotencyKey) throws ConnectorServerException {
         Optional<KeyImportAttempt> open = keyImportRepository
@@ -193,6 +204,7 @@ public class KeyImportSaga {
             if (pastRetention(attempt)) {
                 throw unconfirmed(attempt);
             }
+            requireWritableAttributesOfNewKey(call, holderOf(call.terms()));
             Optional<KeyImportAttempt> resent = keyImportWriter.resending(attempt.uuid(), secretDigests(call));
             if (resent.isEmpty()) {
                 throw unconfirmed(attempt);
@@ -221,7 +233,8 @@ public class KeyImportSaga {
      * that attempt was the same import's and has completed since, which answers with its key. When the same import
      * completed, or the key came to be held in a key of its own, or can no longer be imported as a new key or into its
      * record, after this request looked, the attempt is closed unsent: the key it would put in the token could not be
-     * registered.
+     * registered. So is the attempt of a new key with custom attributes the caller may not set; they are checked only
+     * here, once it is known that the key is new, since a key held already keeps its own.
      */
     private ImportedKey begun(Call call, String idempotencyKey)
             throws ConnectorServerException, NotFoundException, AttributeException {
@@ -247,9 +260,10 @@ public class KeyImportSaga {
         Optional<PublicKeyHolder> holder;
         try {
             holder = holderOf(call.terms());
-        } catch (ValidationException held) {
-            keyImportWriter.failUntaken(attempt, held.getMessage());
-            throw held;
+            requireWritableAttributesOfNewKey(call, holder);
+        } catch (RuntimeException e) {
+            keyImportWriter.failUntaken(attempt, e instanceof ValidationException ? e.getMessage() : NOT_SENT);
+            throw e;
         }
         if (holder.isPresent() && holder.get().holding() == Holding.KEY_PAIR) {
             keyImportWriter.failUntaken(attempt, REGISTERED_MEANWHILE);

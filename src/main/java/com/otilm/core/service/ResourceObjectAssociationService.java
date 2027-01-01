@@ -29,6 +29,10 @@ public interface ResourceObjectAssociationService {
 
     void setOwnerFromProfile(Resource resource, UUID objectUuid);
 
+    /** Copies the stored owner and groups to a new object of the same resource. */
+    void copyObjectAssociations(Resource resource, UUID sourceObjectUuid, UUID targetObjectUuid)
+            throws NotFoundException;
+
     void removeOwnerAssociations(UUID ownerUuid);
 
     void removeObjectAssociations(Resource resource, UUID objectUuid);

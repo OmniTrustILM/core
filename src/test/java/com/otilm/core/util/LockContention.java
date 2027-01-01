@@ -38,6 +38,21 @@ public class LockContention {
      * @return the call, which goes on once the lock holder has committed
      */
     public <T> Future<T> callBlockedBy(Runnable takeLock, Callable<T> call) {
+        return callBlockedBy(takeLock, call, () -> {
+        });
+    }
+
+    /**
+     * Takes the lock in a transaction, starts the call on another thread and, once the call waits for the lock, runs
+     * more statements in the lock holder's transaction before it commits.
+     *
+     * @param takeLock statements that lock what the call needs, run through {@link JdbcTemplate}
+     * @param call the call that must wait for the lock
+     * @param whileBlocked statements the lock holder runs while the call waits, such as taking a lock the call must not
+     * hold yet
+     * @return the call, which goes on once the lock holder has committed
+     */
+    public <T> Future<T> callBlockedBy(Runnable takeLock, Callable<T> call, Runnable whileBlocked) {
         ExecutorService caller = Executors.newSingleThreadExecutor();
         try {
             return new TransactionTemplate(transactionManager).execute(status -> {
@@ -48,6 +63,7 @@ public class LockContention {
                         .await()
                         .atMost(BLOCKING_TIMEOUT)
                         .until(() -> jdbcTemplate.queryForObject(SESSIONS_BLOCKED_BY, Long.class, lockHolderPid) > 0);
+                whileBlocked.run();
                 return blocked;
             });
         } finally {

@@ -12,8 +12,6 @@ import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writer bean for discovery bookkeeping and progress reporting.
@@ -25,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code TransactionHandler.runInNewTransaction(...)} after the import unit has returned. Calling them from inside a
  * doomed transaction discards the write.
  */
-@Service
+@Writer
 public class DiscoveryWriter {
 
     private final DiscoveryCertificateRepository discoveryCertificateRepository;
@@ -45,7 +43,6 @@ public class DiscoveryWriter {
      * @param processedError the shaped reason shared by every listed row, or {@code null} when they imported cleanly or
      * were ignored
      */
-    @Transactional
     public void markProcessed(Collection<UUID> discoveryCertificateUuids, String processedError) {
         discoveryCertificateRepository.markProcessed(discoveryCertificateUuids, processedError);
     }
@@ -53,7 +50,6 @@ public class DiscoveryWriter {
     /**
      * Records a reason against a row that finished earlier in the run, leaving {@code processed} untouched.
      */
-    @Transactional
     public void recordProcessedError(Collection<UUID> discoveryCertificateUuids, String processedError) {
         discoveryCertificateRepository.updateProcessedError(discoveryCertificateUuids, processedError);
     }
@@ -62,7 +58,6 @@ public class DiscoveryWriter {
      * Reports progress by discovery identifier rather than through the shared {@code Discovery} instance — see
      * {@code DiscoverySource} for why that entity must not reach a worker.
      */
-    @Transactional
     public void updateProgressMessage(UUID discoveryUuid, String message) {
         discoveryRepository.updateMessage(discoveryUuid, message);
     }
@@ -79,7 +74,6 @@ public class DiscoveryWriter {
      *
      * @return how many runs were released
      */
-    @Transactional
     public int releaseConnectorInterfaces(Collection<UUID> interfaceUuids) {
         if (interfaceUuids.isEmpty()) {
             return 0;
@@ -98,7 +92,6 @@ public class DiscoveryWriter {
      * read, so a re-read of a run it had already loaded answers with the stale, pre-refusal entity.
      * </p>
      */
-    @Transactional
     public Optional<DiscoveryDetailDto> markDispatchRefused(UUID discoveryUuid, String message) {
         return discoveryRepository.findByUuid(discoveryUuid).map(discovery -> {
             discovery.setStatus(DiscoveryStatus.FAILED);
@@ -116,7 +109,6 @@ public class DiscoveryWriter {
      *
      * @return whether it ended the run; false when the run is gone or has already ended
      */
-    @Transactional
     public boolean markFailedUnlessEnded(UUID discoveryUuid, String message) {
         return discoveryRepository
                 .findWithLockByUuid(discoveryUuid)

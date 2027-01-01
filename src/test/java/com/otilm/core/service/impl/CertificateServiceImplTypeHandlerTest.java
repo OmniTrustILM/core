@@ -208,6 +208,8 @@ class CertificateServiceImplTypeHandlerTest {
         private Certificate registeredCertificate;
         @Mock
         private CertificateRequestEntity requestEntity;
+        @Mock
+        private CryptographicKeyInternalService cryptographicKeyService;
 
         private final byte[] encodingTheHandlerRead = "the request as the handler read it"
                 .getBytes(StandardCharsets.UTF_8);
@@ -219,6 +221,7 @@ class CertificateServiceImplTypeHandlerTest {
         void stubARegisteredCertificateOfAnotherType() throws Exception {
             service.setCertificateRequestRepository(certificateRequestRepository);
             service.setAttributeEngine(attributeEngine);
+            service.setCryptographicKeyInternalService(cryptographicKeyService);
 
             UUID raProfileUuid = UUID.randomUUID();
             var raProfile = new RaProfile();

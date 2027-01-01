@@ -10,6 +10,7 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
@@ -112,10 +113,13 @@ import com.otilm.core.service.writer.CryptographicKeyWriter;
 import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
+import com.otilm.core.util.ConcurrentCalls;
 import com.otilm.core.util.KeySizeUtil;
 import com.otilm.core.util.LoopbackWireMock;
+import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
+import com.otilm.core.util.seeders.CustomAttributeSeeder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
@@ -132,10 +136,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.awaitility.Awaitility;
@@ -143,6 +150,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -155,6 +163,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -165,6 +174,7 @@ import static com.otilm.core.util.builders.KeyPairRequestDtoBuilder.aKeyPairRequ
 import static com.otilm.core.util.builders.ProviderKeyItemBuilder.aProviderKeyItem;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.argThat;
@@ -231,6 +241,8 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
     private ComplianceProfileRepository complianceProfileRepository;
     @Autowired
     private ComplianceProfileAssociationRepository complianceProfileAssociationRepository;
+    @Autowired
+    private CustomAttributeSeeder customAttributeSeeder;
     @MockitoBean
     private NotificationProducer notificationProducer;
 
@@ -1346,7 +1358,7 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
         // then
         assertThatThrownBy(destroy)
                 .isInstanceOf(ValidationException.class)
-                .hasMessageContaining(KeyState.ACTIVE.getLabel());
+                .hasMessageContaining("a certificate uses it");
         assertThat(cryptographicKeyItemRepository.findByUuid(privateKeyItem.getUuid()).orElseThrow().getState())
                 .isEqualTo(KeyState.ACTIVE);
         mockServer.verify(0, WireMock.deleteRequestedFor(WireMock.anyUrl()));
@@ -1382,6 +1394,191 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
                 .hasMessageContaining(KeyState.ACTIVE.getLabel());
         assertThat(cryptographicKeyItemRepository.findByUuid(privateKeyItem.getUuid()).orElseThrow().getState())
                 .isEqualTo(KeyState.ACTIVE);
+    }
+
+    @Test
+    void refusesToDestroyTheUnusedKey_whenARequestNamedItFirst() throws Exception {
+        // given
+        stubV1KeyItemDeletion();
+        CountDownLatch linked = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        Future<Void> request = ConcurrentCalls.callInBackground(() -> {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                linkTheKeyToANewCertificate();
+                linked.countDown();
+                awaitQuietly(commit);
+            });
+            return null;
+        });
+        assertThat(linked.await(10, TimeUnit.SECONDS)).isTrue();
+
+        // when
+        Future<Void> destroy = ConcurrentCalls.callInBackground(() -> {
+            cryptographicKeyInternalService.destroyUnusedKey(key.getUuid());
+            return null;
+        });
+
+        ThrowingCallable destroyWhileTheRequestIsOpen = () -> destroy.get(1, TimeUnit.SECONDS);
+        ThrowingCallable destroyAfterTheRequestCommitted = () -> destroy.get(10, TimeUnit.SECONDS);
+
+        // then
+        assertThatThrownBy(destroyWhileTheRequestIsOpen).isInstanceOf(TimeoutException.class);
+        commit.countDown();
+        request.get(10, TimeUnit.SECONDS);
+        assertThatThrownBy(destroyAfterTheRequestCommitted).hasCauseInstanceOf(ValidationException.class);
+        assertTheKeyIsKept();
+    }
+
+    @Test
+    void refusesARequestThatNamesTheKey_whenTheUnusedKeyIsBeingDestroyed() throws Exception {
+        // given
+        WireMockResponseGate gate = new WireMockResponseGate();
+        mockServer.stop();
+        mockServer = new WireMockServer(LoopbackWireMock.options().extensions(gate));
+        mockServer.start();
+        connector.setUrl(LoopbackWireMock.url(mockServer));
+        connectorRepository.saveAndFlush(connector);
+        stubV1KeyItemDeletion();
+        CountDownLatch release = gate.hold();
+        Future<Void> destroy = ConcurrentCalls.callInBackground(() -> {
+            cryptographicKeyInternalService.destroyUnusedKey(key.getUuid());
+            return null;
+        });
+        try {
+            gate.awaitHeld();
+
+            // when
+            ThrowingCallable request = () -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> {
+                        jdbcTemplate.execute("SET LOCAL lock_timeout = '1s'");
+                        linkTheKeyToANewCertificate();
+                    });
+
+            // then
+            assertThatThrownBy(request)
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("deactivated or destroyed");
+        } finally {
+            release.countDown();
+        }
+        destroy.get(10, TimeUnit.SECONDS);
+        assertThat(certificateRepository.existsUsingKey(key.getUuid())).isFalse();
+        assertThat(cryptographicKeyItemRepository.findByUuid(privateKeyItem.getUuid()).orElseThrow().getState())
+                .isEqualTo(KeyState.DESTROYED);
+    }
+
+    @RepeatedTest(20)
+    void keepsEitherTheCertificateOrTheDestruction_whenARequestRacesTheUnusedKeyDestruction() throws Exception {
+        // given
+        stubV1KeyItemDeletion();
+        AtomicInteger roles = new AtomicInteger();
+
+        // when
+        List<String> outcomes = ConcurrentCalls.callTogether(2, () -> {
+            if (roles.getAndIncrement() == 0) {
+                try {
+                    new TransactionTemplate(transactionManager)
+                            .executeWithoutResult(status -> linkTheKeyToANewCertificate());
+                    return "linked";
+                } catch (ValidationException e) {
+                    return "link refused";
+                }
+            }
+            try {
+                cryptographicKeyInternalService.destroyUnusedKey(key.getUuid());
+                return "destroyed";
+            } catch (ValidationException e) {
+                return "destruction refused";
+            }
+        });
+
+        // then
+        if (outcomes.contains("linked")) {
+            assertThat(outcomes).containsExactlyInAnyOrder("linked", "destruction refused");
+            assertThat(certificateRepository.existsUsingKey(key.getUuid())).isTrue();
+            assertTheKeyIsKept();
+        } else {
+            assertThat(outcomes).containsExactlyInAnyOrder("link refused", "destroyed");
+            assertThat(certificateRepository.existsUsingKey(key.getUuid())).isFalse();
+            assertThat(cryptographicKeyItemRepository.findByUuid(privateKeyItem.getUuid()).orElseThrow().getState())
+                    .isEqualTo(KeyState.DESTROYED);
+            assertThat(cryptographicKeyItemRepository.findByUuid(publicKeyItem.getUuid()).orElseThrow().getState())
+                    .isEqualTo(KeyState.DESTROYED);
+            mockServer.verify(2, WireMock.deleteRequestedFor(WireMock.anyUrl()));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = KeyState.class, names = {"DEACTIVATED", "DESTROYED", "DESTROYED_COMPROMISED"})
+    void refusesARequestThatNamesTheKey_whenAKeyItemIsDeactivatedOrDestroyed(KeyState retired) {
+        // given
+        privateKeyItem.setState(retired);
+        cryptographicKeyItemRepository.saveAndFlush(privateKeyItem);
+
+        // when
+        ThrowingCallable request = () -> new TransactionTemplate(transactionManager)
+                .executeWithoutResult(status -> linkTheKeyToANewCertificate());
+
+        // then
+        assertThatThrownBy(request).isInstanceOf(ValidationException.class);
+        assertThat(certificateRepository.existsUsingKey(key.getUuid())).isFalse();
+    }
+
+    @Test
+    void storesARequestThatNamesTheKey_whenAKeyItemIsCompromised() {
+        // given
+        privateKeyItem.setState(KeyState.COMPROMISED);
+        cryptographicKeyItemRepository.saveAndFlush(privateKeyItem);
+
+        // when
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> linkTheKeyToANewCertificate());
+
+        // then
+        assertThat(certificateRepository.existsUsingKey(key.getUuid())).isTrue();
+    }
+
+    @Test
+    void storesARequestThatNamesTheKey_whenItsItemsAreDisabled() {
+        // given
+        cryptographicKeyWriter.setKeyItemEnabled(privateKeyItem.getUuid(), false);
+        cryptographicKeyWriter.setKeyItemEnabled(publicKeyItem.getUuid(), false);
+
+        // when
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> linkTheKeyToANewCertificate());
+
+        // then
+        assertThat(certificateRepository.existsUsingKey(key.getUuid())).isTrue();
+    }
+
+    @Test
+    void leavesTheItemsDeactivated_whenTheConnectorFailsToDestroyTheUnusedKey() {
+        // given
+        mockServer
+                .stubFor(WireMock
+                        .delete(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/[^/]+"))
+                        .willReturn(WireMock.serverError()));
+
+        // when
+        ThrowingCallable destroy = () -> cryptographicKeyInternalService.destroyUnusedKey(key.getUuid());
+
+        // then
+        assertThatThrownBy(destroy).isInstanceOf(ValidationException.class);
+        List<UUID> itemUuids = List.of(privateKeyItem.getUuid(), publicKeyItem.getUuid());
+        assertThat(cryptographicKeyItemRepository.findAllById(itemUuids))
+                .hasSize(2)
+                .extracting(CryptographicKeyItem::getState, CryptographicKeyItem::isEnabled)
+                .containsOnly(tuple(KeyState.DEACTIVATED, false));
+    }
+
+    @Test
+    void refusesToLockTheKeyForARequest_whenNoTransactionIsOpen() {
+        // given — no transaction is open
+
+        // when
+        ThrowingCallable lock = () -> cryptographicKeyInternalService.lockKeyForCertificateRequest(key.getUuid());
+
+        // then
+        assertThatThrownBy(lock).isInstanceOf(IllegalTransactionStateException.class);
     }
 
     /** The ways besides its own key that a certificate that may still be issued uses a key. */
@@ -3257,5 +3454,94 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
     private void assertNoKeyWasCreated(String keyName) {
         assertThat(cryptographicKeyRepository.existsByName(keyName)).isFalse();
         mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
+    }
+
+    @Test
+    void refusesBeforeTheConnectorCreatesTheKey_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnCreate";
+        stubSecretKeyCreation();
+        KeyRequestDto request = aKeyPairRequest()
+                .withName("refusedKey")
+                .withCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)))
+                .build();
+        UUID tokenUuid = tokenInstanceReference.getUuid();
+        SecuredParentUUID tokenProfileUuid = tokenProfile.getSecuredParentUuid();
+
+        // when
+        ThrowingCallable createKey = () -> cryptographicKeyService
+                .createKey(tokenUuid, tokenProfileUuid, KeyRequestType.SECRET, request);
+
+        // then
+        assertThatThrownBy(createKey)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        assertThat(cryptographicKeyRepository.existsByName(request.getName())).isFalse();
+        mockServer
+                .verify(0,
+                        WireMock
+                                .postRequestedFor(
+                                        WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/secret")));
+    }
+
+    // ── Helpers of the unused-key destruction tests ───────────────────────────
+
+    /** Names the key in a new certificate request, as issuance does, within the caller's transaction. */
+    private void linkTheKeyToANewCertificate() {
+        cryptographicKeyInternalService.lockKeyForCertificateRequest(key.getUuid());
+        certificateRepository.saveAndFlush(aCertificate().withKey(key).withState(CertificateState.REQUESTED).build());
+    }
+
+    private void assertTheKeyIsKept() {
+        CryptographicKeyItem privateItem = cryptographicKeyItemRepository
+                .findByUuid(privateKeyItem.getUuid())
+                .orElseThrow();
+        CryptographicKeyItem publicItem = cryptographicKeyItemRepository
+                .findByUuid(publicKeyItem.getUuid())
+                .orElseThrow();
+        assertThat(privateItem.getState()).isEqualTo(KeyState.ACTIVE);
+        assertThat(privateItem.isEnabled()).isTrue();
+        assertThat(publicItem.getState()).isEqualTo(KeyState.ACTIVE);
+        assertThat(publicItem.isEnabled()).isTrue();
+        mockServer.verify(0, WireMock.deleteRequestedFor(WireMock.anyUrl()));
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("The test did not release the request");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // ── Helpers of the forbidden-attribute tests ──────────────────────────────
+
+    private void stubSecretKeyCreation() {
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/secret/attributes"))
+                        .willReturn(WireMock.okJson("[]")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock
+                                .urlPathMatching(
+                                        "/v1/cryptographyProvider/tokens/[^/]+/keys/secret/attributes/validate"))
+                        .willReturn(WireMock.ok()));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/secret"))
+                        .willReturn(WireMock.okJson("""
+                                {"name": "secretKeyItem", "uuid": "149db149-8c51-11ed-a1eb-0242ac120003",
+                                 "keyData": {"type": "Secret", "algorithm": "RSA", "format": "Raw", "value": "secret"}}
+                                """)));
+    }
+
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
+        RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.CRYPTOGRAPHIC_KEY, name);
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
+        return attribute;
     }
 }

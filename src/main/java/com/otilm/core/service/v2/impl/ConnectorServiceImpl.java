@@ -345,7 +345,8 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
     @OutsideTransaction
     public ConnectorDetailDto createConnector(ConnectorRequestDto request)
             throws ConnectorException, NotFoundException, AlreadyExistException, AttributeException {
-        return createNewConnector(request, ConnectorStatus.CONNECTED);
+        return createNewConnector(request, ConnectorStatus.CONNECTED,
+                attributeEngine.loadCustomAttributesSecurityResourceFilter());
     }
 
     // Internal and anonymous user only - Should not use as replacement for createConnector method, as it will create
@@ -354,7 +355,11 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
     @OutsideTransaction
     public ConnectorDetailDto createNewWaitingConnector(ConnectorRequestDto request)
             throws ConnectorException, AlreadyExistException, AttributeException, NotFoundException {
-        return createNewConnector(request, ConnectorStatus.WAITING_FOR_APPROVAL);
+        // The anonymous user has no attribute permissions, so the request may set exactly the attributes it names. A
+        // required attribute it does not name is no reason to refuse it: a connector cannot know about it.
+        SecurityResourceFilter customAttributesFilter = attributeEngine
+                .createFilterOfSentCustomAttributes(Resource.CONNECTOR, request.getCustomAttributes());
+        return createNewConnector(request, ConnectorStatus.WAITING_FOR_APPROVAL, customAttributesFilter);
     }
 
     @Override
@@ -677,7 +682,8 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
         }
     }
 
-    private ConnectorDetailDto createNewConnector(ConnectorRequestDto request, ConnectorStatus connectorStatus)
+    private ConnectorDetailDto createNewConnector(ConnectorRequestDto request, ConnectorStatus connectorStatus,
+            SecurityResourceFilter customAttributesFilter)
             throws ConnectorException, AlreadyExistException, AttributeException, NotFoundException {
         if (StringUtils.isBlank(request.getName())) {
             throw new ValidationException(ValidationError.create("Connector name must not be empty"));
@@ -700,7 +706,9 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
         List<BaseAttribute> authAttributes = connectorAuthService
                 .mergeAndValidateAuthAttributes(request.getAuthType(),
                         AttributeEngine.getResponseAttributesFromRequestAttributes(request.getAuthAttributes()));
-        attributeEngine.validateCustomAttributesContent(Resource.CONNECTOR, request.getCustomAttributes());
+        attributeEngine
+                .validateCustomAttributesContent(Resource.CONNECTOR, request.getCustomAttributes(),
+                        customAttributesFilter);
 
         Connector connector = new Connector();
         connector.setName(request.getName());
@@ -730,7 +738,6 @@ public class ConnectorServiceImpl implements ConnectorExternalService, Connector
         }
         connectorAdapter.validateConnection(connectInfo);
 
-        SecurityResourceFilter customAttributesFilter = attributeEngine.loadCustomAttributesSecurityResourceFilter();
         ConnectorDetailDto dto = connectorWriter
                 .create(connector, connectorAdapter, connectInfo, request.getCustomAttributes(),
                         customAttributesFilter);

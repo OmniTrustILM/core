@@ -89,19 +89,7 @@ public class AuthServiceImpl implements AuthExternalService {
             throws NotFoundException, CertificateException {
         UserProfileDto userProfileDto = AuthHelper.getUserProfile();
         UserDetailDto detail = userManagementApiClient.getUserDetail(userProfileDto.getUser().getUuid());
-        String certificateUuid = "";
-        String certificateFingerprint = "";
-        if (detail.getCertificate() != null) {
-            if (detail.getCertificate().getUuid() != null) {
-                certificateUuid = detail.getCertificate().getUuid();
-            }
-            if (detail.getCertificate().getFingerprint() != null) {
-                certificateFingerprint = detail.getCertificate().getFingerprint();
-            }
-        }
-        return userManagementService
-                .updateUserInternal(userProfileDto.getUser().getUuid(), request, certificateUuid,
-                        certificateFingerprint);
+        return userManagementService.updateUserInternal(detail, request);
     }
 
     /** See {@link UserProfilePermissionsDto#getAllowedActions()} for the contract this computes. */

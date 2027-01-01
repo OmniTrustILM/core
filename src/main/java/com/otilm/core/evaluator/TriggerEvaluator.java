@@ -251,6 +251,12 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
         } catch (IllegalArgumentException e) {
             throw new RuleException("Field identifier '" + fieldIdentifier + "' is not supported.");
         }
+        if (filterField.getExpectedValue() != null) {
+            // Such a field asks whether the object holds one stored constant. Only the evaluator of its resource knows
+            // where to look; compared here, every value read would differ from the condition's true or false.
+            throw new RuleException("Condition on field '%s' cannot be evaluated on resource %s."
+                    .formatted(filterField.getLabel(), resource.getLabel()));
+        }
 
         List<Attribute> nestedJoinAttributes = null;
         List<Attribute> nonNestedJoinAttributes = null;
@@ -335,6 +341,24 @@ public class TriggerEvaluator<T extends UniquelyIdentifiedObject> implements ITr
                     "Condition on field '%s' is not set properly: value '%s' cannot be used with operator '%s'"
                             .formatted(filterField.getLabel(), conditionValue, operator.getLabel()));
         }
+    }
+
+    /**
+     * Answers EQUALS and NOT_EQUALS on a field that is either true or false of the object, given the single boolean the
+     * listing filter accepts for the field, as a boolean or as text.
+     */
+    protected static boolean evaluateBooleanField(String fieldLabel, boolean fieldValue,
+            FilterConditionOperator operator, Object conditionValue) throws RuleException {
+        if (operator != FilterConditionOperator.EQUALS && operator != FilterConditionOperator.NOT_EQUALS) {
+            throw new RuleException(fieldLabel + " supports only the EQUALS and NOT_EQUALS operators.");
+        }
+        String text = conditionValue == null ? null : conditionValue.toString();
+        if (conditionValue instanceof Collection<?>
+                || !("true".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text))) {
+            throw new RuleException(fieldLabel + " accepts a single boolean value, true or false.");
+        }
+        boolean matches = fieldValue == Boolean.parseBoolean(text);
+        return operator == FilterConditionOperator.EQUALS ? matches : !matches;
     }
 
     // An absent value or an empty collection is decided without the comparator, so its operand check runs first.

@@ -9,6 +9,7 @@ import com.otilm.api.model.client.discovery.DiscoveryDto;
 import com.otilm.api.model.common.attribute.common.BaseAttribute;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.discovery.DiscoveryStatus;
+import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.api.model.core.other.ResourceEvent;
 import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.attribute.engine.records.ObjectAttributeContentInfo;
@@ -22,6 +23,7 @@ import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.CommentInternalService;
 import com.otilm.core.service.TriggerExternalService;
 import com.otilm.core.service.TriggerInternalService;
+import com.otilm.core.service.writer.Writer;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.util.List;
@@ -30,7 +32,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -44,7 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>
  * The detail is mapped here because the caller runs {@code NOT_SUPPORTED} and cannot load the lazy associations.
  */
-@Service
+@Writer
 public class DiscoveryRunWriter {
 
     private static final Logger logger = LoggerFactory.getLogger(DiscoveryRunWriter.class);
@@ -92,7 +93,7 @@ public class DiscoveryRunWriter {
     // back on by default -- an attribute that failed to persist would then commit the orphan run row this bean exists
     // to prevent.
     @Transactional(rollbackFor = Exception.class)
-    public DiscoveryDetailDto createRun(Discovery discovery, DiscoveryDto request, UUID connectorUuid,
+    public DiscoveryDetailDto createRun(Discovery discovery, @Sensitive DiscoveryDto request, UUID connectorUuid,
             Map<Resource, List<BaseAttribute>> resourceDefinitions) throws AttributeException, NotFoundException {
         Discovery saved = discoveryRepository.save(discovery);
 
@@ -149,7 +150,6 @@ public class DiscoveryRunWriter {
      * The run is listed from the moment it is created, so someone may have ended it while the initiate was in flight.
      * That ending stands, announced as it was, and the run is left as they left it.
      */
-    @Transactional
     public void discardUnstartedRun(UUID discoveryUuid) {
         Discovery run = discoveryRepository.findWithLockByUuid(discoveryUuid).orElse(null);
         if (run == null) {

@@ -18,20 +18,19 @@ import com.otilm.core.dao.repository.cbom.CryptoAssetRepository;
 import com.otilm.core.events.handlers.CryptoAssetPqcNotReadyEventHandler;
 import com.otilm.core.model.cbom.CryptoAssetIdentityGuard;
 import com.otilm.core.model.cbom.PqcStaleVerdictRow;
+import com.otilm.core.service.writer.Writer;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Short transactional writes against {@code crypto_asset}. The repository carries no {@code @Transactional}; every
  * {@code @Modifying} write goes through this bean, and every method is {@code REQUIRED} so it joins the ingest
  * transaction it belongs to or opens its own.
  */
-@Service
+@Writer
 public class CryptoAssetWriter {
 
     private static final Pattern IDENTITY_KEY = Pattern.compile("[0-9a-f]{64}");
@@ -90,7 +89,6 @@ public class CryptoAssetWriter {
      * @throws ValidationException if an identity column exceeds its length bound, or if a guard is being stamped on a
      * key an alias already refers to
      */
-    @Transactional
     public UUID upsertIdentity(String identityKey, CryptoAssetIdentityFields fields, CryptoAssetIdentityGuard guard) {
         CryptoAssetIdentityFields stored = fields.normalized();
         requireIdentityKeyShape(identityKey);
@@ -114,7 +112,6 @@ public class CryptoAssetWriter {
      * Re-derives the asset's merged payload, provenance pointer and source count from the sources it currently has.
      * Call it in the same transaction as any change to those sources, so the two can never be observed apart.
      */
-    @Transactional
     public void recomputeMerge(UUID assetUuid) {
         assetRepository.recomputeMergeFromSources(assetUuid);
     }
@@ -125,7 +122,6 @@ public class CryptoAssetWriter {
      *
      * @param reason operator-facing text, which the caller must have shaped itself
      */
-    @Transactional
     public void applyPqcVerdict(UUID assetUuid, PqcVerdict verdict, String ruleId, String reason,
             Map<String, Object> evaluatedFields) {
         if (assetRepository.findForUpdateByUuid(assetUuid).isPresent()) {
@@ -140,7 +136,6 @@ public class CryptoAssetWriter {
      *
      * @param referenceBasis {@code PqcReferences#basis()} as read, or null
      */
-    @Transactional
     public void applyPqcVerdict(UUID assetUuid, PqcDecision decision, String referenceBasis) {
         if (assetRepository.findForUpdateByUuid(assetUuid).isPresent()) {
             PqcStaleVerdictRow row = assetRepository.verdictRowsByUuids(List.of(assetUuid)).getFirst();
@@ -150,7 +145,6 @@ public class CryptoAssetWriter {
     }
 
     /** Joins the ingest batch, whose identity upsert already holds this asset's row lock. */
-    @Transactional
     public void applyPqcVerdict(PqcStaleVerdictRow row, PqcDecision decision, String referenceBasis) {
         apply(row, decision.verdict(), decision.ruleId(), decision.reason(), decision.evaluatedFields(),
                 decision.referencedAssetUuid(), referenceBasis);
@@ -271,7 +265,6 @@ public class CryptoAssetWriter {
      *
      * @return 1 if a row was deleted, 0 if it was already gone
      */
-    @Transactional
     public int delete(UUID assetUuid) {
         int deleted = assetRepository.deleteAsset(assetUuid);
         if (deleted == 1) {

@@ -10,6 +10,7 @@ import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.api.model.core.v2.ClientCertificateDataResponseDto;
 import com.otilm.api.model.core.v2.ClientCertificateIssueRequestDto;
 import com.otilm.core.aop.AuditOperationDataOverride;
+import com.otilm.core.certificate.request.NonCompliantCertificateRequestException;
 import com.otilm.core.certificate.request.RequestAttributePolicyViolationException;
 import com.otilm.core.certificate.type.UnsupportedCertificateTypeException;
 import com.otilm.core.dao.entity.RaProfile;
@@ -367,9 +368,10 @@ public class EstEnrollment {
     }
 
     /**
-     * Completes the registration through the platform, which verifies the password and counts a wrong one against it. A
-     * refusal of the registration or of its password is answered as a request that matches no registration; a
-     * {@link CertificateException} as the service being unavailable. Both are logged by class only.
+     * Completes the registration through the platform, which verifies the password and counts a wrong one against it.
+     * An invalid registration or password gives the generic registration refusal. A compliance refusal after
+     * authentication uses the same request rejection as plain enrolment. A {@link CertificateException} means the
+     * service is unavailable.
      */
     private void complete(EstRoute route, UUID registrationUuid, Pkcs10CertificateRequest csr,
             @Sensitive String password) {
@@ -382,6 +384,8 @@ public class EstEnrollment {
                             raProfile.getSecuredUuid(), registrationUuid.toString(), request);
         } catch (RequestAttributePolicyViolationException e) {
             throw new EstException(EstError.POLICY_VIOLATION, route.realm()).withDetail(e.getMessage());
+        } catch (NonCompliantCertificateRequestException e) {
+            throw new EstException(EstError.REQUEST_REJECTED, route.realm());
         } catch (ValidationException | NotFoundException e) {
             throw registrationRejected(route, registrationUuid, "could not be completed: " + e.getClass().getName());
         } catch (CertificateException e) {

@@ -1,0 +1,10 @@
+suite: values schema
+templates:
+  - templates/core-service.yaml
+tests:
+  - it: a mistyped top-level key is refused
+    set:
+      imagee: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: additional properties 'imagee' not allowed

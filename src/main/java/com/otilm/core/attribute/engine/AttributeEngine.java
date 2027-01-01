@@ -105,6 +105,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -1936,15 +1937,17 @@ public class AttributeEngine {
             attributeNames.add(requestAttribute.getName());
         }
 
-        Map<UUID, AttributeDefinition> definitionsMapping = attributeDefinitionRepository
+        Map<DefinitionReference, AttributeDefinition> definitionsMapping = attributeDefinitionRepository
                 .findByTypeAndConnectorUuidAndAttributeUuidInAndNameIn(attributeType, connectorUuid, attributeUuids,
                         attributeNames)
                 .stream()
-                .collect(Collectors.toMap(AttributeDefinition::getAttributeUuid, d -> d));
+                .collect(Collectors
+                        .toMap(definition -> new DefinitionReference(definition.getAttributeUuid(),
+                                definition.getName()), definition -> definition));
 
         List<ResponseAttribute> responseAttributes = new ArrayList<>();
         for (RequestAttribute requestAttribute : requestAttributes) {
-            AttributeDefinition attributeDefinition = definitionsMapping.get(requestAttribute.getUuid());
+            AttributeDefinition attributeDefinition = definitionsMapping.get(DefinitionReference.of(requestAttribute));
             if (attributeDefinition == null) {
                 continue;
             }
@@ -1961,6 +1964,68 @@ public class AttributeEngine {
         }
 
         return responseAttributes;
+    }
+
+    /**
+     * Custom attribute values an object keeps on itself rather than in the content tables, as the caller may read them:
+     * under the ATTRIBUTE/MEMBERS permission that decides an object's own custom attributes.
+     */
+    public List<ResponseAttribute> loadReadableCustomAttributes(List<RequestAttribute> storedAttributes) {
+        return loadReadableCustomAttributes(storedAttributes, filterForStoredAttributes(storedAttributes));
+    }
+
+    public List<ResponseAttribute> loadReadableCustomAttributes(List<RequestAttribute> storedAttributes,
+            SecurityResourceFilter securityResourceFilter) {
+        List<RequestAttribute> readable = partitionByReadability(storedAttributes, securityResourceFilter).get(true);
+        return loadResponseAttributes(AttributeType.CUSTOM, null, readable);
+    }
+
+    /** The stored values the caller may not read, which an edit by that caller has to leave in place. */
+    public List<RequestAttribute> unreadableCustomAttributes(List<RequestAttribute> storedAttributes) {
+        return unreadableCustomAttributes(storedAttributes, filterForStoredAttributes(storedAttributes));
+    }
+
+    public List<RequestAttribute> unreadableCustomAttributes(List<RequestAttribute> storedAttributes,
+            SecurityResourceFilter securityResourceFilter) {
+        return partitionByReadability(storedAttributes, securityResourceFilter).get(false);
+    }
+
+    private SecurityResourceFilter filterForStoredAttributes(List<RequestAttribute> storedAttributes) {
+        return storedAttributes == null || storedAttributes.isEmpty()
+                ? null
+                : loadCustomAttributesSecurityResourceFilter();
+    }
+
+    private Map<Boolean, List<RequestAttribute>> partitionByReadability(List<RequestAttribute> storedAttributes,
+            SecurityResourceFilter securityResourceFilter) {
+        List<RequestAttribute> attributes = storedAttributes == null ? List.of() : storedAttributes;
+        if (attributes.isEmpty() || securityResourceFilter == null) {
+            return Map.of(true, attributes, false, List.of());
+        }
+        // The two IN lists match independently, so a definition is told apart by both its UUID and its name.
+        Map<DefinitionReference, UUID> definitionUuids = attributeDefinitionRepository
+                .findByTypeAndConnectorUuidAndAttributeUuidInAndNameIn(AttributeType.CUSTOM, null,
+                        attributes.stream().map(RequestAttribute::getUuid).toList(),
+                        attributes.stream().map(RequestAttribute::getName).toList())
+                .stream()
+                .collect(Collectors
+                        .toMap(definition -> new DefinitionReference(definition.getAttributeUuid(),
+                                definition.getName()), AttributeDefinition::getUuid));
+        return attributes
+                .stream()
+                .collect(Collectors
+                        .partitioningBy(attribute -> isReadable(securityResourceFilter,
+                                definitionUuids.get(DefinitionReference.of(attribute)))));
+    }
+
+    private static boolean isReadable(SecurityResourceFilter securityResourceFilter, UUID definitionUuid) {
+        // A value whose definition is gone has no permission to protect and is never returned: not kept as hidden.
+        if (definitionUuid == null) {
+            return true;
+        }
+        return securityResourceFilter.areOnlySpecificObjectsAllowed()
+                ? securityResourceFilter.getAllowedObjects().contains(definitionUuid)
+                : !securityResourceFilter.getForbiddenObjects().contains(definitionUuid);
     }
 
     private static ResponseAttributeV2 getResponseAttributeV2(AttributeType attributeType,
@@ -2965,7 +3030,7 @@ public class AttributeEngine {
         validateCustomAttributesContent(resource, requestedAttributes, securityResourceFilter);
     }
 
-    private void validateCustomAttributesContent(Resource resource, List<RequestAttribute> attributes,
+    public void validateCustomAttributesContent(Resource resource, List<RequestAttribute> attributes,
             SecurityResourceFilter securityResourceFilter) throws ValidationException {
         if (attributes == null) {
             attributes = new ArrayList<>();
@@ -3049,6 +3114,83 @@ public class AttributeEngine {
         if (!errors.isEmpty()) {
             throw new ValidationException(errors);
         }
+    }
+
+    /**
+     * A filter that allows only the custom attributes of the resource that the request names, for a caller without
+     * attribute permissions. Refuses content of another type than its attribute declares.
+     */
+    public SecurityResourceFilter createFilterOfSentCustomAttributes(Resource resource,
+            List<RequestAttribute> attributes) throws ValidationException {
+        List<String> sentDefinitionUuids = new ArrayList<>();
+        List<ValidationError> errors = new ArrayList<>();
+        if (attributes != null && !attributes.isEmpty()) {
+            Map<String, AttributeDefinition> definitions = attributeRelationRepository
+                    .findByResourceAndAttributeDefinitionType(resource, AttributeType.CUSTOM)
+                    .stream()
+                    .map(AttributeRelation::getAttributeDefinition)
+                    .collect(Collectors.toMap(AttributeDefinition::getName, Function.identity()));
+            // the content validation refuses the attributes that the resource does not have
+            for (RequestAttribute attribute : attributes) {
+                if (attribute == null) {
+                    errors.add(ValidationError.create("Custom attribute must not be null"));
+                    continue;
+                }
+                AttributeDefinition definition = definitions.get(attribute.getName());
+                if (definition != null) {
+                    sentDefinitionUuids.add(definition.getUuid().toString());
+                    if (!isContentOfType(definition.getContentType(), attribute)) {
+                        errors
+                                .add(ValidationErrorWithProblemCause
+                                        .naming(attribute.getName(),
+                                                "Content for custom attribute {} is not of type {}",
+                                                attribute.getName(), definition.getContentType().getLabel()));
+                    }
+                }
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new ValidationException(errors);
+        }
+        return new SecurityResourceFilter(sentDefinitionUuids, List.of(), true);
+    }
+
+    private static boolean isContentOfType(AttributeContentType declaredType, RequestAttribute attribute) {
+        if (attribute.getContentType() != null && attribute.getContentType() != declaredType) {
+            return false;
+        }
+        List<? extends AttributeContent> content = attribute.getContent();
+        return content == null || content.stream().allMatch(item -> isItemOfType(declaredType, item));
+    }
+
+    private static boolean isItemOfType(AttributeContentType declaredType, AttributeContent item) {
+        if (item == null) {
+            return false;
+        }
+        if (!(item instanceof BaseAttributeContentV2<?>)) {
+            return item.getContentType() == declaredType;
+        }
+        // a v2 item does not name its type and holds the plain JSON value, which the mapper would coerce
+        Object data = item.getData();
+        if (!jsonValueClass(declaredType).isInstance(data)) {
+            return false;
+        }
+        try {
+            ATTRIBUTES_OBJECT_MAPPER.convertValue(data, declaredType.getContentDataClass());
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static Class<?> jsonValueClass(AttributeContentType contentType) {
+        return switch (contentType) {
+            case STRING, TEXT, DATE, TIME, DATETIME -> String.class;
+            case INTEGER -> Integer.class;
+            case FLOAT -> Number.class;
+            case BOOLEAN -> Boolean.class;
+            default -> Object.class;
+        };
     }
 
     public void deleteConnectorAttributeDefinitionsContent(UUID connectorUuid) {
@@ -3149,8 +3291,20 @@ public class AttributeEngine {
      * again: the target takes over what the source was given.
      */
     public void copyObjectAttributeContent(Resource objectType, UUID sourceObjectUuid, UUID targetObjectUuid) {
-        List<AttributeContent2Object> copies = attributeContent2ObjectRepository
-                .findByObjectTypeAndObjectUuid(objectType, sourceObjectUuid)
+        copyMappings(attributeContent2ObjectRepository.findByObjectTypeAndObjectUuid(objectType, sourceObjectUuid),
+                targetObjectUuid);
+    }
+
+    /** Copies stored custom mappings without resolving their values or applying caller visibility. */
+    public void copyObjectCustomAttributeContent(Resource objectType, UUID sourceObjectUuid, UUID targetObjectUuid) {
+        copyMappings(attributeContent2ObjectRepository
+                .findByObjectTypeAndObjectUuidAndAttributeContentItemAttributeDefinitionType(objectType,
+                        sourceObjectUuid, AttributeType.CUSTOM),
+                targetObjectUuid);
+    }
+
+    private void copyMappings(List<AttributeContent2Object> mappings, UUID targetObjectUuid) {
+        List<AttributeContent2Object> copies = mappings
                 .stream()
                 .map(mapping -> copyMapping(mapping, targetObjectUuid))
                 .toList();
@@ -3176,8 +3330,7 @@ public class AttributeEngine {
         logger
                 .debug("Deleting the attribute content for resource {} with UUIDs: {}", objectType.getLabel(),
                         objectUuids);
-        Long deletedCount = attributeContent2ObjectRepository
-                .deleteByObjectTypeAndObjectUuidIn(objectType, objectUuids);
+        int deletedCount = attributeContent2ObjectRepository.deleteByObjectTypeAndObjectUuidIn(objectType, objectUuids);
         logger
                 .debug("Deleted {} attribute content items for {} with UUIDs {}", deletedCount, objectType.getLabel(),
                         objectUuids);

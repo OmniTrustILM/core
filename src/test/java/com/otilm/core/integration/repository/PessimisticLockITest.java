@@ -1,17 +1,22 @@
 package com.otilm.core.integration.repository;
 
 import com.otilm.core.certificate.type.CvcCertificateTypeHandler;
+import com.otilm.core.dao.entity.AuthorityInstanceReference;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.RaProfile;
+import com.otilm.core.dao.entity.RaProfileProtocolAttribute;
 import com.otilm.core.dao.entity.est.EstProfile;
+import com.otilm.core.dao.repository.AuthorityInstanceReferenceRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.CvcCertificateRepository;
+import com.otilm.core.dao.repository.RaProfileProtocolAttributeRepository;
 import com.otilm.core.dao.repository.RaProfileRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
 import com.otilm.core.dao.repository.est.EstProfileRepository;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.util.BaseSpringBootTest;
+import com.otilm.core.util.SqlCapture;
 import java.sql.SQLException;
 import java.util.Base64;
 import java.util.List;
@@ -30,6 +35,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import static com.otilm.core.util.CvcFixtures.read;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static com.otilm.core.util.builders.CryptographicKeyBuilder.aCryptographicKey;
 import static com.otilm.core.util.builders.EstProfileBuilder.anEstProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,8 +54,9 @@ public class PessimisticLockITest extends BaseSpringBootTest {
                     "CertificateBaseRepository#findAndLockWithAssociationsByUuid",
                     "X509CertificateRepository#findAndLockWithAssociationsByUuid",
                     "CvcCertificateRepository#findAndLockWithAssociationsByUuid",
-                    "CryptographicKeyRepository#findForUpdateByUuid", "RaProfileRepository#findWithLockByUuid",
-                    "RaProfileRepository#findWithLockByEstProfileUuid");
+                    "CryptographicKeyRepository#findForUpdateByUuid", "CryptographicKeyRepository#findForShareByUuid",
+                    "RaProfileRepository#findWithLockByUuid", "RaProfileRepository#findWithLockByEstProfileUuid",
+                    "RaProfileRepository#findEnabledUnderAuthorityForShareNoWait");
 
     /** PostgreSQL's SQLSTATE for a NOWAIT lock request on a row another transaction holds. */
     private static final String LOCK_NOT_AVAILABLE = "55P03";
@@ -74,6 +81,12 @@ public class PessimisticLockITest extends BaseSpringBootTest {
 
     @Autowired
     private RaProfileRepository raProfileRepository;
+
+    @Autowired
+    private AuthorityInstanceReferenceRepository authorityRepository;
+
+    @Autowired
+    private RaProfileProtocolAttributeRepository protocolAttributeRepository;
 
     @Autowired
     private EstProfileRepository estProfileRepository;
@@ -147,9 +160,49 @@ public class PessimisticLockITest extends BaseSpringBootTest {
     }
 
     @Test
+    void locksTheCryptographicKeyRow_whenFindingItForShare() {
+        // given
+        UUID uuid = cryptographicKeyRepository.save(aCryptographicKey().build()).getUuid();
+
+        // when
+        Runnable findForShare = () -> cryptographicKeyRepository.findForShareByUuid(uuid).orElseThrow();
+
+        // then
+        assertRowLockedWhile("cryptographic_key", uuid, findForShare);
+    }
+
+    @Test
     void raProfileLockQueryTakesTheRowLock() {
         UUID uuid = raProfileRepository.save(new RaProfile()).getUuid();
         assertRowLockedWhile("ra_profile", uuid, () -> raProfileRepository.findWithLockByUuid(uuid).orElseThrow());
+    }
+
+    @Test
+    void locksTheRaProfileRowForShareWithoutWaiting_whenFindingItUnderItsAuthority() throws Exception {
+        // given
+        var authority = authorityRepository.save(new AuthorityInstanceReference());
+        var enabledProfile = new RaProfile();
+        enabledProfile.setAuthorityInstanceReference(authority);
+        enabledProfile.setEnabled(true);
+        UUID profileUuid = raProfileRepository.save(enabledProfile).getUuid();
+        var protocolAttribute = new RaProfileProtocolAttribute();
+        protocolAttribute.setRaProfileUuid(profileUuid);
+        UUID protocolAttributeUuid = protocolAttributeRepository.save(protocolAttribute).getUuid();
+
+        // when
+        SqlCapture.Captured<Void> query = SqlCapture.during(() -> {
+            assertRowLockedWhile("ra_profile", profileUuid, () -> {
+                RaProfile locked = raProfileRepository
+                        .findEnabledUnderAuthorityForShareNoWait(profileUuid, authority.getUuid())
+                        .orElseThrow();
+                assertThat(locked.getProtocolAttribute().getUuid()).isEqualTo(protocolAttributeUuid);
+            });
+            return null;
+        });
+
+        // then
+        assertThat(query.statements())
+                .anySatisfy(sql -> assertThat(sql).containsPattern("\\bfor share(?: of \\S+)? nowait\\b"));
     }
 
     @Test

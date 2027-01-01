@@ -1,5 +1,6 @@
 package com.otilm.core.dao.repository;
 
+import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.model.compliance.ComplianceProfileFailures;
@@ -126,6 +127,29 @@ public interface CryptographicKeyItemRepository extends ComplianceSubjectReposit
             """)
     boolean isExportable(@Param("uuid") UUID uuid);
 
+    /** Whether an item of the key is deactivated or destroyed, as the database holds it now. */
+    @Query("""
+            SELECT COUNT(item) > 0 FROM CryptographicKeyItem item
+            WHERE item.keyUuid = :keyUuid
+              AND item.state IN (com.otilm.api.model.core.cryptography.key.KeyState.DEACTIVATED,
+                                 com.otilm.api.model.core.cryptography.key.KeyState.DESTROYED,
+                                 com.otilm.api.model.core.cryptography.key.KeyState.DESTROYED_COMPROMISED)
+            """)
+    boolean existsDeactivatedOrDestroyedItemOfKey(@Param("keyUuid") UUID keyUuid);
+
+    /** Deactivates and disables a pre-active or active key item; returns the number of items changed. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE CryptographicKeyItem item
+            SET item.state = com.otilm.api.model.core.cryptography.key.KeyState.DEACTIVATED,
+                item.enabled = false,
+                item.updatedAt = CURRENT_TIMESTAMP
+            WHERE item.uuid = :uuid
+              AND item.state IN (com.otilm.api.model.core.cryptography.key.KeyState.PRE_ACTIVE,
+                                 com.otilm.api.model.core.cryptography.key.KeyState.ACTIVE)
+            """)
+    int deactivateIfUsable(@Param("uuid") UUID uuid);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT item FROM CryptographicKeyItem item WHERE item.uuid = :uuid AND item.keyUuid = :keyUuid")
     Optional<CryptographicKeyItem> findForUpdateByUuidAndKeyUuid(@Param("uuid") UUID uuid,
@@ -158,6 +182,8 @@ public interface CryptographicKeyItemRepository extends ComplianceSubjectReposit
     List<CryptographicKeyItem> findByKeyUuidIn(List<UUID> keyUuids);
 
     boolean existsByKeyUuid(UUID keyUuid);
+
+    boolean existsByKeyUuidAndType(UUID keyUuid, KeyType type);
 
     /**
      * Returns the remote key reference UUIDs stored for the specified token instance, regardless of key state.

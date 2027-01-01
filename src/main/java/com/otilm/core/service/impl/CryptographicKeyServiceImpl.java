@@ -8,6 +8,7 @@ import com.otilm.api.exception.NotSupportedException;
 import com.otilm.api.exception.PlatformException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.cryptography.CryptographicKeyResponseDto;
@@ -58,7 +59,6 @@ import com.otilm.core.dao.entity.CryptographicKeyItem_;
 import com.otilm.core.dao.entity.CryptographicKey_;
 import com.otilm.core.dao.entity.TokenInstanceReference;
 import com.otilm.core.dao.entity.TokenProfile;
-import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
@@ -186,7 +186,6 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     private CryptographicKeyItemRepository cryptographicKeyItemRepository;
     private TokenProfileRepository tokenProfileRepository;
     private TokenInstanceReferenceRepository tokenInstanceReferenceRepository;
-    private CertificateRepository certificateRepository;
 
     private static TriFunction<Root<CryptographicKeyItem>, CriteriaBuilder, CriteriaQuery<?>, Predicate> createAdditionalWhereClauseForBulkDeleteBatch(
             List<UUID> batchUuids) {
@@ -290,11 +289,6 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     @Autowired
     public void setTokenProfileRepository(TokenProfileRepository tokenProfileRepository) {
         this.tokenProfileRepository = tokenProfileRepository;
-    }
-
-    @Autowired
-    public void setCertificateRepository(CertificateRepository certificateRepository) {
-        this.certificateRepository = certificateRepository;
     }
 
     @Autowired
@@ -473,7 +467,7 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
             keyCreationRules.requireExportSupport(tokenProfile, type);
         }
 
-        attributeEngine.validateCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         keyCreationRules.validateAttributes(type, tokenProfile, request.getAttributes());
 
         List<ProviderKeyItem> remotelyCreatedKeyItems = keyProviderAdapterFactory
@@ -708,9 +702,21 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     @Override
     public void destroyUnusedKey(UUID keyUuid) throws ConnectorException, NotFoundException {
         CryptographicKeyFullModel key = getCryptographicKeyFullModel(keyUuid);
+        List<UUID> keyItemUuids = key.items().stream().map(CryptographicKeyItemBasicModel::uuid).toList();
+        if (!cryptographicKeyWriter.deactivateUnusedKey(keyUuid, keyItemUuids)) {
+            throw new ValidationException(
+                    ValidationError.create("Key %s is not destroyed: a certificate uses it.".formatted(key.uuid())));
+        }
+        keyItemUuids.forEach(this::evictKeyItemCache);
         KeyDestructionResult result = destroyKeyItemsInternal(key, key.items(), true);
         result.throwIfFailed();
         logger.atInfo().addArgument(key::toIdentifierString).log("Unused key destroyed: {}");
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockKeyForCertificateRequest(UUID keyUuid) {
+        cryptographicKeyWriter.lockKeyForCertificateRequest(keyUuid);
     }
 
     @Override
@@ -1613,10 +1619,8 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
     }
 
     private KeyDestructionResult destroyKeyItemsInternal(CryptographicKeyFullModel key,
-            List<CryptographicKeyItemBasicModel> keyItems, boolean activeWhenUnused) {
+            List<CryptographicKeyItemBasicModel> keyItems, boolean activeAllowed) {
         KeyDestructionResult result = new KeyDestructionResult();
-        boolean activeAllowed = activeWhenUnused && keyItems.stream().anyMatch(item -> item.state() == KeyState.ACTIVE)
-                && !certificateRepository.existsUsingKey(key.uuid());
         for (CryptographicKeyItemBasicModel item : keyItems) {
             try {
                 if (destroyKeyItem(key, item, activeAllowed)) {
@@ -1770,5 +1774,16 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
         private KeyItemDestructionException(String message, Exception cause) {
             super(message, cause);
         }
+    }
+
+    /**
+     * Refuses the custom attributes that the write would refuse, before the connector or Core saves anything. The
+     * content check runs first because its errors carry the problem cause that names the attribute.
+     */
+    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine.validateCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, customAttributes, permissions);
+        attributeEngine
+                .validateWritableCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, customAttributes, permissions);
     }
 }

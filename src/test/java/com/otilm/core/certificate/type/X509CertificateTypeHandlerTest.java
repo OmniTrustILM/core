@@ -5,8 +5,10 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.ResponseAttribute;
 import com.otilm.api.model.client.attribute.ResponseAttributeV3;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
+import com.otilm.api.model.core.certificate.Asn1NodeDto;
 import com.otilm.api.model.core.certificate.CertificateFormat;
 import com.otilm.api.model.core.certificate.CertificateFormatEncoding;
+import com.otilm.api.model.core.certificate.CertificateKeyUsage;
 import com.otilm.api.model.core.certificate.CertificateOperation;
 import com.otilm.api.model.core.certificate.CertificateState;
 import com.otilm.api.model.core.certificate.CertificateSubjectType;
@@ -43,26 +45,37 @@ import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.security.Security;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.bouncycastle.asn1.ASN1Encoding;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.DERBitString;
 import org.bouncycastle.asn1.crmf.CertReqMessages;
 import org.bouncycastle.asn1.pkcs.CertificationRequest;
 import org.bouncycastle.asn1.pkcs.CertificationRequestInfo;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
+import org.bouncycastle.asn1.x500.RDN;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.ExtensionsGenerator;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.asn1.x509.KeyUsage;
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.X509v3CertificateBuilder;
 import org.bouncycastle.cert.crmf.CertificateRequestMessageBuilder;
 import org.bouncycastle.cert.crmf.jcajce.JcaCertificateRequestMessageBuilder;
 import org.bouncycastle.cms.CMSSignedData;
@@ -74,12 +87,16 @@ import org.bouncycastle.util.io.pem.PemObject;
 import org.bouncycastle.util.io.pem.PemReader;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static com.otilm.core.util.StubCertificateFixtures.certificate;
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -902,6 +919,48 @@ class X509CertificateTypeHandlerTest {
     }
 
     @Test
+    void recordsTheRequestedKeyUsage_whenTheRequestCarriesTheKeyUsageExtension() throws Exception {
+        // given
+        var requestedKeyUsages = Set.of(CertificateKeyUsage.DIGITAL_SIGNATURE, CertificateKeyUsage.KEY_ENCIPHERMENT);
+        ParsedRequest request = parsePkcs10WithKeyUsage(KeyUsage.digitalSignature | KeyUsage.keyEncipherment);
+
+        // when
+        CertificateRequestEntity created = handler.newCertificateRequest(request);
+
+        // then
+        assertThat(created)
+                .isInstanceOfSatisfying(X509CertificateRequestEntity.class,
+                        x509Request -> assertThat(x509Request.getKeyUsage()).isEqualTo(requestedKeyUsages));
+    }
+
+    @Test
+    void recordsNoKeyUsage_whenTheRequestCarriesNoKeyUsageExtension() throws Exception {
+        // given
+        ParsedRequest withoutKeyUsage = parsePkcs10(chain.getEndEntityCertificateKeyPair(), SUBJECT_DN);
+
+        // when
+        CertificateRequestEntity created = handler.newCertificateRequest(withoutKeyUsage);
+
+        // then
+        assertThat(created)
+                .isInstanceOfSatisfying(X509CertificateRequestEntity.class,
+                        x509Request -> assertThat(x509Request.getKeyUsageBitMask()).isZero());
+    }
+
+    @ParameterizedTest
+    @MethodSource("unreadableKeyUsages")
+    void refusesTheRequest_whenItsKeyUsageCannotBeRead(byte[] unreadableKeyUsage) throws Exception {
+        // given
+        ParsedRequest request = parsePkcs10WithKeyUsage(unreadableKeyUsage);
+
+        // when
+        ThrowingCallable create = () -> handler.newCertificateRequest(request);
+
+        // then
+        assertThatThrownBy(create).isInstanceOf(CertificateRequestException.class).hasMessageContaining("Key Usage");
+    }
+
+    @Test
     void throwsNoSuchAlgorithm_whenAskedForThePublicKeyOfARequestWhoseKeyAlgorithmIsUnknown() throws Exception {
         // given
         ParsedRequest unknownKeyAlgorithm = handler
@@ -1157,7 +1216,81 @@ class X509CertificateTypeHandlerTest {
         assertThat(detected.get().handler()).isSameAs(handler);
     }
 
+    @Test
+    void readsTheStructure_whenTheContentIsACertificate() throws Exception {
+        // given
+        byte[] der = chain.getEndEntityCertificate().getEncoded();
+
+        // when
+        Asn1NodeDto structure = handler.asn1Structure(der);
+
+        // then
+        assertThat(structure.getChildren())
+                .extracting(Asn1NodeDto::getType)
+                .containsExactly("SEQUENCE", "SEQUENCE", "BIT STRING");
+        assertThat(collectElements(structure)).extracting(Asn1NodeDto::getValue).contains("2.5.4.3");
+    }
+
+    @Test
+    void readsTheStructure_whenTheJdkRefusesTheCertificate() throws Exception {
+        // given
+        byte[] der = createCertificateNamedOnlyByANonCriticalAlternativeName();
+        CertificateFactory jdkFactory = CertificateFactory.getInstance("X.509", "SUN");
+        assertThatThrownBy(() -> jdkFactory.generateCertificate(new ByteArrayInputStream(der)))
+                .isInstanceOf(CertificateException.class);
+
+        // when
+        Asn1NodeDto structure = handler.asn1Structure(der);
+
+        // then
+        assertThat(collectElements(structure))
+                .extracting(Asn1NodeDto::getValue)
+                .contains("2.5.29.17", "device.example.com");
+    }
+
+    @ParameterizedTest
+    @MethodSource("contentsThatAreNotAsn1")
+    void refusesTheContent_whenItIsNotAsn1(byte[] content) {
+        // given — content that is not one complete ASN.1 structure
+
+        // when
+        ThrowingCallable dump = () -> handler.asn1Structure(content);
+
+        // then
+        assertThatThrownBy(dump)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("The stored content cannot be read as ASN.1.");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** The element and every element below it. */
+    private static List<Asn1NodeDto> collectElements(Asn1NodeDto node) {
+        List<Asn1NodeDto> elements = new ArrayList<>(List.of(node));
+        if (node.getChildren() != null) {
+            node.getChildren().forEach(child -> elements.addAll(collectElements(child)));
+        }
+        return elements;
+    }
+
+    private static Stream<Arguments> contentsThatAreNotAsn1() throws Exception {
+        byte[] der = chain.getEndEntityCertificate().getEncoded();
+        return Stream
+                .of(Arguments.of(named("no ASN.1 structure", new byte[]{1, 2, 3})),
+                        Arguments.of(named("a truncated certificate", Arrays.copyOf(der, der.length - 1))),
+                        Arguments.of(named("a certificate with trailing bytes", Arrays.copyOf(der, der.length + 2))));
+    }
+
+    /** RFC 5280 requires the alternative name to be critical when the subject is empty, and the JDK enforces it. */
+    private static byte[] createCertificateNamedOnlyByANonCriticalAlternativeName() throws Exception {
+        var template = new X509CertificateHolder(chain.getEndEntityCertificate().getEncoded());
+        return new X509v3CertificateBuilder(template.getIssuer(), BigInteger.ONE, template.getNotBefore(),
+                template.getNotAfter(), new X500Name(new RDN[0]), template.getSubjectPublicKeyInfo())
+                .addExtension(Extension.subjectAlternativeName, false,
+                        new GeneralNames(new GeneralName(GeneralName.dNSName, "device.example.com")))
+                .build(new JcaContentSignerBuilder("SHA256WithRSA").build(otherCaKeys.getPrivate()))
+                .getEncoded();
+    }
 
     private static List<byte[]> readPemBlocks(byte[] pem) throws Exception {
         List<byte[]> blocks = new ArrayList<>();
@@ -1173,6 +1306,27 @@ class X509CertificateTypeHandlerTest {
         return handler
                 .readRequest(Base64.getEncoder().encodeToString(pkcs10(keys, subjectDn)),
                         CertificateRequestFormat.PKCS10);
+    }
+
+    private static Stream<Arguments> unreadableKeyUsages() {
+        return Stream
+                .of(Arguments.of(named("a bit past the nine of X.509", new byte[]{0x03, 0x03, 0x04, 0x00, 0x40})),
+                        Arguments.of(named("a value that is not a bit string", new byte[]{0x05, 0x00})));
+    }
+
+    private ParsedRequest parsePkcs10WithKeyUsage(int keyUsageBits) throws Exception {
+        return parsePkcs10WithKeyUsage(new KeyUsage(keyUsageBits).getEncoded(ASN1Encoding.DER));
+    }
+
+    private ParsedRequest parsePkcs10WithKeyUsage(byte[] encodedKeyUsage) throws Exception {
+        KeyPair keys = chain.getEndEntityCertificateKeyPair();
+        var extensions = new ExtensionsGenerator();
+        extensions.addExtension(Extension.keyUsage, true, encodedKeyUsage);
+        byte[] csr = new JcaPKCS10CertificationRequestBuilder(new X500Name(SUBJECT_DN), keys.getPublic())
+                .addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest, extensions.generate())
+                .build(new JcaContentSignerBuilder("SHA256WithRSA").build(keys.getPrivate()))
+                .getEncoded();
+        return handler.readRequest(Base64.getEncoder().encodeToString(csr), CertificateRequestFormat.PKCS10);
     }
 
     private static CertificateBuilder anIssuedCertificate(String subjectDnNormalized) {

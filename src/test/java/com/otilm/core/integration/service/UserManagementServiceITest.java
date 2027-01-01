@@ -36,6 +36,7 @@ import com.otilm.core.security.authn.client.UserManagementApiClient;
 import com.otilm.core.service.AttributeExternalService;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.UserManagementExternalService;
+import com.otilm.core.service.UserManagementInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
 import java.security.cert.CertificateException;
@@ -44,9 +45,12 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
@@ -55,6 +59,8 @@ import org.springframework.session.Session;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -62,6 +68,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -81,6 +88,9 @@ class UserManagementServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private UserManagementExternalService userManagementService;
+
+    @Autowired
+    private UserManagementInternalService userManagementInternalService;
 
     @Autowired
     private AttributeEngine attributeEngine;
@@ -274,27 +284,85 @@ class UserManagementServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testFailedUserAttributeWriteKeepsTheCertificateAttributes() throws Exception {
+    void keepsCertificateAttributes_whenUserAttributeWriteFails() throws Exception {
+        // given
         Certificate existingCertificate = saveCertificate("existing-user-attribute-failure-fingerprint");
+        var valueKeptOnUserFailure = "High";
         RequestAttribute certificateAttribute = registerCertificateCustomAttribute("criticalityKeptOnUserFailure",
-                "High");
+                valueKeptOnUserFailure);
         RequestAttribute userAttribute = registerCustomAttribute(Resource.USER, "departmentForbidden", "Sales");
-        when(userManagementApiClient.createUser(any())).thenReturn(userDetailDto());
-        // Content validation filters out the forbidden user attribute; the permission check rejects it when the
-        // user attribute update is attempted, after the certificate attributes have been stored.
-        restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(certificateAttribute.getUuid()));
-
+        // The permission is withdrawn while the auth service creates the user, so only the write refuses the attribute.
+        when(userManagementApiClient.createUser(any())).thenAnswer(invocation -> {
+            restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(certificateAttribute.getUuid()));
+            return userDetailDto();
+        });
         AddUserRequestDto request = new AddUserRequestDto();
         request.setUsername("userWithForbiddenUserAttribute");
         request.setCertificateUuid(existingCertificate.getUuid().toString());
         request.setCertificateCustomAttributes(List.of(certificateAttribute));
         request.setCustomAttributes(List.of(userAttribute));
 
-        Assertions.assertThrows(ValidationException.class, () -> userManagementService.createUser(request));
+        // when
+        ThrowingCallable createUser = () -> userManagementService.createUser(request);
 
-        Assertions
-                .assertEquals(List.of("High"),
-                        certificateCustomAttributeValues(existingCertificate, "criticalityKeptOnUserFailure"));
+        // then
+        assertThatThrownBy(createUser).isInstanceOf(ValidationException.class);
+        verify(userManagementApiClient).createUser(any());
+        assertThat(certificateCustomAttributeValues(existingCertificate, "criticalityKeptOnUserFailure"))
+                .containsExactly(valueKeptOnUserFailure);
+    }
+
+    @Test
+    void refusesBeforeStoringAnything_whenCreatedUserCarriesForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "departmentForbiddenOnCreate";
+        RequestAttribute forbidden = registerCustomAttribute(Resource.USER, forbiddenName, "Sales");
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(forbidden.getUuid()));
+        X509Certificate newCertificate = CertificateGeneratorHelper.generateCACertificate(null, "CN=refused-user-cert");
+        Certificate uploadedCertificate = saveCertificate("refused-user-uploaded-fingerprint");
+        when(certificateUploadService.upload(anyString(), any(), anyBoolean()))
+                .thenReturn(uploadedCertificate.getFingerprint());
+        when(userManagementApiClient.createUser(any())).thenReturn(userDetailDto());
+        AddUserRequestDto request = new AddUserRequestDto();
+        request.setUsername("userRefusedOverItsAttribute");
+        request.setCertificateData(Base64.getEncoder().encodeToString(newCertificate.getEncoded()));
+        request.setCustomAttributes(List.of(forbidden));
+
+        // when
+        ThrowingCallable createUser = () -> userManagementService.createUser(request);
+
+        // then
+        assertThatThrownBy(createUser)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        verifyNoInteractions(userManagementApiClient, certificateUploadService);
+    }
+
+    @Test
+    void refusesBeforeStoringAnything_whenUpdatedUserCarriesForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "departmentForbiddenOnUpdate";
+        RequestAttribute forbidden = registerCustomAttribute(Resource.USER, forbiddenName, "Sales");
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(forbidden.getUuid()));
+        X509Certificate newCertificate = CertificateGeneratorHelper
+                .generateCACertificate(null, "CN=refused-update-cert");
+        Certificate uploadedCertificate = saveCertificate("refused-update-uploaded-fingerprint");
+        when(certificateUploadService.upload(anyString(), any(), anyBoolean()))
+                .thenReturn(uploadedCertificate.getFingerprint());
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setCertificateData(Base64.getEncoder().encodeToString(newCertificate.getEncoded()));
+        request.setCustomAttributes(List.of(forbidden));
+        String userUuid = UUID.randomUUID().toString();
+
+        // when
+        ThrowingCallable updateUser = () -> userManagementService.updateUser(userUuid, request);
+
+        // then
+        assertThatThrownBy(updateUser)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        verifyNoInteractions(userManagementApiClient, certificateUploadService);
     }
 
     @Test
@@ -507,6 +575,46 @@ class UserManagementServiceITest extends BaseSpringBootTest {
                                 .of(new NameAndUuidDto(firstGroup.getUuid(), firstGroup.getName()),
                                         new NameAndUuidDto(secondGroup.getUuid(), secondGroup.getName())),
                         requestCaptor.getValue().getGroups());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void keepsCurrentGroups_whenProfileUpdateOmitsOrSendsGroupUuids(boolean sendsGroupUuids) throws Exception {
+        // given
+        Group requestedGroup = saveGroup("requested-group");
+        List<NameAndUuidDto> currentGroups = List.of(new NameAndUuidDto(UUID.randomUUID().toString(), "current"));
+        UserDetailDto user = userDetailDto();
+        user.setGroups(currentGroups);
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        if (sendsGroupUuids) {
+            request.setGroupUuids(List.of(requestedGroup.getUuid().toString()));
+        }
+
+        // when
+        userManagementInternalService.updateUserInternal(user, request);
+
+        // then
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(user.getUuid()), requestCaptor.capture());
+        assertThat(requestCaptor.getValue().getGroups()).isEqualTo(currentGroups);
+    }
+
+    @Test
+    void sendsNonNullGroups_whenAdministrativeUpdateOmitsGroupUuids() throws Exception {
+        // given
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setCustomAttributes(List.of());
+        String userUuid = UUID.randomUUID().toString();
+
+        // when
+        userManagementService.updateUser(userUuid, request);
+
+        // then
+        ArgumentCaptor<UserUpdateRequestDto> requestCaptor = ArgumentCaptor.forClass(UserUpdateRequestDto.class);
+        verify(userManagementApiClient).updateUser(eq(userUuid), requestCaptor.capture());
+        assertThat(requestCaptor.getValue().getGroups()).isNotNull();
     }
 
     private Group saveGroup(String name) {
