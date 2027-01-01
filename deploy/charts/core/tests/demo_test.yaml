@@ -15,6 +15,21 @@ tests:
       - failedTemplate:
           errorMessage: 'Set registerAdmin.admin.certificate to the certificate of the first administrator, or registerAdmin.source to generated, or registerAdmin.enabled to false. The test administrator is no longer the default. For a demo, set demo.enabled to true'
 
+  - it: blank trusted certificates are refused
+    set:
+      trusted.certificates: "\n"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'Set global.trusted.certificates or trusted.certificates to the CA certificates that the platform trusts. The test CA is no longer the default. For a demo, set demo.enabled to true'
+
+  - it: a blank certificate of the administrator is refused
+    set:
+      trusted.certificates: own CA
+      registerAdmin.admin.certificate: "\n"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'Set registerAdmin.admin.certificate to the certificate of the first administrator, or registerAdmin.source to generated, or registerAdmin.enabled to false. The test administrator is no longer the default. For a demo, set demo.enabled to true'
+
   - it: own certificates are accepted
     set:
       trusted.certificates: own CA

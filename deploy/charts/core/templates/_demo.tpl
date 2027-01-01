@@ -126,10 +126,10 @@ Without the demo, refuse the test certificates and a missing certificate. Call o
 {{- include "core.refuseTestCertificates" (list . "global.trusted.certificates" (.Values.global.trusted).certificates) -}}
 {{- include "core.refuseTestCertificates" (list . $trustedKey (.Values.trusted).certificates) -}}
 {{- include "core.refuseTestCertificates" (list . $adminKey (.Values.registerAdmin.admin).certificate) -}}
-{{- if not (include "core.trustedCertificates" .) -}}
+{{- if not (include "core.trustedCertificates" . | trim) -}}
 {{- fail (printf "Set global.trusted.certificates or %s to the CA certificates that the platform trusts. The test CA is no longer the default. For a demo, set %s to true" $trustedKey $demoKey) -}}
 {{- end -}}
-{{- if and .Values.registerAdmin.enabled (eq .Values.registerAdmin.source "external") (not (.Values.registerAdmin.admin).certificate) -}}
+{{- if and .Values.registerAdmin.enabled (eq .Values.registerAdmin.source "external") (not (include "core.adminCertificate" . | trim)) -}}
 {{- fail (printf "Set %s to the certificate of the first administrator, or %s to generated, or %s to false. The test administrator is no longer the default. For a demo, set %s to true" $adminKey (include "core.valueKey" (list . "registerAdmin.source")) (include "core.valueKey" (list . "registerAdmin.enabled")) $demoKey) -}}
 {{- end -}}
 {{- end -}}
