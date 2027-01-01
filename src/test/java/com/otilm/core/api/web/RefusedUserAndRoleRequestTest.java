@@ -89,7 +89,7 @@ class RefusedUserAndRoleRequestTest {
     void returnsConflictNamingTheRole_whenRoleNameIsTaken() throws Exception {
         // given
         var takenName = "operator";
-        answer(400, refusal(400, "ENTITY_NOT_UNIQUE"));
+        answer(400, buildRefusal(400, "ENTITY_NOT_UNIQUE"));
 
         // when
         MockHttpServletResponse response = send("/v1/roles", "{\"name\":\"%s\"}".formatted(takenName));
@@ -105,7 +105,7 @@ class RefusedUserAndRoleRequestTest {
     void returnsConflictNamingTheUser_whenUsernameIsTaken() throws Exception {
         // given
         var takenUsername = "alice";
-        answer(400, refusal(400, "ENTITY_NOT_UNIQUE"));
+        answer(400, buildRefusal(400, "ENTITY_NOT_UNIQUE"));
 
         // when
         MockHttpServletResponse response = send("/v1/users", "{\"username\":\"%s\"}".formatted(takenUsername));
@@ -122,7 +122,7 @@ class RefusedUserAndRoleRequestTest {
     void keepsStatusOfAuthService_whenCreationIsRefusedForAnotherReason(String path, String body) throws Exception {
         // given
         var otherRefusal = 403;
-        answer(otherRefusal, refusal(otherRefusal, "FORBIDDEN"));
+        answer(otherRefusal, buildRefusal(otherRefusal, "FORBIDDEN"));
 
         // when
         MockHttpServletResponse response = send(path, body);
@@ -144,6 +144,25 @@ class RefusedUserAndRoleRequestTest {
         // then
         assertThat(response.getStatus()).isEqualTo(422);
         assertThat(response.getContentAsString()).isEqualTo("[\"Field '%s' is required\"]".formatted(missingField));
+        assertThat(authService.getRequestCount()).as("only the role is read, nothing is saved").isEqualTo(1);
+    }
+
+    @Test
+    void namesEveryMissingField_whenPermissionsLackSeveral() throws Exception {
+        // given
+        var withoutAnyRequiredField = "{\"resources\":[{\"objects\":[{}]}]}";
+        answer(200, "{}");
+
+        // when
+        MockHttpServletResponse response = send(PERMISSIONS, withoutAnyRequiredField);
+
+        // then
+        assertThat(response.getStatus()).isEqualTo(422);
+        assertThat(response.getContentAsString())
+                .isEqualTo("[\"Field 'allowAllResources' is required\",\"Field 'resources[0].name' is required\","
+                        + "\"Field 'resources[0].allowAllActions' is required\","
+                        + "\"Field 'resources[0].objects[0].uuid' is required\","
+                        + "\"Field 'resources[0].objects[0].name' is required\"]");
         assertThat(authService.getRequestCount()).as("only the role is read, nothing is saved").isEqualTo(1);
     }
 
@@ -174,33 +193,38 @@ class RefusedUserAndRoleRequestTest {
         var complete = "{\"name\":\"keys\",\"allowAllActions\":true}";
         return Stream
                 .of(arguments("{}", "allowAllResources"),
-                        arguments(resources("{\"name\":\"certificates\",\"actions\":[\"list\"]}"),
+                        arguments(buildPermissionsWithResources("{\"name\":\"certificates\",\"actions\":[\"list\"]}"),
                                 "resources[0].allowAllActions"),
-                        arguments(resources(complete + ",{\"allowAllActions\":true}"), "resources[1].name"),
-                        arguments(resources("{\"name\":\" \",\"allowAllActions\":true}"), "resources[0].name"),
-                        arguments(resources("null"), "resources[0]"),
-                        arguments(objects("{\"name\":\"first\"}"), "resources[0].objects[0].uuid"),
-                        arguments(objects("{\"uuid\":\"%s\"}".formatted(UUID.randomUUID())),
+                        arguments(buildPermissionsWithResources(complete + ",{\"allowAllActions\":true}"),
+                                "resources[1].name"),
+                        arguments(buildPermissionsWithResources("{\"name\":\" \",\"allowAllActions\":true}"),
+                                "resources[0].name"),
+                        arguments(buildPermissionsWithResources("null"), "resources[0]"),
+                        arguments(buildPermissionsWithObjects("{\"name\":\"first\"}"), "resources[0].objects[0].uuid"),
+                        arguments(buildPermissionsWithObjects("{\"uuid\":\"%s\"}".formatted(UUID.randomUUID())),
                                 "resources[0].objects[0].name"),
-                        arguments(objects("null"), "resources[0].objects[0]"));
+                        arguments(buildPermissionsWithObjects("null"), "resources[0].objects[0]"));
     }
 
     private static Stream<String> completePermissions() {
         return Stream
                 .of("{\"allowAllResources\":true}",
-                        resources("{\"name\":\"certificates\",\"allowAllActions\":false,\"actions\":[\"list\"]}"),
-                        objects("{\"uuid\":\"%s\",\"name\":\"first\"}".formatted(UUID.randomUUID())));
+                        buildPermissionsWithResources(
+                                "{\"name\":\"certificates\",\"allowAllActions\":false,\"actions\":[\"list\"]}"),
+                        buildPermissionsWithObjects(
+                                "{\"uuid\":\"%s\",\"name\":\"first\"}".formatted(UUID.randomUUID())));
     }
 
-    private static String resources(String resources) {
+    private static String buildPermissionsWithResources(String resources) {
         return "{\"allowAllResources\":false,\"resources\":[%s]}".formatted(resources);
     }
 
-    private static String objects(String objects) {
-        return resources("{\"name\":\"raProfiles\",\"allowAllActions\":true,\"objects\":[%s]}".formatted(objects));
+    private static String buildPermissionsWithObjects(String objects) {
+        return buildPermissionsWithResources(
+                "{\"name\":\"raProfiles\",\"allowAllActions\":true,\"objects\":[%s]}".formatted(objects));
     }
 
-    private static String refusal(int status, String code) {
+    private static String buildRefusal(int status, String code) {
         return "{\"statusCode\":%d,\"code\":\"%s\",\"message\":\"%s\"}".formatted(status, code, AUTH_TEXT);
     }
 

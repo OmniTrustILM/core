@@ -65,7 +65,7 @@ class RoleManagementServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void addPermissions_evictsEntireCache() {
+    void evictsEntireCache_whenPermissionsAreAdded() {
         // given
         String roleUuid = UUID.randomUUID().toString();
         when(roleManagementApiClient.getRoleDetail(roleUuid)).thenReturn(roleDetailDto(roleUuid, false));
