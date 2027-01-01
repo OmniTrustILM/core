@@ -1,5 +1,6 @@
 package com.otilm.core.service;
 
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.model.client.auth.RoleRequestDto;
@@ -19,7 +20,8 @@ public interface RoleManagementExternalService {
 
     RoleDetailDto getRole(String roleUuid);
 
-    RoleDetailDto createRole(RoleRequestDto request) throws NotFoundException, AttributeException;
+    RoleDetailDto createRole(RoleRequestDto request)
+            throws AlreadyExistException, NotFoundException, AttributeException;
 
     RoleDetailDto updateRole(String roleUuid, RoleRequestDto request) throws NotFoundException, AttributeException;
 
