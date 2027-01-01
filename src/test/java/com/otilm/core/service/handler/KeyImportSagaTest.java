@@ -1286,9 +1286,6 @@ class KeyImportSagaTest {
         verify(keyImportWriter, never()).failUntaken(any(), any());
     }
 
-    // ---- fixtures ----
-
-    /** A public-key-only record holding the key's public key, as the platform holds a certificate's key. */
     /**
      * A record gone since the first look makes the key a new one, whose custom attributes the caller must be allowed.
      */
@@ -1365,6 +1362,9 @@ class KeyImportSagaTest {
         verify(adapter, never()).importKey(any(), any(), any(), any());
     }
 
+    // ---- fixtures ----
+
+    /** A public-key-only record holding the key's public key, as the platform holds a certificate's key. */
     private static PublicKeyHolder publicKeyRecord(UUID publicKeyItemUuid) {
         CryptographicKeyFullModel publicKeyOnly = mock(CryptographicKeyFullModel.class);
         when(publicKeyOnly.uuid()).thenReturn(UUID.randomUUID());
