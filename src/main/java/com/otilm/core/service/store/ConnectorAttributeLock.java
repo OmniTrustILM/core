@@ -49,11 +49,13 @@ public class ConnectorAttributeLock {
         long deadline = System.nanoTime() + waitLimit.toNanos();
         while (!lockAll(connectorUuid)) {
             session.doWork(connection -> connection.rollback(unlocked));
-            if (System.nanoTime() >= deadline || !pause()) {
+            if (System.nanoTime() >= deadline) {
                 throw new OptimisticLockingFailureException(
                         "The attributes of connector %s are in use by another transaction".formatted(connectorUuid));
             }
+            pause();
         }
+        session.doWork(connection -> connection.releaseSavepoint(unlocked));
     }
 
     private boolean lockAll(UUID connectorUuid) {
@@ -73,14 +75,12 @@ public class ConnectorAttributeLock {
                 """.formatted(table, condition);
     }
 
-    /** Returns whether the wait ran to its end. An interrupted thread stops waiting. */
-    private static boolean pause() {
+    private static void pause() {
         try {
             Thread.sleep(RETRY_INTERVAL);
-            return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return false;
+            throw new IllegalStateException("Interrupted while waiting for the attributes of a connector", e);
         }
     }
 }

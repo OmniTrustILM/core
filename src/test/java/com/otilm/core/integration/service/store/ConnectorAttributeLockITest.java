@@ -71,7 +71,9 @@ class ConnectorAttributeLockITest extends BaseSpringBootTest {
         });
 
         // then
-        assertThatThrownBy(acquire).isInstanceOf(OptimisticLockingFailureException.class);
+        assertThatThrownBy(acquire)
+                .isInstanceOf(IllegalStateException.class)
+                .hasCauseInstanceOf(InterruptedException.class);
         assertThat(Thread.interrupted()).isTrue();
     }
 

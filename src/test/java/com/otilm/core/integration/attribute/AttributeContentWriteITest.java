@@ -610,40 +610,6 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
                 .returns(null, AttributeDefinition::getConnectorUuid);
     }
 
-    private static Stream<Named<AttributeWrite>> firstWrites() {
-        return Stream
-                .of(named("metadata with an unchanged definition",
-                        (test, target) -> test.reportMetadata(target, buildOwnMetadata("zone", "stored"))),
-                        named("a changed metadata definition", (test, target) -> test
-                                .registerMetadata(target.connectorUuid(), buildOwnMetadata("renamed", "stored"))),
-                        named("discovered metadata values",
-                                (test, target) -> test
-                                        .registerMetadataValues(target.connectorUuid(),
-                                                buildOwnMetadata("zone", "discovered"))),
-                        named("a changed data definition",
-                                (test, target) -> test
-                                        .registerDataAttributes(target.connectorUuid(),
-                                                buildDataAttribute(UUID.fromString(LATER_LOCKED.getUuid()),
-                                                        "renamed"))),
-                        named("a changed group definition",
-                                (test, target) -> test.registerGroup(target.connectorUuid(), "renamed")),
-                        named("the operation of a data definition",
-                                (test, target) -> test.claimOperation(target.connectorUuid(), LATER_LOCKED)),
-                        named("the deletion of an object's metadata",
-                                (test, target) -> test.attributeEngine
-                                        .deleteObjectAttributesContent(AttributeType.META, target)),
-                        named("the deletion of a source's metadata", (test, target) -> test.attributeEngine
-                                .deleteObjectAttributesContentBySource(AttributeType.META, target.connectorUuid(),
-                                        target.objectType(), target.sourceObjectType(), target.sourceObjectUuid())),
-                        named("the deletion of several objects' attributes", (test, target) -> test.attributeEngine
-                                .bulkDeleteObjectAttributeContent(target.objectType(), List.of(target.objectUuid()))));
-    }
-
-    @FunctionalInterface
-    private interface AttributeWrite {
-        void run(AttributeContentWriteITest test, ObjectAttributeContentInfo target);
-    }
-
     @Test
     void removesAConnector_whenAnotherConnectorsOpenTransactionWritesTwoGlobalsItOwns() throws Exception {
         // given
@@ -715,6 +681,40 @@ class AttributeContentWriteITest extends BaseSpringBootTest {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static Stream<Named<AttributeWrite>> firstWrites() {
+        return Stream
+                .of(named("metadata with an unchanged definition",
+                        (test, target) -> test.reportMetadata(target, buildOwnMetadata("zone", "stored"))),
+                        named("a changed metadata definition", (test, target) -> test
+                                .registerMetadata(target.connectorUuid(), buildOwnMetadata("renamed", "stored"))),
+                        named("discovered metadata values",
+                                (test, target) -> test
+                                        .registerMetadataValues(target.connectorUuid(),
+                                                buildOwnMetadata("zone", "discovered"))),
+                        named("a changed data definition",
+                                (test, target) -> test
+                                        .registerDataAttributes(target.connectorUuid(),
+                                                buildDataAttribute(UUID.fromString(LATER_LOCKED.getUuid()),
+                                                        "renamed"))),
+                        named("a changed group definition",
+                                (test, target) -> test.registerGroup(target.connectorUuid(), "renamed")),
+                        named("the operation of a data definition",
+                                (test, target) -> test.claimOperation(target.connectorUuid(), LATER_LOCKED)),
+                        named("the deletion of an object's metadata",
+                                (test, target) -> test.attributeEngine
+                                        .deleteObjectAttributesContent(AttributeType.META, target)),
+                        named("the deletion of a source's metadata", (test, target) -> test.attributeEngine
+                                .deleteObjectAttributesContentBySource(AttributeType.META, target.connectorUuid(),
+                                        target.objectType(), target.sourceObjectType(), target.sourceObjectUuid())),
+                        named("the deletion of several objects' attributes", (test, target) -> test.attributeEngine
+                                .bulkDeleteObjectAttributeContent(target.objectType(), List.of(target.objectUuid()))));
+    }
+
+    @FunctionalInterface
+    private interface AttributeWrite {
+        void run(AttributeContentWriteITest test, ObjectAttributeContentInfo target);
+    }
 
     private static DataAttributeV3 buildDataAttribute(UUID uuid, String label) {
         return aDataAttribute().withUuid(uuid).withName("data-" + uuid).withLabel(label).build();
