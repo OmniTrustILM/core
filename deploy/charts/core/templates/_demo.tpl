@@ -92,10 +92,10 @@ administrator when the demo is on.
 {{- end -}}
 
 {{/*
-The Base64 text of PEM certificates without markers and white space, so that line breaks do not count in a comparison.
+The Base64 text of PEM certificates without markers, white space and padding, so that these do not count in a comparison.
 */}}
 {{- define "core.certificateBody" -}}
-{{- regexReplaceAll "-----[A-Z ]+-----|\\s" (toString .) "" -}}
+{{- regexReplaceAll "-----[A-Z ]+-----|[\\s=]" (toString .) "" -}}
 {{- end -}}
 
 {{/*
@@ -110,7 +110,8 @@ Without the demo, refuse the test certificates and a missing certificate. Call o
 {{- range $key, $value := $certificates -}}
 {{- $body := include "core.certificateBody" $value -}}
 {{- range list "core.demo.rootCa" "core.demo.adminCertificate" -}}
-{{- if contains (include "core.certificateBody" (include . $)) $body -}}
+{{- /* The last character has bits that the decoder ignores, so the same certificate can end with another one. */ -}}
+{{- if contains (regexReplaceAll ".$" (include "core.certificateBody" (include . $)) "") $body -}}
 {{- fail (printf "%s holds a test certificate whose private key is public. Replace it with your own certificate. For a demo, set %s to true" $key $demoKey) -}}
 {{- end -}}
 {{- end -}}

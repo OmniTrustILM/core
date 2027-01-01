@@ -162,6 +162,14 @@ tests:
       - failedTemplate:
           errorMessage: 'registerAdmin.admin.certificate holds a test certificate whose private key is public. Replace it with your own certificate. For a demo, set demo.enabled to true'
 
+  - it: another Base64 text of the test administrator is refused
+    set:
+      trusted.certificates: own CA
+      registerAdmin.admin.certificate: "-----BEGIN CERTIFICATE-----MIIEmDCCAoCgAwIBAgIUSpLD/+gTWhMxIlMog2Bdlm3CDjUwDQYJKoZIhvcNAQENBQAwGDEWMBQGA1UEAwwNRHVtbXkgUm9vdCBDQTAeFw0yNjA0MjAxNDQyMTdaFw00NjA0MTUxNDQyMTdaMBgxFjAUBgNVBAMMDUFkbWluaXN0cmF0b3IwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQC00ipGosoB9c+J0xNOZxeCBzVCO14OvQ1Wx1apYy6mIb9prbW+JDzzC9PV/Vq/3jARGe7n1nCklzGWESfGzBB+DXRO0z1A+BRJ2jDh6/wym4atB45R9dkfDbhTFmWVmNPVrc5qYkC3JJhmeuhJcz71XBsSL7l9/3qdruXB/ZeBHSkJLkHVoEviacejKGi9ajuNY0Oo4wY7GDN+S8RQP4X84kKxzJRSwcT883/kHq2b83pwSygxfLUcz0FLfJeGNf0NtD+ACurznbUELrNDF/xYGJeCnxssmTOyx4BtzA0RLINw4ews8+mPW0frBoCmx7KpQheT7hWYTGZaumVCVCMbAgMBAAGjgdkwgdYwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCBeAwEwYDVR0lBAwwCgYIKwYBBQUHAwIwHQYDVR0OBBYEFKP9zS5hQtIMB4Xhm3asjv/ZC0QpMB8GA1UdIwQYMBaAFKrDVRKMwNLPigRWgvEnfgyfERiyMGEGA1UdIARaMFgwVgYEVR0gADBOMEwGCCsGAQUFBwICMEAMPlRoaXMgaXMgYSBkdW1teSBhZG1pbmlzdHJhdG9yIGNlcnRpZmljYXRlIGZvciB0ZXN0aW5nIHB1cnBvc2VzMA0GCSqGSIb3DQEBDQUAA4ICAQBfCGjQPlYTy1J3o94tGlE26Jwy8b3z/x3zNjztZ4QX5wAIkiUoT24DcZsZp9rlKMHsr4Dcv/JcBKnNrfYD+ESCEXcZcuUIBbv4oErY+fAsmp6gW62gQnDF6GZCfz+KiTy+vtB493yvbKFepNfI5lgnVh443iD3TSbFmQYfeWLYYyqwjgNxFnPffPZ6w2cV7xw5pmF3FI5RM5SBhSEl0U3Aqbvnklw3A5mHis4t4joaptksg+yVExt38azhS34eIkGUbiGKsfbgr7+qaaqX1MRSrjE5FVh9uCs5ALmHBiZ5iEX1i3NwmLoqth71+AD11yUgX6LGp/kc85OIk1mjkom27ncY+wQ5lSZKuK8Ts1zQSD8iGalL7RSNnRALr+97mDBeZJYBBGPiEYj7UUC0NKw7qcLQ5bowfHnBZUAZbXWdR5AJa7VsPDH6k9Cvy/R9h0miyQF2QMs3+mYHLNdLTzqSkUq9XYnZWbm7CwprH1dW2iW78PdfOtDl90MhbGkVR50xpHNC3hwdBe0hV9RIw46Qtwb8PZSJq8EFlNrSK0J7882JwG8CDhOBxgzQGAahv3wb0B1/W3LRVbR1D9UyvDKN121uw025lJ+rCTUJ5T+fepyQxdvkH+IrmNvkh0kcZISG1If4HASDWFN9OMjvNesiRFHgpNZ26Xh347DfNvNrXR-----END CERTIFICATE-----"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'registerAdmin.admin.certificate holds a test certificate whose private key is public. Replace it with your own certificate. For a demo, set demo.enabled to true'
+
   - it: the test administrator is refused as a trusted certificate
     set:
       registerAdmin.admin.certificate: own administrator
