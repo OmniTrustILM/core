@@ -202,7 +202,7 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.CREATE)
     public UserDetailDto createUser(AddUserRequestDto request)
             throws AlreadyExistException, CertificateException, NotFoundException, AttributeException {
-        attributeEngine.validateCustomAttributesContent(Resource.USER, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         if (StringUtils.isBlank(request.getUsername())) {
             throw new ValidationException(ValidationError.create("username must not be empty"));
         }
@@ -250,7 +250,7 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.UPDATE)
     public UserDetailDto updateUser(String userUuid, UpdateUserRequestDto request)
             throws NotFoundException, CertificateException, AttributeException {
-        attributeEngine.validateCustomAttributesContent(Resource.USER, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         try {
             List<NameAndUuidDto> groups = request.getGroupUuids() != null
                     ? resolveGroups(request.getGroupUuids())
@@ -445,6 +445,16 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
             }
             throw e;
         }
+    }
+
+    /**
+     * Refuses the custom attributes that the write would refuse, before the Auth service saves anything. The content
+     * check runs first because its errors carry the problem cause that names the attribute.
+     */
+    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine.validateCustomAttributesContent(Resource.USER, customAttributes, permissions);
+        attributeEngine.validateWritableCustomAttributesContent(Resource.USER, customAttributes, permissions);
     }
 
     private UserDetailDto createInAuthService(UserRequestDto user) throws AlreadyExistException {
