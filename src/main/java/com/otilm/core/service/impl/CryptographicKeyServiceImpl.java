@@ -8,6 +8,7 @@ import com.otilm.api.exception.NotSupportedException;
 import com.otilm.api.exception.PlatformException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
 import com.otilm.api.model.client.cryptography.CryptographicKeyResponseDto;
@@ -466,7 +467,7 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
             keyCreationRules.requireExportSupport(tokenProfile, type);
         }
 
-        attributeEngine.validateCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         keyCreationRules.validateAttributes(type, tokenProfile, request.getAttributes());
 
         List<ProviderKeyItem> remotelyCreatedKeyItems = keyProviderAdapterFactory
@@ -1773,5 +1774,16 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
         private KeyItemDestructionException(String message, Exception cause) {
             super(message, cause);
         }
+    }
+
+    /**
+     * Refuses the custom attributes that the write would refuse, before the connector or Core saves anything. The
+     * content check runs first because its errors carry the problem cause that names the attribute.
+     */
+    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine.validateCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, customAttributes, permissions);
+        attributeEngine
+                .validateWritableCustomAttributesContent(Resource.CRYPTOGRAPHIC_KEY, customAttributes, permissions);
     }
 }

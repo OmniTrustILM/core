@@ -46,6 +46,7 @@ import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.service.AttributeResourceService;
 import com.otilm.core.service.AuthorityInstanceExternalService;
 import com.otilm.core.service.AuthorityInstanceInternalService;
@@ -255,7 +256,7 @@ public class AuthorityInstanceServiceImpl
         ConnectorInterfaceEntity iface = resolveAuthorityInterface(connectorUuid.getValue(),
                 request.getInterfaceUuid());
         AuthorityInstanceReference probeRef = transientAuthorityRef(connectorUuid, connector, iface, request.getKind());
-        attributeEngine.validateCustomAttributesContent(Resource.AUTHORITY, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         mergeAndValidateAuthorityAttributes(probeRef, iface, codeToSearch, request.getAttributes(), request.getKind());
 
         // Load complete credential data and resource data
@@ -321,7 +322,7 @@ public class AuthorityInstanceServiceImpl
             }
         }
         ConnectorInterfaceEntity iface = authorityInstanceRef.getConnectorInterface();
-        attributeEngine.validateCustomAttributesContent(Resource.AUTHORITY, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         mergeAndValidateAuthorityAttributes(authorityInstanceRef, iface, codeToSearch, request.getAttributes(),
                 ref.getKind());
 
@@ -780,5 +781,15 @@ public class AuthorityInstanceServiceImpl
     @Override
     public ResourceObjectContentData getResourceObjectContent(UUID uuid) {
         return null;
+    }
+
+    /**
+     * Refuses the custom attributes that the write would refuse, before the connector saves anything. The content check
+     * runs first because its errors carry the problem cause that names the attribute.
+     */
+    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine.validateCustomAttributesContent(Resource.AUTHORITY, customAttributes, permissions);
+        attributeEngine.validateWritableCustomAttributesContent(Resource.AUTHORITY, customAttributes, permissions);
     }
 }

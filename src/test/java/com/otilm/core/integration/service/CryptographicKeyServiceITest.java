@@ -10,6 +10,7 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.client.certificate.SearchRequestDto;
@@ -118,6 +119,7 @@ import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.WireMockResponseGate;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
+import com.otilm.core.util.seeders.CustomAttributeSeeder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
@@ -239,6 +241,8 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
     private ComplianceProfileRepository complianceProfileRepository;
     @Autowired
     private ComplianceProfileAssociationRepository complianceProfileAssociationRepository;
+    @Autowired
+    private CustomAttributeSeeder customAttributeSeeder;
     @MockitoBean
     private NotificationProducer notificationProducer;
 
@@ -3452,6 +3456,34 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
         mockServer.verify(0, WireMock.anyRequestedFor(WireMock.anyUrl()));
     }
 
+    @Test
+    void refusesBeforeTheConnectorCreatesTheKey_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnCreate";
+        stubSecretKeyCreation();
+        KeyRequestDto request = aKeyPairRequest()
+                .withName("refusedKey")
+                .withCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)))
+                .build();
+        UUID tokenUuid = tokenInstanceReference.getUuid();
+        SecuredParentUUID tokenProfileUuid = tokenProfile.getSecuredParentUuid();
+
+        // when
+        ThrowingCallable createKey = () -> cryptographicKeyService
+                .createKey(tokenUuid, tokenProfileUuid, KeyRequestType.SECRET, request);
+
+        // then
+        assertThatThrownBy(createKey)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        assertThat(cryptographicKeyRepository.existsByName(request.getName())).isFalse();
+        mockServer
+                .verify(0,
+                        WireMock
+                                .postRequestedFor(
+                                        WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/secret")));
+    }
+
     // ── Helpers of the unused-key destruction tests ───────────────────────────
 
     /** Names the key in a new certificate request, as issuance does, within the caller's transaction. */
@@ -3483,5 +3515,33 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
+    }
+
+    // ── Helpers of the forbidden-attribute tests ──────────────────────────────
+
+    private void stubSecretKeyCreation() {
+        mockServer
+                .stubFor(WireMock
+                        .get(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/secret/attributes"))
+                        .willReturn(WireMock.okJson("[]")));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock
+                                .urlPathMatching(
+                                        "/v1/cryptographyProvider/tokens/[^/]+/keys/secret/attributes/validate"))
+                        .willReturn(WireMock.ok()));
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/keys/secret"))
+                        .willReturn(WireMock.okJson("""
+                                {"name": "secretKeyItem", "uuid": "149db149-8c51-11ed-a1eb-0242ac120003",
+                                 "keyData": {"type": "Secret", "algorithm": "RSA", "format": "Raw", "value": "secret"}}
+                                """)));
+    }
+
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
+        RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.CRYPTOGRAPHIC_KEY, name);
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
+        return attribute;
     }
 }

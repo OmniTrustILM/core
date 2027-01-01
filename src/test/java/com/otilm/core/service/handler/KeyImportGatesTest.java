@@ -9,6 +9,7 @@ import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
 import com.otilm.api.model.core.auth.Resource;
+import com.otilm.core.attribute.engine.AttributeEngine;
 import com.otilm.core.dao.entity.TokenProfile;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
@@ -69,10 +70,10 @@ class KeyImportGatesTest {
     private final KeyProviderAdapter adapter = mock(KeyProviderAdapter.class);
     private final KeyTransferCapabilityWriter writer = mock(KeyTransferCapabilityWriter.class);
     private final CryptographicKeyWriter keyWriter = mock(CryptographicKeyWriter.class);
-    private final KeyImportGates gates = new KeyImportGates(authorizationEnforcer, profiles,
-            new KeyTransferCapabilityService(new ConnectorCapabilityService(), adapters, writer,
-                    mock(TokenInstanceReferenceRepository.class), profiles),
-            keyWriter);
+    private final KeyImportGates gates = new KeyImportGates(
+            authorizationEnforcer, profiles, new KeyTransferCapabilityService(new ConnectorCapabilityService(),
+                    adapters, writer, mock(TokenInstanceReferenceRepository.class), profiles),
+            keyWriter, mock(AttributeEngine.class));
 
     @Test
     void notImportableReasons_hasNoneForAKeyTheProfileImports() throws Exception {

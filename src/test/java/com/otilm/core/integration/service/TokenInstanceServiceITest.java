@@ -7,10 +7,12 @@ import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.ConnectorException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.connector.v2.ConnectorVersion;
 import com.otilm.api.model.client.cryptography.token.TokenInstanceRequestDto;
 import com.otilm.api.model.common.NameAndUuidDto;
 import com.otilm.api.model.connector.cryptography.enums.TokenInstanceStatus;
+import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.FunctionGroupCode;
 import com.otilm.api.model.core.cryptography.token.TokenInstanceDetailDto;
@@ -25,6 +27,7 @@ import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.FunctionGroupRepository;
 import com.otilm.core.dao.repository.TokenInstanceReferenceRepository;
 import com.otilm.core.dao.repository.TokenProfileRepository;
+import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.service.TokenInstanceExternalService;
@@ -32,8 +35,10 @@ import com.otilm.core.service.TokenInstanceInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.seeders.CustomAttributeSeeder;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +47,12 @@ import org.junit.jupiter.api.function.Executable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.Rollback;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+
+import static com.otilm.core.util.builders.TokenInstanceRequestDtoBuilder.aTokenInstanceRequest;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @Transactional
@@ -71,6 +81,8 @@ class TokenInstanceServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private Connector2FunctionGroupRepository connector2FunctionGroupRepository;
+    @Autowired
+    private CustomAttributeSeeder customAttributeSeeder;
 
     private TokenInstanceReference tokenInstanceReference;
     private Connector connector;
@@ -677,6 +689,56 @@ class TokenInstanceServiceITest extends BaseSpringBootTest {
                         "Entity must remain in DB because the connector returned 500 and the catch block absorbed the error");
     }
 
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void refusesBeforeTheConnectorCreatesTheToken_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnCreate";
+        stubTokenInstanceCreation(UUID.randomUUID(), 200);
+        TokenInstanceRequestDto request = aTokenInstanceRequest()
+                .withName("refusedToken")
+                .withConnector(connector.getUuid().toString())
+                .withKind("Soft")
+                .build();
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
+
+        // when
+        ThrowingCallable create = () -> tokenInstanceService.createTokenInstance(request);
+
+        // then
+        assertThatThrownBy(create)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        assertThat(tokenInstanceReferenceRepository.existsByName(request.getName())).isFalse();
+        mockServer.verify(0, WireMock.postRequestedFor(WireMock.urlPathEqualTo("/v1/cryptographyProvider/tokens")));
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void refusesBeforeTheConnectorUpdatesTheToken_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnUpdate";
+        stubTokenInstanceCreation(UUID.randomUUID(), 200);
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+"))
+                        .willReturn(WireMock.okJson("{}")));
+        TokenInstanceRequestDto request = aTokenInstanceRequest().withName(null).withKind("Soft").build();
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
+        SecuredUUID uuid = tokenInstanceReference.getSecuredUuid();
+
+        // when
+        ThrowingCallable update = () -> tokenInstanceService.updateTokenInstance(uuid, request);
+
+        // then
+        assertThatThrownBy(update)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        mockServer
+                .verify(0,
+                        WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+")));
+    }
+
     private void stubTokenInstanceCreation(UUID remoteTokenUuid, int statusCode) {
         mockServer
                 .stubFor(WireMock
@@ -694,5 +756,11 @@ class TokenInstanceServiceITest extends BaseSpringBootTest {
                 .stubFor(WireMock
                         .get(WireMock.urlPathMatching("/v1/cryptographyProvider/tokens/[^/]+/status"))
                         .willReturn(WireMock.aResponse().withStatus(statusCode)));
+    }
+
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
+        RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.TOKEN, name);
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
+        return attribute;
     }
 }

@@ -91,6 +91,7 @@ import com.otilm.core.util.CryptographyUtil;
 import com.otilm.core.util.ExportEnvelopeFixtures;
 import com.otilm.core.util.SecretLeakProbe;
 import com.otilm.core.util.mocks.CryptographyProviderV2ConnectorMock;
+import com.otilm.core.util.seeders.CustomAttributeSeeder;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
@@ -180,6 +181,8 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
     private AttributeEngine attributeEngine;
     @Autowired
     private GroupRepository groupRepository;
+    @Autowired
+    private CustomAttributeSeeder customAttributeSeeder;
 
     private WireMockServer authService;
     private V2TokenFixture.V2Token v2Token;
@@ -1339,6 +1342,59 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
         assertThat(keyImportRepository.count()).isZero();
     }
 
+    @Test
+    void refusesBeforeTheConnectorImports_whenANewKeyCarriesAForbiddenAttribute() throws Exception {
+        // given
+        var forbiddenName = "forbiddenOnImport";
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyImportRequestDto request = plainRequest("refused key");
+        request.setCustomAttributes(List.of(seedForbiddenAttribute(forbiddenName)));
+
+        // when
+        ThrowingCallable importKey = () -> importKey(request);
+
+        // then
+        assertThatThrownBy(importKey)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        connectorMock.verifyImportKeyRequests(0);
+        assertThat(onlyAttempt().getState()).isEqualTo(KeyImportState.FAILED);
+    }
+
+    /** The custom attributes of a repeat are not applied, so one the caller may not set does not refuse it. */
+    @Test
+    void answersWithTheKeyItHolds_whenTheRepeatCarriesAForbiddenAttribute() throws Exception {
+        // given
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyDetailDto first = importKey(plainRequest("imported key"));
+        KeyImportRequestDto repeat = plainRequest("imported key");
+        repeat.setCustomAttributes(List.of(seedForbiddenAttribute("forbiddenOnRepeat")));
+
+        // when
+        KeyDetailDto repeated = importKey(repeat);
+
+        // then
+        assertThat(repeated.getUuid()).isEqualTo(first.getUuid());
+    }
+
+    /** An adopted record keeps its custom attributes, so one the caller may not set does not refuse the adoption. */
+    @Test
+    void adoptsTheRecord_whenTheRequestCarriesAForbiddenAttribute() throws Exception {
+        // given
+        authServiceKnowsTheRequester();
+        UUID recordUuid = certificatePublicKey();
+        connectorMock.stubImportKey(200, imported(pair.getPublic()));
+        KeyImportRequestDto request = plainRequest("imported key");
+        request.setCustomAttributes(List.of(seedForbiddenAttribute("forbiddenOnAdoption")));
+
+        // when
+        ImportedKey adopted = importKeyWithOutcome(KeyRequestType.KEY_PAIR, request);
+
+        // then
+        assertThat(adopted.outcome()).isEqualTo(ImportOutcome.ADOPTED);
+        assertThat(adopted.key().uuid()).isEqualTo(recordUuid);
+    }
+
     // ---- fixtures ----
 
     private KeyDetailDto importKey(KeyImportRequestDto request) throws Exception {
@@ -1637,6 +1693,12 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
         attribute.setName(department.getName());
         attribute.setContentType(AttributeContentType.STRING);
         attribute.setContent(List.of(new StringAttributeContentV3(value)));
+        return attribute;
+    }
+
+    private RequestAttribute seedForbiddenAttribute(String name) throws Exception {
+        RequestAttribute attribute = customAttributeSeeder.seedTextAttribute(Resource.CRYPTOGRAPHIC_KEY, name);
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(attribute.getUuid()));
         return attribute;
     }
 }

@@ -68,6 +68,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1283,6 +1284,82 @@ class KeyImportSagaTest {
                 .hasMessage(KeyImportSaga.UNCONFIRMED);
         verify(adapter, never()).importKey(any(), any(), any(), any());
         verify(keyImportWriter, never()).failUntaken(any(), any());
+    }
+
+    /**
+     * A record gone since the first look makes the key a new one, whose custom attributes the caller must be allowed.
+     */
+    @Test
+    void closesTheAttemptUnsent_whenTheRecordIsGoneAndAnAttributeIsForbidden() throws Exception {
+        // given
+        PublicKeyHolder goneMeanwhile = publicKeyRecord(UUID.randomUUID());
+        when(cryptographicKeyWriter.publicKeyHolder("fingerprint"))
+                .thenReturn(Optional.of(goneMeanwhile), Optional.empty());
+        when(keyImportWriter.open(terms, RETRY, "certificate key", keyDigests)).thenReturn(attempt);
+        ValidationException forbidden = new ValidationException(ValidationError.create("forbidden attribute"));
+        doThrow(forbidden).when(keyImportGates).requireWritableCustomAttributes(metadata.customAttributes());
+
+        // when
+        ThrowingCallable importKey = () -> saga.importKey(terms, RETRY, key, metadata);
+
+        // then
+        assertThatThrownBy(importKey).isSameAs(forbidden);
+        verify(keyImportWriter).failUntaken(attempt, forbidden.getMessage());
+        verify(adapter, never()).importKey(any(), any(), any(), any());
+    }
+
+    /** The key held meanwhile keeps its own custom attributes, so a forbidden one does not refuse the import. */
+    @Test
+    void answersWithTheKeyRegisteredMeanwhile_whenAnAttributeIsForbidden() throws Exception {
+        // given
+        when(cryptographicKeyWriter.publicKeyHolder("fingerprint"))
+                .thenReturn(Optional.empty(),
+                        Optional.of(new PublicKeyHolder(registered, UUID.randomUUID(), Holding.KEY_PAIR)));
+        doThrow(new ValidationException(ValidationError.create("forbidden attribute")))
+                .when(keyImportGates)
+                .requireWritableCustomAttributes(metadata.customAttributes());
+
+        // when
+        ImportedKey result = saga.importKey(terms, RETRY, key, metadata);
+
+        // then
+        assertThat(result.key()).isSameAs(registered);
+        assertThat(result.outcome()).isEqualTo(ImportOutcome.EXISTING);
+    }
+
+    /** The first send may still be on its way, so the attempt stays open. */
+    @Test
+    void doesNotResendTheOpenAttempt_whenAnAttributeIsForbidden() throws Exception {
+        // given
+        openAttempt(attempt);
+        when(adapter.importKeyResult(terms.profile(), attempt.uuid(), SENT, "imported key"))
+                .thenReturn(new ImportAnswer.NotAccepted());
+        ValidationException forbidden = new ValidationException(ValidationError.create("forbidden attribute"));
+        doThrow(forbidden).when(keyImportGates).requireWritableCustomAttributes(metadata.customAttributes());
+
+        // when
+        ThrowingCallable importKey = () -> saga.importKey(terms, RETRY, key, metadata);
+
+        // then
+        assertThatThrownBy(importKey).isSameAs(forbidden);
+        verify(keyImportWriter, never()).resending(any(), any());
+        verify(keyImportWriter, never()).failUntaken(any(), any());
+        verify(adapter, never()).importKey(any(), any(), any(), any());
+    }
+
+    @Test
+    void closesTheAttemptUnsent_whenThePermissionsCannotBeLoaded() throws Exception {
+        // given
+        AccessDeniedException unavailable = new AccessDeniedException("internal detail");
+        doThrow(unavailable).when(keyImportGates).requireWritableCustomAttributes(metadata.customAttributes());
+
+        // when
+        ThrowingCallable importKey = () -> saga.importKey(terms, RETRY, key, metadata);
+
+        // then
+        assertThatThrownBy(importKey).isSameAs(unavailable);
+        verify(keyImportWriter).failUntaken(attempt, KeyImportSaga.NOT_SENT);
+        verify(adapter, never()).importKey(any(), any(), any(), any());
     }
 
     // ---- fixtures ----
