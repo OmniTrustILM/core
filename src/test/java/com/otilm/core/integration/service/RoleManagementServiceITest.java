@@ -159,7 +159,7 @@ class RoleManagementServiceITest extends BaseSpringBootTest {
     void refusesBeforeCallingAuthService_whenCreatedRoleCarriesForbiddenAttribute() throws Exception {
         // given
         var forbiddenName = "roleAttributeForbiddenOnCreate";
-        RoleRequestDto request = roleRequest(registerForbiddenRoleAttribute(forbiddenName));
+        RoleRequestDto request = createRoleRequest(registerForbiddenRoleAttribute(forbiddenName));
         when(roleManagementApiClient.createRole(any())).thenReturn(roleDetailDto(UUID.randomUUID().toString(), false));
 
         // when
@@ -177,7 +177,7 @@ class RoleManagementServiceITest extends BaseSpringBootTest {
         // given
         var forbiddenName = "roleAttributeForbiddenOnUpdate";
         String roleUuid = UUID.randomUUID().toString();
-        RoleRequestDto request = roleRequest(registerForbiddenRoleAttribute(forbiddenName));
+        RoleRequestDto request = createRoleRequest(registerForbiddenRoleAttribute(forbiddenName));
         when(roleManagementApiClient.updateRole(eq(roleUuid), any())).thenReturn(roleDetailDto(roleUuid, false));
 
         // when
@@ -194,7 +194,7 @@ class RoleManagementServiceITest extends BaseSpringBootTest {
     void namesAttributeInProblemCause_whenRolesDoNotHaveIt() {
         // given
         var unknownName = "attributeUnknownToRoles";
-        RoleRequestDto request = roleRequest(
+        RoleRequestDto request = createRoleRequest(
                 aCustomAttribute().withUuid(UUID.randomUUID()).withName(unknownName).withStringContent("x").build());
 
         // when
@@ -222,7 +222,7 @@ class RoleManagementServiceITest extends BaseSpringBootTest {
         return aCustomAttribute().withUuid(uuid).withName(name).withStringContent("value").build();
     }
 
-    private static RoleRequestDto roleRequest(RequestAttribute customAttribute) {
+    private static RoleRequestDto createRoleRequest(RequestAttribute customAttribute) {
         RoleRequestDto request = new RoleRequestDto();
         request.setName("test-role");
         request.setCustomAttributes(List.of(customAttribute));

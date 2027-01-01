@@ -287,8 +287,9 @@ class UserManagementServiceITest extends BaseSpringBootTest {
     void keepsCertificateAttributes_whenUserAttributeWriteFails() throws Exception {
         // given
         Certificate existingCertificate = saveCertificate("existing-user-attribute-failure-fingerprint");
+        var valueKeptOnUserFailure = "High";
         RequestAttribute certificateAttribute = registerCertificateCustomAttribute("criticalityKeptOnUserFailure",
-                "High");
+                valueKeptOnUserFailure);
         RequestAttribute userAttribute = registerCustomAttribute(Resource.USER, "departmentForbidden", "Sales");
         // The permission is withdrawn while the auth service creates the user, so only the write refuses the attribute.
         when(userManagementApiClient.createUser(any())).thenAnswer(invocation -> {
@@ -308,7 +309,7 @@ class UserManagementServiceITest extends BaseSpringBootTest {
         assertThatThrownBy(createUser).isInstanceOf(ValidationException.class);
         verify(userManagementApiClient).createUser(any());
         assertThat(certificateCustomAttributeValues(existingCertificate, "criticalityKeptOnUserFailure"))
-                .containsExactly("High");
+                .containsExactly(valueKeptOnUserFailure);
     }
 
     @Test
@@ -338,13 +339,19 @@ class UserManagementServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void refusesBeforeCallingAuthService_whenUpdatedUserCarriesForbiddenAttribute() throws Exception {
+    void refusesBeforeStoringAnything_whenUpdatedUserCarriesForbiddenAttribute() throws Exception {
         // given
         var forbiddenName = "departmentForbiddenOnUpdate";
         RequestAttribute forbidden = registerCustomAttribute(Resource.USER, forbiddenName, "Sales");
         forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(forbidden.getUuid()));
+        X509Certificate newCertificate = CertificateGeneratorHelper
+                .generateCACertificate(null, "CN=refused-update-cert");
+        Certificate uploadedCertificate = saveCertificate("refused-update-uploaded-fingerprint");
+        when(certificateUploadService.upload(anyString(), any(), anyBoolean()))
+                .thenReturn(uploadedCertificate.getFingerprint());
         when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
         UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setCertificateData(Base64.getEncoder().encodeToString(newCertificate.getEncoded()));
         request.setCustomAttributes(List.of(forbidden));
         String userUuid = UUID.randomUUID().toString();
 
@@ -355,7 +362,7 @@ class UserManagementServiceITest extends BaseSpringBootTest {
         assertThatThrownBy(updateUser)
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
-        verifyNoInteractions(userManagementApiClient);
+        verifyNoInteractions(userManagementApiClient, certificateUploadService);
     }
 
     @Test
