@@ -45,6 +45,7 @@ import com.otilm.core.security.authz.RoleAssignmentGuard;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
 import com.otilm.core.security.authz.SecurityResourceFilter;
+import com.otilm.core.security.exception.AuthenticationServiceException;
 import com.otilm.core.service.CertificateInternalService;
 import com.otilm.core.service.CertificateUploadService;
 import com.otilm.core.service.GroupExternalService;
@@ -70,6 +71,7 @@ import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 import org.springframework.stereotype.Service;
@@ -176,11 +178,22 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @Override
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.DETAIL)
     public UserDetailDto getUser(String userUuid) throws NotFoundException {
-        UserDetailDto dto = userManagementApiClient.getUserDetail(userUuid);
+        UserDetailDto dto = findUser(userUuid);
         dto
                 .setCustomAttributes(
                         attributeEngine.getObjectCustomAttributesContent(Resource.USER, UUID.fromString(userUuid)));
         return dto;
+    }
+
+    private UserDetailDto findUser(String userUuid) throws NotFoundException {
+        try {
+            return userManagementApiClient.getUserDetail(userUuid);
+        } catch (AuthenticationServiceException e) {
+            if (e.getException().getStatusCode() == HttpStatus.NOT_FOUND.value()) {
+                throw new NotFoundException("User", userUuid);
+            }
+            throw e;
+        }
     }
 
     @Override
@@ -379,7 +392,8 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @Override
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.DETAIL)
     public List<RoleDto> getUserRoles(String userUuid) {
-        return userManagementApiClient.getUserRoles(userUuid);
+        // The Auth service answers its list of a user's roles with an empty list when the user does not exist.
+        return userManagementApiClient.getUserDetail(userUuid).getRoles();
     }
 
     @Override
@@ -413,16 +427,28 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
             throw new ValidationException("User cannot be identified without providing certificate or JWT token");
         }
 
-        UserDetailDto dto = userManagementApiClient.identifyUser(authenticationRequest);
+        UserDetailDto dto = identify(authenticationRequest);
         dto
                 .setCustomAttributes(attributeEngine
                         .getObjectCustomAttributesContent(Resource.USER, UUID.fromString(dto.getUuid())));
         return dto;
     }
 
+    /** A 401 here refuses the identity to look up, and passed on it would tell the caller that its own login failed. */
+    private UserDetailDto identify(AuthenticationRequestDto request) {
+        try {
+            return userManagementApiClient.identifyUser(request);
+        } catch (AuthenticationServiceException e) {
+            if (e.getException().getStatusCode() == HttpStatus.UNAUTHORIZED.value()) {
+                throw new ValidationException(e.getException().getMessage());
+            }
+            throw e;
+        }
+    }
+
     @Override
     public NameAndUuidDto getResourceObjectInternal(UUID objectUuid) throws NotFoundException {
-        UserDetailDto dto = userManagementApiClient.getUserDetail(objectUuid.toString());
+        UserDetailDto dto = findUser(objectUuid.toString());
         return new NameAndUuidDto(dto.getUuid(), dto.getUsername());
     }
 
