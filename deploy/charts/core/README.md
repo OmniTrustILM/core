@@ -99,6 +99,7 @@ not: the local value then counts. The templates read these keys:
 | `global.httpProxy`, `global.httpsProxy`, `global.noProxy` | Proxy environment variables of Core |
 | `global.hostName` | Public host name in the Keycloak registration |
 | `global.auth.header.certificate` | Name of the header with the client certificate. No default in the values; the template falls back to `ssl-client-cert` |
+| `global.feAdministrator.postLogoutUrl` | Address after sign-out in the Keycloak registration, for a UI that is served from another address. Empty: `https://<global.hostName>/administrator/`. Keycloak must allow the same address. Restarts Core on a change |
 | `global.keycloak.enabled` | Turns on the registration of the bundled Keycloak, together with `registerInternalKeycloak` |
 | `global.keycloak.clientSecret`, `global.keycloak.clientSecretRef` | Client secret for that registration. The reference (`name`, `key`) takes precedence |
 | `global.mcp.enabled`, `global.mcp.identity.mode` | With `true` and `managed`, the registration names `ilm-mcp` as an allowed delegate |
@@ -150,6 +151,7 @@ connections, and then call the API of Core on `localhost`.
 `global.keycloak.enabled` and `registerInternalKeycloak` are `true`. Its inputs are:
 
 - Public host name: `global.hostName`.
+- Address after sign-out: `global.feAdministrator.postLogoutUrl`, otherwise `/administrator/` on the public host name.
 - Port of `keycloak-internal-service`: `platform.keycloakInternal.port`.
 - Cluster domain: `clustering.domain`.
 - Client secret: `global.keycloak.clientSecretRef` when set, otherwise `global.keycloak.clientSecret`.
@@ -165,6 +167,7 @@ The pod template carries hashes of some values. A change of a hash restarts Core
 | `checksum/trusted-certificates-global` | The Secret made from `global.trusted.certificates` | `global.trusted.certificates` is set |
 | `checksum/mq-secret` | `global.messaging` and `messaging` | Neither `global.messaging.existingSecret` nor `messaging.existingSecret` is set |
 | `checksum/mcp-delegate` | The MCP delegate in the Keycloak registration | The Keycloak registration is on, `global.mcp.enabled` is `true` and `global.mcp.identity.mode` is `managed` |
+| `checksum/post-logout-url` | `global.feAdministrator.postLogoutUrl` | The Keycloak registration is on and the value is set |
 
 A change of the bundled broker's own credentials in the `ilm` chart (`messagingService.messaging.*`) does not restart
 Core. Set the credentials under `global.messaging.*` to restart Core when they change. The chart does not see a change

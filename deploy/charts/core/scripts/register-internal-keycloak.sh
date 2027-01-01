@@ -33,7 +33,7 @@ curl -X PUT \
     {{- /* The registration replaces the whole provider, so it has to name the MCP delegate every time. */}}
     {{- . | nindent 4 }}
     {{- end }}
-    "postLogoutUrl": "https://{{ $hostName }}/administrator/",
+    "postLogoutUrl": {{ (.Values.global.feAdministrator).postLogoutUrl | default (printf "https://%s/administrator/" $hostName) | toJson | replace "'" "\\u0027" }},
     "skew": 60
   }' \
   http://localhost:{{ .Values.service.port }}/api/v1/settings/authentication/oauth2Providers/internal
