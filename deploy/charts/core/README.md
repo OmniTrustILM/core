@@ -48,7 +48,7 @@ The chart reads these objects by fixed name and does not render them. They must 
 |--------|------|-------------------------|-----------|
 | ConfigMap | `messaging-configmap` | Broker host and port: `messaging.host`, `messaging.amqp.port` | Always |
 | Secret | `messaging-secret` | Broker credentials: `messaging.core.username`, `messaging.core.password`. The time-quality monitor takes `messaging.time-quality-monitor.username` and `messaging.time-quality-monitor.password` | Always, except with `global.messaging.external.authentication: entraId` |
-| Secret | `trusted-certificates` | Trusted CA certificates: `ca.crt` | `global.trusted.certificates` or `trusted.certificates` is set |
+| Secret | `trusted-certificates` | Trusted CA certificates: `ca.crt` | Always |
 | Secret | `admin-certificate-secret` | Certificate of the first administrator: `tls.crt` | `registerAdmin.enabled` is `true` |
 | Secret | `provisioning-secret` | API key of an external provisioning service: `provisioningApiKey` | `global.provisioning.apiKey` is set and the bundled provisioning service is not used |
 | Secret | `provisioning-rabbitmq-secret` | API key of the bundled provisioning service: `securityApiKey` | The bundled provisioning service is used and `platform.provisioningRabbitMq.securityEnabled` is `true` |
@@ -95,7 +95,7 @@ not: the local value then counts. The templates read these keys:
 | `global.database.username`, `.password` | Content of `core-secret` |
 | `global.database.pgBouncer.enabled`, `.host`, `.port` | When enabled (default), Core connects to this host and port instead of the database host and port |
 | `global.database.socketTimeoutSeconds` | Database socket timeout |
-| `global.trusted.certificates` | Turns on reading `trusted-certificates`; restarts Core on a change |
+| `global.trusted.certificates` | Trusted CA certificates in PEM for the whole platform; restarts Core on a change |
 | `global.httpProxy`, `global.httpsProxy`, `global.noProxy` | Proxy environment variables of Core |
 | `global.hostName` | Public host name in the Keycloak registration |
 | `global.auth.header.certificate` | Name of the header with the client certificate. No default in the values; the template falls back to `ssl-client-cert` |
@@ -121,6 +121,19 @@ not: the local value then counts. The templates read these keys:
 
 This chart defines a default for a `global` key only with the same value as the `ilm` chart. A `global` default of a
 subchart can reach the other charts, so a different value here could change them.
+
+### Certificates
+
+The chart has no default certificates. It refuses values without
+
+- a trusted CA certificate in `global.trusted.certificates` or `trusted.certificates`,
+- a certificate in `registerAdmin.admin.certificate`, when `registerAdmin.enabled` is `true` and `registerAdmin.source`
+  is `external`.
+
+For a demo or for development, `demo.enabled: true` uses a test CA and a test administrator where these values are
+empty. Their private keys are public, so anyone can sign in as the administrator of such an installation. The switch adds
+nothing to certificates that you set. Without the switch, the chart also refuses values that contain one of the two test
+certificates.
 
 ### Post-start scripts
 
@@ -202,12 +215,13 @@ are not checked, so a misspelled nested key is ignored without an error.
 | `database.name` | Database name | `ilmdb` |
 | `database.username`, `database.password` | Database credentials | `ilmuser`, `your-strong-password` |
 | `database.socketTimeoutSeconds` | Database socket timeout, 1 to 86400 seconds. Empty: no timeout | `""` |
-| `trusted.certificates` | Trusted CA certificates in PEM. Turns on reading `trusted-certificates` | demo certificate |
+| `demo.enabled` | Uses the test CA and the test administrator where no certificate is set, see [Certificates](#certificates) | `false` |
+| `trusted.certificates` | Trusted CA certificates in PEM. Required without `global.trusted.certificates` | `""` |
 | `registerAdmin.enabled` | Registers the first administrator | `true` |
 | `registerAdmin.source` | Source of the administrator certificate: `generated` or `external` | `external` |
 | `registerAdmin.admin.username`, `.name`, `.surname`, `.email` | Data of the administrator | `ilm-admin`, `admin`, `admin`, `admin@ilm.local` |
 | `registerAdmin.admin.description` | Description of the administrator | `ILM Admin` |
-| `registerAdmin.admin.certificate` | Not read by this chart: Core takes the certificate from `admin-certificate-secret` | demo certificate |
+| `registerAdmin.admin.certificate` | Certificate of the administrator in PEM, without chain. Required with the source `external`. The `ilm` chart stores it in `admin-certificate-secret` | `""` |
 | `registerAdmin.admin.password` | Not read by this chart | `your-strong-password` |
 | `registerInternalKeycloak` | Registers the bundled Keycloak when `global.keycloak.enabled` is `true` | `true` |
 | `clustering.domain` | Cluster domain | `cluster.local` |
@@ -287,7 +301,7 @@ Check the chart from the root of the `core` repository. The tests need the
 helm dependency build deploy/charts/core
 helm lint deploy/charts/core
 helm unittest deploy/charts/core
-helm template core deploy/charts/core
+helm template core deploy/charts/core --set demo.enabled=true
 ```
 
 ### Versions

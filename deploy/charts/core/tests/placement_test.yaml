@@ -7,6 +7,8 @@ release:
 capabilities:
   majorVersion: 1
   minorVersion: 30
+set:
+  demo.enabled: true
 tests:
   - it: the pod has no placement rules by default
     asserts:

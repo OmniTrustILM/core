@@ -33,6 +33,15 @@
     "database": {
       "type": "object"
     },
+    "demo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "fullnameOverride": {},
     "global": {
       "type": "object"

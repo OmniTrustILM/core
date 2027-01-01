@@ -557,11 +557,11 @@ The client certificate header. It is a global value because the gateway that set
 
 {{/*
 What the trusted certificates of the pod depend on, as the ILM chart puts them into the trusted-certificates Secret: the
-global value or else the local one and, on an upgrade with a generated administrator, the administrator CA. Core reads
-the certificates into an environment variable, so only a restart picks up a change.
+certificates in use and, on an upgrade with a generated administrator, the administrator CA. Core reads the
+certificates into an environment variable, so only a restart picks up a change.
 */}}
 {{- define "core.trustedCertificates.inputs" -}}
-{{- $trusted := pluck "certificates" .Values.global.trusted .Values.trusted | compact | first -}}
+{{- $trusted := include "core.trustedCertificates" . -}}
 {{- $inputs := dict "certificates" $trusted -}}
 {{- if and $trusted .Release.IsUpgrade (eq .Values.registerAdmin.source "generated") -}}
 {{- with (lookup "v1" "Secret" .Release.Namespace "admin-ca-keypair").data -}}

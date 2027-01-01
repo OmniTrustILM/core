@@ -1,11 +1,13 @@
 suite: restart checksums
 # The hashes are those of the default values. After a change of the trusted or messaging defaults, take the new
-# ones from: helm template r . -n ns | grep checksum/
+# ones from: helm template r . -n ns --set demo.enabled=true | grep checksum/
 release:
   name: r
   namespace: ns
 templates:
   - templates/core-deployment.yaml
+set:
+  demo.enabled: true
 tests:
   - it: the default values give the default checksums
     asserts:
