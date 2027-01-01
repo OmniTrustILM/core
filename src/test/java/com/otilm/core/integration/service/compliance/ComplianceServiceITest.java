@@ -7,6 +7,9 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.attribute.RequestAttributeV3;
 import com.otilm.api.model.client.attribute.ResponseAttributeV2;
 import com.otilm.api.model.client.compliance.v2.ComplianceInternalRuleRequestDto;
+import com.otilm.api.model.client.compliance.v2.ComplianceProfileGroupsPatchRequestDto;
+import com.otilm.api.model.client.compliance.v2.ComplianceProfileRulesPatchRequestDto;
+import com.otilm.api.model.client.compliance.v2.ComplianceProfileUpdateRequestDto;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.v3.content.IntegerAttributeContentV3;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
@@ -77,6 +80,7 @@ import com.otilm.core.util.builders.CertificateBuilder;
 import com.otilm.core.util.builders.CertificateRequestEntityBuilder;
 import com.otilm.core.util.builders.ComplianceProfileFixtures;
 import com.otilm.core.util.seeders.ComplianceProfileSeeder;
+import com.otilm.core.util.seeders.SecretSeeder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.cert.X509Certificate;
@@ -92,6 +96,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -115,6 +120,9 @@ class ComplianceServiceITest extends BaseComplianceTest {
 
     @Autowired
     private ComplianceProfileSeeder profileSeeder;
+
+    @Autowired
+    private SecretSeeder secretSeeder;
 
     @Autowired
     private ComplianceInternalService complianceService;
@@ -1088,6 +1096,321 @@ class ComplianceServiceITest extends BaseComplianceTest {
                     assertThat(failure.profileRuleUuid()).isNull();
                     assertThat(failure.status()).isEqualTo(ComplianceRuleStatus.NOK);
                 });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"internal, false", "provider, false", "internal, true", "provider, true"})
+    void clearsTheFailure_whenTheLastProfileDropsTheRule(String source, boolean shared) throws Exception {
+        // given
+        var first = profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid);
+        var last = shared ? profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid) : first;
+        var certificate = uploadCertificateWithStaleResult("CN=Rule-Removal", unassociatedRaProfileUuid);
+        var removal = new ComplianceProfileRulesPatchRequestDto();
+        removal.setRemoval(true);
+        var profiles = shared ? List.of(first, last) : List.of(first);
+        if (source.equals("internal")) {
+            removal.setRuleUuid(internalCertificateRuleUuid);
+            profiles.forEach(profile -> associateInternalRule(profile, internalCertificateRuleUuid));
+        } else {
+            removal.setRuleUuid(complianceV2RuleUuid);
+            removal.setConnectorUuid(connectorV2.getUuid());
+            removal.setKind(KIND_V2);
+            profiles.forEach(this::associateX509ProviderRule);
+            stubV2ComplianceCheck("nok");
+        }
+        complianceService
+                .checkCompliance(profiles.stream().map(ComplianceProfile::getSecuredUuid).toList(), null, null);
+        assertOnlyFailure(certificate, removal.getRuleUuid());
+        if (shared) {
+            complianceProfileService.patchComplianceProfileRules(first.getSecuredUuid(), removal);
+            complianceService.checkCompliance(List.of(first.getSecuredUuid()), null, null);
+            assertOnlyFailure(certificate, removal.getRuleUuid());
+            var details = certificateRepository
+                    .findByUuid(certificate.getUuid())
+                    .orElseThrow()
+                    .getComplianceProfileFailures();
+            var owners = source.equals("internal") ? details.internalRules() : details.providers().getFirst().rules();
+            assertThat(owners.get(removal.getRuleUuid()))
+                    .singleElement()
+                    .satisfies(failure -> assertThat(failure.profileUuid()).isEqualTo(last.getUuid()));
+        }
+        complianceProfileService.patchComplianceProfileRules(last.getSecuredUuid(), removal);
+
+        // when
+        complianceService.checkCompliance(List.of(last.getSecuredUuid()), null, null);
+
+        // then
+        assertCompliantWithoutFailures(certificate);
+    }
+
+    @Test
+    void clearsTheFailedMember_whenTheProfileDropsTheProviderGroup() throws Exception {
+        // given
+        var profile = associateProviderGroup(KIND_V2);
+        providerMock.stubCheckResponse("/v2/complianceProvider/%s/compliance".formatted(KIND_V2), 200, """
+                {"status":"nok","rules":[{"uuid":"%s","name":"Rule2","status":"nok"}]}
+                """.formatted(complianceV2Rule2Uuid));
+        var certificate = uploadCertificateWithStaleResult("CN=Removed-Group", unassociatedRaProfileUuid);
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), null, null);
+        assertOnlyFailure(certificate, complianceV2Rule2Uuid);
+        var removal = new ComplianceProfileGroupsPatchRequestDto();
+        removal.setRemoval(true);
+        removal.setConnectorUuid(connectorV2.getUuid());
+        removal.setKind(KIND_V2);
+        removal.setGroupUuid(complianceV2Group2Uuid);
+        complianceProfileService.patchComplianceProfileGroups(profile.getSecuredUuid(), removal);
+        var metadata = WireMock
+                .postRequestedFor(WireMock.urlPathEqualTo("/v2/complianceProvider/%s/rules".formatted(KIND_V2)));
+        int requestsBeforeRecheck = WireMock.findAll(metadata).size();
+
+        // when
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), null, null);
+
+        // then
+        assertCompliantWithoutFailures(certificate);
+        WireMock.verify(requestsBeforeRecheck, metadata);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"patch", "replace"})
+    void clearsTheFailure_whenOnlyThePassingRuleRemains(String edit) throws Exception {
+        // given
+        var profile = profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid);
+        var certificate = uploadCertificateWithStaleResult("CN=Keep-Passing", unassociatedRaProfileUuid);
+        addPrivateKeyItem(certificate.getKeyUuid());
+        var passingRule = internalCertificateRule2Uuid;
+        associateInternalRule(profile, passingRule);
+        associateInternalRule(profile, internalCertificateRuleUuid);
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), Resource.CERTIFICATE, null);
+        assertOnlyFailure(certificate, internalCertificateRuleUuid);
+        if (edit.equals("replace")) {
+            var replacement = new ComplianceProfileUpdateRequestDto();
+            replacement.setInternalRules(Set.of(passingRule));
+            complianceProfileService.updateComplianceProfile(profile.getSecuredUuid(), replacement);
+        } else {
+            var removal = new ComplianceProfileRulesPatchRequestDto();
+            removal.setRuleUuid(internalCertificateRuleUuid);
+            removal.setRemoval(true);
+            complianceProfileService.patchComplianceProfileRules(profile.getSecuredUuid(), removal);
+        }
+
+        // when
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        assertCompliantWithoutFailures(certificate);
+    }
+
+    @Test
+    void clearsOnlyUnassignedLegacyFailures_whenAnotherProfileAppliesDirectly() throws Exception {
+        // given
+        var profile = profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid);
+        var certificate = uploadCertificateWithStaleResult("CN=Legacy-Removal", unassociatedRaProfileUuid);
+        var direct = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.CERTIFICATE, certificate.getUuid());
+        associateInternalRule(direct, internalCertificateRuleUuid);
+        var legacy = createStoredFailureOfInternalRule(internalCertificateRuleUuid);
+        legacy.getInternalRules().getNotApplicable().add(internalCertificateRule2Uuid);
+        legacy.setProviderRules(createStoredResultWithUnavailableGroup(complianceV1GroupUuid).getProviderRules());
+        certificate.setComplianceResult(legacy);
+        certificateRepository.save(certificate);
+
+        // when
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        assertOnlyFailure(certificate, internalCertificateRuleUuid);
+        ComplianceResultDto saved = certificateRepository
+                .findByUuid(certificate.getUuid())
+                .orElseThrow()
+                .getComplianceResult();
+        assertThat(saved.getInternalRules().getNotApplicable()).isEmpty();
+    }
+
+    @Test
+    void clearsOnlyUnassignedLegacyFailures_whenAnotherProfileAppliesThroughTheRaProfile() throws Exception {
+        // given
+        var inherited = profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid);
+        associateX509ProviderRule(inherited);
+        var certificate = uploadCertificateWithStaleResult("CN=Legacy-Provider", unassociatedRaProfileUuid);
+        var direct = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.CERTIFICATE, certificate.getUuid());
+        var legacy = createStoredFailureOfProviderRule(complianceV2RuleUuid);
+        legacy.getProviderRules().getFirst().getNotCompliant().add(complianceV2Rule2Uuid);
+        certificate.setComplianceResult(legacy);
+        certificateRepository.save(certificate);
+
+        // when
+        complianceService.checkCompliance(List.of(direct.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        assertOnlyFailure(certificate, complianceV2RuleUuid);
+    }
+
+    @Test
+    void clearsTheLegacyFailureOfAnUnrelatedRule_whenAGroupOfTheSameProviderStillApplies() throws Exception {
+        // given
+        var selected = profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid);
+        associateProviderGroup(KIND_V1);
+        stubV1GroupOfAnX509AndACvcRule(UUID.randomUUID());
+        var certificate = uploadCertificateWithStaleResult("CN=Legacy-Members", unassociatedRaProfileUuid);
+        var legacy = createStoredResultWithUnavailableGroup(complianceV1GroupUuid);
+        var provider = legacy.getProviderRules().getFirst();
+        provider.getNotAvailable().clear();
+        provider.getNotCompliant().addAll(Set.of(complianceV1RuleUuid, complianceV1Rule2Uuid));
+        certificate.setComplianceResult(legacy);
+        certificateRepository.save(certificate);
+
+        // when
+        complianceService.checkCompliance(List.of(selected.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        assertOnlyFailure(certificate, complianceV1Rule2Uuid);
+    }
+
+    @Test
+    void preservesTheLegacyFailure_whenGroupMembershipCannotBeEstablished() throws Exception {
+        // given
+        var selected = profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid);
+        associateProviderGroup(KIND_V2);
+        var certificate = uploadCertificateWithStaleResult("CN=Legacy-Outage", unassociatedRaProfileUuid);
+        certificate.setComplianceResult(createStoredFailureOfProviderRule(complianceV2Rule2Uuid));
+        certificateRepository.save(certificate);
+        providerMock.stubCheckResponse("/v2/complianceProvider/%s/rules".formatted(KIND_V2), 503, "{}");
+
+        // when
+        complianceService.checkCompliance(List.of(selected.getSecuredUuid()), Resource.CERTIFICATE, null);
+
+        // then
+        var checked = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(checked.getComplianceStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(checked.getComplianceResult().getProviderRules().getFirst().getNotCompliant())
+                .containsExactly(complianceV2Rule2Uuid);
+    }
+
+    @Test
+    void keepsTheLegacyFailureOfTheRequestRule_whenTheRaProfileStillAppliesIt() {
+        // given
+        var request = CertificateRequestEntityBuilder
+                .aCertificateRequest()
+                .withContent(Base64.getEncoder().encodeToString("CN=Legacy".getBytes(StandardCharsets.UTF_8)))
+                .build();
+        var legacy = createStoredFailureOfInternalRule(internalCertificateRequestRuleUuid);
+        legacy.getInternalRules().getNotAvailable().add(UUID.randomUUID());
+        request.setComplianceStatus(ComplianceStatus.NOK);
+        request.setComplianceResult(legacy);
+        certificateRequestRepository.save(request);
+        var certificate = CertificateBuilder
+                .aCertificate()
+                .withSerialNumber(UUID.randomUUID().toString())
+                .withFingerprint(UUID.randomUUID().toString())
+                .withState(CertificateState.REQUESTED)
+                .withCertificateRequest(request)
+                .withCertificateRequestUuid(request.getUuid())
+                .build();
+        certificate.setRaProfileUuid(unassociatedRaProfileUuid);
+        certificateRepository.save(certificate);
+        var inherited = profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid);
+        var rule = new ComplianceProfileRule();
+        rule.setComplianceProfileUuid(inherited.getUuid());
+        rule.setResource(Resource.CERTIFICATE_REQUEST);
+        rule.setInternalRuleUuid(internalCertificateRequestRuleUuid);
+        complianceProfileRuleRepository.save(rule);
+        var direct = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.CERTIFICATE_REQUEST, request.getUuid());
+
+        // when
+        complianceService.checkCompliance(List.of(direct.getSecuredUuid()), Resource.CERTIFICATE_REQUEST, null);
+
+        // then
+        var checked = certificateRequestRepository.findByUuid(request.getUuid()).orElseThrow();
+        assertThat(checked.getComplianceStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(checked.getComplianceResult().getInternalRules().getNotCompliant())
+                .containsExactly(internalCertificateRequestRuleUuid);
+        assertThat(checked.getComplianceResult().getInternalRules().getNotAvailable()).isEmpty();
+    }
+
+    @Test
+    void keepsTheLegacyFailureOnAKeyItem_whenItsKeyStillAppliesTheRule() {
+        // given
+        var item = seedKeyItemWithStaleResult();
+        var legacy = createStoredFailureOfProviderRule(complianceV2RuleKeyUuid);
+        legacy.getProviderRules().getFirst().getNotApplicable().add(UUID.randomUUID());
+        item.setComplianceResult(legacy);
+        cryptographicKeyItemRepository.save(item);
+        var onKey = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.CRYPTOGRAPHIC_KEY, item.getKeyUuid());
+        var rule = new ComplianceProfileRule();
+        rule.setComplianceProfileUuid(onKey.getUuid());
+        rule.setResource(Resource.CRYPTOGRAPHIC_KEY);
+        rule.setConnectorUuid(connectorV2.getUuid());
+        rule.setKind(KIND_V2);
+        rule.setComplianceRuleUuid(complianceV2RuleKeyUuid);
+        complianceProfileRuleRepository.save(rule);
+        var direct = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.CRYPTOGRAPHIC_KEY_ITEM, item.getUuid());
+
+        // when
+        complianceService.checkCompliance(List.of(direct.getSecuredUuid()), Resource.CRYPTOGRAPHIC_KEY, null);
+
+        // then
+        CryptographicKeyItem checked = cryptographicKeyItemRepository.findByUuid(item.getUuid()).orElseThrow();
+        assertThat(checked.getComplianceStatus()).isEqualTo(ComplianceStatus.NOK);
+        var provider = checked.getComplianceResult().getProviderRules().getFirst();
+        assertThat(provider.getNotCompliant()).containsExactly(complianceV2RuleKeyUuid);
+        assertThat(provider.getNotApplicable()).isEmpty();
+    }
+
+    @Test
+    void clearsTheLastLegacyFailureOfASecret_whenItsVaultProfileHasNoRules() {
+        // given
+        var secret = secretSeeder.seedSecret("Legacy", SecretType.BASIC_AUTH, SecretState.ACTIVE, true, "fingerprint");
+        secret.setComplianceStatus(ComplianceStatus.NOK);
+        secret.setComplianceResult(createStoredFailureOfInternalRule(internalSecretRuleUuid));
+        secretRepository.save(secret);
+        var profile = ComplianceProfileFixtures
+                .associateNewComplianceProfile(complianceProfileRepository, complianceProfileAssociationRepository,
+                        Resource.VAULT_PROFILE, secret.getSourceVaultProfileUuid());
+
+        // when
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), Resource.SECRET, null);
+
+        // then
+        Secret checked = secretRepository.findByUuid(secret.getUuid()).orElseThrow();
+        assertThat(checked.getComplianceStatus()).isEqualTo(ComplianceStatus.OK);
+        assertThat(checked.getComplianceResult().getInternalRules().getNotCompliant()).isEmpty();
+    }
+
+    @Test
+    void retainsTheInternalFailure_whenTheProviderRecheckFailsAfterRemoval() throws Exception {
+        // given
+        var profile = profileSeeder.associateWithRaProfile(UUID.randomUUID(), unassociatedRaProfileUuid);
+        var certificate = uploadCertificateWithStaleResult("CN=Incomplete-Recheck", unassociatedRaProfileUuid);
+        associateInternalRule(profile, internalCertificateRuleUuid);
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), null, null);
+        assertOnlyFailure(certificate, internalCertificateRuleUuid);
+        var removal = new ComplianceProfileRulesPatchRequestDto();
+        removal.setRuleUuid(internalCertificateRuleUuid);
+        removal.setRemoval(true);
+        complianceProfileService.patchComplianceProfileRules(profile.getSecuredUuid(), removal);
+        associateX509ProviderRule(profile);
+        providerMock.stubCheckResponse("/v2/complianceProvider/%s/compliance".formatted(KIND_V2), 503, "{}");
+
+        // when
+        complianceService.checkCompliance(List.of(profile.getSecuredUuid()), null, null);
+
+        // then
+        ComplianceCheckResultDto result = complianceService
+                .getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertThat(result.getStatus()).isEqualTo(ComplianceStatus.FAILED);
+        assertThat(result.getFailedRules())
+                .extracting(ComplianceCheckRuleDto::getUuid)
+                .containsExactly(internalCertificateRuleUuid);
     }
 
     @Test
@@ -2148,6 +2471,21 @@ class ComplianceServiceITest extends BaseComplianceTest {
         association.setResource(Resource.CERTIFICATE);
         association.setInternalRuleUuid(internalRuleUuid);
         complianceProfileRuleRepository.save(association);
+    }
+
+    private void assertOnlyFailure(Certificate certificate, UUID failedRule) throws Exception {
+        var result = complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertThat(result.getStatus()).isEqualTo(ComplianceStatus.NOK);
+        assertThat(result.getFailedRules()).extracting(ComplianceCheckRuleDto::getUuid).containsExactly(failedRule);
+    }
+
+    private void assertCompliantWithoutFailures(Certificate certificate) throws Exception {
+        var checked = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(checked.getComplianceStatus()).isEqualTo(ComplianceStatus.OK);
+        assertThat(checked.getComplianceResult().getStatus()).isEqualTo(ComplianceStatus.OK);
+        assertThat(checked.getComplianceProfileFailures()).isNull();
+        var result = complianceService.getComplianceCheckResult(Resource.CERTIFICATE, certificate.getUuid());
+        assertThat(result.getFailedRules()).isEmpty();
     }
 
     private static void verifyBothLengths(String endpoint) {

@@ -12,8 +12,8 @@ import com.otilm.core.model.compliance.ComplianceCheckSubjectContext;
 import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto;
-import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto.ProfileRuleFailure;
 import com.otilm.core.model.compliance.ComplianceResultRulesDto;
+import com.otilm.core.model.compliance.ComplianceResultRulesDto.ProfileRuleFailure;
 import com.otilm.core.service.writer.ComplianceSubjectWriter;
 import jakarta.persistence.EntityManager;
 import java.time.OffsetDateTime;
@@ -52,8 +52,14 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
     }
 
     public void clearProfileFailures(UUID subjectUuid, UUID profileUuid) {
+        if (!checkByProfiles) {
+            return;
+        }
         ComplianceResultDto result = subjectContexts.get(subjectUuid).getComplianceResult();
-        if (checkByProfiles && result.getProviderRules() != null) {
+        if (result.getInternalRules() != null) {
+            result.getInternalRules().clearProfile(profileUuid);
+        }
+        if (result.getProviderRules() != null) {
             result.getProviderRules().forEach(provider -> provider.clearProfile(profileUuid));
         }
     }
@@ -68,52 +74,47 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
         });
     }
 
-    /**
-     * Evaluate internal rule for the given subject. If the rule was already checked for the subject, it will be
-     * skipped.
-     *
-     * @param subjectUuid UUID of the subject being evaluated
-     * @param profileRule the profile rule containing the internal rule to be evaluated
-     */
-    public void evaluateInternalRule(UUID subjectUuid, ComplianceProfileRule profileRule) throws RuleException {
-        if (subjectContexts.get(subjectUuid).getCheckedInternalRules().contains(profileRule.getInternalRuleUuid())) {
+    /** Evaluate a shared internal rule once, then record its outcome for each profile that checked it. */
+    public void evaluateInternalRule(UUID subjectUuid, ComplianceProfileRule rule) throws RuleException {
+        var context = subjectContexts.get(subjectUuid);
+        UUID ruleUuid = rule.getInternalRuleUuid();
+        if (context.getInternalOutcomes().containsKey(ruleUuid)) {
             return;
-        }
-
-        UUID internalRuleUuid = profileRule.getInternalRuleUuid();
-        ComplianceCheckSubjectContext<T> subjectContext = subjectContexts.get(subjectUuid);
-        ComplianceResultDto complianceResultDto = subjectContext.getComplianceResult();
-        if (checkByProfiles && complianceResultDto.getInternalRules() != null) {
-            // remove if compliance rule result exists to avoid duplicates and be rewritten by current result
-            complianceResultDto.getInternalRules().getNotCompliant().remove(internalRuleUuid);
-            complianceResultDto.getInternalRules().getNotApplicable().remove(internalRuleUuid);
-            complianceResultDto.getInternalRules().getNotAvailable().remove(internalRuleUuid);
-        }
-
-        if (profileRule.getResource() != profileRule.getInternalRule().getResource()) {
-            if (complianceResultDto.getInternalRules() == null) {
-                complianceResultDto.setInternalRules(new ComplianceResultRulesDto());
-            }
-            complianceResultDto.getInternalRules().getNotApplicable().add(internalRuleUuid);
         }
 
         boolean valid;
         try {
-            valid = triggerEvaluator
-                    .evaluateInternalRule(profileRule.getInternalRule(), subjectContext.getComplianceSubject());
+            valid = triggerEvaluator.evaluateInternalRule(rule.getInternalRule(), context.getComplianceSubject());
         } catch (RuleException e) {
             String message = "Failed evaluating internal rule %s: %s"
-                    .formatted(profileRule.getInternalRule().getName(), e.getMessage());
+                    .formatted(rule.getInternalRule().getName(), e.getMessage());
             logger.warn(message);
             throw new RuleException(message);
         }
-        if (!valid) {
-            if (complianceResultDto.getInternalRules() == null) {
-                complianceResultDto.setInternalRules(new ComplianceResultRulesDto());
-            }
-            complianceResultDto.getInternalRules().getNotCompliant().add(internalRuleUuid);
+        ComplianceRuleStatus status = valid ? ComplianceRuleStatus.OK : ComplianceRuleStatus.NOK;
+        if (valid && rule.getResource() != rule.getInternalRule().getResource()) {
+            status = ComplianceRuleStatus.NA;
         }
-        subjectContext.getCheckedInternalRules().add(internalRuleUuid);
+        context.getInternalOutcomes().put(ruleUuid, status);
+    }
+
+    public void recordInternalRule(UUID subjectUuid, ComplianceProfileRule rule) {
+        var context = subjectContexts.get(subjectUuid);
+        var result = context.getComplianceResult();
+        UUID ruleUuid = rule.getInternalRuleUuid();
+        ComplianceRuleStatus status = context.getInternalOutcomes().get(ruleUuid);
+        if (checkByProfiles && result.getInternalRules() != null) {
+            result.getInternalRules().removeLegacyOutcome(ruleUuid);
+        }
+        if (status != ComplianceRuleStatus.OK) {
+            if (result.getInternalRules() == null) {
+                result.setInternalRules(new ComplianceResultRulesDto());
+            }
+            result
+                    .getInternalRules()
+                    .addFailure(ruleUuid,
+                            new ProfileRuleFailure(rule.getComplianceProfileUuid(), rule.getUuid(), status));
+        }
     }
 
     /** A group member has no direct configuration, but its failure still belongs to the checked profile. */
@@ -159,9 +160,8 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
         ComplianceCheckSubjectContext<T> subjectContext = subjectContexts.get(subjectUuid);
         ComplianceResultDto complianceResultDto = subjectContext.getComplianceResult();
         UUID internalRuleUuid = profileRule.getInternalRuleUuid();
-        if (internalRuleUuid != null && complianceResultDto.getInternalRules() != null
-                && !subjectContext.getCheckedInternalRules().contains(internalRuleUuid)) {
-            removeOutcome(complianceResultDto.getInternalRules(), internalRuleUuid);
+        if (internalRuleUuid != null && complianceResultDto.getInternalRules() != null) {
+            complianceResultDto.getInternalRules().removeLegacyOutcome(internalRuleUuid);
         }
         UUID providerRuleUuid = profileRule.getComplianceRuleUuid();
         if (providerRuleUuid != null) {
@@ -180,14 +180,7 @@ public class ComplianceSubjectHandler<T extends ComplianceSubject> {
                 .stream()
                 .filter(provider -> provider.getConnectorUuid().equals(connectorUuid)
                         && provider.getKind().equals(kind))
-                .filter(provider -> !provider.getProfileRuleFailures().containsKey(ruleUuid))
-                .forEach(provider -> removeOutcome(provider, ruleUuid));
-    }
-
-    private static void removeOutcome(ComplianceResultRulesDto rules, UUID ruleUuid) {
-        rules.getNotCompliant().remove(ruleUuid);
-        rules.getNotApplicable().remove(ruleUuid);
-        rules.getNotAvailable().remove(ruleUuid);
+                .forEach(provider -> provider.removeLegacyOutcome(ruleUuid));
     }
 
     /**

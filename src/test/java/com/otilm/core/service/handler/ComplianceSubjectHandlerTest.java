@@ -13,7 +13,7 @@ import com.otilm.core.evaluator.TriggerEvaluator;
 import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto;
-import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto.ProfileRuleFailure;
+import com.otilm.core.model.compliance.ComplianceResultRulesDto.ProfileRuleFailure;
 import com.otilm.core.model.compliance.ProviderRuleKey;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.writer.ComplianceSubjectWriter;

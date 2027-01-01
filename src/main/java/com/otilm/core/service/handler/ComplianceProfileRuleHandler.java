@@ -37,7 +37,7 @@ import com.otilm.core.dao.repository.ComplianceInternalRuleRepository;
 import com.otilm.core.dao.repository.ComplianceProfileRepository;
 import com.otilm.core.dao.repository.ComplianceProfileRuleRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
-import com.otilm.core.model.compliance.ComplianceResultProviderRulesDto.ProfileRuleFailure;
+import com.otilm.core.model.compliance.ComplianceResultRulesDto.ProfileRuleFailure;
 import com.otilm.core.model.compliance.ComplianceRulesGroupsBatchDto;
 import com.otilm.core.model.compliance.ProviderRuleKey;
 import com.otilm.core.security.authz.SecuredUUID;
@@ -53,6 +53,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
@@ -511,6 +512,7 @@ public class ComplianceProfileRuleHandler {
         return complianceProfileRule;
     }
 
+    @Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
     public ComplianceRulesGroupsBatchDto getComplianceProviderRulesBatch(UUID connectorUuid, String kind,
             Set<UUID> ruleUuids, Set<UUID> groupUuids, boolean withGroupRules)
             throws NotFoundException, ConnectorException {

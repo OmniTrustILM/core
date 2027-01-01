@@ -52,6 +52,7 @@ import com.otilm.core.service.ComplianceExternalService;
 import com.otilm.core.service.ComplianceInternalService;
 import com.otilm.core.service.handler.ComplianceProfileRuleHandler;
 import com.otilm.core.service.handler.ComplianceSubjectHandler;
+import com.otilm.core.service.handler.LegacyComplianceFailures;
 import com.otilm.core.service.writer.ComplianceSubjectWriter;
 import jakarta.persistence.EntityManager;
 import java.util.ArrayList;
@@ -324,6 +325,9 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
             Set<UUID> failedProviderRulesUuids = new HashSet<>(providerRules.getNotCompliant());
             failedProviderRulesUuids.addAll(providerRules.getNotApplicable());
             failedProviderRulesUuids.addAll(providerRules.getNotAvailable());
+            if (failedProviderRulesUuids.isEmpty()) {
+                continue;
+            }
             ComplianceRulesGroupsBatchDto batchDto = null;
             try {
                 batchDto = ruleHandler
@@ -443,7 +447,10 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
                             complianceSubjects.size());
             context.addComplianceProfile(profile, complianceSubjects);
         }
-        context.performComplianceCheck();
+        context.evaluateProfiles();
+        var legacy = new LegacyComplianceFailures(complianceProfileAssociationRepository, ruleHandler);
+        context.getSubjectHandlers().forEach(legacy::reconcile);
+        context.finalizeSubjects();
         logger.info("Completed compliance check for provided profiles");
     }
 
@@ -593,7 +600,8 @@ public class ComplianceServiceImpl implements ComplianceExternalService, Complia
         for (ComplianceProfile profile : complianceProfilesMap.values()) {
             context.addComplianceProfile(profile, complianceProfileSubjectsMap.get(profile.getUuid()));
         }
-        context.performComplianceCheck();
+        context.evaluateProfiles();
+        context.finalizeSubjects();
         subjectsWithoutProfile
                 .forEach((subjectResource, subjects) -> subjects
                         .forEach(subjectHandlers.get(subjectResource)::clearComplianceResult));

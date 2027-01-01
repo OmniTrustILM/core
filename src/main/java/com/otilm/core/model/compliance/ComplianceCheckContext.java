@@ -73,7 +73,7 @@ public class ComplianceCheckContext {
                         uuid -> new ComplianceCheckProfileContext(complianceProfile.getName(), complianceSubjects));
         for (ComplianceProfileRule profileRule : complianceProfile.getComplianceRules()) {
             // skip rules that do not match the resource and type
-            if (skipProfileRule(profileRule, null, null)) {
+            if (skipProfileRule(profileRule)) {
                 continue;
             }
 
@@ -96,9 +96,9 @@ public class ComplianceCheckContext {
         }
     }
 
-    public void performComplianceCheck() {
+    public void evaluateProfiles() {
         logger
-                .debug("Starting performComplianceCheck for {} profiles and {} providers", profilesContextMap.size(),
+                .debug("Checking compliance for {} profiles and {} providers", profilesContextMap.size(),
                         providersContextMap.size());
         for (var profile : profilesContextMap.entrySet()) {
             ComplianceCheckProfileContext profileContext = profile.getValue();
@@ -133,8 +133,9 @@ public class ComplianceCheckContext {
                 }
             }
         }
+    }
 
-        // calculate all subjects overall compliance status
+    public void finalizeSubjects() {
         for (var subjectHandler : subjectHandlers.values()) {
             for (var subjectContext : subjectHandler.getSubjectContexts().values()) {
                 UUID subjectUuid = subjectContext.getComplianceSubject().getUuid();
@@ -155,43 +156,42 @@ public class ComplianceCheckContext {
     private void performSubjectComplianceCheck(UUID profileUuid, ComplianceCheckProfileContext profileContext,
             ComplianceSubjectHandler<? extends ComplianceSubject> subjectHandler, Resource resource,
             ComplianceSubject subject) throws ConnectorException, RuleException {
-        for (ComplianceProfileRule profileRule : profileContext.getInternalRules()) {
-            if (isOfAnotherType(profileRule, subject.getType())) {
-                subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule);
+        List<ComplianceProfileRule> internal = new ArrayList<>();
+        List<ComplianceProfileRule> skipped = new ArrayList<>();
+        for (var rule : profileContext.getInternalRules()) {
+            if (rule.getResource() != resource) {
                 continue;
             }
-            // skip rules that do not match the resource and type
-            if (skipProfileRule(profileRule, resource, subject.getType())) {
-                continue;
+            if (isOfAnotherType(rule, subject.getType()) || readsFieldsMissingOn(rule.getInternalRule(), subject)) {
+                skipped.add(rule);
+            } else {
+                subjectHandler.evaluateInternalRule(subject.getUuid(), rule);
+                internal.add(rule);
             }
-            if (readsFieldsMissingOn(profileRule.getInternalRule(), subject)) {
-                subjectHandler.removeStoredOutcome(subject.getUuid(), profileRule);
-                continue;
-            }
-            subjectHandler.evaluateInternalRule(subject.getUuid(), profileRule);
         }
 
         var outcomes = subjectHandler.getSubjectContexts().get(subject.getUuid()).getProviderOutcomes();
         List<ComplianceProfileRule> checked = new ArrayList<>();
         for (var entry : profileContext.getProviderRulesMapping().entrySet()) {
-            var applicable = entry
-                    .getValue()
-                    .stream()
-                    .filter(rule -> !skipProfileRule(rule, resource, subject.getType()))
-                    .toList();
+            List<ComplianceProfileRule> applicable = new ArrayList<>();
+            for (var rule : entry.getValue()) {
+                if (rule.getResource() != resource) {
+                    continue;
+                }
+                if (isOfAnotherType(rule, subject.getType())) {
+                    skipped.add(rule);
+                } else {
+                    applicable.add(rule);
+                }
+            }
             checkProviderRules(providersContextMap.get(entry.getKey()), applicable, resource, subject, outcomes);
             checked.addAll(applicable);
         }
 
         // Do not discard a previous failure until the entire profile returned usable results.
         subjectHandler.clearProfileFailures(subject.getUuid(), profileUuid);
-        for (var rules : profileContext.getProviderRulesMapping().values()) {
-            for (var rule : rules) {
-                if (isOfAnotherType(rule, subject.getType())) {
-                    subjectHandler.removeStoredOutcome(subject.getUuid(), rule);
-                }
-            }
-        }
+        skipped.forEach(rule -> subjectHandler.removeStoredOutcome(subject.getUuid(), rule));
+        internal.forEach(rule -> subjectHandler.recordInternalRule(subject.getUuid(), rule));
         for (var rule : checked) {
             var statuses = outcomes.get(ruleKeys.get(rule.getUuid()));
             statuses
@@ -310,14 +310,7 @@ public class ComplianceCheckContext {
                 && !subjectType.name().equals(profileRule.getType());
     }
 
-    private boolean skipProfileRule(ComplianceProfileRule profileRule, Resource subjectResource,
-            IPlatformEnum subjectType) {
-        if (subjectResource != null && profileRule.getResource() != subjectResource) {
-            return true;
-        }
-        if (isOfAnotherType(profileRule, subjectType)) {
-            return true;
-        }
+    private boolean skipProfileRule(ComplianceProfileRule profileRule) {
         return (resource != null && resource != profileRule.getResource()) || isOfAnotherType(profileRule, typeEnum);
     }
 
