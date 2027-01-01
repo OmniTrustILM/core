@@ -1,6 +1,7 @@
 package com.otilm.core.service.impl;
 
 import com.nimbusds.jwt.SignedJWT;
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.ValidationError;
@@ -200,7 +201,7 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.CREATE)
     public UserDetailDto createUser(AddUserRequestDto request)
-            throws CertificateException, NotFoundException, AttributeException {
+            throws AlreadyExistException, CertificateException, NotFoundException, AttributeException {
         attributeEngine.validateCustomAttributesContent(Resource.USER, request.getCustomAttributes());
         if (StringUtils.isBlank(request.getUsername())) {
             throw new ValidationException(ValidationError.create("username must not be empty"));
@@ -223,7 +224,7 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
         requestDto.setLastName(request.getLastName());
         requestDto.setDescription(request.getDescription());
 
-        UserDetailDto response = userManagementApiClient.createUser(requestDto);
+        UserDetailDto response = createInAuthService(requestDto);
 
         ResolvedCertificate assigned = resolved;
         if (assigned != null) {
@@ -441,6 +442,17 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
         } catch (AuthenticationServiceException e) {
             if (e.getException().getStatusCode() == HttpStatus.UNAUTHORIZED.value()) {
                 throw new ValidationException(e.getException().getMessage());
+            }
+            throw e;
+        }
+    }
+
+    private UserDetailDto createInAuthService(UserRequestDto user) throws AlreadyExistException {
+        try {
+            return userManagementApiClient.createUser(user);
+        } catch (AuthenticationServiceException e) {
+            if (e.isNameTaken()) {
+                throw new AlreadyExistException("User with username '" + user.getUsername() + "' already exists");
             }
             throw e;
         }

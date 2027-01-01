@@ -1,8 +1,10 @@
 package com.otilm.core.service.impl;
 
+import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.AttributeException;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.NotSupportedException;
+import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.auth.RoleRequestDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
@@ -11,6 +13,7 @@ import com.otilm.api.model.core.auth.ObjectPermissionsDto;
 import com.otilm.api.model.core.auth.ObjectPermissionsRequestDto;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.api.model.core.auth.ResourcePermissionsDto;
+import com.otilm.api.model.core.auth.ResourcePermissionsRequestDto;
 import com.otilm.api.model.core.auth.RoleDetailDto;
 import com.otilm.api.model.core.auth.RoleDto;
 import com.otilm.api.model.core.auth.RolePermissionsRequestDto;
@@ -29,8 +32,10 @@ import com.otilm.core.security.authz.opa.AuthorizationCache;
 import com.otilm.core.security.exception.AuthenticationServiceException;
 import com.otilm.core.service.RoleManagementExternalService;
 import com.otilm.core.service.RoleManagementInternalService;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -95,14 +100,15 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
 
     @Override
     @ExternalAuthorization(resource = Resource.ROLE, action = ResourceAction.CREATE)
-    public RoleDetailDto createRole(RoleRequestDto request) throws NotFoundException, AttributeException {
+    public RoleDetailDto createRole(RoleRequestDto request)
+            throws AlreadyExistException, NotFoundException, AttributeException {
         attributeEngine.validateCustomAttributesContent(Resource.ROLE, request.getCustomAttributes());
         com.otilm.api.model.core.auth.RoleRequestDto requestDto = new com.otilm.api.model.core.auth.RoleRequestDto();
         requestDto.setName(request.getName());
         requestDto.setDescription(request.getDescription());
         requestDto.setEmail(request.getEmail());
         requestDto.setSystemRole(false);
-        RoleDetailDto dto = roleManagementApiClient.createRole(requestDto);
+        RoleDetailDto dto = createInAuthService(requestDto);
         dto
                 .setCustomAttributes(attributeEngine
                         .updateObjectCustomAttributesContent(Resource.ROLE, UUID.fromString(dto.getUuid()),
@@ -153,6 +159,7 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
     @ExternalAuthorization(resource = Resource.ROLE, action = ResourceAction.UPDATE)
     public SubjectPermissionsDto addPermissions(String roleUuid, RolePermissionsRequestDto request) {
         checkSystemRole(roleUuid);
+        checkRequiredFields(request);
         SubjectPermissionsDto result = roleManagementApiClient.savePermissions(roleUuid, request);
         evictPermissionCaches();
         return result;
@@ -218,6 +225,18 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
         return new NameAndUuidDto(roleDetailDto.getUuid(), roleDetailDto.getName());
     }
 
+    private RoleDetailDto createInAuthService(com.otilm.api.model.core.auth.RoleRequestDto role)
+            throws AlreadyExistException {
+        try {
+            return roleManagementApiClient.createRole(role);
+        } catch (AuthenticationServiceException e) {
+            if (e.isNameTaken()) {
+                throw new AlreadyExistException("Role with name '" + role.getName() + "' already exists");
+            }
+            throw e;
+        }
+    }
+
     private RoleDetailDto findRole(String roleUuid) throws NotFoundException {
         try {
             return roleManagementApiClient.getRoleDetail(roleUuid);
@@ -245,6 +264,61 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
     @ExternalAuthorization(resource = Resource.ROLE, action = ResourceAction.UPDATE)
     public void evaluatePermissionChain(SecuredUUID uuid) throws NotFoundException {
         getRole(uuid.toString());
+    }
+
+    /** The Auth service refuses a request without these fields too, but its message does not name the missing one. */
+    private static void checkRequiredFields(RolePermissionsRequestDto request) {
+        List<String> missing = new ArrayList<>();
+        if (request.getAllowAllResources() == null) {
+            missing.add("allowAllResources");
+        }
+        addMissingFieldsOfEach(missing, "resources", request.getResources(),
+                RoleManagementServiceImpl::addMissingResourceFields);
+        if (!missing.isEmpty()) {
+            throw new ValidationException(missing
+                    .stream()
+                    .map(field -> ValidationError.create("Field '" + field + "' is required"))
+                    .toList());
+        }
+    }
+
+    private static void addMissingResourceFields(List<String> missing, String path,
+            ResourcePermissionsRequestDto resource) {
+        if (StringUtils.isBlank(resource.getName())) {
+            missing.add(path + ".name");
+        }
+        if (resource.getAllowAllActions() == null) {
+            missing.add(path + ".allowAllActions");
+        }
+        addMissingFieldsOfEach(missing, path + ".objects", resource.getObjects(),
+                RoleManagementServiceImpl::addMissingObjectFields);
+    }
+
+    private static void addMissingObjectFields(List<String> missing, String path, ObjectPermissionsRequestDto object) {
+        if (StringUtils.isBlank(object.getUuid())) {
+            missing.add(path + ".uuid");
+        }
+        if (StringUtils.isBlank(object.getName())) {
+            missing.add(path + ".name");
+        }
+    }
+
+    private static <T> void addMissingFieldsOfEach(List<String> missing, String path, List<T> entries,
+            EntryCheck<T> check) {
+        for (int i = 0; entries != null && i < entries.size(); i++) {
+            String entryPath = path + "[" + i + "]";
+            T entry = entries.get(i);
+            if (entry == null) {
+                missing.add(entryPath);
+            } else {
+                check.addMissingFields(missing, entryPath, entry);
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface EntryCheck<T> {
+        void addMissingFields(List<String> missing, String path, T entry);
     }
 
     private void checkSystemRole(String roleUuid) {

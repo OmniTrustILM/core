@@ -70,9 +70,11 @@ class RoleManagementServiceITest extends BaseSpringBootTest {
         String roleUuid = UUID.randomUUID().toString();
         when(roleManagementApiClient.getRoleDetail(roleUuid)).thenReturn(roleDetailDto(roleUuid, false));
         when(roleManagementApiClient.savePermissions(eq(roleUuid), any())).thenReturn(new SubjectPermissionsDto());
+        var permissions = new RolePermissionsRequestDto();
+        permissions.setAllowAllResources(false);
 
         // when
-        roleManagementService.addPermissions(roleUuid, new RolePermissionsRequestDto());
+        roleManagementService.addPermissions(roleUuid, permissions);
 
         // then
         verify(authenticationCache).evictAll();
