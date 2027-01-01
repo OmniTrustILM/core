@@ -108,10 +108,11 @@ class PlatformBaseAuthenticationClientTest {
         refuse(401, "UNAUTHORIZED", "private upstream detail");
         var client = new PlatformAuthenticationClient(auditLogService, new ObjectMapper(), authenticationCache,
                 authServiceUrl);
+        var refusedUser = UUID.randomUUID();
 
         // when
         List<String> messages = captureLogs(PlatformBaseAuthenticationClient.class,
-                () -> assertThatThrownBy(() -> client.authenticate(AuthMethod.USER_PROXY, UUID.randomUUID(), false))
+                () -> assertThatThrownBy(() -> client.authenticate(AuthMethod.USER_PROXY, refusedUser, false))
                         .isInstanceOf(PlatformAuthenticationException.class)
                         .hasCauseInstanceOf(AuthenticationServiceException.class));
 
