@@ -78,6 +78,10 @@ spec:
         # when the provider registration gains or loses the MCP delegate, restart, so that postStart registers it again
         checksum/mcp-delegate: {{ . | sha256sum }}
         {{- end }}
+        {{- with (.Values.global.feAdministrator).postLogoutUrl }}
+        # when the address after sign-out is changed, restart, so that postStart registers the provider again
+        checksum/post-logout-url: {{ . | sha256sum }}
+        {{- end }}
         {{- end }}
       {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}

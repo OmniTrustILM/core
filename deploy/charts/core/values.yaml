@@ -36,6 +36,9 @@ global:
   httpsProxy: ""
   noProxy: ""
   hostName: ""
+  feAdministrator:
+    # address after sign-out, for a UI that is served from another address; empty: https://<global.hostName>/administrator/
+    postLogoutUrl: ""
   keycloak:
     enabled: false
     # client secret must be set if keycloak is enabled

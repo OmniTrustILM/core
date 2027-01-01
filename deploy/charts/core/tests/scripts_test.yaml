@@ -136,6 +136,34 @@ tests:
           path: data["register-internal-keycloak.sh"]
           pattern: '"jwkSetUrl":\s*"http://keycloak-internal-service\.ilm\.svc\.my\.cluster:9090/kc/'
 
+  - it: the Keycloak script sends users to the UI of the platform after sign-out
+    template: templates/core-scripts-configmap.yaml
+    set: *keycloak
+    asserts:
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"postLogoutUrl": "https://ilm\.example\.com/administrator/"'
+
+  - it: the Keycloak script takes the address after sign-out from the setting
+    template: templates/core-scripts-configmap.yaml
+    set:
+      <<: *keycloak
+      global.feAdministrator.postLogoutUrl: https://ilm-ui.example.com/
+    asserts:
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"postLogoutUrl": "https://ilm-ui\.example\.com/"'
+
+  - it: a quote in the address after sign-out does not end the argument of the Keycloak script
+    template: templates/core-scripts-configmap.yaml
+    set:
+      <<: *keycloak
+      global.feAdministrator.postLogoutUrl: https://ilm-ui.example.com/o'brien/
+    asserts:
+      - matchRegex:
+          path: data["register-internal-keycloak.sh"]
+          pattern: '"postLogoutUrl": "https://ilm-ui\.example\.com/o\\u0027brien/"'
+
   - it: the Keycloak script names the MCP server as a delegate when MCP uses the bundled Keycloak
     template: templates/core-scripts-configmap.yaml
     set:
