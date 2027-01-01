@@ -6,6 +6,7 @@ import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.exception.NotSupportedException;
 import com.otilm.api.exception.ValidationError;
 import com.otilm.api.exception.ValidationException;
+import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.client.auth.RoleRequestDto;
 import com.otilm.api.model.client.certificate.SearchFilterRequestDto;
 import com.otilm.api.model.common.NameAndUuidDto;
@@ -28,6 +29,7 @@ import com.otilm.core.security.authz.ExternalAuthorization;
 import com.otilm.core.security.authz.RoleAssignmentGuard;
 import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.security.authz.SecurityFilter;
+import com.otilm.core.security.authz.SecurityResourceFilter;
 import com.otilm.core.security.authz.opa.AuthorizationCache;
 import com.otilm.core.security.exception.AuthenticationServiceException;
 import com.otilm.core.service.RoleManagementExternalService;
@@ -77,6 +79,16 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
         this.authorizationCache = authorizationCache;
     }
 
+    /**
+     * Refuses the custom attributes that the write would refuse, before the Auth service saves anything. The content
+     * check runs first because its errors carry the problem cause that names the attribute.
+     */
+    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+        SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
+        attributeEngine.validateCustomAttributesContent(Resource.ROLE, customAttributes, permissions);
+        attributeEngine.validateWritableCustomAttributesContent(Resource.ROLE, customAttributes, permissions);
+    }
+
     private void evictPermissionCaches() {
         authenticationCache.evictAll();
         authorizationCache.evictAll();
@@ -102,7 +114,7 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
     @ExternalAuthorization(resource = Resource.ROLE, action = ResourceAction.CREATE)
     public RoleDetailDto createRole(RoleRequestDto request)
             throws AlreadyExistException, NotFoundException, AttributeException {
-        attributeEngine.validateCustomAttributesContent(Resource.ROLE, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         com.otilm.api.model.core.auth.RoleRequestDto requestDto = new com.otilm.api.model.core.auth.RoleRequestDto();
         requestDto.setName(request.getName());
         requestDto.setDescription(request.getDescription());
@@ -120,7 +132,7 @@ public class RoleManagementServiceImpl implements RoleManagementExternalService,
     @ExternalAuthorization(resource = Resource.ROLE, action = ResourceAction.UPDATE)
     public RoleDetailDto updateRole(String roleUuid, RoleRequestDto request)
             throws NotFoundException, AttributeException {
-        attributeEngine.validateCustomAttributesContent(Resource.ROLE, request.getCustomAttributes());
+        requireWritableCustomAttributes(request.getCustomAttributes());
         com.otilm.api.model.core.auth.RoleRequestDto requestDto = new com.otilm.api.model.core.auth.RoleRequestDto();
         requestDto.setName(request.getName());
         requestDto.setDescription(request.getDescription());
