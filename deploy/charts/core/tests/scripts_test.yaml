@@ -2,6 +2,8 @@ suite: post-start scripts
 release:
   name: my-ilm
   namespace: ilm
+set:
+  demo.enabled: true
 tests:
   - it: only the administrator script is in the ConfigMap by default
     template: templates/core-scripts-configmap.yaml

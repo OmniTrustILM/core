@@ -4,6 +4,8 @@ release:
   namespace: ilm
 templates:
   - templates/core-deployment.yaml
+set:
+  demo.enabled: true
 tests:
   - it: Core reaches the platform services on their default ports
     asserts:

@@ -18,6 +18,7 @@
 {{- end }}
 {{- $messagingEntraId := include "core.messaging.entraId" . }}
 {{- include "core.validateAutoscaling" . }}
+{{- include "core.validateCertificates" . }}
 {{- $workloadType := include "core.workloadType" . }}
 {{- $workloadTypeKey := include "core.valueKey" (list . "workloadType") }}
 {{- $platformInstanceIdKey := include "core.valueKey" (list . "platformInstanceId") }}
@@ -286,13 +287,11 @@ spec:
               value: "http://localhost:8181"
             - name: AUTH_SERVICE_BASE_URL
               value: "http://auth-service:{{ .Values.platform.authService.port }}"
-            {{- if or .Values.global.trusted.certificates .Values.trusted.certificates }}
             - name: TRUSTED_CERTIFICATES
               valueFrom:
                 secretKeyRef:
                   name: trusted-certificates
                   key: ca.crt
-            {{- end }}
             - name: JAVA_OPTS
               value: {{ .Values.javaOpts | quote }}
             - name: BROKER_HOST

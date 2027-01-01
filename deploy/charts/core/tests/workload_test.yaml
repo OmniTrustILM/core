@@ -5,6 +5,8 @@ release:
 capabilities:
   majorVersion: 1
   minorVersion: 30
+set:
+  demo.enabled: true
 tests:
   - it: Core runs as a Deployment by default
     template: templates/core-deployment.yaml

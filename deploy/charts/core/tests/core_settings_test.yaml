@@ -4,6 +4,8 @@ release:
   namespace: ilm
 templates:
   - templates/core-deployment.yaml
+set:
+  demo.enabled: true
 tests:
   - it: Core runs the image of the ILM registry by default
     asserts:

@@ -2,6 +2,8 @@ suite: object names and selectors
 release:
   name: my-ilm
   namespace: ilm
+set:
+  demo.enabled: true
 tests:
   - it: the Deployment is named core-deployment
     template: templates/core-deployment.yaml
