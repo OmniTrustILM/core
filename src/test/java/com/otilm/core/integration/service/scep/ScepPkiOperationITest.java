@@ -78,7 +78,6 @@ import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.PkiFixtures;
 import com.otilm.core.util.PkiFixtures.Ca;
 import com.otilm.core.util.PkiFixtures.RevocationSources;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import com.otilm.core.util.SqlCapture;
 import com.otilm.core.util.WireMockResponseGate;
@@ -2109,7 +2108,7 @@ class ScepPkiOperationITest extends BaseSpringBootTest {
         assertThat(transaction.getDeliveryChallengeSource()).isEqualTo(ProtocolChallengeSource.PROTOCOL_DEFAULT);
         String ciphertext = transaction.getDeliveryChallengeCiphertext();
         assertThat(ciphertext).isNotBlank().doesNotContain(ScepMessageTestData.CHALLENGE_PASSWORD);
-        assertThat(SecretsUtil.decodeAndDecryptSecretString(ciphertext, SecretEncodingVersion.V1))
+        assertThat(SecretsUtil.decodeAndDecryptSecretString(ciphertext))
                 .isEqualTo(ScepMessageTestData.CHALLENGE_PASSWORD);
     }
 

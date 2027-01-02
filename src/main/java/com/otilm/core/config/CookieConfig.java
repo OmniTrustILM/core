@@ -15,6 +15,8 @@ public class CookieConfig {
         DefaultCookieSerializer serializer = new DefaultCookieSerializer();
         serializer.setCookieName(COOKIE_NAME);
         serializer.setCookiePath("/");
+        // CSRF tokens are disabled; Lax keeps the session off cross-site POST, PUT and DELETE but not top-level GETs.
+        serializer.setSameSite("Lax");
         return serializer;
     }
 

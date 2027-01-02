@@ -38,7 +38,6 @@ import com.otilm.core.dao.entity.CertificateContent;
 import com.otilm.core.dao.entity.RaProfile;
 import com.otilm.core.dao.entity.X509CertificateRequestEntity;
 import com.otilm.core.service.v2.ConnectorInternalService;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import java.security.Security;
 import java.util.List;
@@ -696,7 +695,7 @@ class AuthorityProviderV2AdapterTest {
     private static ObjectAttributeContent createSealedRow(String name, AttributeContentType contentType, String value) {
         Security.addProvider(new BouncyCastleProvider());
         new SecretsUtil().setEncryptionKeyStatic(TEST_APPLICATION_ENCRYPTION_KEY);
-        String sealed = SecretsUtil.encryptAndEncodeSecretString(value, SecretEncodingVersion.V1);
+        String sealed = SecretsUtil.encryptAndEncodeSecretString(value);
         return new ObjectAttributeContent(UUID.randomUUID(), name, name, AttributeType.DATA, contentType,
                 new StringAttributeContentV2(), 2, sealed);
     }

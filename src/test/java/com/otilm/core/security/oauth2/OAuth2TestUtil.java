@@ -10,7 +10,6 @@ import com.nimbusds.jwt.SignedJWT;
 import com.otilm.api.model.core.settings.authentication.AuthenticationSettingsDto;
 import com.otilm.api.model.core.settings.authentication.OAuth2ProviderSettingsDto;
 import com.otilm.core.util.OAuth2Constants;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import java.security.PrivateKey;
 import java.util.Date;
@@ -55,8 +54,7 @@ public class OAuth2TestUtil {
         providerSettingsDto.setUserInfoUrl(userInfoUrl);
         providerSettingsDto.setAudiences(audiences);
         providerSettingsDto.setIssuerUrl(issuerUrl);
-        providerSettingsDto
-                .setClientSecret(SecretsUtil.encryptAndEncodeSecretString("secret", SecretEncodingVersion.V1));
+        providerSettingsDto.setClientSecret(SecretsUtil.encryptAndEncodeSecretString("secret"));
         AuthenticationSettingsDto authenticationSettingsDto = new AuthenticationSettingsDto();
         Map<String, OAuth2ProviderSettingsDto> providers = new HashMap<>();
         providers.put("test", providerSettingsDto);

@@ -102,7 +102,6 @@ import com.otilm.core.util.AuthHelper;
 import com.otilm.core.util.FilterPredicatesBuilder;
 import com.otilm.core.util.RequestValidatorHelper;
 import com.otilm.core.util.SearchHelper;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -447,8 +446,7 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
 
     private static String encrypt(SecretContent content) {
         try {
-            return SecretsUtil
-                    .encryptAndEncodeSecretString(MAPPER.writeValueAsString(content), SecretEncodingVersion.V1);
+            return SecretsUtil.encryptAndEncodeSecretString(MAPPER.writeValueAsString(content));
         } catch (JsonProcessingException e) {
             throw new ValidationException("Unable to encrypt secret: " + e.getMessage());
         }
@@ -1238,9 +1236,8 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                 secretRequestDto.setName(secretActionData.name());
                 secretRequestDto
                         .setSecret(MAPPER
-                                .readValue(SecretsUtil
-                                        .decodeAndDecryptSecretString(secretActionData.encryptedContent(),
-                                                SecretEncodingVersion.V1),
+                                .readValue(
+                                        SecretsUtil.decodeAndDecryptSecretString(secretActionData.encryptedContent()),
                                         SecretContent.class));
                 secretRequestDto.setAttributes(secretActionData.attributes());
                 createSecretAction(actionMessage.getResourceUuid(), secretRequestDto, isApproved);
@@ -1249,9 +1246,8 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                 SecretUpdateRequestDto secretUpdateRequestDto = new SecretUpdateRequestDto();
                 secretUpdateRequestDto
                         .setSecret(MAPPER
-                                .readValue(SecretsUtil
-                                        .decodeAndDecryptSecretString(secretActionData.encryptedContent(),
-                                                SecretEncodingVersion.V1),
+                                .readValue(
+                                        SecretsUtil.decodeAndDecryptSecretString(secretActionData.encryptedContent()),
                                         SecretContent.class));
                 secretUpdateRequestDto.setAttributes(secretActionData.attributes());
                 updateSecretAction(actionMessage.getResourceUuid(), secretUpdateRequestDto, isApproved,

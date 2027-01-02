@@ -2,7 +2,6 @@ package com.otilm.core.service.registration;
 
 import com.otilm.api.model.core.logging.Sensitive;
 import com.otilm.core.dao.entity.CertificateRegistrationAuthorization;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -26,7 +25,7 @@ public class RegistrationChallengeStore {
         if (plaintext == null || plaintext.isBlank()) {
             throw new IllegalArgumentException("A registration challenge is required");
         }
-        row.setChallenge(SecretsUtil.encryptAndEncodeSecretString(plaintext, SecretEncodingVersion.V1));
+        row.setChallenge(SecretsUtil.encryptAndEncodeSecretString(plaintext));
     }
 
     /**
@@ -36,7 +35,7 @@ public class RegistrationChallengeStore {
         if (presented == null || row.getChallenge() == null) {
             return false;
         }
-        String stored = SecretsUtil.decodeAndDecryptSecretString(row.getChallenge(), SecretEncodingVersion.V1);
+        String stored = SecretsUtil.decodeAndDecryptSecretString(row.getChallenge());
         // Constant-time comparison so a timing side channel cannot leak how much of the challenge matched.
         return MessageDigest
                 .isEqual(presented.getBytes(StandardCharsets.UTF_8), stored.getBytes(StandardCharsets.UTF_8));
@@ -52,6 +51,6 @@ public class RegistrationChallengeStore {
         if (row.getChallenge() == null) {
             throw new IllegalStateException("Registration authorization has no stored challenge to resolve");
         }
-        return SecretsUtil.decodeAndDecryptSecretString(row.getChallenge(), SecretEncodingVersion.V1);
+        return SecretsUtil.decodeAndDecryptSecretString(row.getChallenge());
     }
 }

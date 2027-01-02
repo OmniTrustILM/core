@@ -82,7 +82,6 @@ import com.otilm.core.util.CertificateRequestUtils;
 import com.otilm.core.util.CertificateUtil;
 import com.otilm.core.util.CryptographyUtil;
 import com.otilm.core.util.RandomUtil;
-import com.otilm.core.util.SecretEncodingVersion;
 import com.otilm.core.util.SecretsUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -1205,7 +1204,7 @@ public class ScepServiceImpl implements ScepExternalService {
     }
 
     private static String encryptDeliveryChallenge(String password) {
-        return SecretsUtil.encryptAndEncodeSecretString(password, SecretEncodingVersion.V1);
+        return SecretsUtil.encryptAndEncodeSecretString(password);
     }
 
     private ScepResponse pollCertificate(ScepRequest request, IntuneScepServiceClient intuneClient)
@@ -1383,9 +1382,7 @@ public class ScepServiceImpl implements ScepExternalService {
         if (source == ProtocolChallengeSource.PROTOCOL_DEFAULT) {
             String ciphertext = transaction.getDeliveryChallengeCiphertext();
             return readDeliveryChallenge(transaction,
-                    () -> ciphertext == null
-                            ? null
-                            : SecretsUtil.decodeAndDecryptSecretString(ciphertext, SecretEncodingVersion.V1));
+                    () -> ciphertext == null ? null : SecretsUtil.decodeAndDecryptSecretString(ciphertext));
         }
 
         var authorization = registrationAuthorizationRepository.findByCertificateUuid(transaction.getCertificateUuid());
