@@ -202,7 +202,7 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.CREATE)
     public UserDetailDto createUser(AddUserRequestDto request)
             throws AlreadyExistException, CertificateException, NotFoundException, AttributeException {
-        requireWritableCustomAttributes(request.getCustomAttributes());
+        requireWritableCustomAttributes(Resource.USER, request.getCustomAttributes());
         if (StringUtils.isBlank(request.getUsername())) {
             throw new ValidationException(ValidationError.create("username must not be empty"));
         }
@@ -250,7 +250,7 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     @ExternalAuthorization(resource = Resource.USER, action = ResourceAction.UPDATE)
     public UserDetailDto updateUser(String userUuid, UpdateUserRequestDto request)
             throws NotFoundException, CertificateException, AttributeException {
-        requireWritableCustomAttributes(request.getCustomAttributes());
+        requireWritableCustomAttributes(Resource.USER, request.getCustomAttributes());
         try {
             List<NameAndUuidDto> groups = request.getGroupUuids() != null
                     ? resolveGroups(request.getGroupUuids())
@@ -451,10 +451,10 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
      * Refuses the custom attributes that the write would refuse, before the Auth service saves anything. The content
      * check runs first because its errors carry the problem cause that names the attribute.
      */
-    private void requireWritableCustomAttributes(List<RequestAttribute> customAttributes) {
+    private void requireWritableCustomAttributes(Resource resource, List<RequestAttribute> customAttributes) {
         SecurityResourceFilter permissions = attributeEngine.loadCustomAttributesSecurityResourceFilter();
-        attributeEngine.validateCustomAttributesContent(Resource.USER, customAttributes, permissions);
-        attributeEngine.validateWritableCustomAttributesContent(Resource.USER, customAttributes, permissions);
+        attributeEngine.validateCustomAttributesContent(resource, customAttributes, permissions);
+        attributeEngine.validateWritableCustomAttributesContent(resource, customAttributes, permissions);
     }
 
     private UserDetailDto createInAuthService(UserRequestDto user) throws AlreadyExistException {
@@ -559,8 +559,8 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
             }
             if (certificateCustomAttributes != null && !certificateCustomAttributes.isEmpty()) {
                 certificateService.evaluatePermissionChain(SecuredUUID.fromUUID(certificate.getUuid()));
-                attributeEngine.validateCustomAttributesContent(Resource.CERTIFICATE, certificateCustomAttributes);
-                checkCertificateCustomAttributePermissions(certificateCustomAttributes);
+                requireWritableCustomAttributes(Resource.CERTIFICATE, certificateCustomAttributes);
+                requireMatchingAttributeUuids(certificateCustomAttributes);
             }
         }
         return new ResolvedCertificate(certificate, false);
@@ -570,18 +570,13 @@ public class UserManagementServiceImpl implements UserManagementExternalService,
     private record ResolvedCertificate(Certificate certificate, boolean uploaded) {
     }
 
-    /**
-     * Content validation drops the attributes the caller may not edit instead of refusing them, so without this the
-     * refusal would come from the write, after the auth service has already accepted the user.
-     */
-    private void checkCertificateCustomAttributePermissions(List<RequestAttribute> certificateCustomAttributes)
-            throws CertificateException, NotFoundException {
+    /** The permission check goes by the name, so an attribute sent with the UUID of another one is refused here. */
+    private void requireMatchingAttributeUuids(List<RequestAttribute> certificateCustomAttributes)
+            throws NotFoundException {
         try {
             attributeEngine.validateCustomAttributesUpdatePermissions(certificateCustomAttributes);
         } catch (AttributeException e) {
-            logger.getLogger().error("Refused certificate custom attributes for the user request", e);
-            throw new CertificateException(
-                    "Cannot set custom attributes of the certificate that should be assigned to the user");
+            throw new ValidationException(ValidationError.create(e.getMessage()));
         }
     }
 

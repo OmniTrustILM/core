@@ -39,7 +39,6 @@ import com.otilm.core.service.UserManagementExternalService;
 import com.otilm.core.service.UserManagementInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
 import com.otilm.core.util.CertificateUtil;
-import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -191,21 +190,24 @@ class UserManagementServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testAuthenticationCacheEvictedWhenCertificateAttributesRefused() throws Exception {
+    void evictsAuthenticationCache_whenCertificateAttributesAreRefused() throws Exception {
+        // given
         Certificate existingCertificate = saveCertificate("update-cache-eviction-fingerprint");
         RequestAttribute allowed = registerCertificateCustomAttribute("criticalityCacheAllowed", "Medium");
         RequestAttribute forbidden = registerCertificateCustomAttribute("criticalityCacheForbidden", "High");
         when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
         restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(allowed.getUuid()));
-
         UpdateUserRequestDto request = new UpdateUserRequestDto();
         request.setCertificateUuid(existingCertificate.getUuid().toString());
         request.setCertificateCustomAttributes(List.of(forbidden));
-
         String userUuid = UUID.randomUUID().toString();
-        Assertions.assertThrows(CertificateException.class, () -> userManagementService.updateUser(userUuid, request));
 
-        verify(userManagementApiClient, never()).updateUser(anyString(), any());
+        // when
+        ThrowingCallable updateUser = () -> userManagementService.updateUser(userUuid, request);
+
+        // then
+        assertThatThrownBy(updateUser).isInstanceOf(ValidationException.class);
+        verifyNoInteractions(userManagementApiClient);
         verify(authenticationCache).evictByUserUuid(UUID.fromString(userUuid));
     }
 
@@ -366,41 +368,47 @@ class UserManagementServiceITest extends BaseSpringBootTest {
     }
 
     @Test
-    void testMismatchedAttributeIdentityRefusedBeforeUserIsCreated() throws Exception {
+    void refusesBeforeCallingAuthService_whenCertificateAttributeUuidBelongsToAnotherAttribute() throws Exception {
+        // given
+        var allowedName = "criticalityAllowedIdentity";
+        var currentValue = "Medium";
         Certificate existingCertificate = saveCertificate("existing-mismatched-identity-fingerprint");
-        RequestAttribute allowed = registerCertificateCustomAttribute("criticalityAllowedIdentity", "Medium");
+        RequestAttribute allowed = registerCertificateCustomAttribute(allowedName, currentValue);
         RequestAttribute forbidden = registerCertificateCustomAttribute("criticalityForbiddenIdentity", "High");
         attributeEngine
                 .updateObjectCustomAttributesContent(Resource.CERTIFICATE, existingCertificate.getUuid(),
                         List.of(allowed));
         when(userManagementApiClient.createUser(any())).thenReturn(userDetailDto());
         restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(allowed.getUuid()));
-
-        // The forbidden attribute's uuid carried under the allowed attribute's name: content validation filters on
-        // the uuid and drops it, so only the permission preflight can catch the mismatch.
+        // The permission check goes by the name, so only the comparison with the uuid can catch the mismatch.
         RequestAttributeV3 disguised = new RequestAttributeV3();
         disguised.setUuid(forbidden.getUuid());
-        disguised.setName("criticalityAllowedIdentity");
+        disguised.setName(allowedName);
         disguised.setContentType(AttributeContentType.STRING);
         disguised.setContent(List.of(new StringAttributeContentV3("Low")));
-
         AddUserRequestDto request = new AddUserRequestDto();
         request.setUsername("userWithMismatchedAttributeIdentity");
         request.setCertificateUuid(existingCertificate.getUuid().toString());
         request.setCertificateCustomAttributes(List.of(disguised));
 
-        Assertions.assertThrows(CertificateException.class, () -> userManagementService.createUser(request));
-        verify(userManagementApiClient, never()).createUser(any());
-        Assertions
-                .assertEquals(List.of("Medium"),
-                        certificateCustomAttributeValues(existingCertificate, "criticalityAllowedIdentity"));
+        // when
+        ThrowingCallable createUser = () -> userManagementService.createUser(request);
+
+        // then
+        assertThatThrownBy(createUser).isInstanceOf(ValidationException.class).hasMessageContaining(allowedName);
+        verifyNoInteractions(userManagementApiClient);
+        assertThat(certificateCustomAttributeValues(existingCertificate, allowedName)).containsExactly(currentValue);
     }
 
     @Test
-    void testForbiddenCustomAttributePreservesExistingCertificateContent() throws Exception {
+    void keepsCertificateContent_whenCreatedUserCarriesForbiddenCertificateAttribute() throws Exception {
+        // given
+        var allowedName = "criticalityAllowed";
+        var currentValue = "Medium";
+        var forbiddenName = "criticalityForbidden";
         Certificate existingCertificate = saveCertificate("existing-forbidden-attribute-fingerprint");
-        RequestAttribute allowed = registerCertificateCustomAttribute("criticalityAllowed", "Medium");
-        RequestAttribute forbidden = registerCertificateCustomAttribute("criticalityForbidden", "High");
+        RequestAttribute allowed = registerCertificateCustomAttribute(allowedName, currentValue);
+        RequestAttribute forbidden = registerCertificateCustomAttribute(forbiddenName, "High");
         attributeEngine
                 .updateObjectCustomAttributesContent(Resource.CERTIFICATE, existingCertificate.getUuid(),
                         List.of(allowed));
@@ -408,17 +416,43 @@ class UserManagementServiceITest extends BaseSpringBootTest {
         // The caller may edit the attribute the certificate already carries, but not the one being submitted. The
         // preflight refuses that before the auth call, so the engine's scoped delete never runs on this path.
         restrictObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(allowed.getUuid()));
-
         AddUserRequestDto request = new AddUserRequestDto();
         request.setUsername("userWithForbiddenCertificateAttribute");
         request.setCertificateUuid(existingCertificate.getUuid().toString());
         request.setCertificateCustomAttributes(List.of(forbidden));
 
-        Assertions.assertThrows(CertificateException.class, () -> userManagementService.createUser(request));
-        verify(userManagementApiClient, never()).createUser(any());
-        Assertions
-                .assertEquals(List.of("Medium"),
-                        certificateCustomAttributeValues(existingCertificate, "criticalityAllowed"));
+        // when
+        ThrowingCallable createUser = () -> userManagementService.createUser(request);
+
+        // then
+        assertThatThrownBy(createUser)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        verifyNoInteractions(userManagementApiClient);
+        assertThat(certificateCustomAttributeValues(existingCertificate, allowedName)).containsExactly(currentValue);
+    }
+
+    @Test
+    void refusesBeforeCallingAuthService_whenUpdatedUserCarriesForbiddenCertificateAttribute() throws Exception {
+        // given
+        var forbiddenName = "criticalityForbiddenOnUpdate";
+        Certificate existingCertificate = saveCertificate("update-forbidden-attribute-fingerprint");
+        RequestAttribute forbidden = registerCertificateCustomAttribute(forbiddenName, "High");
+        when(userManagementApiClient.updateUser(anyString(), any())).thenReturn(userDetailDto());
+        forbidObjectAccess(Resource.ATTRIBUTE, ResourceAction.MEMBERS, List.of(forbidden.getUuid()));
+        UpdateUserRequestDto request = new UpdateUserRequestDto();
+        request.setCertificateUuid(existingCertificate.getUuid().toString());
+        request.setCertificateCustomAttributes(List.of(forbidden));
+        String userUuid = UUID.randomUUID().toString();
+
+        // when
+        ThrowingCallable updateUser = () -> userManagementService.updateUser(userUuid, request);
+
+        // then
+        assertThatThrownBy(updateUser)
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Not allowed to set custom attributes: " + forbiddenName);
+        verifyNoInteractions(userManagementApiClient);
     }
 
     @Test
