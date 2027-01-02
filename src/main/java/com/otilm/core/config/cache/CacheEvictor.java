@@ -1,12 +1,11 @@
 package com.otilm.core.config.cache;
 
+import com.otilm.core.events.transaction.AfterCommit;
 import java.util.function.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Spring-managed helper for transaction-safe cache invalidation.
@@ -21,10 +20,16 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class CacheEvictor {
 
     private CacheManager cacheManager;
+    private AfterCommit afterCommit;
 
     @Autowired
     public void setCacheManager(CacheManager cacheManager) {
         this.cacheManager = cacheManager;
+    }
+
+    @Autowired
+    public void setAfterCommit(AfterCommit afterCommit) {
+        this.afterCommit = afterCommit;
     }
 
     /**
@@ -35,7 +40,7 @@ public class CacheEvictor {
         if (cache == null) {
             return;
         }
-        runAfterCommit(() -> cache.evict(key));
+        afterCommit.run(() -> cache.evict(key));
     }
 
     /**
@@ -43,7 +48,7 @@ public class CacheEvictor {
      */
     public void evictIf(String cacheName, Predicate<Object> keyMatches) {
         ReadThroughCache cache = ReadThroughCache.from(cacheManager, cacheName);
-        runAfterCommit(() -> cache.evictIf(keyMatches));
+        afterCommit.run(() -> cache.evictIf(keyMatches));
     }
 
     /**
@@ -54,38 +59,9 @@ public class CacheEvictor {
         if (cache == null) {
             return;
         }
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            boolean alreadyPending = TransactionSynchronizationManager
-                    .getSynchronizations()
-                    .stream()
-                    .filter(CacheEvictionSync.class::isInstance)
-                    .map(CacheEvictionSync.class::cast)
-                    .anyMatch(s -> s.cacheName.equals(cacheName));
-            if (!alreadyPending) {
-                TransactionSynchronizationManager.registerSynchronization(new CacheEvictionSync(cacheName, cache));
-            }
-        } else {
-            cache.clear();
-        }
+        afterCommit.runOnce(new CacheClearKey(cacheName), cache::clear);
     }
 
-    private static void runAfterCommit(Runnable eviction) {
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    eviction.run();
-                }
-            });
-        } else {
-            eviction.run();
-        }
-    }
-
-    private record CacheEvictionSync(String cacheName, Cache cache) implements TransactionSynchronization {
-        @Override
-        public void afterCommit() {
-            cache.clear();
-        }
+    private record CacheClearKey(String cacheName) {
     }
 }

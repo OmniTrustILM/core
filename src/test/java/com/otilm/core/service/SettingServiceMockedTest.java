@@ -10,6 +10,7 @@ import com.otilm.api.model.core.settings.UtilsSettingsDto;
 import com.otilm.api.model.core.settings.authentication.OAuth2ApplicationSettingsDto;
 import com.otilm.api.model.core.settings.authentication.OAuth2ProviderSettingsUpdateDto;
 import com.otilm.core.dao.repository.SettingRepository;
+import com.otilm.core.events.transaction.AfterCommitFixtures;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.impl.SettingServiceImpl;
 import com.otilm.core.settings.SettingsCache;
@@ -45,8 +46,9 @@ class SettingServiceMockedTest {
     private SettingServiceImpl settingService;
 
     @BeforeEach
-    void setUp() {
+    void wireSettingService() {
         settingService = new SettingServiceImpl(settingsCache, settingRepository, ObjectMapperFactory.wire());
+        settingService.setAfterCommit(AfterCommitFixtures.afterCommit());
     }
 
     /**

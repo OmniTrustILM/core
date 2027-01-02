@@ -26,7 +26,8 @@ public class TimeQualityMonitorInitializer {
         timeQualityConfigurationProducer.publishSnapshot(timeQualityConfigurationRepository.findAll(), null);
     }
 
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, classes = TimeQualityConfigChangedEvent.class)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true,
+            classes = TimeQualityConfigChangedEvent.class)
     public void onConfigChanged() {
         timeQualityConfigurationProducer.publishSnapshot(timeQualityConfigurationRepository.findAll(), null);
     }

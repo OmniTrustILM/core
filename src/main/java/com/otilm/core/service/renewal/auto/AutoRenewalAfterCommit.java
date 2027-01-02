@@ -2,6 +2,7 @@ package com.otilm.core.service.renewal.auto;
 
 import com.otilm.api.exception.RuleException;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.logging.LoggingHelper;
 import com.otilm.core.service.TriggerInternalService;
 import java.util.Map;
@@ -15,8 +16,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -34,13 +33,15 @@ public class AutoRenewalAfterCommit {
 
     private final AutoRenewalAction action;
     private final TriggerInternalService triggerService;
+    private final AfterCommit afterCommit;
     private final TransactionTemplate newTransaction;
 
     /** The trigger service reaches the trigger evaluator, which uses this component, so it is injected lazily. */
     public AutoRenewalAfterCommit(AutoRenewalAction action, @Lazy TriggerInternalService triggerService,
-            PlatformTransactionManager transactionManager) {
+            AfterCommit afterCommit, PlatformTransactionManager transactionManager) {
         this.action = action;
         this.triggerService = triggerService;
+        this.afterCommit = afterCommit;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -50,22 +51,13 @@ public class AutoRenewalAfterCommit {
      * no transaction, as in a scope that runs without one.
      */
     public void perform(Certificate certificate, TriggerContext context) throws RuleException {
-        boolean insideTransaction = TransactionSynchronizationManager.isActualTransactionActive()
-                && TransactionSynchronizationManager.isSynchronizationActive();
-        if (!insideTransaction) {
+        if (!afterCommit.defersFollowUp()) {
             action.perform(certificate, context);
             return;
         }
         Authentication owner = SecurityContextHolder.getContext().getAuthentication();
         Map<String, String> ownerActor = LoggingHelper.snapshotActorInfo();
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_COMMITTED) {
-                    performAs(owner, ownerActor, certificate, context);
-                }
-            }
-        });
+        afterCommit.runLast(() -> performAs(owner, ownerActor, certificate, context));
     }
 
     private void performAs(Authentication owner, Map<String, String> ownerActor, Certificate certificate,

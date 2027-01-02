@@ -28,6 +28,7 @@ import com.otilm.core.dao.entity.oid.GenericCustomOidEntry;
 import com.otilm.core.dao.entity.oid.RdnAttributeTypeCustomOidEntry;
 import com.otilm.core.dao.repository.CustomOidEntryRepository;
 import com.otilm.core.enums.FilterField;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.extension.Asn1ModuleReader;
 import com.otilm.core.mapper.oid.CustomOidEntryMapper;
 import com.otilm.core.model.auth.ResourceAction;
@@ -69,8 +70,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service(Resource.Codes.OID)
 @Transactional
@@ -88,6 +87,13 @@ public class CustomOidEntryServiceImpl implements CustomOidEntryExternalService 
     private final PersistentWarningThrottle shadowedWarnings = new PersistentWarningThrottle(Duration.ofHours(1));
 
     private AttributeEngine attributeEngine;
+    /** The registry is process-wide static state, so it learns of a change only once the change is committed. */
+    private AfterCommit afterCommit;
+
+    @Autowired
+    public void setAfterCommit(AfterCommit afterCommit) {
+        this.afterCommit = afterCommit;
+    }
 
     @Autowired
     public void setAttributeEngine(AttributeEngine attributeEngine) {
@@ -123,25 +129,6 @@ public class CustomOidEntryServiceImpl implements CustomOidEntryExternalService 
             return;
         }
         publishShadowedCustomOidEntries();
-    }
-
-    /**
-     * Runs a registry publication after the surrounding transaction commits, or immediately when there is none. The
-     * registry is process-wide static state with no transaction awareness, so publishing inline would advertise a
-     * create, edit or delete that a rolling-back outer transaction never persisted. Mirrors
-     * {@code SettingServiceImpl.cacheAfterCommit}.
-     */
-    private void publishAfterCommit(Runnable publication) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    publication.run();
-                }
-            });
-        } else {
-            publication.run();
-        }
     }
 
     /**
@@ -253,7 +240,7 @@ public class CustomOidEntryServiceImpl implements CustomOidEntryExternalService 
                 .valueEncoding(valueEncoding)
                 .valueSchema(valueSchema)
                 .build();
-        publishAfterCommit(() -> OidHandler.cacheOid(request.getCategory(), oid, created));
+        afterCommit.run(() -> OidHandler.cacheOid(request.getCategory(), oid, created));
         return CustomOidEntryMapper.toDetailDto(customOidEntry);
     }
 
@@ -344,7 +331,7 @@ public class CustomOidEntryServiceImpl implements CustomOidEntryExternalService 
                 .valueSchema(valueSchema)
                 .build();
         OidCategory editedCategory = customOidEntry.getCategory();
-        publishAfterCommit(() -> OidHandler.cacheOid(editedCategory, oid, edited));
+        afterCommit.run(() -> OidHandler.cacheOid(editedCategory, oid, edited));
         return CustomOidEntryMapper.toDetailDto(customOidEntry);
     }
 
@@ -367,7 +354,7 @@ public class CustomOidEntryServiceImpl implements CustomOidEntryExternalService 
         // Deleting a row that shadowed a built-in must hand the OID back to the built-in rather than drop
         // it from the registry, since the custom record was the effective one while it existed.
         OidCategory deletedCategory = customOidEntry.getCategory();
-        publishAfterCommit(() -> publishDeletion(oid, deletedCategory));
+        afterCommit.run(() -> publishDeletion(oid, deletedCategory));
     }
 
     /**
@@ -406,7 +393,7 @@ public class CustomOidEntryServiceImpl implements CustomOidEntryExternalService 
                 .stream()
                 .collect(Collectors.toMap(CustomOidEntry::getOid, CustomOidEntry::getCategory));
         customOidEntryRepository.deleteAllById(oids);
-        publishAfterCommit(() -> deletedCategories.forEach(this::publishDeletion));
+        afterCommit.run(() -> deletedCategories.forEach(this::publishDeletion));
     }
 
     @Override

@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -66,6 +67,25 @@ class SigningRecordRetrievalHookITest extends BaseSpringBootTest {
         // then
         SigningRecord stamped = recordRepo.findById(signingRecord.getUuid()).orElseThrow();
         assertNotNull(stamped.getSignedDocumentRetrievedAt());
+    }
+
+    @Test
+    void keepsRecord_whenTheTransactionRollsBack() {
+        // given
+        SigningRecord signingRecord = insertRecord(insertProfileWithDeleteAfterRetrieval());
+
+        // when
+        new TransactionTemplate(txm).executeWithoutResult(status -> {
+            try {
+                hook.onSignedDocumentServed(signingRecord.getUuid());
+            } catch (NotFoundException e) {
+                throw new IllegalStateException(e);
+            }
+            status.setRollbackOnly();
+        });
+
+        // then
+        assertThat(recordRepo.existsById(signingRecord.getUuid())).isTrue();
     }
 
     @Test

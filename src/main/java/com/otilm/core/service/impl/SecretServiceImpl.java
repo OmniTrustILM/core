@@ -73,6 +73,7 @@ import com.otilm.core.dao.repository.VaultInstanceRepository;
 import com.otilm.core.dao.repository.VaultProfileRepository;
 import com.otilm.core.enums.FilterField;
 import com.otilm.core.events.SecretContentUpdatedEvent;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.messaging.jms.producers.ActionProducer;
 import com.otilm.core.messaging.model.ActionMessage;
 import com.otilm.core.messaging.model.SecretActionData;
@@ -134,8 +135,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.concurrent.DelegatingSecurityContextExecutorService;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service(value = Resource.Codes.SECRET)
 @Transactional
@@ -167,6 +166,8 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
 
     private ActionProducer actionProducer;
 
+    private AfterCommit afterCommit;
+
     private ApplicationEventPublisher applicationEventPublisher;
 
     private AttributeColumnProjector attributeColumnProjector;
@@ -174,6 +175,11 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
     private ListingSortResolver listingSortResolver;
 
     private OutboundSecretContainment outboundContainment;
+
+    @Autowired
+    public void setAfterCommit(AfterCommit afterCommit) {
+        this.afterCommit = afterCommit;
+    }
 
     @Autowired
     public void setOutboundContainment(OutboundSecretContainment outboundContainment) {
@@ -590,12 +596,7 @@ public class SecretServiceImpl implements SecretExternalService, SecretInternalS
                 secret.getUuid(), resourceAction, requesterUuid);
         // actionsListener consumes this on another thread in its own transaction; publishing before the creating
         // transaction commits leaves that transaction unable to load the secret, so defer the send until after commit.
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                actionProducer.produceMessage(actionMessage);
-            }
-        });
+        afterCommit.runRequired(actionMessage, () -> actionProducer.produceMessage(actionMessage));
     }
 
     private static ActionMessage buildActionMessage(SecretActionData actionData, UUID sourceVaultProfileUuid,

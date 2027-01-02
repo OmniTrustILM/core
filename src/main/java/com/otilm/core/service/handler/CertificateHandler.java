@@ -371,7 +371,7 @@ public class CertificateHandler {
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void handleCertificateValidationEvent(CertificateValidationEvent event) {
         List<UUID> uuids = event.certificateUuids();
         int size = uuids.size();

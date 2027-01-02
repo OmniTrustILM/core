@@ -19,7 +19,6 @@ import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.transaction.annotation.Transactional;
 
 @Writer
 public class TokenInstanceReferenceWriter {
@@ -47,16 +46,6 @@ public class TokenInstanceReferenceWriter {
         return tokenInstanceReferenceRepository.save(toEntity(model));
     }
 
-    public TokenInstanceReference update(TokenInstanceBasicModel model) throws NotFoundException {
-        Objects.requireNonNull(model, "Token instance model is required.");
-        logger.atDebug().addArgument(model::toIdentifierString).log("Updating token instance reference: {}");
-        TokenInstanceReference tokenInstanceReference = tokenInstanceReferenceRepository
-                .findWithLockByUuid(model.uuid())
-                .orElseThrow(() -> new NotFoundException("Token instance not found: " + model.uuid()));
-        copyModelToEntity(tokenInstanceReference, model);
-        return tokenInstanceReference;
-    }
-
     public void updateStatus(UUID uuid, TokenInstanceStatus status) {
         logger.debug("Updating token instance status: {} -> {}", uuid, status);
         TokenInstanceReference tokenInstanceReference = tokenInstanceReferenceRepository
@@ -69,7 +58,6 @@ public class TokenInstanceReferenceWriter {
         tokenInstanceReference.setStatus(status);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void updateAttributes(UUID tokenUuid, UUID connectorUuid, @Sensitive List<RequestAttribute> customAttributes,
             @Sensitive List<RequestAttribute> dataAttributes, List<MetadataAttribute> metadataAttributes)
             throws NotFoundException, AttributeException {
@@ -99,11 +87,6 @@ public class TokenInstanceReferenceWriter {
         Objects.requireNonNull(model, "Token instance model is required.");
         TokenInstanceReference tokenInstanceReference = new TokenInstanceReference();
         tokenInstanceReference.setUuid(model.uuid());
-        copyModelToEntity(tokenInstanceReference, model);
-        return tokenInstanceReference;
-    }
-
-    private void copyModelToEntity(TokenInstanceReference tokenInstanceReference, TokenInstanceBasicModel model) {
         tokenInstanceReference.setTokenInstanceUuid(model.tokenInstanceUuid());
         tokenInstanceReference.setName(model.name());
         tokenInstanceReference.setStatus(model.status());
@@ -111,5 +94,6 @@ public class TokenInstanceReferenceWriter {
         tokenInstanceReference.setConnectorUuid(model.connectorUuid());
         tokenInstanceReference.setConnectorName(model.connectorName());
         tokenInstanceReference.setConnectorInterfaceUuid(model.connectorInterfaceUuid());
+        return tokenInstanceReference;
     }
 }

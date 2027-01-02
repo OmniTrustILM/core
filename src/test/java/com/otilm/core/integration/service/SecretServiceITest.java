@@ -125,6 +125,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @RecordApplicationEvents
 class SecretServiceITest extends BaseSpringBootTest {
@@ -183,8 +184,7 @@ class SecretServiceITest extends BaseSpringBootTest {
     @BeforeEach
     void setUp() throws AlreadyExistException, AttributeException, NoSuchAlgorithmException, JsonProcessingException {
 
-        // REQUIRES_NEW so the handler runs in its own transaction like the real broker: at afterCommit the producing
-        // transaction has already committed, so an inline handler would join it and its writes would be discarded.
+        // The real broker's listener handles each message in a transaction of its own.
         final TransactionTemplate listenerTransaction = new TransactionTemplate(transactionManager);
         listenerTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         Mockito.doAnswer(invocation -> {
@@ -1362,7 +1362,32 @@ class SecretServiceITest extends BaseSpringBootTest {
                 .isTrue();
     }
 
+    @Test
+    void publishesNoActionMessage_whenTheTransactionCreatingASecretRollsBack() {
+        // given
+        var request = new SecretRequestDto();
+        request.setName("rolledBackSecret");
+        request.setSecret(new BasicAuthSecretContent());
+
+        // when
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            createSecret(request);
+            status.setRollbackOnly();
+        });
+
+        // then
+        verifyNoInteractions(actionProducer);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void createSecret(SecretRequestDto request) {
+        try {
+            secretService.createSecret(request, vaultInstance.getSecuredParentUuid(), vaultProfile.getUuid());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /**
      * The test schema lacks the migration's ON DELETE SET NULL, so a linked version would block deleting the secret.

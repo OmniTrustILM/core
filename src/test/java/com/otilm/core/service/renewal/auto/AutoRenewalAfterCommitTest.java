@@ -3,6 +3,7 @@ package com.otilm.core.service.renewal.auto;
 import com.otilm.api.exception.RuleException;
 import com.otilm.api.model.core.logging.enums.ActorType;
 import com.otilm.core.dao.entity.Certificate;
+import com.otilm.core.events.transaction.AfterCommitFixtures;
 import com.otilm.core.logging.LoggingHelper;
 import com.otilm.core.service.TriggerInternalService;
 import java.util.UUID;
@@ -56,7 +57,8 @@ class AutoRenewalAfterCommitTest {
 
     @BeforeEach
     void createAfterCommit() {
-        afterCommit = new AutoRenewalAfterCommit(action, triggerService, transactionManager);
+        afterCommit = new AutoRenewalAfterCommit(action, triggerService, AfterCommitFixtures.afterCommit(),
+                transactionManager);
     }
 
     @AfterEach

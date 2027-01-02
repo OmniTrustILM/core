@@ -26,7 +26,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Commits connector writes in short transactions between calls to the connector. A write that stores a connector's
@@ -49,7 +48,6 @@ public class ConnectorWriter {
     }
 
     /** Inserts a connector with the function groups or interfaces it answered with and its custom attributes. */
-    @Transactional(rollbackFor = Exception.class)
     public ConnectorDetailDto create(@Sensitive Connector connector, ConnectorAdapter adapter, ConnectInfo connectInfo,
             List<RequestAttribute> customAttributes, SecurityResourceFilter customAttributesFilter)
             throws ConnectorException, NotFoundException, AttributeException {
@@ -65,7 +63,6 @@ public class ConnectorWriter {
      * Stores an edited route with what the connector answered over it: its function groups or interfaces, and the
      * connected status of a connector that was offline.
      */
-    @Transactional(rollbackFor = Exception.class)
     public ConnectorDetailDto applyEdit(UUID connectorUuid, @Sensitive ConnectorRoute editedRoute,
             ConnectorAdapter adapter, ConnectInfo connectInfo, List<RequestAttribute> customAttributes,
             SecurityResourceFilter customAttributesFilter)
@@ -87,7 +84,6 @@ public class ConnectorWriter {
      * Stores what a reconnect answered: the connector's function groups or interfaces, and the connected status of a
      * connector that was offline. An answer fetched over a route that changed during the call is refused.
      */
-    @Transactional(rollbackFor = Exception.class)
     public void applyReconnect(UUID connectorUuid, @Sensitive ConnectorRoute calledRoute, ConnectorAdapter adapter,
             ConnectInfo connectInfo) throws ConnectorException, NotFoundException {
         Connector connector = lockFresh(connectorUuid)

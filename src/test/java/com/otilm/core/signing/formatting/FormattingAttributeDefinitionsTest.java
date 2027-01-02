@@ -17,6 +17,7 @@ import com.otilm.core.client.ConnectorApiFactory;
 import com.otilm.core.config.cache.CacheConfig;
 import com.otilm.core.config.cache.CacheEvictor;
 import com.otilm.core.events.ConnectorChangedEvent;
+import com.otilm.core.events.transaction.AfterCommitFixtures;
 import com.otilm.core.model.connector.ImmutableConnectorInfo;
 import com.otilm.core.model.signing.workflow.ManagedContentSigningWorkflow;
 import com.otilm.core.model.signing.workflow.ManagedTimestampingWorkflow;
@@ -87,6 +88,7 @@ class FormattingAttributeDefinitionsTest {
                         CacheConfig.FORMATTING_ATTRIBUTE_DEFINITIONS_CACHE);
         CacheEvictor cacheEvictor = new CacheEvictor();
         cacheEvictor.setCacheManager(cacheManager);
+        cacheEvictor.setAfterCommit(AfterCommitFixtures.afterCommit());
         definitions = new FormattingAttributeDefinitions(connectorApiFactory, contentSigningFormattingAttributes,
                 attributeEngine, cacheManager, cacheEvictor);
     }

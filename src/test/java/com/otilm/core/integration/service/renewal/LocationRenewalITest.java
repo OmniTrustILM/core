@@ -24,6 +24,7 @@ import com.otilm.core.dao.repository.CertificateRenewalInfoRepository;
 import com.otilm.core.dao.repository.CertificateRenewalLocationRepository;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.workflows.TriggerHistoryRepository;
+import com.otilm.core.events.transaction.AfterCommit;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authz.SecuredParentUUID;
 import com.otilm.core.security.authz.SecuredUUID;
@@ -93,6 +94,8 @@ class LocationRenewalITest extends BaseSpringBootTest {
     private static final String LOCATION_PUSH_PATH = "/v1/entityProvider/entities/[^/]+/locations/push";
     private static final String AUTHORITY_RENEW_PATH = "/v2/authorityProvider/authorities/[^/]+/certificates/renew";
 
+    @Autowired
+    private AfterCommit afterCommitPort;
     @Autowired
     private AutoRenewalSeeder seeder;
     @Autowired
@@ -781,7 +784,8 @@ class LocationRenewalITest extends BaseSpringBootTest {
      * hands out the firing before the action runs.
      */
     private void fireInEvent(AtomicReference<UUID> firingUuid) {
-        AutoRenewalAfterCommit afterCommit = new AutoRenewalAfterCommit(action, triggerService, transactionManager);
+        AutoRenewalAfterCommit afterCommit = new AutoRenewalAfterCommit(action, triggerService, afterCommitPort,
+                transactionManager);
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             TriggerAssociation association = seeder.seedRenewTrigger(trigger.ownerUuid());
             TriggerHistory firing = triggerService

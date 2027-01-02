@@ -261,7 +261,7 @@ complianceProfiles:list | RaProfileServiceImpl.getComplianceProfiles(String, Str
 complianceProfiles:update | ComplianceProfileServiceImpl.addGroup(SecuredUUID, ComplianceGroupRequestDto) | checks [ComplianceProfileExternalService.getComplianceProfile complianceProfiles:detail, ComplianceProfileExternalService.patchComplianceProfileGroups complianceProfiles:update] | reads [Resource.CERTIFICATE, Resource.RA_PROFILE]
 complianceProfiles:update | ComplianceProfileServiceImpl.addRule(SecuredUUID, ComplianceRuleAdditionRequestDto) | checks [] | reads [Resource.CERTIFICATE]
 complianceProfiles:update | ComplianceProfileServiceImpl.associateComplianceProfile(SecuredUUID, Resource, UUID) | checks [] | reads [Resource.CRYPTOGRAPHIC_KEY_ITEM]
-complianceProfiles:update | ComplianceProfileServiceImpl.associateProfile(SecuredUUID, RaProfileAssociationRequestDto) | checks [ComplianceProfileExternalService.associateComplianceProfile complianceProfiles:update] | reads [Resource.RA_PROFILE]
+complianceProfiles:update | ComplianceProfileServiceImpl.associateProfile(SecuredUUID, RaProfileAssociationRequestDto) | checks [] | reads [Resource.RA_PROFILE]
 complianceProfiles:update | ComplianceProfileServiceImpl.createComplianceInternalRule(ComplianceInternalRuleRequestDto) | checks [] | reads []
 complianceProfiles:update | ComplianceProfileServiceImpl.deleteComplianceInternalRule(UUID) | checks [] | reads []
 complianceProfiles:update | ComplianceProfileServiceImpl.disassociateComplianceProfile(SecuredUUID, Resource, UUID) | checks [] | reads []

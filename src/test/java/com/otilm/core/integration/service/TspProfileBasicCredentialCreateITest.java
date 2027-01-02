@@ -7,6 +7,7 @@ import com.otilm.api.model.client.approvalprofile.ApprovalProfileRequestDto;
 import com.otilm.api.model.client.approvalprofile.ApprovalStepRequestDto;
 import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialCreateRequestDto;
 import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialDto;
+import com.otilm.api.model.client.signing.protocols.tsp.TspBasicCredentialUpdateRequestDto;
 import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.api.model.common.attribute.common.content.AttributeContentType;
 import com.otilm.api.model.common.attribute.common.properties.CustomAttributeProperties;
@@ -45,6 +46,7 @@ import com.otilm.core.messaging.model.ActionMessage;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.security.authn.client.UserManagementApiClient;
 import com.otilm.core.security.authz.SecuredParentUUID;
+import com.otilm.core.security.authz.SecuredUUID;
 import com.otilm.core.service.ApprovalProfileExternalService;
 import com.otilm.core.service.SecretInternalService;
 import com.otilm.core.service.SettingExternalService;
@@ -382,6 +384,44 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
     }
 
     @Test
+    void keepsTheMappedUser_whenThePasswordRotationCannotBeQueued() throws Exception {
+        // given
+        UUID credentialUuid = createWithStoredPassword();
+        var brokerDown = new IllegalStateException("broker down");
+        doThrow(brokerDown).when(actionProducer).produceMessage(any());
+        var request = new TspBasicCredentialUpdateRequestDto();
+        request.setUsername(USERNAME);
+        request.setPassword("a new password");
+        request.setMappedUserUuid(UUID.randomUUID());
+
+        // when
+        ThrowingCallable update = () -> service
+                .update(SecuredParentUUID.fromUUID(tspProfile.getUuid()), SecuredUUID.fromUUID(credentialUuid),
+                        request);
+
+        // then
+        assertThatThrownBy(update).isSameAs(brokerDown);
+        assertThat(credentialRepository.findById(credentialUuid).orElseThrow().getMappedUserUuid())
+                .isEqualTo(MAPPED_USER_UUID);
+    }
+
+    @Test
+    void keepsTheCredential_whenTheDeletionOfItsSecretCannotBeQueued() throws Exception {
+        // given
+        UUID credentialUuid = createWithStoredPassword();
+        var brokerDown = new IllegalStateException("broker down");
+        doThrow(brokerDown).when(actionProducer).produceMessage(any());
+
+        // when
+        ThrowingCallable delete = () -> service
+                .delete(SecuredParentUUID.fromUUID(tspProfile.getUuid()), SecuredUUID.fromUUID(credentialUuid));
+
+        // then
+        assertThatThrownBy(delete).isSameAs(brokerDown);
+        assertThat(credentialRepository.existsById(credentialUuid)).isTrue();
+    }
+
+    @Test
     void awaitsApproval_whenTheVaultProfileNeedsOne() throws Exception {
         // given
         requireApprovalForTheVaultProfile();
@@ -508,6 +548,14 @@ class TspProfileBasicCredentialCreateITest extends BaseSpringBootTest {
         settings.setAuditLogs(auditLogs);
         settings.setEventLogs(new ResourceLoggingSettingsDto());
         settingService.updateLoggingSettings(settings);
+    }
+
+    private UUID createWithStoredPassword() throws Exception {
+        startVaultConnector();
+        connectVaultConnector(LoopbackWireMock.url(vaultConnector));
+        UUID credentialUuid = create(USERNAME).getUuid();
+        secretInternalService.processSecretAction(captureOnlyPublishedAction(), false, false);
+        return credentialUuid;
     }
 
     private static <T> Callable<T> runAsTestUser(Callable<T> call) {

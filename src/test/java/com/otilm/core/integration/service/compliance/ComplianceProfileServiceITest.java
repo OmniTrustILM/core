@@ -54,6 +54,7 @@ import com.otilm.core.util.MetaDefinitions;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,6 +62,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static com.otilm.core.util.builders.CertificateBuilder.aCertificate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ComplianceProfileServiceITest extends BaseSpringBootTest {
 
@@ -507,6 +510,35 @@ class ComplianceProfileServiceITest extends BaseSpringBootTest {
         ComplianceProfileDto complianceProfileDto = complianceProfileService
                 .getComplianceProfile(SecuredUUID.fromUUID(complianceProfile.getUuid()));
         Assertions.assertEquals(2, complianceProfileDto.getRaProfiles().size());
+    }
+
+    @Test
+    void refusesTheAssociation_whenTheComplianceProfileDoesNotExist() {
+        // given
+        RaProfileAssociationRequestDto request = new RaProfileAssociationRequestDto();
+        request.setRaProfileUuids(List.of(unassociatedRaProfileUuid.toString()));
+        SecuredUUID missingProfileUuid = SecuredUUID.fromUUID(UUID.randomUUID());
+
+        // when
+        ThrowingCallable associate = () -> complianceProfileService.associateProfile(missingProfileUuid, request);
+
+        // then
+        assertThatThrownBy(associate).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void acceptsAnEmptyRequest_whenTheComplianceProfileDoesNotExist() throws Exception {
+        // given
+        RaProfileAssociationRequestDto request = new RaProfileAssociationRequestDto();
+        request.setRaProfileUuids(List.of());
+        long before = complianceProfileAssociationRepository.count();
+        SecuredUUID missingProfileUuid = SecuredUUID.fromUUID(UUID.randomUUID());
+
+        // when
+        complianceProfileService.associateProfile(missingProfileUuid, request);
+
+        // then
+        assertThat(complianceProfileAssociationRepository.count()).isEqualTo(before);
     }
 
     @Test

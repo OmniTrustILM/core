@@ -85,7 +85,7 @@ public class TimeQualityRegisterImpl implements TimeQualityRegister {
         driftDetector.remove(configurationId);
     }
 
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onConfigDeleted(TimeQualityConfigDeletedEvent event) {
         remove(event.getConfigurationId());
     }
