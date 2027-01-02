@@ -170,14 +170,13 @@ public class CertificateHandler {
         logger
                 .debug("Updating {} discovery certificate metadata definitions for connector {}",
                         metadataAttributes.size(), connectorName);
-        List<MetadataAttribute> orderedAttributes = metadataAttributes
-                .stream()
-                .sorted(AttributeEngine.METADATA_WRITE_ORDER)
-                .toList();
-        for (MetadataAttribute metadataAttribute : orderedAttributes) {
+        List<MetadataAttribute> ordered = attributeEngine.inWriteOrder(metadataAttributes);
+        Set<String> redeclaredNames = AttributeEngine.redeclaredNames(ordered);
+        for (MetadataAttribute metadataAttribute : ordered) {
             try {
                 AttributeDefinition attributeDefinition = attributeEngine
-                        .updateMetadataAttributeDefinition(metadataAttribute, connectorUuid);
+                        .updateMetadataAttributeDefinition(metadataAttribute, connectorUuid,
+                                redeclaredNames.contains(metadataAttribute.getName()));
                 attributeEngine
                         .registerAttributeContentItems(attributeDefinition,
                                 metadataContentsMapping.get(metadataAttribute.getUuid()));

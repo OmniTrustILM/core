@@ -1,15 +1,3 @@
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setAttributeContentItem
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setAttributeContentItemUuid
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setConnectorUuid
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setObjectType
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setObjectUuid
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setObjectVersion
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setOrder
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setPurpose
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setSourceObjectName
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setSourceObjectType
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContent2Object.setSourceObjectUuid
-com.otilm.core.attribute.engine.AttributeEngine calls AttributeContentItem.setAttributeDefinitionUuid
 com.otilm.core.attribute.engine.AttributeEngine calls AttributeContentItem.setEncryptedData
 com.otilm.core.attribute.engine.AttributeEngine calls AttributeContentItem.setJson
 com.otilm.core.attribute.engine.AttributeEngine calls AttributeDefinition.setAttributeUuid

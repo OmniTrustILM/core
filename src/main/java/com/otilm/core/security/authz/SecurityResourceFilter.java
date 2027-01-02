@@ -64,4 +64,10 @@ public class SecurityResourceFilter {
     public boolean allowsEveryObject() {
         return !areOnlySpecificObjectsAllowed && forbiddenObjects.isEmpty();
     }
+
+    public boolean allowsObject(UUID objectUuid) {
+        return areOnlySpecificObjectsAllowed
+                ? allowedObjects.contains(objectUuid)
+                : !forbiddenObjects.contains(objectUuid);
+    }
 }

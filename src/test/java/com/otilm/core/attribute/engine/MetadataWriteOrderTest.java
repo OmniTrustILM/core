@@ -62,6 +62,35 @@ class MetadataWriteOrderTest {
         assertThat(mixedCase).isEqualTo(lowerCase);
     }
 
+    /** The database compares names by code point, which differs from the order of Java's UTF-16 strings. */
+    @Test
+    void ordersMetadataNamesByCodePoint_whenOneIsASurrogatePair() {
+        // given
+        String fullWidthLetter = "\uFF21";
+        String emoji = "\uD83D\uDE00";
+
+        // when
+        List<String> names = names(AttributeEngine.METADATA_WRITE_ORDER, metadata(LOWER_A, emoji),
+                metadata(UPPER_B, fullWidthLetter));
+
+        // then
+        assertThat(names).containsExactly(fullWidthLetter, emoji);
+    }
+
+    @Test
+    void ordersDefinitionNamesByCodePoint_whenOneIsASurrogatePair() {
+        // given
+        String fullWidthLetter = "\uFF21";
+        String emoji = "\uD83D\uDE00";
+
+        // when
+        List<String> names = names(AttributeEngine.DEFINITION_WRITE_ORDER, data(LOWER_A, emoji),
+                data(LOWER_A, fullWidthLetter));
+
+        // then
+        assertThat(names).containsExactly(fullWidthLetter, emoji);
+    }
+
     @SafeVarargs
     private static <T extends BaseAttribute> List<String> names(Comparator<? super T> order, T... attributes) {
         return Stream.of(attributes).sorted(order).map(BaseAttribute::getName).toList();

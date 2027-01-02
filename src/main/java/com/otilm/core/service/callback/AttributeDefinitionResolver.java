@@ -154,12 +154,12 @@ public class AttributeDefinitionResolver {
             throws ValidationException {
         try {
             if (type == AttributeType.META) {
-                List<MetadataAttribute> ordered = definitions
-                        .stream()
-                        .filter(MetadataAttribute.class::isInstance)
-                        .map(MetadataAttribute.class::cast)
-                        .sorted(AttributeEngine.METADATA_WRITE_ORDER)
-                        .toList();
+                List<MetadataAttribute> ordered = attributeEngine
+                        .inWriteOrder(definitions
+                                .stream()
+                                .filter(MetadataAttribute.class::isInstance)
+                                .map(MetadataAttribute.class::cast)
+                                .toList());
                 for (MetadataAttribute metadataAttribute : ordered) {
                     attributeEngine.updateMetadataAttributeDefinition(metadataAttribute, connectorUuid);
                 }

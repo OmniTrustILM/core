@@ -21,6 +21,9 @@ public class LockContention {
     private static final Duration BLOCKING_TIMEOUT = Duration.ofSeconds(10);
     private static final String SESSIONS_BLOCKED_BY = "SELECT count(*) FROM pg_stat_activity "
             + "WHERE ? = ANY(pg_blocking_pids(pid))";
+    private static final String SESSIONS_RETRYING = "SELECT count(*) FROM pg_stat_activity "
+            + "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+            + "AND state = 'idle in transaction' AND query LIKE 'ROLLBACK TO SAVEPOINT%'";
 
     private final JdbcTemplate jdbcTemplate;
     private final PlatformTransactionManager transactionManager;
@@ -59,16 +62,21 @@ public class LockContention {
                 takeLock.run();
                 int lockHolderPid = jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class);
                 Future<T> blocked = caller.submit(call);
-                Awaitility
-                        .await()
-                        .atMost(BLOCKING_TIMEOUT)
-                        .until(() -> jdbcTemplate.queryForObject(SESSIONS_BLOCKED_BY, Long.class, lockHolderPid) > 0);
+                Awaitility.await().atMost(BLOCKING_TIMEOUT).until(() -> isACallWaiting(lockHolderPid));
                 whileBlocked.run();
                 return blocked;
             });
         } finally {
             caller.shutdown();
         }
+    }
+
+    /** A call waits inside PostgreSQL, or gives its own locks back and pauses before it tries again. */
+    private boolean isACallWaiting(int lockHolderPid) {
+        // PostgreSQL shows a transaction the same list of sessions until this clears it.
+        jdbcTemplate.execute("SELECT pg_stat_clear_snapshot()");
+        return jdbcTemplate.queryForObject(SESSIONS_BLOCKED_BY, Long.class, lockHolderPid) > 0
+                || jdbcTemplate.queryForObject(SESSIONS_RETRYING, Long.class) > 0;
     }
 
     /** Races a call without a result, as {@link #callBlockedBy} races one with a result. */

@@ -1,17 +1,22 @@
 package com.otilm.core.service.writer;
 
+import com.otilm.api.model.common.attribute.common.AttributeType;
 import com.otilm.core.dao.entity.AttributeDefinition;
 import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.repository.AttributeDefinitionRepository;
 import com.otilm.core.serialization.AttributeDefinitionJson;
+import com.otilm.core.service.store.AttributeContentStore;
+import com.otilm.core.service.store.ConnectorAttributeLock;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
 import org.hibernate.query.NativeQuery;
 import org.hibernate.type.StandardBasicTypes;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 @Writer
 public class AttributeDefinitionWriter {
@@ -25,14 +30,21 @@ public class AttributeDefinitionWriter {
             ON CONFLICT DO NOTHING
             """;
 
+    private static final Duration REMOVAL_WAIT_LIMIT = Duration.ofSeconds(30);
+
     private final AttributeDefinitionRepository attributeDefinitionRepository;
+    private final AttributeContentStore attributeContentStore;
+    private final ConnectorAttributeLock connectorAttributeLock;
 
     @PersistenceContext
     private EntityManager entityManager;
 
     @Autowired
-    public AttributeDefinitionWriter(AttributeDefinitionRepository attributeDefinitionRepository) {
+    public AttributeDefinitionWriter(AttributeDefinitionRepository attributeDefinitionRepository,
+            AttributeContentStore attributeContentStore, ConnectorAttributeLock connectorAttributeLock) {
         this.attributeDefinitionRepository = attributeDefinitionRepository;
+        this.attributeContentStore = attributeContentStore;
+        this.connectorAttributeLock = connectorAttributeLock;
     }
 
     /** Returns whether this call set the operation of a definition that had none. */
@@ -80,5 +92,19 @@ public class AttributeDefinitionWriter {
                         StandardBasicTypes.STRING)
                 .setParameter("now", now, StandardBasicTypes.LOCAL_DATE_TIME)
                 .executeUpdate() == 1;
+    }
+
+    /**
+     * Deletes the connector's data and group definitions with their content. Metadata it reported stays, without naming
+     * the connector.
+     *
+     * @throws OptimisticLockingFailureException when other transactions keep the connector's attributes in use
+     */
+    public void removeConnector(UUID connectorUuid) {
+        connectorAttributeLock.acquire(connectorUuid, REMOVAL_WAIT_LIMIT);
+        attributeContentStore.removeConnector(connectorUuid);
+        attributeDefinitionRepository.deleteByTypeAndConnectorUuid(AttributeType.DATA, connectorUuid);
+        attributeDefinitionRepository.deleteByTypeAndConnectorUuid(AttributeType.GROUP, connectorUuid);
+        attributeDefinitionRepository.removeConnectorByTypeAndConnectorUuid(AttributeType.META, connectorUuid);
     }
 }
