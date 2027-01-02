@@ -4753,6 +4753,31 @@ class ClientOperationServiceV2ITest extends BaseSpringBootTest {
     }
 
     @Test
+    void returnsIssuedCertificate_whenPendingIssueIsFinalizedByUpload() throws Exception {
+        // given
+        KeyPair keyPair = setupPendingIssueCertWithRealCsr();
+        String uploadedCertificate = buildSelfSignedCertBase64(keyPair, "test-pending-issue");
+        mockServer
+                .stubFor(WireMock
+                        .post(WireMock.urlPathMatching("/v2/authorityProvider/authorities/[^/]+/certificates/identify"))
+                        .willReturn(WireMock.okJson("{\"meta\":[]}")));
+        ManuallyIssueCertificateRequestDto upload = new ManuallyIssueCertificateRequestDto();
+        upload.setCertificate(uploadedCertificate);
+        upload.setCustomAttributes(List.of());
+
+        // when
+        CertificateDetail response = clientOperationService
+                .manuallyIssueCertificate(SecuredParentUUID.fromUUID(raProfile.getAuthorityInstanceReferenceUuid()),
+                        raProfile.getSecuredUuid(), certificate.getUuid().toString(), upload);
+
+        // then
+        Certificate stored = certificateRepository.findByUuid(certificate.getUuid()).orElseThrow();
+        assertThat(response.getState()).isEqualTo(CertificateState.ISSUED);
+        assertThat(response.getCertificateContent()).isEqualTo(uploadedCertificate);
+        assertThat(response.getFingerprint()).isNotNull().isEqualTo(stored.getFingerprint());
+    }
+
+    @Test
     void manuallyIssueCertificate_blocksWhenCertNotInPendingIssue() {
         // certificate is in ISSUED state from setUp()
         ManuallyIssueCertificateRequestDto req = new ManuallyIssueCertificateRequestDto();
