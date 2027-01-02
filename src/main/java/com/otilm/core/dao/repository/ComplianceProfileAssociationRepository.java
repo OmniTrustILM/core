@@ -2,6 +2,7 @@ package com.otilm.core.dao.repository;
 
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.dao.entity.ComplianceProfileAssociation;
+import com.otilm.core.dao.entity.ComplianceProfileRule;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -35,6 +36,52 @@ public interface ComplianceProfileAssociationRepository
             + " WHERE a.resource = :resource AND a.objectUuid IN :objectUuids")
     Set<UUID> findAssociatedObjectUuids(@Param("resource") Resource resource,
             @Param("objectUuids") Collection<UUID> objectUuids);
+
+    /** A possible source of a failure stored before checks recorded the owning profile. */
+    interface AssignedRule {
+        UUID getSubjectUuid();
+
+        ComplianceProfileRule getRule();
+    }
+
+    @Query("""
+            SELECT c.uuid AS subjectUuid, r AS rule FROM Certificate c
+            JOIN ComplianceProfileAssociation a ON (a.resource = CERTIFICATE AND a.objectUuid = c.uuid)
+                OR (a.resource = RA_PROFILE AND a.objectUuid = c.raProfileUuid)
+            JOIN a.complianceProfile.complianceRules r
+            WHERE c.uuid IN :uuids AND r.resource = CERTIFICATE
+            """)
+    List<AssignedRule> findCertificateRules(@Param("uuids") Collection<UUID> uuids);
+
+    @Query("""
+            SELECT req.uuid AS subjectUuid, r AS rule FROM CertificateRequestEntity req
+            LEFT JOIN Certificate c ON c.certificateRequestUuid = req.uuid
+            JOIN ComplianceProfileAssociation a ON (a.resource = CERTIFICATE_REQUEST AND a.objectUuid = req.uuid)
+                OR (a.resource = RA_PROFILE AND a.objectUuid = c.raProfileUuid)
+            JOIN a.complianceProfile.complianceRules r
+            WHERE req.uuid IN :uuids AND r.resource = CERTIFICATE_REQUEST
+            """)
+    List<AssignedRule> findRequestRules(@Param("uuids") Collection<UUID> uuids);
+
+    @Query("""
+            SELECT i.uuid AS subjectUuid, r AS rule FROM CryptographicKeyItem i
+            JOIN i.key k
+            JOIN ComplianceProfileAssociation a ON (a.resource = CRYPTOGRAPHIC_KEY_ITEM AND a.objectUuid = i.uuid)
+                OR (a.resource = CRYPTOGRAPHIC_KEY AND a.objectUuid = k.uuid)
+                OR (a.resource = TOKEN_PROFILE AND a.objectUuid = k.tokenProfileUuid)
+            JOIN a.complianceProfile.complianceRules r
+            WHERE i.uuid IN :uuids AND r.resource = CRYPTOGRAPHIC_KEY
+            """)
+    List<AssignedRule> findKeyItemRules(@Param("uuids") Collection<UUID> uuids);
+
+    @Query("""
+            SELECT s.uuid AS subjectUuid, r AS rule FROM Secret s
+            JOIN ComplianceProfileAssociation a ON (a.resource = SECRET AND a.objectUuid = s.uuid)
+                OR (a.resource = VAULT_PROFILE AND a.objectUuid = s.sourceVaultProfileUuid)
+            JOIN a.complianceProfile.complianceRules r
+            WHERE s.uuid IN :uuids AND r.resource = SECRET
+            """)
+    List<AssignedRule> findSecretRules(@Param("uuids") Collection<UUID> uuids);
 
     /**
      * The deletes below are bulk statements: an object delete removes associations concurrently with them, and a row

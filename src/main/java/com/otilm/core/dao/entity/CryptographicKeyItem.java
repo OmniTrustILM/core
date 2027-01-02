@@ -1,6 +1,7 @@
 package com.otilm.core.dao.entity;
 
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.otilm.api.model.client.cryptography.key.KeyCompromiseReason;
 import com.otilm.api.model.common.attribute.common.MetadataAttribute;
 import com.otilm.api.model.common.enums.BitMaskEnum;
@@ -15,6 +16,7 @@ import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.core.dao.converter.ReplaceOnlyMutability;
 import com.otilm.core.key.description.DescribedKey;
 import com.otilm.core.model.NamedModel;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.util.DtoMapper;
 import com.otilm.core.util.KeySizeUtil;
@@ -154,6 +156,11 @@ public class CryptographicKeyItem extends UniquelyIdentified
     @Column(name = "compliance_result", columnDefinition = "jsonb")
     @JdbcTypeCode(SqlTypes.JSON)
     private ComplianceResultDto complianceResult;
+
+    @JsonIgnore
+    @Column(name = "compliance_profile_failures", columnDefinition = "jsonb", insertable = false, updatable = false)
+    @JdbcTypeCode(SqlTypes.JSON)
+    private ComplianceProfileFailures complianceProfileFailures;
 
     @Column(name = "compliance_status", nullable = false)
     @Enumerated(EnumType.STRING)

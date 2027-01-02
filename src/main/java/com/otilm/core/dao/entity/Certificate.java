@@ -1,6 +1,7 @@
 package com.otilm.core.dao.entity;
 
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.otilm.api.model.client.attribute.RequestAttribute;
 import com.otilm.api.model.common.enums.IPlatformEnum;
 import com.otilm.api.model.core.certificate.CertificateDetail;
@@ -18,6 +19,7 @@ import com.otilm.api.model.core.enums.CertificateRequestFormat;
 import com.otilm.core.certificate.type.Validity;
 import com.otilm.core.dao.converter.ReplaceOnlyMutability;
 import com.otilm.core.mapper.certificate.CertificateDetailDtoMapper;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import com.otilm.core.util.DtoMapper;
 import jakarta.persistence.CascadeType;
@@ -205,6 +207,11 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
     @JdbcTypeCode(SqlTypes.JSON)
     @Mutability(Immutability.class)
     private ComplianceResultDto complianceResult;
+
+    @JsonIgnore
+    @Column(name = "compliance_profile_failures", columnDefinition = "jsonb", insertable = false, updatable = false)
+    @JdbcTypeCode(SqlTypes.JSON)
+    private ComplianceProfileFailures complianceProfileFailures;
 
     @Column(name = "compliance_status", nullable = false)
     @Enumerated(EnumType.STRING)

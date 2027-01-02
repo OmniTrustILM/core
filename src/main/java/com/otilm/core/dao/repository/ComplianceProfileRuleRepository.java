@@ -11,6 +11,8 @@ public interface ComplianceProfileRuleRepository extends SecurityFilterRepositor
 
     Optional<ComplianceProfileRule> findByUuid(UUID uuid);
 
+    List<ComplianceProfileRule> findByUuidIn(List<UUID> uuids);
+
     Optional<ComplianceProfileRule> findByComplianceProfileUuidAndConnectorUuidAndKindAndComplianceRuleUuid(
             UUID complianceProfileUuid, UUID connectorUuid, String kind, UUID providerRuleUuid);
 

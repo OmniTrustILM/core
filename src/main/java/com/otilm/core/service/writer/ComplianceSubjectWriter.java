@@ -3,6 +3,7 @@ package com.otilm.core.service.writer;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.core.dao.entity.ComplianceSubject;
 import com.otilm.core.dao.repository.ComplianceSubjectRepository;
+import com.otilm.core.model.compliance.ComplianceProfileFailures;
 import com.otilm.core.model.compliance.ComplianceResultDto;
 import java.util.UUID;
 
@@ -18,6 +19,6 @@ public class ComplianceSubjectWriter {
      */
     public <T extends ComplianceSubject> void storeComplianceResult(ComplianceSubjectRepository<T> repository,
             UUID subjectUuid, ComplianceStatus status, ComplianceResultDto result) {
-        repository.updateComplianceResult(subjectUuid, status, result);
+        repository.updateComplianceResult(subjectUuid, status, result, ComplianceProfileFailures.from(result));
     }
 }

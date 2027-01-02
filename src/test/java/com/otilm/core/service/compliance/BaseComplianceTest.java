@@ -1,6 +1,5 @@
 package com.otilm.core.service.compliance;
 
-import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.otilm.api.exception.AlreadyExistException;
 import com.otilm.api.exception.NotFoundException;
@@ -41,8 +40,9 @@ import com.otilm.core.enums.FilterField;
 import com.otilm.core.service.v2.ComplianceProfileExternalService;
 import com.otilm.core.service.v2.ComplianceProfileInternalService;
 import com.otilm.core.util.BaseSpringBootTest;
-import com.otilm.core.util.LoopbackWireMock;
 import com.otilm.core.util.MetaDefinitions;
+import com.otilm.core.util.mocks.ComplianceProviderConnectorMock;
+import com.otilm.core.util.mocks.ConnectorMockFactory;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -98,7 +98,10 @@ public abstract class BaseComplianceTest extends BaseSpringBootTest {
 
     protected Connector connectorV1;
     protected Connector connectorV2;
-    private WireMockServer mockServer;
+    @Autowired
+    private ConnectorMockFactory connectorMockFactory;
+
+    protected ComplianceProviderConnectorMock providerMock;
     protected ComplianceProfile complianceProfile;
 
     protected UUID authorityUuid;
@@ -124,7 +127,7 @@ public abstract class BaseComplianceTest extends BaseSpringBootTest {
 
     @BeforeEach
     protected void setUp() throws AlreadyExistException {
-        mockServer = LoopbackWireMock.start();
+        providerMock = connectorMockFactory.startComplianceProvider();
 
         mockComplianceProviderResponses(true);
         mockComplianceProviderV1Responses();
@@ -194,7 +197,7 @@ public abstract class BaseComplianceTest extends BaseSpringBootTest {
             ConnectorVersion connectorVersion) {
         Connector connector = new Connector();
         connector.setName(name);
-        connector.setUrl(LoopbackWireMock.url(mockServer));
+        connector.setUrl(providerMock.getUrl());
         connector.setVersion(connectorVersion);
         connector.setStatus(ConnectorStatus.CONNECTED);
         connector = connectorRepository.save(connector);
@@ -367,8 +370,6 @@ public abstract class BaseComplianceTest extends BaseSpringBootTest {
                 """
                 .formatted(complianceV2Group2Uuid,
                         defaultResponses ? Resource.CERTIFICATE.getCode() : Resource.CRYPTOGRAPHIC_KEY.getCode());
-
-        WireMock.configureFor(LoopbackWireMock.HOST, mockServer.port());
 
         WireMock
                 .stubFor(WireMock
@@ -610,7 +611,7 @@ public abstract class BaseComplianceTest extends BaseSpringBootTest {
 
     @AfterEach
     protected void tearDown() {
-        mockServer.stop();
+        providerMock.stop();
     }
 
 }
