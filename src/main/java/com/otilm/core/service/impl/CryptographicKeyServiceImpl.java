@@ -75,6 +75,7 @@ import com.otilm.core.model.crypto.CryptographicKeyItemOperationModel;
 import com.otilm.core.model.crypto.CryptographicKeyItemOperationRow;
 import com.otilm.core.model.crypto.ImmutableCryptographicKeyListModel;
 import com.otilm.core.model.crypto.KeyMaterial;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.crypto.KeyRemovalCandidate;
 import com.otilm.core.model.crypto.ProviderKeyItem;
 import com.otilm.core.model.crypto.RemoteKeyReference;
@@ -1228,8 +1229,9 @@ public class CryptographicKeyServiceImpl implements CryptographicKeyExternalServ
 
     @Override
     @Transactional
-    public UUID uploadCertificatePublicKey(String name, PublicKey publicKey, int keyLength, String fingerprint) {
-        return certificateKeyWriter.uploadCertificatePublicKey(name, publicKey, keyLength, fingerprint);
+    public UUID uploadCertificatePublicKey(String name, PublicKey publicKey, int keyLength, String fingerprint,
+            KeyRegistrationSource source) {
+        return certificateKeyWriter.uploadCertificatePublicKey(name, publicKey, keyLength, fingerprint, source);
     }
 
     private Set<UUID> keysRemovableFromInventory(Collection<UUID> keyUuids) {

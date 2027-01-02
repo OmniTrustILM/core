@@ -7,6 +7,7 @@ import com.otilm.api.model.common.enums.cryptography.KeyType;
 import com.otilm.core.dao.entity.CryptographicKey;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.model.crypto.CryptographicKeyItemOperationModel;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 
 import java.security.PublicKey;
 import java.util.UUID;
@@ -72,16 +73,18 @@ public interface CryptographicKeyInternalService extends ResourceExtensionServic
     void lockKeyForCertificateRequest(UUID keyUuid);
 
     /**
-     * Upload public key of existing certificate
+     * Registers a public key held without a token, or resolves the key that already holds it by its fingerprint
      *
      * @param name Name of the cryptographic key
      * @param publicKey Public Key to be uploaded
      * @param keyLength Length of the Public Key
      * @param fingerprint Unique fingerprint of the Public Key
+     * @param source Where the key came from; the creation history entry of a newly created key names it
      * @return UUID of the Cryptographic Key holding this public key — the one created by this call, or, when a
      * concurrent caller committed the same fingerprint first, that pre-existing key. In the latter case the key created
      * by this call is discarded, so no key is left without a key item. Callers must therefore not assume exclusive
      * ownership of the returned key.
      */
-    UUID uploadCertificatePublicKey(String name, PublicKey publicKey, int keyLength, String fingerprint);
+    UUID uploadCertificatePublicKey(String name, PublicKey publicKey, int keyLength, String fingerprint,
+            KeyRegistrationSource source);
 }

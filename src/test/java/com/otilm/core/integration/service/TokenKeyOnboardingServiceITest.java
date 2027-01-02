@@ -69,6 +69,7 @@ import com.otilm.core.model.crypto.CryptographicKeyBasicModel;
 import com.otilm.core.model.crypto.CryptographicKeyFullModel;
 import com.otilm.core.model.crypto.CryptographicKeyItemBasicModel;
 import com.otilm.core.model.crypto.KeyImportTerms;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.crypto.OnboardedKeys;
 import com.otilm.core.model.crypto.OnboardedKeys.OnboardedKey;
 import com.otilm.core.model.crypto.ProviderKeyItem;
@@ -3420,7 +3421,9 @@ class TokenKeyOnboardingServiceITest extends BaseSpringBootTest {
 
     /** A public-key-only record, as an uploaded certificate brings it into the inventory. */
     private UUID recordHolding(String name, PublicKey publicKey) throws Exception {
-        return certificateKeyWriter.uploadCertificatePublicKey(name, publicKey, 2048, fingerprintOf(publicKey));
+        return certificateKeyWriter
+                .uploadCertificatePublicKey(name, publicKey, 2048, fingerprintOf(publicKey),
+                        KeyRegistrationSource.certificate("example.com"));
     }
 
     private UUID publicKeyInTheToken(String name, PublicKey publicKey) throws Exception {

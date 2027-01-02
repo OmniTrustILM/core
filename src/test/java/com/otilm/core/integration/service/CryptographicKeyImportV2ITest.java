@@ -74,6 +74,7 @@ import com.otilm.core.dao.repository.OwnerAssociationRepository;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.crypto.ImportedKey;
 import com.otilm.core.model.crypto.KeyMaterial;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.CryptographicKeyImportExternalService;
 import com.otilm.core.service.ResourceObjectAssociationService;
@@ -1534,7 +1535,9 @@ class CryptographicKeyImportV2ITest extends BaseSpringBootTest {
         String fingerprint = CryptographyUtil
                 .calculateKeyFingerprint(new KeyMaterial(KeyFormat.SPKI,
                         Base64.getEncoder().encodeToString(pair.getPublic().getEncoded())));
-        return certificateKeyWriter.uploadCertificatePublicKey("certKey_imported", pair.getPublic(), 2048, fingerprint);
+        return certificateKeyWriter
+                .uploadCertificatePublicKey("certKey_imported", pair.getPublic(), 2048, fingerprint,
+                        KeyRegistrationSource.certificate("example.com"));
     }
 
     /** The auth service answers for the caller, so a check made as the requester can resolve them. */

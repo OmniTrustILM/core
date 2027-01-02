@@ -34,6 +34,7 @@ import com.otilm.core.dao.repository.DiscoveryMessageRepository;
 import com.otilm.core.dao.repository.DiscoveryRepository;
 import com.otilm.core.events.handlers.CertificateDiscoveredEventHandler;
 import com.otilm.core.mapper.discovery.DiscoveryDtoMapper;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.discovery.DiscoveryMessageCode;
 import com.otilm.core.serialization.ObjectMapperFactory;
 import com.otilm.core.service.CertificateInternalService;
@@ -277,19 +278,23 @@ class DiscoveryEventIngestorITest extends BaseSpringBootTest {
     }
 
     @Test
-    void keyTheInventoryAlreadyHolds_isNotStagedAsNewlyDiscovered() throws Exception {
+    void marksTheItemNotNewlyDiscovered_whenTheInventoryAlreadyHoldsItsKey() throws Exception {
+        // given
         PublicKey material = rsaPublicKey();
         // The record a certificate carrying this key would have left behind, under the identity that path computes.
         certificateKeyWriter
-                .uploadCertificatePublicKey("certKey_example", material, 2048, certificatePathFingerprint(material));
+                .uploadCertificatePublicKey("certKey_example", material, 2048, certificatePathFingerprint(material),
+                        KeyRegistrationSource.certificate("example.com"));
         Discovery run = v2Run(DiscoveryStatus.IN_PROGRESS);
 
+        // when
         // The connector reports its own fingerprint, computed however it likes. Staging has to reach the same
         // conclusion the import will: this key is already in the inventory.
         ingestor
                 .applyDrainPage(run.getUuid(), page(1L, false, keyWithMaterial(1, "ssh://host-a:22", material)), 0L,
                         run.getDeliveryMode());
 
+        // then
         assertThat(stagedItems(run)).singleElement().satisfies(item -> assertThat(item.isNewlyDiscovered()).isFalse());
     }
 

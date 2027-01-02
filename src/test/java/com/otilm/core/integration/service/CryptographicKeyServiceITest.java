@@ -94,6 +94,7 @@ import com.otilm.core.model.crypto.CryptographicKeyBasicModel;
 import com.otilm.core.model.crypto.CryptographicKeyFullModel;
 import com.otilm.core.model.crypto.ImmutableTokenInstanceBasicModel;
 import com.otilm.core.model.crypto.ImmutableTokenProfileBasicModel;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.crypto.ProviderKeyItem;
 import com.otilm.core.model.crypto.RemoteKeyReference;
 import com.otilm.core.model.crypto.TransferableKeyType;
@@ -122,7 +123,6 @@ import com.otilm.core.util.builders.ComplianceProfileFixtures;
 import com.otilm.core.util.seeders.CustomAttributeSeeder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
-import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -3338,63 +3338,79 @@ class CryptographicKeyServiceITest extends BaseSpringBootTest {
                         && resource.getProperties().get("action").equals(action));
     }
 
-    /**
-     * The second upload stands in for the losing side of a concurrent race: {@code uploadCertificatePublicKey} carries
-     * no fingerprint pre-check of its own — that guard lives in its callers — so the second call always reaches the
-     * conflict-resolving insert and takes the adopt path. A two-thread version would deadlock, the holder of the open
-     * transaction waiting on a thread blocked inside its own insert.
-     */
-    @Test
-    void uploadingTheSameKeyTwiceConvergesOnOneKeyAndLeavesNoOrphan() throws NoSuchAlgorithmException {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
-        PublicKey publicKey = generator.generateKeyPair().getPublic();
-        int keyLength = KeySizeUtil.getKeyLength(publicKey);
-        String fingerprint = CertificateUtil
-                .getThumbprint(
-                        Base64.getEncoder().encodeToString(publicKey.getEncoded()).getBytes(StandardCharsets.UTF_8));
+    // ── UploadCertificatePublicKey ───────────────────────────────────────────
 
-        UUID firstKeyUuid = cryptographicKeyInternalService
-                .uploadCertificatePublicKey("certKey_first", publicKey, keyLength, fingerprint);
-        long keysAfterFirstUpload = cryptographicKeyRepository.count();
-        UUID secondKeyUuid = cryptographicKeyInternalService
-                .uploadCertificatePublicKey("certKey_second", publicKey, keyLength, fingerprint);
+    @Nested
+    class UploadCertificatePublicKey {
 
-        Assertions.assertNotNull(firstKeyUuid);
-        Assertions
-                .assertEquals(firstKeyUuid, secondKeyUuid,
-                        "the second caller must adopt the surviving key, not the parent it created itself");
-        Assertions
-                .assertEquals(firstKeyUuid,
-                        cryptographicKeyItemRepository.findByFingerprint(fingerprint).orElseThrow().getKey().getUuid(),
-                        "the surviving key item must belong to the adopted key");
-        Assertions
-                .assertEquals(keysAfterFirstUpload, cryptographicKeyRepository.count(),
-                        "the discarded key must not be left behind");
-    }
+        /**
+         * The second upload stands in for the losing side of a concurrent race: {@code uploadCertificatePublicKey}
+         * carries no fingerprint pre-check of its own — that guard lives in its callers — so the second call always
+         * reaches the conflict-resolving insert and takes the adopt path. A two-thread version would deadlock, the
+         * holder of the open transaction waiting on a thread blocked inside its own insert.
+         */
+        @Test
+        void adoptsTheSurvivingKeyWithoutAnOrphan_whenTheSameKeyIsUploadedAgain() throws Exception {
+            // given
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            PublicKey publicKey = generator.generateKeyPair().getPublic();
+            int keyLength = KeySizeUtil.getKeyLength(publicKey);
+            String fingerprint = CertificateUtil
+                    .getThumbprint(Base64
+                            .getEncoder()
+                            .encodeToString(publicKey.getEncoded())
+                            .getBytes(StandardCharsets.UTF_8));
+            UUID firstKeyUuid = cryptographicKeyInternalService
+                    .uploadCertificatePublicKey("certKey_first", publicKey, keyLength, fingerprint,
+                            KeyRegistrationSource.certificate("example.com"));
+            long keysAfterFirstUpload = cryptographicKeyRepository.count();
 
-    @Test
-    void uploadCertificatePublicKey_rollsBackParentAndItemWithCaller() throws NoSuchAlgorithmException {
-        // given
-        PublicKey publicKey = KeyPairGenerator.getInstance("RSA").generateKeyPair().getPublic();
-        int keyLength = KeySizeUtil.getKeyLength(publicKey);
-        String fingerprint = CertificateUtil.getThumbprint(publicKey.getEncoded());
-        long originalParentCount = cryptographicKeyRepository.count();
-        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+            // when
+            UUID secondKeyUuid = cryptographicKeyInternalService
+                    .uploadCertificatePublicKey("certKey_second", publicKey, keyLength, fingerprint,
+                            KeyRegistrationSource.certificate("example.com"));
 
-        // when
-        UUID importedParent = transaction.execute(status -> {
-            UUID result = cryptographicKeyInternalService
-                    .uploadCertificatePublicKey("rolled-back-certificate-key", publicKey, keyLength, fingerprint);
-            Assertions.assertTrue(cryptographicKeyItemRepository.findByFingerprint(fingerprint).isPresent());
-            status.setRollbackOnly();
-            return result;
-        });
+            // then
+            assertThat(firstKeyUuid).isNotNull();
+            assertThat(secondKeyUuid)
+                    .as("the second caller must adopt the surviving key, not the parent it created itself")
+                    .isEqualTo(firstKeyUuid);
+            assertThat(cryptographicKeyItemRepository.findByFingerprint(fingerprint).orElseThrow().getKey().getUuid())
+                    .as("the surviving key item must belong to the adopted key")
+                    .isEqualTo(firstKeyUuid);
+            assertThat(cryptographicKeyRepository.count())
+                    .as("the discarded key must not be left behind")
+                    .isEqualTo(keysAfterFirstUpload);
+        }
 
-        // then
-        Assertions.assertFalse(cryptographicKeyRepository.existsById(importedParent));
-        Assertions.assertTrue(cryptographicKeyItemRepository.findByFingerprint(fingerprint).isEmpty());
-        Assertions.assertEquals(originalParentCount, cryptographicKeyRepository.count());
+        @Test
+        void rollsBackTheKeyItsItemAndHistory_whenTheCallerRollsBack() throws Exception {
+            // given
+            PublicKey publicKey = KeyPairGenerator.getInstance("RSA").generateKeyPair().getPublic();
+            int keyLength = KeySizeUtil.getKeyLength(publicKey);
+            String fingerprint = CertificateUtil.getThumbprint(publicKey.getEncoded());
+            long originalParentCount = cryptographicKeyRepository.count();
+            long originalHistoryCount = cryptographicKeyEventHistoryRepository.count();
+            TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+            // when
+            UUID importedParent = transaction.execute(status -> {
+                UUID result = cryptographicKeyInternalService
+                        .uploadCertificatePublicKey("rolled-back-certificate-key", publicKey, keyLength, fingerprint,
+                                KeyRegistrationSource.certificate("example.com"));
+                assertThat(cryptographicKeyItemRepository.findByFingerprint(fingerprint)).isPresent();
+                assertThat(cryptographicKeyEventHistoryRepository.count()).isEqualTo(originalHistoryCount + 1);
+                status.setRollbackOnly();
+                return result;
+            });
+
+            // then
+            assertThat(cryptographicKeyRepository.existsById(importedParent)).isFalse();
+            assertThat(cryptographicKeyItemRepository.findByFingerprint(fingerprint)).isEmpty();
+            assertThat(cryptographicKeyRepository.count()).isEqualTo(originalParentCount);
+            assertThat(cryptographicKeyEventHistoryRepository.count()).isEqualTo(originalHistoryCount);
+        }
     }
 
     @ParameterizedTest

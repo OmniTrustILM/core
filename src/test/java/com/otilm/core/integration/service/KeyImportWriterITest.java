@@ -73,6 +73,7 @@ import com.otilm.core.model.crypto.KeyImportAttempt;
 import com.otilm.core.model.crypto.KeyImportMetadata;
 import com.otilm.core.model.crypto.KeyImportTerms;
 import com.otilm.core.model.crypto.KeyMaterial;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.crypto.ProviderKeyItem;
 import com.otilm.core.model.crypto.PublicKeyHolder;
 import com.otilm.core.model.crypto.PublicKeyHolder.Holding;
@@ -1891,7 +1892,8 @@ class KeyImportWriterITest extends BaseSpringBootTest {
 
     private UUID certificatePublicKey(KeyPair pair) {
         return certificateKeyWriter
-                .uploadCertificatePublicKey("certKey_imported", pair.getPublic(), 2048, fingerprintOf(pair));
+                .uploadCertificatePublicKey("certKey_imported", pair.getPublic(), 2048, fingerprintOf(pair),
+                        KeyRegistrationSource.certificate("example.com"));
     }
 
     private UUID persistedCertificateOf(UUID keyUuid) {

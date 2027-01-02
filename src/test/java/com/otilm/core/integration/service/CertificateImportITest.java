@@ -71,6 +71,7 @@ import com.otilm.core.key.normalization.JavaKeyStoreFixtures;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.crypto.ImportedKeyRegistration;
 import com.otilm.core.model.crypto.KeyImportAttempt;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.crypto.TokenProfileFullModel;
 import com.otilm.core.security.authz.opa.dto.OpaResourceAccessResult;
 import com.otilm.core.serialization.ObjectMapperFactory;
@@ -653,11 +654,12 @@ class CertificateImportITest extends BaseSpringBootTest {
     }
 
     @Test
-    void importCertificates_adoptsAPublicKeyTheInventoryHoldsWithoutItsCertificate() throws Exception {
+    void adoptsThePublicKey_whenTheInventoryHoldsItWithoutItsCertificate() throws Exception {
         // given
         UUID recordUuid = certificateKeyWriter
                 .uploadCertificatePublicKey("certKey_public", chain.leafKey().getPublic(), 2048,
-                        KeyImportWriterITest.fingerprintOf(chain.leafKey()));
+                        KeyImportWriterITest.fingerprintOf(chain.leafKey()),
+                        KeyRegistrationSource.certificate("example.com"));
         connectorMock.stubImportKeys(imported(chain.leafKey().getPublic()));
 
         // when
@@ -1617,7 +1619,8 @@ class CertificateImportITest extends BaseSpringBootTest {
             BooleanSupplier condition) {
         meanwhileWhen(fingerprint, condition, certificateUpload, () -> {
             UUID recordUuid = certificateKeyWriter
-                    .uploadCertificatePublicKey("certKey_raced", key.getPublic(), 2048, fingerprint);
+                    .uploadCertificatePublicKey("certKey_raced", key.getPublic(), 2048, fingerprint,
+                            KeyRegistrationSource.certificate("example.com"));
             objectAssociationService.setOwner(Resource.CRYPTOGRAPHIC_KEY, recordUuid, UUID.randomUUID(), "another");
             return recordUuid;
         });

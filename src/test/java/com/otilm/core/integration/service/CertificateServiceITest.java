@@ -64,6 +64,8 @@ import com.otilm.api.model.core.certificate.group.GroupDto;
 import com.otilm.api.model.core.compliance.ComplianceStatus;
 import com.otilm.api.model.core.connector.ConnectorStatus;
 import com.otilm.api.model.core.connector.FunctionGroupCode;
+import com.otilm.api.model.core.cryptography.key.KeyEvent;
+import com.otilm.api.model.core.cryptography.key.KeyEventStatus;
 import com.otilm.api.model.core.cryptography.key.KeyState;
 import com.otilm.api.model.core.cryptography.key.KeyUsage;
 import com.otilm.api.model.core.enums.CertificateProtocol;
@@ -104,6 +106,7 @@ import com.otilm.core.dao.entity.Connector;
 import com.otilm.core.dao.entity.Connector2FunctionGroup;
 import com.otilm.core.dao.entity.Crl;
 import com.otilm.core.dao.entity.CryptographicKey;
+import com.otilm.core.dao.entity.CryptographicKeyEventHistory;
 import com.otilm.core.dao.entity.CryptographicKeyItem;
 import com.otilm.core.dao.entity.CvcCertificateEntity;
 import com.otilm.core.dao.entity.EntityInstanceReference;
@@ -137,6 +140,7 @@ import com.otilm.core.dao.repository.ComplianceProfileRepository;
 import com.otilm.core.dao.repository.Connector2FunctionGroupRepository;
 import com.otilm.core.dao.repository.ConnectorRepository;
 import com.otilm.core.dao.repository.CrlRepository;
+import com.otilm.core.dao.repository.CryptographicKeyEventHistoryRepository;
 import com.otilm.core.dao.repository.CryptographicKeyItemRepository;
 import com.otilm.core.dao.repository.CryptographicKeyRepository;
 import com.otilm.core.dao.repository.EntityInstanceReferenceRepository;
@@ -202,6 +206,7 @@ import java.security.GeneralSecurityException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
@@ -235,6 +240,7 @@ import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.OperatorCreationException;
@@ -381,6 +387,9 @@ class CertificateServiceITest extends BaseSpringBootTest {
 
     @Autowired
     private CryptographicKeyItemRepository cryptographicKeyItemRepository;
+
+    @Autowired
+    private CryptographicKeyEventHistoryRepository keyEventHistoryRepository;
 
     @Autowired
     private TokenProfileRepository tokenProfileRepository;
@@ -4831,6 +4840,158 @@ class CertificateServiceITest extends BaseSpringBootTest {
             assertThat(stored.getCertificateRequestFormat()).isEqualTo(CertificateRequestFormat.PKCS10);
             registered = certificateRepository.findByUuid(registered.getUuid()).orElseThrow();
             assertThat(registered.getCommonName()).isEqualTo("placeholder-cn");
+        }
+    }
+
+    // ── RegisteredKeyHistory ─────────────────────────────────────────────────
+    @Nested
+    class RegisteredKeyHistory {
+
+        @Test
+        void namesTheCertificateOnBothKeys_whenAHybridCertificateIsCreated() throws Exception {
+            // given
+            var hybridWithCommonNameSubject = Base64
+                    .getEncoder()
+                    .encodeToString(CertificateTestUtil.createHybridCertificate().getEncoded());
+
+            // when
+            Certificate created = certificateService
+                    .createCertificate(hybridWithCommonNameSubject, CertificateType.X509);
+
+            // then
+            assertThat(created.getAltKeyUuid()).isNotEqualTo(created.getKeyUuid());
+            assertCreatedFrom(created.getKeyUuid(), "Key Registered from Certificate subject");
+            assertCreatedFrom(created.getAltKeyUuid(), "Key Registered from Certificate subject");
+        }
+
+        @Test
+        void namesTheRequestOnBothKeys_whenAHybridRequestIsAttached() throws Exception {
+            // given
+            Certificate registered = certificateRepository
+                    .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
+            var requestCommonName = "requested";
+            var issueRequest = new ClientCertificateIssueRequestDto();
+            issueRequest.setRequest(createHybridRequest("CN=" + requestCommonName));
+            issueRequest.setFormat(CertificateRequestFormat.PKCS10);
+
+            // when
+            UUID requestUuid = certificateService.addCertificateRequestToExisting(registered.getUuid(), issueRequest);
+
+            // then
+            X509CertificateRequestEntity stored = (X509CertificateRequestEntity) certificateRequestRepository
+                    .findByUuid(requestUuid)
+                    .orElseThrow();
+            assertThat(stored.getAltKeyUuid()).isNotEqualTo(stored.getKeyUuid());
+            assertCreatedFrom(stored.getKeyUuid(), "Key Registered from Certificate Request " + requestCommonName);
+            assertCreatedFrom(stored.getAltKeyUuid(), "Key Registered from Certificate Request " + requestCommonName);
+        }
+
+        @Test
+        void namesBothKeysByTheSerialNumber_whenAHybridCertificateHasNoCommonName() throws Exception {
+            // given
+            var subjectWithoutCommonName = "O=Example";
+            X509Certificate hybrid = CertificateTestUtil.createHybridCertificate(subjectWithoutCommonName);
+            var serialNumber = hybrid.getSerialNumber().toString(16);
+
+            // when
+            Certificate created = certificateService
+                    .createCertificate(Base64.getEncoder().encodeToString(hybrid.getEncoded()), CertificateType.X509);
+
+            // then
+            assertThat(readKeyName(created.getKeyUuid())).isEqualTo("certKey_" + serialNumber);
+            assertThat(readKeyName(created.getAltKeyUuid())).isEqualTo("altCertKey_" + serialNumber);
+            assertCreatedFrom(created.getKeyUuid(), "Key Registered from Certificate " + serialNumber);
+            assertCreatedFrom(created.getAltKeyUuid(), "Key Registered from Certificate " + serialNumber);
+        }
+
+        @Test
+        void namesBothKeysByTheRequestFingerprint_whenAHybridRequestHasNoCommonName() throws Exception {
+            // given
+            Certificate registered = certificateRepository
+                    .save(aCertificate().withRaProfile(raProfile).withState(CertificateState.REGISTERED).build());
+            var subjectWithoutCommonName = "O=Example";
+            var issueRequest = new ClientCertificateIssueRequestDto();
+            issueRequest.setRequest(createHybridRequest(subjectWithoutCommonName));
+            issueRequest.setFormat(CertificateRequestFormat.PKCS10);
+            var requestFingerprint = CertificateUtil
+                    .getThumbprint(Base64.getDecoder().decode(issueRequest.getRequest()));
+
+            // when
+            UUID requestUuid = certificateService.addCertificateRequestToExisting(registered.getUuid(), issueRequest);
+
+            // then
+            X509CertificateRequestEntity stored = (X509CertificateRequestEntity) certificateRequestRepository
+                    .findByUuid(requestUuid)
+                    .orElseThrow();
+            assertThat(readKeyName(stored.getKeyUuid())).isEqualTo("certKey_" + requestFingerprint);
+            assertThat(readKeyName(stored.getAltKeyUuid())).isEqualTo("altCertKey_" + requestFingerprint);
+            assertCreatedFrom(stored.getKeyUuid(), "Key Registered from Certificate Request " + requestFingerprint);
+            assertCreatedFrom(stored.getAltKeyUuid(), "Key Registered from Certificate Request " + requestFingerprint);
+        }
+
+        @Test
+        void keepsTheHistoryUnchanged_whenAnotherCertificateCarriesTheSameKey() throws Exception {
+            // given
+            var registeringCommonName = "first";
+            var reusingCommonName = "second";
+            KeyPair sharedKey = PkiFixtures.keyPair();
+            Certificate first = certificateService
+                    .createCertificate(issueCertificate(sharedKey, "CN=" + registeringCommonName),
+                            CertificateType.X509);
+            UUID originalEntryUuid = readHistory(first.getKeyUuid()).getFirst().getUuid();
+
+            // when
+            Certificate second = certificateService
+                    .createCertificate(issueCertificate(sharedKey, "CN=" + reusingCommonName), CertificateType.X509);
+
+            // then
+            assertThat(second.getUuid()).isNotEqualTo(first.getUuid());
+            assertThat(second.getKeyUuid()).isEqualTo(first.getKeyUuid());
+            assertThat(readHistory(second.getKeyUuid()))
+                    .extracting(CryptographicKeyEventHistory::getUuid, CryptographicKeyEventHistory::getMessage)
+                    .containsExactly(
+                            tuple(originalEntryUuid, "Key Registered from Certificate " + registeringCommonName));
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────────
+
+        private void assertCreatedFrom(UUID keyUuid, String expectedMessage) {
+            assertThat(readHistory(keyUuid))
+                    .extracting(CryptographicKeyEventHistory::getEvent, CryptographicKeyEventHistory::getStatus,
+                            CryptographicKeyEventHistory::getMessage)
+                    .containsExactly(tuple(KeyEvent.CREATE, KeyEventStatus.SUCCESS, expectedMessage));
+        }
+
+        private String readKeyName(UUID keyUuid) {
+            return cryptographicKeyRepository.findByUuid(keyUuid).orElseThrow().getName();
+        }
+
+        private List<CryptographicKeyEventHistory> readHistory(UUID keyUuid) {
+            CryptographicKeyItem item = cryptographicKeyItemRepository.findByKeyUuidIn(List.of(keyUuid)).getFirst();
+            return keyEventHistoryRepository.findByKeyOrderByCreatedDesc(item);
+        }
+
+        private static String issueCertificate(KeyPair keyPair, String subjectDn) throws Exception {
+            Instant now = Instant.now();
+            X509Certificate issued = PkiFixtures
+                    .clientCertificateFor(PkiFixtures.rootCa("CN=issuer of a shared key"), keyPair,
+                            now.minus(Duration.ofDays(1)), now.plus(Duration.ofDays(1)), subjectDn);
+            return Base64.getEncoder().encodeToString(issued.getEncoded());
+        }
+
+        private static String createHybridRequest(String subjectDn) throws Exception {
+            var provider = new BouncyCastleProvider();
+            KeyPair keyPair = PkiFixtures.keyPair();
+            var generator = KeyPairGenerator.getInstance("ML-DSA", provider);
+            generator.initialize(MLDSAParameterSpec.ml_dsa_44);
+            KeyPair alternativeKeyPair = generator.generateKeyPair();
+            var request = new JcaPKCS10CertificationRequestBuilder(new X500Name(subjectDn), keyPair.getPublic())
+                    .build(new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate()),
+                            SubjectPublicKeyInfo.getInstance(alternativeKeyPair.getPublic().getEncoded()),
+                            new JcaContentSignerBuilder("ML-DSA")
+                                    .setProvider(provider)
+                                    .build(alternativeKeyPair.getPrivate()));
+            return Base64.getEncoder().encodeToString(request.getEncoded());
         }
     }
 

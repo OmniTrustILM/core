@@ -54,6 +54,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
+import org.apache.commons.lang3.StringUtils;
 import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.Mutability;
@@ -425,5 +426,13 @@ public abstract class Certificate extends UniquelyIdentifiedAndAudited
     /** What names the certificate in the audit log: its serial number, or what a type without one names it by. */
     public String identityLabel() {
         return serialNumber;
+    }
+
+    /**
+     * What a key registered from the certificate is named after: its common name, or its serial number when that is
+     * blank.
+     */
+    public String nameLabel() {
+        return StringUtils.defaultIfBlank(commonName, serialNumber);
     }
 }

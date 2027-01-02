@@ -45,6 +45,7 @@ import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.crypto.KeyImportAttempt;
 import com.otilm.core.model.crypto.KeyImportCheck;
 import com.otilm.core.model.crypto.KeyImportTerms;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.crypto.TokenProfileFullModel;
 import com.otilm.core.service.ResourceObjectAssociationService;
 import com.otilm.core.service.handler.KeyImportClaimer;
@@ -588,12 +589,12 @@ class KeyImportReconciliationITest extends BaseSpringBootTest {
 
     /** The platform holds the key in a token already, so the key the connector would not destroy is not registered. */
     @Test
-    void sweep_leavesUnresolvedAKeyItCannotQuarantine() throws Exception {
+    void leavesTheAttemptUnresolved_whenItsKeyCannotBeQuarantined() throws Exception {
         // given
         KeyImportAttempt attempt = dueAttempt();
         UUID holderUuid = certificateKeyWriter
                 .uploadCertificatePublicKey("certKey_imported", pair.getPublic(), 2048,
-                        KeyImportWriterITest.fingerprintOf(pair));
+                        KeyImportWriterITest.fingerprintOf(pair), KeyRegistrationSource.certificate("example.com"));
         CryptographicKey holder = cryptographicKeyRepository.findById(holderUuid).orElseThrow();
         holder.setTokenProfileUuid(profile.uuid());
         holder.setTokenInstanceReferenceUuid(profile.tokenInstanceReferenceUuid());
@@ -918,7 +919,7 @@ class KeyImportReconciliationITest extends BaseSpringBootTest {
     private UUID ownedRecord() throws Exception {
         UUID recordUuid = certificateKeyWriter
                 .uploadCertificatePublicKey("certKey_imported", pair.getPublic(), 2048,
-                        KeyImportWriterITest.fingerprintOf(pair));
+                        KeyImportWriterITest.fingerprintOf(pair), KeyRegistrationSource.certificate("example.com"));
         CryptographicKey described = cryptographicKeyRepository.findById(recordUuid).orElseThrow();
         described.setDescription("the certificate's key");
         cryptographicKeyRepository.saveAndFlush(described);

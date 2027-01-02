@@ -3,13 +3,14 @@ package com.otilm.core.service.handler;
 import com.otilm.core.dao.entity.X509CertificateEntity;
 import com.otilm.core.dao.repository.CertificateRepository;
 import com.otilm.core.dao.repository.X509CertificateRepository;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.service.CryptographicKeyInternalService;
 import java.security.KeyPairGenerator;
-import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -41,7 +42,7 @@ class CertificateHandlerDiscoveredKeyUploadTest {
     private PublicKey publicKey;
 
     @BeforeEach
-    void setUp() throws NoSuchAlgorithmException {
+    void createHandlerAndKey() throws Exception {
         handler = new CertificateHandler();
         handler.setCertificateRepository(certificateRepository);
         handler.setX509CertificateRepository(x509CertificateRepository);
@@ -52,119 +53,153 @@ class CertificateHandlerDiscoveredKeyUploadTest {
         publicKey = generator.generateKeyPair().getPublic();
     }
 
-    @Test
-    void uploadDiscoveredCertificateKey_whenNoCommittedCertificate_skipsAndReportsNotAssociated()
-            throws NoSuchAlgorithmException {
-        List<UUID> uuids = List.of(UUID.randomUUID());
-        when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(null);
+    // ── UploadDiscoveredCertificateKey ───────────────────────────────────────
 
-        boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
+    @Nested
+    class UploadDiscoveredCertificateKey {
 
-        assertThat(associated).isFalse();
-        verify(cryptographicKeyService, never()).uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString());
-        verify(certificateRepository, never()).setKeyUuid(any(), anyList());
+        @Test
+        void reportsNotAssociated_whenNoCertificateIsCommitted() throws Exception {
+            // given
+            List<UUID> uuids = List.of(UUID.randomUUID());
+            when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(null);
+
+            // when
+            boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
+
+            // then
+            assertThat(associated).isFalse();
+            verify(cryptographicKeyService, never())
+                    .uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString(), any());
+            verify(certificateRepository, never()).setKeyUuid(any(), anyList());
+        }
+
+        @Test
+        void skipsTheExistingKeyLookup_whenNoCertificateIsCommitted() throws Exception {
+            // given
+            List<UUID> uuids = List.of(UUID.randomUUID());
+            when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(null);
+
+            // when
+            boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
+
+            // then
+            // The committed-certificate check must short-circuit before the existing-key lookup, so a pre-existing
+            // shared key cannot make a skipped association look clean.
+            assertThat(associated).isFalse();
+            verify(cryptographicKeyService, never()).findKeyByFingerprint(anyString());
+            verify(cryptographicKeyService, never())
+                    .uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString(), any());
+            verify(certificateRepository, never()).setKeyUuid(any(), anyList());
+        }
+
+        @Test
+        void uploadsAndAssociatesTheKey_whenTheCertificateIsCommitted() throws Exception {
+            // given
+            var commonName = "example.com";
+            List<UUID> uuids = List.of(UUID.randomUUID());
+            UUID keyUuid = UUID.randomUUID();
+            X509CertificateEntity certificate = aCertificate().withCommonName(commonName).build();
+            when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
+            when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
+            when(cryptographicKeyService
+                    .uploadCertificatePublicKey(eq("certKey_" + commonName), any(), anyInt(), anyString(),
+                            eq(KeyRegistrationSource.certificate(commonName))))
+                    .thenReturn(keyUuid);
+
+            // when
+            boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
+
+            // then
+            assertThat(associated).isTrue();
+            verify(certificateRepository).setKeyUuid(keyUuid, uuids);
+        }
+
+        @Test
+        void associatesTheExistingKey_whenTheInventoryAlreadyHoldsIt() throws Exception {
+            // given
+            List<UUID> uuids = List.of(UUID.randomUUID());
+            UUID keyUuid = UUID.randomUUID();
+            X509CertificateEntity certificate = aCertificate().withCommonName("example.com").build();
+            when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
+            when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(keyUuid);
+
+            // when
+            boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
+
+            // then
+            assertThat(associated).isTrue();
+            verify(cryptographicKeyService, never())
+                    .uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString(), any());
+            verify(certificateRepository).setKeyUuid(keyUuid, uuids);
+        }
+
+        @Test
+        void namesTheKeyBySerialNumber_whenTheCertificateHasNoCommonName() throws Exception {
+            // given
+            var fallbackSerialNumber = "AB12CD";
+            List<UUID> uuids = List.of(UUID.randomUUID());
+            UUID keyUuid = UUID.randomUUID();
+            X509CertificateEntity certificate = aCertificate().build();
+            certificate.setCommonName(null);
+            certificate.setSerialNumber(fallbackSerialNumber);
+            when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
+            when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
+            when(cryptographicKeyService
+                    .uploadCertificatePublicKey(eq("certKey_" + fallbackSerialNumber), any(), anyInt(), anyString(),
+                            eq(KeyRegistrationSource.certificate(fallbackSerialNumber))))
+                    .thenReturn(keyUuid);
+
+            // when
+            boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
+
+            // then
+            assertThat(associated).isTrue();
+            verify(certificateRepository).setKeyUuid(keyUuid, uuids);
+        }
     }
 
-    @Test
-    void uploadDiscoveredCertificateAltKey_whenNoCommittedCertificate_skipsAndReportsNotAssociated()
-            throws NoSuchAlgorithmException {
-        List<UUID> uuids = List.of(UUID.randomUUID());
-        when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(null);
+    // ── UploadDiscoveredCertificateAltKey ────────────────────────────────────
 
-        boolean associated = handler.uploadDiscoveredCertificateAltKey(publicKey, uuids);
+    @Nested
+    class UploadDiscoveredCertificateAltKey {
 
-        assertThat(associated).isFalse();
-        verify(cryptographicKeyService, never()).uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString());
-        verify(x509CertificateRepository, never()).setAltKeyUuidAndHybridCertificate(any(), anyList());
-    }
+        @Test
+        void reportsNotAssociated_whenNoCertificateIsCommitted() throws Exception {
+            // given
+            List<UUID> uuids = List.of(UUID.randomUUID());
+            when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(null);
 
-    @Test
-    void uploadDiscoveredCertificateKey_whenNoCommittedCertificate_skipsBeforeConsultingExistingKey()
-            throws NoSuchAlgorithmException {
-        List<UUID> uuids = List.of(UUID.randomUUID());
-        when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(null);
+            // when
+            boolean associated = handler.uploadDiscoveredCertificateAltKey(publicKey, uuids);
 
-        boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
+            // then
+            assertThat(associated).isFalse();
+            verify(cryptographicKeyService, never())
+                    .uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString(), any());
+            verify(x509CertificateRepository, never()).setAltKeyUuidAndHybridCertificate(any(), anyList());
+        }
 
-        // The committed-certificate check must short-circuit before the existing-key lookup, so a pre-existing
-        // shared key cannot make a skipped association look clean.
-        assertThat(associated).isFalse();
-        verify(cryptographicKeyService, never()).findKeyByFingerprint(anyString());
-        verify(cryptographicKeyService, never()).uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString());
-        verify(certificateRepository, never()).setKeyUuid(any(), anyList());
-    }
+        @Test
+        void uploadsAndAssociatesTheKey_whenTheCertificateIsCommitted() throws Exception {
+            // given
+            var commonName = "example.com";
+            List<UUID> uuids = List.of(UUID.randomUUID());
+            UUID keyUuid = UUID.randomUUID();
+            X509CertificateEntity certificate = aCertificate().withCommonName(commonName).build();
+            when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
+            when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
+            when(cryptographicKeyService
+                    .uploadCertificatePublicKey(eq("altCertKey_" + commonName), any(), anyInt(), anyString(),
+                            eq(KeyRegistrationSource.certificate(commonName))))
+                    .thenReturn(keyUuid);
 
-    @Test
-    void uploadDiscoveredCertificateKey_whenCertificateCommitted_uploadsKeyAssociatesAndReportsAssociated()
-            throws NoSuchAlgorithmException {
-        List<UUID> uuids = List.of(UUID.randomUUID());
-        UUID keyUuid = UUID.randomUUID();
-        X509CertificateEntity certificate = aCertificate().withCommonName("example.com").build();
+            // when
+            boolean associated = handler.uploadDiscoveredCertificateAltKey(publicKey, uuids);
 
-        when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
-        when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
-        when(cryptographicKeyService
-                .uploadCertificatePublicKey(eq("certKey_example.com"), any(), anyInt(), anyString()))
-                .thenReturn(keyUuid);
-
-        boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
-
-        assertThat(associated).isTrue();
-        verify(certificateRepository).setKeyUuid(keyUuid, uuids);
-    }
-
-    @Test
-    void uploadDiscoveredCertificateAltKey_whenCertificateCommitted_uploadsKeyAssociatesAndReportsAssociated()
-            throws NoSuchAlgorithmException {
-        List<UUID> uuids = List.of(UUID.randomUUID());
-        UUID keyUuid = UUID.randomUUID();
-        X509CertificateEntity certificate = aCertificate().withCommonName("example.com").build();
-
-        when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
-        when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
-        when(cryptographicKeyService
-                .uploadCertificatePublicKey(eq("altCertKey_example.com"), any(), anyInt(), anyString()))
-                .thenReturn(keyUuid);
-
-        boolean associated = handler.uploadDiscoveredCertificateAltKey(publicKey, uuids);
-
-        assertThat(associated).isTrue();
-        verify(x509CertificateRepository).setAltKeyUuidAndHybridCertificate(keyUuid, uuids);
-    }
-
-    @Test
-    void uploadDiscoveredCertificateKey_whenKeyAlreadyExistsAndCertificateCommitted_skipsUploadButAssociatesAndReportsAssociated()
-            throws NoSuchAlgorithmException {
-        List<UUID> uuids = List.of(UUID.randomUUID());
-        UUID keyUuid = UUID.randomUUID();
-        X509CertificateEntity certificate = aCertificate().withCommonName("example.com").build();
-
-        when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
-        when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(keyUuid);
-
-        boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
-
-        assertThat(associated).isTrue();
-        verify(cryptographicKeyService, never()).uploadCertificatePublicKey(anyString(), any(), anyInt(), anyString());
-        verify(certificateRepository).setKeyUuid(keyUuid, uuids);
-    }
-
-    @Test
-    void uploadDiscoveredCertificateKey_whenCommonNameNull_namesKeyBySerialNumber() throws NoSuchAlgorithmException {
-        List<UUID> uuids = List.of(UUID.randomUUID());
-        UUID keyUuid = UUID.randomUUID();
-        X509CertificateEntity certificate = aCertificate().build();
-        certificate.setCommonName(null);
-        certificate.setSerialNumber("AB12CD");
-
-        when(certificateRepository.findFirstByUuidIn(uuids)).thenReturn(certificate);
-        when(cryptographicKeyService.findKeyByFingerprint(anyString())).thenReturn(null);
-        when(cryptographicKeyService.uploadCertificatePublicKey(eq("certKey_AB12CD"), any(), anyInt(), anyString()))
-                .thenReturn(keyUuid);
-
-        boolean associated = handler.uploadDiscoveredCertificateKey(publicKey, uuids);
-
-        assertThat(associated).isTrue();
-        verify(certificateRepository).setKeyUuid(keyUuid, uuids);
+            // then
+            assertThat(associated).isTrue();
+            verify(x509CertificateRepository).setAltKeyUuidAndHybridCertificate(keyUuid, uuids);
+        }
     }
 }

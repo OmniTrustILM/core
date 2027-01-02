@@ -51,50 +51,66 @@ class KeyDiscoveredHandlerTest {
     }
 
     @Test
-    void keyWithNoPublicPart_isTheItemsOwnReasonAndNeverReachesTheWriter() {
+    void marksTheItemFailed_whenItsKeyHasNoPublicPart() {
+        // given
         DiscoveryItem item = keyItem(null);
 
+        // when
         KeyDiscoveredHandler.KeyImportOutcome outcome = handler.importBatch(run, List.of(item));
 
+        // then
         assertThat(outcome.failed()).isEqualTo(1);
         verify(writer).markFailed(eq(item.getUuid()), startsWith("Listed, not added to the inventory"));
-        verify(writer, never()).importKey(any(), any(), any());
+        verify(writer, never()).importKey(any(), any(), any(), any());
     }
 
     @Test
-    void databaseThatCouldNotBeReached_leavesTheItemForTheNextTick() {
-        doThrow(new CannotAcquireLockException("lock timeout")).when(writer).importKey(any(), any(), any());
+    void leavesTheItemForTheNextTick_whenTheDatabaseCannotBeReached() {
+        // given
+        doThrow(new CannotAcquireLockException("lock timeout")).when(writer).importKey(any(), any(), any(), any());
         DiscoveryItem item = keyItem(SPKI);
 
+        // when
         KeyDiscoveredHandler.KeyImportOutcome outcome = handler.importBatch(run, List.of(item));
 
+        // then
         assertThat(outcome.deferred()).isEqualTo(1);
         assertThat(outcome.failed()).isZero();
         verify(writer, never()).markFailed(any(), any());
     }
 
     @Test
-    void keyThatFailsTheAttempt_doesNotHoldBackTheKeysAfterIt() {
+    void importsTheNextKey_whenOneFailsTheAttempt() {
+        // given
         DiscoveryItem unreachable = keyItem(SPKI);
         DiscoveryItem next = keyItem(SPKI);
-        doThrow(new CannotAcquireLockException("lock timeout")).when(writer).importKey(eq(unreachable), any(), any());
+        doThrow(new CannotAcquireLockException("lock timeout"))
+                .when(writer)
+                .importKey(eq(unreachable), any(), any(), any());
 
+        // when
         KeyDiscoveredHandler.KeyImportOutcome outcome = handler.importBatch(run, List.of(unreachable, next));
 
+        // then
         // Stopping at the first failure would leave one key that always fails in front of the whole backlog.
         assertThat(outcome.deferred()).isEqualTo(1);
         assertThat(outcome.imported()).isEqualTo(1);
-        verify(writer).importKey(eq(next), any(), any());
+        verify(writer).importKey(eq(next), any(), any(), any());
     }
 
     @Test
-    void refusalAheadOfATransientFailure_isStillCountedForTheRunToReport() {
+    void countsTheRefusal_whenATransientFailureFollowsIt() {
+        // given
         DiscoveryItem refused = keyItem(null);
         DiscoveryItem unreachable = keyItem(SPKI);
-        doThrow(new CannotAcquireLockException("lock timeout")).when(writer).importKey(eq(unreachable), any(), any());
+        doThrow(new CannotAcquireLockException("lock timeout"))
+                .when(writer)
+                .importKey(eq(unreachable), any(), any(), any());
 
+        // when
         KeyDiscoveredHandler.KeyImportOutcome outcome = handler.importBatch(run, List.of(refused, unreachable));
 
+        // then
         assertThat(outcome.failed()).isEqualTo(1);
         assertThat(outcome.deferred()).isEqualTo(1);
         verify(writer).markFailed(eq(refused.getUuid()), any());

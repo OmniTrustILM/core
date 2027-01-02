@@ -153,6 +153,7 @@ import com.otilm.core.messaging.model.NotificationRecipient;
 import com.otilm.core.messaging.model.ValidationMessage;
 import com.otilm.core.model.auth.CertificateProtocolInfo;
 import com.otilm.core.model.auth.ResourceAction;
+import com.otilm.core.model.crypto.KeyRegistrationSource;
 import com.otilm.core.model.request.CertificateRequestKeys;
 import com.otilm.core.model.signing.CertificatePurposeRequirements;
 import com.otilm.core.model.signing.SigningCertificate;
@@ -2015,11 +2016,10 @@ public class CertificateServiceImpl
         if (publicKey != null && certificate.getKeyUuid() == null) {
             keyUuid = cryptographicKeyService.findKeyByFingerprint(certificate.getPublicKeyFingerprint());
             if (keyUuid == null) {
+                KeyRegistrationSource source = KeyRegistrationSource.certificate(certificate.nameLabel());
                 keyUuid = cryptographicKeyService
-                        .uploadCertificatePublicKey(
-                                "certKey_" + Objects
-                                        .requireNonNullElse(certificate.getCommonName(), certificate.getSerialNumber()),
-                                publicKey, certificate.getKeySize(), certificate.getPublicKeyFingerprint());
+                        .uploadCertificatePublicKey("certKey_" + source.name(), publicKey, certificate.getKeySize(),
+                                certificate.getPublicKeyFingerprint(), source);
             }
             certificate.setKeyUuid(keyUuid);
         }
@@ -2044,11 +2044,10 @@ public class CertificateServiceImpl
             UUID altKeyUuid = cryptographicKeyService.findKeyByFingerprint(fingerprint);
             int keyLength = KeySizeUtil.getKeyLength(altPublicKey);
             if (altKeyUuid == null) {
+                KeyRegistrationSource source = KeyRegistrationSource.certificate(certificate.nameLabel());
                 altKeyUuid = cryptographicKeyService
-                        .uploadCertificatePublicKey(
-                                "altCertKey_" + Objects
-                                        .requireNonNullElse(certificate.getCommonName(), certificate.getSerialNumber()),
-                                altPublicKey, keyLength, fingerprint);
+                        .uploadCertificatePublicKey("altCertKey_" + source.name(), altPublicKey, keyLength, fingerprint,
+                                source);
             }
             X509CertificateEntity x509Certificate = X509CertificateEntity.from(certificate);
             x509Certificate.setAltKeyUuid(altKeyUuid);
@@ -3128,12 +3127,10 @@ public class CertificateServiceImpl
         String fingerprint = publicKeyFingerprint(csrPublicKey);
         UUID keyUuid = cryptographicKeyService.findKeyByFingerprint(fingerprint);
         if (keyUuid == null) {
+            KeyRegistrationSource source = KeyRegistrationSource.certificateRequest(certificateRequest.nameLabel());
             keyUuid = cryptographicKeyService
-                    .uploadCertificatePublicKey(
-                            "certKey_" + Objects
-                                    .requireNonNullElse(certificateRequest.getCommonName(),
-                                            certificateRequest.getFingerprint()),
-                            csrPublicKey, KeySizeUtil.getKeyLength(csrPublicKey), fingerprint);
+                    .uploadCertificatePublicKey("certKey_" + source.name(), csrPublicKey,
+                            KeySizeUtil.getKeyLength(csrPublicKey), fingerprint, source);
         }
         certificateRequest.setKeyUuid(keyUuid);
         return keyUuid;
@@ -3148,12 +3145,10 @@ public class CertificateServiceImpl
         String fingerprint = publicKeyFingerprint(csrPublicKey);
         UUID altKeyUuid = cryptographicKeyService.findKeyByFingerprint(fingerprint);
         if (altKeyUuid == null) {
+            KeyRegistrationSource source = KeyRegistrationSource.certificateRequest(certificateRequest.nameLabel());
             altKeyUuid = cryptographicKeyService
-                    .uploadCertificatePublicKey(
-                            "altCertKey_" + Objects
-                                    .requireNonNullElse(certificateRequest.getCommonName(),
-                                            certificateRequest.getFingerprint()),
-                            csrPublicKey, KeySizeUtil.getKeyLength(csrPublicKey), fingerprint);
+                    .uploadCertificatePublicKey("altCertKey_" + source.name(), csrPublicKey,
+                            KeySizeUtil.getKeyLength(csrPublicKey), fingerprint, source);
         }
         certificateRequest.setAltKeyUuid(altKeyUuid);
         certificateRequest
