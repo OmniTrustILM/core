@@ -181,6 +181,13 @@ Example values:
 - `HTTPS_PROXY=http://user:password@proxy.example.com:3128`
 - `NO_PROXY=localhost,127.0.0.1,0.0.0.0,10.0.0.0/8,cattle-system.svc,.svc,.cluster.local,my-domain.local`
 
+## Helm chart
+
+Core is deployed with its [Helm chart](deploy/charts/core/README.md), a component of the umbrella chart
+[`ilm`](https://github.com/OmniTrustILM/helm-charts/tree/main/charts/ilm). The chart is published to
+`oci://hub.omnitrustregistry.com/ilm-helm/core`. Its README describes the values and the
+[versions](deploy/charts/core/README.md#versions).
+
 ## Building against an unmerged `interfaces` change
 
 A change that needs a not-yet-merged `interfaces` API cannot compile against the

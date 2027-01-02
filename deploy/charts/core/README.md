@@ -15,6 +15,12 @@ core:
     level: DEBUG
 ```
 
+## Upgrading
+
+Upgrade Core with the `ilm` chart. Before the upgrade to 2.22.0, read
+[To 2.22.0](https://github.com/OmniTrustILM/helm-charts/blob/main/charts/ilm/docs/upgrading.md#to-2220): the values of
+Core move under `core`, and some of them change or are removed.
+
 ## What the chart renders
 
 | Object | Name | Rendered |
@@ -105,7 +111,7 @@ not: the local value then counts. The templates read these keys:
 | `global.messaging.virtualHost` | Virtual host of the broker |
 | `global.messaging.timeQuality.enabled` | Time-quality messaging of Core |
 | `global.messaging.external.enabled`, `.host`, `.amqp.port` | External broker: the address the init container waits for, and the Service Bus URL |
-| `global.messaging.external.brokerType`, `.authentication` | `rabbitmq` or `servicebus`; `credentials` or `entraId`. Can be set only here, not under `messaging` |
+| `global.messaging.external.brokerType`, `.authentication` | `rabbitmq` or `servicebus`; `credentials` or `entraId`. Can be set only here, not under `messaging`. `servicebus` needs `global.messaging.external.enabled`, a host and a port; `entraId` needs `servicebus` |
 | `global.messaging` (whole map) | Hash that restarts Core, see [Restarts](#restarts) |
 | `global.provisioning.apiUrl`, `global.provisioning.apiKey` | External provisioning service |
 | `global.provisioning.rabbitMq.enabled` | Bundled provisioning service. No default in this chart; read as `false` when missing |
