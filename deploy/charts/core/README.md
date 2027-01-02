@@ -15,9 +15,6 @@ core:
     level: DEBUG
 ```
 
-`nameOverride` and `fullnameOverride` are the exception: the `ilm` chart names its own objects, such as the Ingress,
-from its top-level keys. Keep an override you have set there, and set the same value under `core`.
-
 ## What the chart renders
 
 | Object | Name | Rendered |
