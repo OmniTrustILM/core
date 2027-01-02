@@ -50,8 +50,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -122,22 +124,6 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
     }
 
     @Test
-    void contentSigning_returnsIssuedCertsWithActiveSigningKeyButNotATimestampingCertificate() throws Exception {
-        Certificate noEku = saveCert(CertificateTestUtil.createCertificateWithoutEku(), createKey());
-        Certificate tsaCrit = saveCert(CertificateTestUtil.createTimestampingCertificate(), createKey());
-        Certificate archived = saveCert(CertificateTestUtil.createCertificateWithoutEku(), createKey());
-        archived.setArchived(true);
-        certificateRepository.save(archived);
-        Certificate revoked = saveCert(CertificateTestUtil.createCertificateWithoutEku(), createKey());
-        revoked.setState(com.otilm.api.model.core.certificate.CertificateState.REVOKED);
-        certificateRepository.save(revoked);
-
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false);
-
-        assertThat(found).containsExactly(noEku.getUuid()).doesNotContain(tsaCrit.getUuid());
-    }
-
-    @Test
     void timestamping_nonQualified_requiresExclusiveCriticalTsaEku() throws Exception {
         // Only a cert with exclusively id-kp-timeStamping AND a critical EKU extension matches RFC 3161.
         Certificate tsaOnlyCritical = saveCert(CertificateTestUtil.createTimestampingCertificate(), createKey());
@@ -191,88 +177,137 @@ class DigitalSigningCertQueryITest extends BaseSpringBootTest {
         assertThat(found).doesNotContain(certNoPrivKey.getUuid(), certDestroyedKey.getUuid());
     }
 
-    // --- certificate-purpose rule ---
+    // ── ContentSigning ───────────────────────────────────────────────────────
 
-    @Test
-    void contentSigning_requiresASigningKeyUsage() throws Exception {
-        Certificate digitalSignature = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
-        Certificate nonRepudiation = savePurposeCert(CertificateKeyUsage.NON_REPUDIATION);
-        Certificate keyEncipherment = savePurposeCert(CertificateKeyUsage.KEY_ENCIPHERMENT);
-        Certificate noKeyUsage = savePurposeCert();
+    @Nested
+    class ContentSigning {
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false);
+        @ParameterizedTest
+        @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
+        void returnsIssuedCertsWithActiveSigningKeyButNotATimestampingCertificate(SigningWorkflowType workflowType)
+                throws Exception {
+            // given
+            Certificate noEku = saveCert(CertificateTestUtil.createCertificateWithoutEku(), createKey());
+            Certificate tsaCrit = saveCert(CertificateTestUtil.createTimestampingCertificate(), createKey());
+            Certificate archived = saveCert(CertificateTestUtil.createCertificateWithoutEku(), createKey());
+            archived.setArchived(true);
+            certificateRepository.save(archived);
+            Certificate revoked = saveCert(CertificateTestUtil.createCertificateWithoutEku(), createKey());
+            revoked.setState(CertificateState.REVOKED);
+            certificateRepository.save(revoked);
 
-        assertThat(found)
-                .contains(digitalSignature.getUuid(), nonRepudiation.getUuid())
-                .doesNotContain(keyEncipherment.getUuid(), noKeyUsage.getUuid());
-    }
+            // when
+            List<UUID> found = queryUuids(workflowType, false);
 
-    @Test
-    void contentSigning_requiresAnEndEntity() throws Exception {
-        Certificate endEntity = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
-        Certificate intermediateCa = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
-        intermediateCa.setSubjectType(CertificateSubjectType.INTERMEDIATE_CA);
-        certificateRepository.save(intermediateCa);
+            // then
+            assertThat(found).containsExactly(noEku.getUuid()).doesNotContain(tsaCrit.getUuid());
+        }
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false);
+        @Test
+        void requiresASigningKeyUsage() throws Exception {
+            // given
+            Certificate digitalSignature = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
+            Certificate nonRepudiation = savePurposeCert(CertificateKeyUsage.NON_REPUDIATION);
+            Certificate keyEncipherment = savePurposeCert(CertificateKeyUsage.KEY_ENCIPHERMENT);
+            Certificate noKeyUsage = savePurposeCert();
 
-        assertThat(found).contains(endEntity.getUuid()).doesNotContain(intermediateCa.getUuid());
-    }
+            // when
+            List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false);
 
-    @Test
-    void contentSigning_requireNonRepudiation_excludesDigitalSignatureOnly() throws Exception {
-        Certificate digitalSignature = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
-        Certificate nonRepudiation = savePurposeCert(CertificateKeyUsage.NON_REPUDIATION);
+            // then
+            assertThat(found)
+                    .contains(digitalSignature.getUuid(), nonRepudiation.getUuid())
+                    .doesNotContain(keyEncipherment.getUuid(), noKeyUsage.getUuid());
+        }
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false,
-                new CertificatePurposeRequirements(true, Set.of()));
+        @Test
+        void requiresAnEndEntity() throws Exception {
+            // given
+            Certificate endEntity = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
+            Certificate intermediateCa = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
+            intermediateCa.setSubjectType(CertificateSubjectType.INTERMEDIATE_CA);
+            certificateRepository.save(intermediateCa);
 
-        assertThat(found).contains(nonRepudiation.getUuid()).doesNotContain(digitalSignature.getUuid());
-    }
+            // when
+            List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false);
 
-    @Test
-    void contentSigning_requiredEkuOids_matchWholeOidsOnly() throws Exception {
-        Certificate documentSigning = savePurposeCertWithEku(DOCUMENT_SIGNING_OID);
-        Certificate longerOid = savePurposeCertWithEku(DOCUMENT_SIGNING_OID + "0");
-        Certificate noEku = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
+            // then
+            assertThat(found).contains(endEntity.getUuid()).doesNotContain(intermediateCa.getUuid());
+        }
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false,
-                new CertificatePurposeRequirements(false, Set.of(DOCUMENT_SIGNING_OID)));
+        @Test
+        void excludesDigitalSignatureOnly_whenNonRepudiationIsRequired() throws Exception {
+            // given
+            Certificate digitalSignature = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
+            Certificate nonRepudiation = savePurposeCert(CertificateKeyUsage.NON_REPUDIATION);
+            var purpose = new CertificatePurposeRequirements(true, Set.of());
 
-        assertThat(found).contains(documentSigning.getUuid()).doesNotContain(longerOid.getUuid(), noEku.getUuid());
-    }
+            // when
+            List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false, purpose);
 
-    @Test
-    void contentSigning_requiredEkuOids_demandsEveryOid() throws Exception {
-        Certificate both = savePurposeCertWithEku(DOCUMENT_SIGNING_OID, SystemOid.EMAIL_PROTECTION.getOid());
-        Certificate onlyOne = savePurposeCertWithEku(DOCUMENT_SIGNING_OID);
+            // then
+            assertThat(found).contains(nonRepudiation.getUuid()).doesNotContain(digitalSignature.getUuid());
+        }
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false, new CertificatePurposeRequirements(
-                false, Set.of(DOCUMENT_SIGNING_OID, SystemOid.EMAIL_PROTECTION.getOid())));
+        @Test
+        void matchesWholeOidsOnly_whenAnExtendedKeyUsageIsRequired() throws Exception {
+            // given
+            Certificate documentSigning = savePurposeCertWithEku(DOCUMENT_SIGNING_OID);
+            Certificate longerOid = savePurposeCertWithEku(DOCUMENT_SIGNING_OID + "0");
+            Certificate noEku = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
+            var purpose = new CertificatePurposeRequirements(false, Set.of(DOCUMENT_SIGNING_OID));
 
-        assertThat(found).contains(both.getUuid()).doesNotContain(onlyOne.getUuid());
-    }
+            // when
+            List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false, purpose);
 
-    @Test
-    void contentSigning_requiredEkuOids_treatsALikeWildcardLiterally() throws Exception {
-        savePurposeCertWithEku(DOCUMENT_SIGNING_OID);
+            // then
+            assertThat(found).contains(documentSigning.getUuid()).doesNotContain(longerOid.getUuid(), noEku.getUuid());
+        }
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false,
-                new CertificatePurposeRequirements(false, Set.of("%")));
+        @Test
+        void demandsEveryOid_whenSeveralExtendedKeyUsagesAreRequired() throws Exception {
+            // given
+            Certificate both = savePurposeCertWithEku(DOCUMENT_SIGNING_OID, SystemOid.EMAIL_PROTECTION.getOid());
+            Certificate onlyOne = savePurposeCertWithEku(DOCUMENT_SIGNING_OID);
+            var purpose = new CertificatePurposeRequirements(false,
+                    Set.of(DOCUMENT_SIGNING_OID, SystemOid.EMAIL_PROTECTION.getOid()));
 
-        assertThat(found).isEmpty();
-    }
+            // when
+            List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false, purpose);
 
-    @Test
-    void contentSigning_excludesACertificateWhoseOnlyExtendedKeyUsageIsTimestamping() throws Exception {
-        Certificate tsaOnly = savePurposeCertWithEku(SystemOid.TIME_STAMPING.getOid());
-        Certificate alsoDocumentSigning = savePurposeCertWithEku(SystemOid.TIME_STAMPING.getOid(),
-                DOCUMENT_SIGNING_OID);
-        Certificate noEku = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
+            // then
+            assertThat(found).contains(both.getUuid()).doesNotContain(onlyOne.getUuid());
+        }
 
-        List<UUID> found = queryUuids(SigningWorkflowType.CONTENT_SIGNING, false);
+        @Test
+        void treatsALikeWildcardLiterally_whenItIsTheRequiredOid() throws Exception {
+            // given
+            savePurposeCertWithEku(DOCUMENT_SIGNING_OID);
+            var purpose = new CertificatePurposeRequirements(false, Set.of("%"));
 
-        assertThat(found).contains(alsoDocumentSigning.getUuid(), noEku.getUuid()).doesNotContain(tsaOnly.getUuid());
+            // when
+            List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false, purpose);
+
+            // then
+            assertThat(found).isEmpty();
+        }
+
+        @Test
+        void excludesACertificateWhoseOnlyExtendedKeyUsageIsTimestamping() throws Exception {
+            // given
+            Certificate tsaOnly = savePurposeCertWithEku(SystemOid.TIME_STAMPING.getOid());
+            Certificate alsoDocumentSigning = savePurposeCertWithEku(SystemOid.TIME_STAMPING.getOid(),
+                    DOCUMENT_SIGNING_OID);
+            Certificate noEku = savePurposeCert(CertificateKeyUsage.DIGITAL_SIGNATURE);
+
+            // when
+            List<UUID> found = queryUuids(SigningWorkflowType.DOCUMENT_SIGNING, false);
+
+            // then
+            assertThat(found)
+                    .contains(alsoDocumentSigning.getUuid(), noEku.getUuid())
+                    .doesNotContain(tsaOnly.getUuid());
+        }
     }
 
     // --- helpers ---

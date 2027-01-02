@@ -1,5 +1,6 @@
 package com.otilm.core.signing.rawsigning.resolver;
 
+import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.core.signing.SigningProtocol;
 import com.otilm.core.model.signing.CertificatePurposeRequirements;
 import com.otilm.core.model.signing.SigningCertificateBuilder;
@@ -114,8 +115,8 @@ class StaticKeyManagedRawSigningResolverTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static Stream<Named<SigningWorkflow>> nonRawWorkflows() {
-        SigningWorkflow content = new ManagedContentSigningWorkflow(UUID.randomUUID(), List.of(), null, null, null,
-                CertificatePurposeRequirements.NONE, Set.of());
+        SigningWorkflow content = new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING,
+                UUID.randomUUID(), List.of(), null, null, null, CertificatePurposeRequirements.NONE, Set.of());
         SigningWorkflow timestamping = new ManagedTimestampingWorkflow(UUID.randomUUID(), List.of(), Boolean.TRUE, null,
                 "1.2.3", List.of(), List.of(), Boolean.FALSE);
         return Stream.of(named("content signing", content), named("timestamping", timestamping));

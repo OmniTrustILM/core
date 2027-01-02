@@ -3,6 +3,7 @@ package com.otilm.core.signing.tsa.impl;
 import com.otilm.api.exception.NotFoundException;
 import com.otilm.api.interfaces.core.tsp.error.TspException;
 import com.otilm.api.interfaces.core.tsp.error.TspFailureInfo;
+import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.core.auth.Resource;
 import com.otilm.core.model.auth.ResourceAction;
 import com.otilm.core.model.signing.CertificatePurposeRequirements;
@@ -84,8 +85,8 @@ class TsaServiceImplUnitTest {
                 .withName("content-signing-profile")
                 .withEnabledProtocols(List.of())
                 .withTspProfileUuid(null)
-                .withWorkflow(new ManagedContentSigningWorkflow(UUID.randomUUID(), List.of(), null, null, null,
-                        CertificatePurposeRequirements.NONE, Set.of()))
+                .withWorkflow(new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING, UUID.randomUUID(),
+                        List.of(), null, null, null, CertificatePurposeRequirements.NONE, Set.of()))
                 .build();
     }
 
@@ -490,8 +491,9 @@ class TsaServiceImplUnitTest {
             var signingProfile = aSigningProfile()
                     .withName("content-signing-profile")
                     .withTspProfileUuid(TSP_PROFILE_UUID)
-                    .withWorkflow(new ManagedContentSigningWorkflow(UUID.randomUUID(), List.of(), null, null, null,
-                            CertificatePurposeRequirements.NONE, Set.of()))
+                    .withWorkflow(
+                            new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING, UUID.randomUUID(),
+                                    List.of(), null, null, null, CertificatePurposeRequirements.NONE, Set.of()))
                     .build();
             doReturn(signingProfile).when(signingProfileService).getSigningProfileModel("content-signing-profile");
             when(tspProfileService.getTspProfile(TSP_PROFILE_UUID)).thenReturn(aTspProfile().build());

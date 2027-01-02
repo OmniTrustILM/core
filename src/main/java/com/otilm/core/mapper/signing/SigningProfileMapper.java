@@ -11,7 +11,10 @@ import com.otilm.api.model.client.signing.profile.scheme.ManagedSigningType;
 import com.otilm.api.model.client.signing.profile.scheme.OneTimeKeyManagedSigningDto;
 import com.otilm.api.model.client.signing.profile.scheme.SigningScheme;
 import com.otilm.api.model.client.signing.profile.scheme.StaticKeyManagedSigningDto;
+import com.otilm.api.model.client.signing.profile.workflow.CodeSigningWorkflowDto;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowDto;
+import com.otilm.api.model.client.signing.profile.workflow.CustomSigningWorkflowDto;
+import com.otilm.api.model.client.signing.profile.workflow.DocumentSigningWorkflowDto;
 import com.otilm.api.model.client.signing.profile.workflow.RawSigningWorkflowDto;
 import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.client.signing.profile.workflow.TimestampingWorkflowDto;
@@ -106,8 +109,12 @@ public class SigningProfileMapper {
 
         // Build workflow DTO from version (timestamping also reads unversioned fields from header)
         dto.setWorkflow(switch (version.getWorkflowType()) {
-            case CONTENT_SIGNING -> buildContentSigningWorkflowDto(version, signatureFormattingConnectorAttributes,
-                    timestampSourceProfileName);
+            case DOCUMENT_SIGNING -> populateContentSigningWorkflow(new DocumentSigningWorkflowDto(), version,
+                    signatureFormattingConnectorAttributes, timestampSourceProfileName);
+            case CODE_SIGNING -> populateContentSigningWorkflow(new CodeSigningWorkflowDto(), version,
+                    signatureFormattingConnectorAttributes, timestampSourceProfileName);
+            case CUSTOM_SIGNING -> populateContentSigningWorkflow(new CustomSigningWorkflowDto(), version,
+                    signatureFormattingConnectorAttributes, timestampSourceProfileName);
             case RAW_SIGNING -> buildRawSigningWorkflowDto(version);
             case TIMESTAMPING -> buildTimestampingWorkflowDto(header, version, signatureFormattingConnectorAttributes);
         });
@@ -187,7 +194,7 @@ public class SigningProfileMapper {
      * Maps a managed content-signing profile version to its cacheable model. Reads UUID columns only, so it is safe on
      * a detached entity.
      *
-     * @throws IllegalArgumentException if the profile's workflow type is not {@code CONTENT_SIGNING} or its signing
+     * @throws IllegalArgumentException if the profile's workflow type is not a content-signing one or its signing
      * scheme is not {@code MANAGED}
      * @throws IllegalStateException if the version's {@code managedSigningType} is {@code null} despite declaring a
      * managed scheme (DB integrity violation)
@@ -195,7 +202,7 @@ public class SigningProfileMapper {
     public static SigningProfileModel<ManagedContentSigningWorkflow, ManagedSigning> toManagedContentSigningModel(
             SigningProfile header, SigningProfileVersion version, List<RequestAttribute> signingOperationAttributes,
             List<RequestAttribute> signatureFormattingConnectorAttributes) {
-        if (version.getWorkflowType() != SigningWorkflowType.CONTENT_SIGNING) {
+        if (!version.getWorkflowType().isContentSigning()) {
             throw new IllegalArgumentException(
                     "Signing Profile '%s' does not use a content-signing workflow".formatted(header.getName()));
         }
@@ -205,7 +212,8 @@ public class SigningProfileMapper {
 
         return new SigningProfileModel<>(header.getUuid(), header.getName(), header.getDescription(),
                 version.getVersion(), header.isEnabled(), detectEnabledProtocols(header), header.getTspProfileUuid(),
-                new ManagedContentSigningWorkflow(version.getSignatureFormattingConnectorUuid(),
+                new ManagedContentSigningWorkflow(version.getWorkflowType(),
+                        version.getSignatureFormattingConnectorUuid(),
                         cacheSafeList(signatureFormattingConnectorAttributes), version.getSignatureFamily(),
                         version.getSignatureLevel(), version.getTimestampSourceProfileUuid(),
                         toCertificatePurpose(version),
@@ -285,9 +293,9 @@ public class SigningProfileMapper {
         return wf;
     }
 
-    private static ContentSigningWorkflowDto buildContentSigningWorkflowDto(SigningProfileVersion version,
-            List<ResponseAttribute> signatureFormattingConnectorAttributes, String timestampSourceProfileName) {
-        ContentSigningWorkflowDto wf = new ContentSigningWorkflowDto();
+    private static ContentSigningWorkflowDto populateContentSigningWorkflow(ContentSigningWorkflowDto wf,
+            SigningProfileVersion version, List<ResponseAttribute> signatureFormattingConnectorAttributes,
+            String timestampSourceProfileName) {
         setFormattingRef(version, wf::setSignatureFormattingConnector);
         wf.setSignatureFormattingConnectorAttributes(safeList(signatureFormattingConnectorAttributes));
         wf.setFamily(version.getSignatureFamily());

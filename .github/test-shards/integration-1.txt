@@ -57,6 +57,7 @@ com/otilm/core/integration/migration/CbomIngestFindingMigrationITest.java
 com/otilm/core/integration/migration/CertificateImportEntryMigrationITest.java
 com/otilm/core/integration/migration/CertificateRelationsITest.java
 com/otilm/core/integration/migration/ContentSigningDeclarationMigrationITest.java
+com/otilm/core/integration/migration/ContentSigningWorkflowTypesMigrationITest.java
 com/otilm/core/integration/migration/CryptoAssetCurveMembershipMigrationITest.java
 com/otilm/core/integration/migration/ListingQueryIndexesMigrationITest.java
 com/otilm/core/integration/migration/MigrateToComplianceProfilesV2ITest.java

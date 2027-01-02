@@ -21,6 +21,7 @@ import com.otilm.core.model.signing.workflow.ManagedTimestampingWorkflow;
 import com.otilm.core.util.builders.RequestAttributeV3Builder;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -304,14 +305,16 @@ class SigningProfileMapperTest {
             // given
             SigningProfile header = newHeader();
             SigningProfileVersion version = newTimestampingVersion();
-            version.setWorkflowType(SigningWorkflowType.CONTENT_SIGNING);
+            version.setWorkflowType(SigningWorkflowType.DOCUMENT_SIGNING);
             version.setSigningScheme(SigningScheme.MANAGED);
             version.setManagedSigningType(ManagedSigningType.STATIC_KEY);
 
-            // when / then
-            assertThatThrownBy(
-                    () -> SigningProfileMapper.toManagedTimestampingModel(header, version, List.of(), List.of()))
-                    .isInstanceOf(IllegalArgumentException.class);
+            // when
+            ThrowingCallable toManagedTimestampingModel = () -> SigningProfileMapper
+                    .toManagedTimestampingModel(header, version, List.of(), List.of());
+
+            // then
+            assertThatThrownBy(toManagedTimestampingModel).isInstanceOf(IllegalArgumentException.class);
         }
 
         @Test
@@ -400,8 +403,8 @@ class SigningProfileMapperTest {
         @Test
         void mapsAManagedContentSigningProfileToItsModel() {
             // given
-            SigningProfile header = aSigningProfileHeader(SigningWorkflowType.CONTENT_SIGNING);
-            SigningProfileVersion version = aVersion(SigningWorkflowType.CONTENT_SIGNING, SigningScheme.MANAGED);
+            SigningProfile header = aSigningProfileHeader(SigningWorkflowType.DOCUMENT_SIGNING);
+            SigningProfileVersion version = aVersion(SigningWorkflowType.DOCUMENT_SIGNING, SigningScheme.MANAGED);
             version.setSignatureFormattingConnectorUuid(FORMATTING_CONNECTOR_UUID);
 
             // when
@@ -411,7 +414,7 @@ class SigningProfileMapperTest {
             // then
             assertThat(model.workflow().signatureFormattingConnectorUuid()).isEqualTo(FORMATTING_CONNECTOR_UUID);
             assertThat(model.workflow().signatureFormattingConnectorAttributes()).containsExactly(A_FORMAT_ATTRIBUTE);
-            assertThat(model.workflow().getWorkflowType()).isEqualTo(SigningWorkflowType.CONTENT_SIGNING);
+            assertThat(model.workflow().workflowType()).isEqualTo(SigningWorkflowType.DOCUMENT_SIGNING);
         }
 
         @Test
@@ -430,12 +433,15 @@ class SigningProfileMapperTest {
         @Test
         void refusesToMapADelegatedSchemeAsContentSigning() {
             // given
-            SigningProfile header = aSigningProfileHeader(SigningWorkflowType.CONTENT_SIGNING);
-            SigningProfileVersion version = aVersion(SigningWorkflowType.CONTENT_SIGNING, SigningScheme.DELEGATED);
+            SigningProfile header = aSigningProfileHeader(SigningWorkflowType.DOCUMENT_SIGNING);
+            SigningProfileVersion version = aVersion(SigningWorkflowType.DOCUMENT_SIGNING, SigningScheme.DELEGATED);
 
-            // when / then
-            assertThatThrownBy(
-                    () -> SigningProfileMapper.toManagedContentSigningModel(header, version, List.of(), List.of()))
+            // when
+            ThrowingCallable toManagedContentSigningModel = () -> SigningProfileMapper
+                    .toManagedContentSigningModel(header, version, List.of(), List.of());
+
+            // then
+            assertThatThrownBy(toManagedContentSigningModel)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("does not use a managed signing scheme");
         }

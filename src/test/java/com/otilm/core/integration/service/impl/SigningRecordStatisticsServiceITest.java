@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -111,6 +113,21 @@ class SigningRecordStatisticsServiceITest extends BaseSpringBootTest {
         assertThat(dto.getStatByScheme())
                 .containsOnly(org.assertj.core.api.Assertions.entry("managed_static_key", 3L),
                         org.assertj.core.api.Assertions.entry("delegated", 3L));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
+    void countsRecordsUnderTheTypeOfTheirProfile_whenTheProfileSignsContent(SigningWorkflowType workflowType) {
+        // given
+        SigningProfile profile = insertProfile("gamma", SigningScheme.MANAGED, workflowType);
+        insertVersion(profile, SigningScheme.MANAGED, ManagedSigningType.STATIC_KEY, workflowType);
+        insertRecord(profile, "ops", now, SigningProtocol.ILM_NATIVE);
+
+        // when
+        SigningRecordStatisticsDto dto = statistics(SigningRecordStatisticsPeriod.LAST_7D);
+
+        // then
+        assertThat(dto.getStatByWorkflowType()).containsEntry(workflowType.getCode(), 1L);
     }
 
     @Test

@@ -40,6 +40,7 @@ import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aCustom
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyEqualsFilter;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyFilter;
 import static com.otilm.core.util.builders.SearchFilterRequestDtoBuilder.aPropertyNotEqualsFilter;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class SigningProfileSearchITest extends BaseSpringBootTest {
 
@@ -63,7 +64,7 @@ class SigningProfileSearchITest extends BaseSpringBootTest {
 
     // Three profiles with distinct characteristics for filtering
     private SigningProfile profileA; // DELEGATED / RAW_SIGNING, enabled, linked to tspAlpha + tqcFast
-    private SigningProfile profileB; // MANAGED / CONTENT_SIGNING, disabled, no associations
+    private SigningProfile profileB; // MANAGED / DOCUMENT_SIGNING, disabled, no associations
     private SigningProfile profileC; // DELEGATED / TIMESTAMPING, enabled, linked to tqcSlow
 
     private TspProfile tspAlpha;
@@ -71,7 +72,7 @@ class SigningProfileSearchITest extends BaseSpringBootTest {
     private TimeQualityConfiguration tqcSlow;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void seedSearchProfiles() throws Exception {
         tspAlpha = new TspProfile();
         tspAlpha.setName("alpha-tsp");
         tspAlpha.setEnabled(true);
@@ -115,7 +116,7 @@ class SigningProfileSearchITest extends BaseSpringBootTest {
         profileB.setName("profile-beta");
         profileB.setEnabled(false);
         profileB.setSigningScheme(SigningScheme.MANAGED);
-        profileB.setWorkflowType(SigningWorkflowType.CONTENT_SIGNING);
+        profileB.setWorkflowType(SigningWorkflowType.DOCUMENT_SIGNING);
         profileB.setLatestVersion(1);
         profileB = signingProfileRepository.save(profileB);
 
@@ -295,12 +296,18 @@ class SigningProfileSearchITest extends BaseSpringBootTest {
     }
 
     @Test
-    void filterByWorkflowType_notEquals_excludesType() {
-        List<SigningProfileListDto> results = listWithFilters(aPropertyNotEqualsFilter(
-                FilterField.SIGNING_PROFILE_WORKFLOW_TYPE, SigningWorkflowType.CONTENT_SIGNING.getCode()));
+    void excludesTheWorkflowType_whenFilteredByNotEquals() {
+        // given — one profile of each workflow type, profileB being the document-signing one
+        var excludedType = SigningWorkflowType.DOCUMENT_SIGNING;
 
-        Assertions.assertEquals(2, results.size());
-        Assertions.assertTrue(results.stream().noneMatch(p -> p.getName().equals("profile-beta")));
+        // when
+        List<SigningProfileListDto> results = listWithFilters(
+                aPropertyNotEqualsFilter(FilterField.SIGNING_PROFILE_WORKFLOW_TYPE, excludedType.getCode()));
+
+        // then
+        assertThat(results)
+                .extracting(SigningProfileListDto::getName)
+                .containsExactlyInAnyOrder(profileA.getName(), profileC.getName());
     }
 
     // ──────────────────────────────────────────────────────────────────────────

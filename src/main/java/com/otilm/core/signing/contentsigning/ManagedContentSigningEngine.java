@@ -1,6 +1,5 @@
 package com.otilm.core.signing.contentsigning;
 
-import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
 import com.otilm.api.model.common.signature.SignatureLevel;
@@ -364,7 +363,7 @@ public class ManagedContentSigningEngine {
         ResolvedManagedScheme signingScheme = profile.resolvedScheme();
         ValidationResult result = signingCertificateValidatorFactory
                 .getValidator(signingScheme)
-                .validate(signingScheme, SigningWorkflowType.CONTENT_SIGNING, false, profile.certificatePurpose());
+                .validate(signingScheme, profile.workflowType(), false, profile.certificatePurpose());
         if (result instanceof ValidationResult.Nok nok) {
             throw new SigningEngineException(nok.failure(),
                     "signing certificate of Signing Profile '%s' is not acceptable: %s"

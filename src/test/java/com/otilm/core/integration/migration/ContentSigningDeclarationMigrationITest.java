@@ -165,14 +165,14 @@ class ContentSigningDeclarationMigrationITest extends BaseMigrationTest {
         SigningProfile profile = new SigningProfile();
         profile.setName("profile-" + UUID.randomUUID());
         profile.setSigningScheme(SigningScheme.DELEGATED);
-        profile.setWorkflowType(SigningWorkflowType.CONTENT_SIGNING);
+        profile.setWorkflowType(SigningWorkflowType.DOCUMENT_SIGNING);
         profile.setLatestVersion(1);
         profile = profileRepository.saveAndFlush(profile);
         SigningProfileVersion version = new SigningProfileVersion();
         version.setSigningProfile(profile);
         version.setVersion(1);
         version.setSigningScheme(SigningScheme.DELEGATED);
-        version.setWorkflowType(SigningWorkflowType.CONTENT_SIGNING);
+        version.setWorkflowType(SigningWorkflowType.DOCUMENT_SIGNING);
         version.setSignatureFamily(family);
         return profileVersionRepository.saveAndFlush(version).getUuid();
     }

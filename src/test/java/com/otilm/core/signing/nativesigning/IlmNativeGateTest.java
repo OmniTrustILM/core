@@ -18,6 +18,8 @@ import java.util.Set;
 import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static com.otilm.core.util.builders.SigningProfileModelBuilder.aSigningProfile;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,7 +85,7 @@ class IlmNativeGateTest {
         // then
         assertThatThrownBy(requireForDocumentSigning)
                 .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("'invoices' is not a content_signing profile");
+                .hasMessageContaining("'invoices' is not a document_signing or code_signing or custom_signing profile");
     }
 
     @Test
@@ -149,8 +151,8 @@ class IlmNativeGateTest {
                 .withName("invoices")
                 .withUuid(PROFILE)
                 .withEnabledProtocols(List.of(SigningProtocol.ILM_NATIVE))
-                .withWorkflow(new ManagedContentSigningWorkflow(UUID.randomUUID(), List.of(), null, null, null,
-                        CertificatePurposeRequirements.NONE, Set.of()))
+                .withWorkflow(new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING, UUID.randomUUID(),
+                        List.of(), null, null, null, CertificatePurposeRequirements.NONE, Set.of()))
                 .withSigningScheme(new StaticKeyManagedSigning(UUID.randomUUID(), List.of()))
                 .build();
 
@@ -180,7 +182,7 @@ class IlmNativeGateTest {
         // then
         assertThatThrownBy(requireForDocumentSigning)
                 .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("is not a content_signing profile");
+                .hasMessageContaining("is not a document_signing or code_signing or custom_signing profile");
     }
 
     @Test
@@ -226,13 +228,14 @@ class IlmNativeGateTest {
         // then
         assertThatThrownBy(requireForDocumentSigning)
                 .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("Signing profile 'invoices' is not a content_signing profile.");
+                .hasMessageContaining(
+                        "Signing profile 'invoices' is not a document_signing or code_signing or custom_signing profile.");
     }
 
     @Test
     void throwsValidation_whenRecordUsesDelegatedScheme() {
         // given
-        SigningProfileGateRow delegated = buildProfileRecord(true, true, SigningWorkflowType.CONTENT_SIGNING,
+        SigningProfileGateRow delegated = buildProfileRecord(true, true, SigningWorkflowType.DOCUMENT_SIGNING,
                 SigningScheme.DELEGATED);
 
         // when
@@ -263,11 +266,11 @@ class IlmNativeGateTest {
                 .hasMessageContaining("does not have the ILM_NATIVE protocol enabled");
     }
 
-    @Test
-    void admitsDocumentSigning_whenManagedContentRecordHasIlmNative() {
+    @ParameterizedTest
+    @EnumSource(value = SigningWorkflowType.class, names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING"})
+    void admitsDocumentSigning_whenManagedContentRecordHasIlmNative(SigningWorkflowType workflowType) {
         // given
-        SigningProfileGateRow managedContent = buildProfileRecord(true, true, SigningWorkflowType.CONTENT_SIGNING,
-                SigningScheme.MANAGED);
+        SigningProfileGateRow managedContent = buildProfileRecord(true, true, workflowType, SigningScheme.MANAGED);
 
         // when
         Throwable failure = catchThrowable(() -> IlmNativeGate.require(managedContent, NativeOperation.SIGN_DOCUMENT));

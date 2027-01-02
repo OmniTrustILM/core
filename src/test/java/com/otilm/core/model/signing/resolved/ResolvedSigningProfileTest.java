@@ -80,7 +80,7 @@ class ResolvedSigningProfileTest {
         SigningWorkflowType workflowType = profile.workflowType();
 
         // then
-        assertThat(workflowType).isEqualTo(SigningWorkflowType.CONTENT_SIGNING);
+        assertThat(workflowType).isEqualTo(SigningWorkflowType.DOCUMENT_SIGNING);
     }
 
     @Test

@@ -83,22 +83,33 @@ class StaticKeyManagedSigningCertificateValidatorTest {
     }
 
     @Test
-    void appliesTheRfc3161RuleOnlyForTimestamping() {
-        // given — a certificate whose EKU is not exclusive-critical timeStamping
+    void returnsNok_whenTheTimestampingCertificateLacksTheTimestampingUsage() {
+        // given
         var scheme = aSchemeWithPlainDigitalSignatureCertificate();
 
         // when
-        var timestamping = provider
+        ValidationResult result = provider
                 .validate(scheme, SigningWorkflowType.TIMESTAMPING, false, CertificatePurposeRequirements.NONE);
-        var contentSigning = provider
-                .validate(scheme, SigningWorkflowType.CONTENT_SIGNING, false, CertificatePurposeRequirements.NONE);
 
         // then
-        assertThat(timestamping).isInstanceOf(ValidationResult.Nok.class);
-        assertThat(((ValidationResult.Nok) timestamping).failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED);
-        assertThat(((ValidationResult.Nok) timestamping).logMessage())
-                .isEqualTo("Signing certificate is not acceptable for non-qualified timestamping");
-        assertThat(contentSigning).isInstanceOf(ValidationResult.Ok.class);
+        assertThat(result).isInstanceOfSatisfying(ValidationResult.Nok.class, nok -> {
+            assertThat(nok.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED);
+            assertThat(nok.logMessage())
+                    .isEqualTo("Signing certificate is not acceptable for non-qualified timestamping");
+        });
+    }
+
+    @Test
+    void returnsOk_whenTheDocumentSigningCertificateLacksTheTimestampingUsage() {
+        // given
+        var scheme = aSchemeWithPlainDigitalSignatureCertificate();
+
+        // when
+        ValidationResult result = provider
+                .validate(scheme, SigningWorkflowType.DOCUMENT_SIGNING, false, CertificatePurposeRequirements.NONE);
+
+        // then
+        assertThat(result).isInstanceOf(ValidationResult.Ok.class);
     }
 
     private static ResolvedStaticKeyManagedSigning aSchemeWithPlainDigitalSignatureCertificate() {

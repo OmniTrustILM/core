@@ -152,7 +152,7 @@ class IlmNativeProfileResolverTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private void stubStoredRecord(boolean ilmNativeEnabled, SigningScheme scheme) {
-        stubStoredRecord(ilmNativeEnabled, scheme, SigningWorkflowType.CONTENT_SIGNING);
+        stubStoredRecord(ilmNativeEnabled, scheme, SigningWorkflowType.DOCUMENT_SIGNING);
     }
 
     private void stubStoredRecord(boolean ilmNativeEnabled, SigningScheme scheme, SigningWorkflowType workflowType) {
@@ -165,8 +165,8 @@ class IlmNativeProfileResolverTest {
                 .withName(NAME)
                 .withUuid(uuid)
                 .withEnabledProtocols(List.of(SigningProtocol.ILM_NATIVE))
-                .withWorkflow(new ManagedContentSigningWorkflow(UUID.randomUUID(), List.of(), null, null, null,
-                        CertificatePurposeRequirements.NONE, Set.of()))
+                .withWorkflow(new ManagedContentSigningWorkflow(SigningWorkflowType.DOCUMENT_SIGNING, UUID.randomUUID(),
+                        List.of(), null, null, null, CertificatePurposeRequirements.NONE, Set.of()))
                 .withSigningScheme(new StaticKeyManagedSigning(UUID.randomUUID(), List.of()))
                 .build();
     }

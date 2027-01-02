@@ -159,11 +159,13 @@ class RawSigningProfileRulesTest {
 
             // then
             assertThat(conflicting)
-                    .containsExactlyInAnyOrder(SigningWorkflowType.CONTENT_SIGNING, SigningWorkflowType.TIMESTAMPING);
+                    .containsExactlyInAnyOrder(SigningWorkflowType.DOCUMENT_SIGNING, SigningWorkflowType.CODE_SIGNING,
+                            SigningWorkflowType.CUSTOM_SIGNING, SigningWorkflowType.TIMESTAMPING);
         }
 
         @ParameterizedTest
-        @EnumSource(value = SigningWorkflowType.class, names = {"CONTENT_SIGNING", "TIMESTAMPING"})
+        @EnumSource(value = SigningWorkflowType.class,
+                names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "TIMESTAMPING"})
         void returnsRawSigningOnly_whenWorkflowIsNotRaw(SigningWorkflowType notRaw) {
             // given — a workflow that signs only what it formats itself
 
@@ -200,7 +202,8 @@ class RawSigningProfileRulesTest {
         }
 
         @ParameterizedTest
-        @EnumSource(value = SigningWorkflowType.class, names = {"CONTENT_SIGNING", "TIMESTAMPING"})
+        @EnumSource(value = SigningWorkflowType.class,
+                names = {"DOCUMENT_SIGNING", "CODE_SIGNING", "CUSTOM_SIGNING", "TIMESTAMPING"})
         void namesRawProfiles_whenSavingAProfileOfAnotherWorkflow(SigningWorkflowType notRaw) {
             // given
             var certificateUuid = UUID.randomUUID();

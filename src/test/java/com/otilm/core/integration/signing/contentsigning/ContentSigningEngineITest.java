@@ -10,6 +10,7 @@ import com.otilm.api.model.client.signing.profile.SigningProfileDto;
 import com.otilm.api.model.client.signing.profile.SigningProfileRequestDto;
 import com.otilm.api.model.client.signing.profile.record.SigningRecordPersistenceMode;
 import com.otilm.api.model.client.signing.profile.record.SigningRecordPolicyRequestDto;
+import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.KeyAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
@@ -1147,6 +1148,27 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         }
 
         @Test
+        void refusesTheRun_whenAReconnectMovedTheFamilyToAnotherWorkflowType() throws Exception {
+            // given: the profile was saved while PAdES belonged to document signing
+            SigningProfileDto contentProfile = createContentSigningProfile("moved-family",
+                    SignatureFamilyFixtures.PADES, SignatureLevel.SIGNED, null);
+            contentSigningFormattingMock
+                    .stubDeclaration(aFamilyDeclaration(SignatureFamilyFixtures.PADES)
+                            .withHighestLevel(SignatureLevel.SIGNED)
+                            .withWorkflowType(SigningWorkflowType.CUSTOM_SIGNING)
+                            .buildDeclaration());
+            reconnectContentSigningFormatting();
+
+            // when
+            ThrowingCallable resolve = () -> resolvedContentSigningProfile(contentProfile);
+
+            // then
+            assertThatThrownBy(resolve)
+                    .isInstanceOfSatisfying(SigningEngineException.class,
+                            refusal -> assertThat(refusal.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED));
+        }
+
+        @Test
         void refusesTheRun_whenAReconnectLoweredTheFamilysLevels() throws Exception {
             // given — the profile was saved while PAdES reached TIMESTAMPED
             SigningProfileDto tsaProfile = createTimestampingProfile("lowered-levels-tsa");
@@ -1166,12 +1188,6 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
                     .isInstanceOfSatisfying(SigningEngineException.class,
                             refusal -> assertThat(refusal.failure()).isEqualTo(SigningEngineFailure.MISCONFIGURED));
             cryptographyProviderMock.verifyNoDataWasSigned();
-        }
-
-        // ── Helpers ───────────────────────────────────────────────────────────
-
-        private void reconnectContentSigningFormatting() throws Exception {
-            connectorService.reconnect(SecuredUUID.fromString(contentSigningFormattingConnector.getUuid()));
         }
     }
 
@@ -1207,6 +1223,36 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
                     .singleElement()
                     .satisfies(signingRecord -> assertThat(signingRecord.getProtocol())
                             .isEqualTo(SigningProtocol.ILM_NATIVE));
+        }
+
+        @Test
+        void signsWithACodeSigningFamily_whenTheConnectorDeclaresOne() throws Exception {
+            // given
+            var family = "authenticode";
+            contentSigningFormattingMock
+                    .stubDeclaration(aFamilyDeclaration(family)
+                            .withHighestLevel(SignatureLevel.SIGNED)
+                            .withWorkflowType(SigningWorkflowType.CODE_SIGNING)
+                            .buildDeclaration())
+                    .stubPerOperationFormattingAttributesServingOnly(family);
+            reconnectContentSigningFormatting();
+            var workflow = aContentSigningWorkflow()
+                    .withWorkflowType(SigningWorkflowType.CODE_SIGNING)
+                    .withSignatureFormattingConnector(UUID.fromString(contentSigningFormattingConnector.getUuid()))
+                    .withFamily(family)
+                    .withLevel(SignatureLevel.SIGNED);
+            SigningProfileDto codeProfile = activateIlmNative(createEnabledSigningProfile(aSigningProfileRequest()
+                    .withName("native-code")
+                    .withContentSigning(workflow.build())
+                    .withStaticKeyManagedSigning(signingCertificate.getUuid())));
+
+            // when
+            MockHttpServletResponse response = signDocument(codeProfile.getUuid(), createInlineRequest("installer"));
+
+            // then
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
+            List<String> outputs = read(response, "$.results[*].output");
+            assertThat(outputs).containsExactly(encodeBase64("signed-document"));
         }
 
         @Test
@@ -1747,6 +1793,10 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
         return ("document " + identifier).getBytes(StandardCharsets.UTF_8);
     }
 
+    private void reconnectContentSigningFormatting() throws Exception {
+        connectorService.reconnect(SecuredUUID.fromString(contentSigningFormattingConnector.getUuid()));
+    }
+
     private SigningProfileModel<?, ?> modelOf(SigningProfileDto profile) throws NotFoundException {
         return signingProfileInternalService.getSigningProfileModel(profile.getName());
     }
@@ -1802,6 +1852,7 @@ class ContentSigningEngineITest extends BaseSpringBootTest {
     private SigningProfileRequestDtoBuilder aContentSigningProfile(String name, String family, SignatureLevel level,
             UUID timestampSourceProfileUuid, List<RequestAttribute> formattingAttributes) {
         var workflow = aContentSigningWorkflow()
+                .withWorkflowType(aFamilyDeclaration(family).build().getWorkflowType())
                 .withSignatureFormattingConnector(UUID.fromString(contentSigningFormattingConnector.getUuid()))
                 .withFamily(family)
                 .withLevel(level)

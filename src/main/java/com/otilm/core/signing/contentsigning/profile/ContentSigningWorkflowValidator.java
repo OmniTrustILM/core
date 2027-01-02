@@ -4,6 +4,7 @@ import com.otilm.api.exception.ValidationException;
 import com.otilm.api.model.client.connector.v2.ConnectorInterface;
 import com.otilm.api.model.client.connector.v2.FeatureFlag;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
+import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.SignatureLevel;
@@ -59,6 +60,7 @@ public class ContentSigningWorkflowValidator {
             SignatureAlgorithm signatureAlgorithm, @Nullable UUID targetProfileUuid) {
         SignatureFamilyDeclarationDto declared = requireConnectorServes(connector, workflow.getFamily(),
                 workflow.getLevel());
+        requireTypeOfFamily(workflow.getType(), declared);
         requireFamilyAcceptsAlgorithm(declared, signatureAlgorithm);
         validateTimestampSource(workflow, declared, targetProfileUuid);
     }
@@ -141,6 +143,13 @@ public class ContentSigningWorkflowValidator {
         if (!reached) {
             throw new ValidationException("Signature Formatting Provider '%s' does not reach level %s for %s"
                     .formatted(connector.getName(), level.name(), declared.getLabel()));
+        }
+    }
+
+    private static void requireTypeOfFamily(SigningWorkflowType profileType, SignatureFamilyDeclarationDto declared) {
+        if (profileType != declared.getWorkflowType()) {
+            throw new ValidationException("The %s family belongs to %s, so a %s profile cannot use it"
+                    .formatted(declared.getLabel(), declared.getWorkflowType().getCode(), profileType.getCode()));
         }
     }
 

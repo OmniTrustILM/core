@@ -1,5 +1,6 @@
 package com.otilm.core.util.builders;
 
+import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.common.enums.cryptography.DigestAlgorithm;
 import com.otilm.api.model.common.enums.cryptography.SignatureAlgorithm;
 import com.otilm.api.model.common.signature.DocumentTransferMode;
@@ -19,7 +20,8 @@ import java.util.Set;
 /**
  * Builds a family declaration the way a connector serving the family would send it, by default PAdES up to TIMESTAMPED
  * with no algorithm list, which accepts every algorithm. An AdES family carries its ETSI label and baseline level
- * names, and PAdES accepts only the document itself where other families also accept its digest.
+ * names, and states document signing where any other family states custom signing. PAdES accepts only the document
+ * itself where other families also accept its digest.
  */
 public final class SignatureFamilyDeclarationDtoBuilder {
 
@@ -31,6 +33,8 @@ public final class SignatureFamilyDeclarationDtoBuilder {
             .of(SignatureLevel.SIGNED, "B", SignatureLevel.TIMESTAMPED, "T");
 
     private String code = SignatureFamilyFixtures.PADES;
+    private SigningWorkflowType workflowType;
+    private boolean workflowTypeStated = true;
     private SignatureLevel highestLevel = SignatureLevel.TIMESTAMPED;
     private Set<DocumentTransferMode> transferModes;
     private Set<SignatureAlgorithm> signatureAlgorithms;
@@ -48,6 +52,17 @@ public final class SignatureFamilyDeclarationDtoBuilder {
 
     public SignatureFamilyDeclarationDtoBuilder withCode(String code) {
         this.code = code;
+        return this;
+    }
+
+    public SignatureFamilyDeclarationDtoBuilder withWorkflowType(SigningWorkflowType workflowType) {
+        this.workflowType = workflowType;
+        return this;
+    }
+
+    /** Leaves the type out, as a connector built before 2.22.0 does. */
+    public SignatureFamilyDeclarationDtoBuilder withoutWorkflowType() {
+        this.workflowTypeStated = false;
         return this;
     }
 
@@ -96,6 +111,7 @@ public final class SignatureFamilyDeclarationDtoBuilder {
                 .code(code)
                 .label(label)
                 .description(label + " signatures")
+                .workflowType(statedWorkflowType())
                 .levels(new ArrayList<>(levels))
                 .transferModes(transferModes != null ? transferModes : defaultTransferModes())
                 .signatureAlgorithms(signatureAlgorithms)
@@ -106,6 +122,18 @@ public final class SignatureFamilyDeclarationDtoBuilder {
 
     public SignatureFormattingDeclarationDto buildDeclaration() {
         return new SignatureFormattingDeclarationDto(new ArrayList<>(List.of(build())));
+    }
+
+    private SigningWorkflowType statedWorkflowType() {
+        if (!workflowTypeStated) {
+            return null;
+        }
+        if (workflowType != null) {
+            return workflowType;
+        }
+        return ADES_LABELS.containsKey(code)
+                ? SigningWorkflowType.DOCUMENT_SIGNING
+                : SigningWorkflowType.CUSTOM_SIGNING;
     }
 
     private Set<DocumentTransferMode> defaultTransferModes() {

@@ -1,7 +1,11 @@
 package com.otilm.core.util.builders;
 
 import com.otilm.api.model.client.attribute.RequestAttribute;
+import com.otilm.api.model.client.signing.profile.workflow.CodeSigningWorkflowRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.ContentSigningWorkflowRequestDto;
+import com.otilm.api.model.client.signing.profile.workflow.CustomSigningWorkflowRequestDto;
+import com.otilm.api.model.client.signing.profile.workflow.DocumentSigningWorkflowRequestDto;
+import com.otilm.api.model.client.signing.profile.workflow.SigningWorkflowType;
 import com.otilm.api.model.client.signing.profile.workflow.timestamp.InternalTimestampSourceRequestDto;
 import com.otilm.api.model.client.signing.profile.workflow.timestamp.TimestampSourceRequestDto;
 import com.otilm.api.model.common.signature.SignatureLevel;
@@ -14,6 +18,7 @@ import java.util.UUID;
 
 public class ContentSigningWorkflowRequestDtoBuilder {
 
+    private SigningWorkflowType workflowType = SigningWorkflowType.DOCUMENT_SIGNING;
     private UUID signatureFormattingConnectorUuid = null;
     private List<RequestAttribute> signatureFormattingConnectorAttributes = new ArrayList<>();
     private String family = null;
@@ -25,6 +30,11 @@ public class ContentSigningWorkflowRequestDtoBuilder {
 
     public static ContentSigningWorkflowRequestDtoBuilder aContentSigningWorkflow() {
         return new ContentSigningWorkflowRequestDtoBuilder();
+    }
+
+    public ContentSigningWorkflowRequestDtoBuilder withWorkflowType(SigningWorkflowType workflowType) {
+        this.workflowType = workflowType;
+        return this;
     }
 
     public ContentSigningWorkflowRequestDtoBuilder withSignatureFormattingConnector(UUID uuid) {
@@ -69,7 +79,7 @@ public class ContentSigningWorkflowRequestDtoBuilder {
     }
 
     public ContentSigningWorkflowRequestDto build() {
-        ContentSigningWorkflowRequestDto dto = new ContentSigningWorkflowRequestDto();
+        ContentSigningWorkflowRequestDto dto = emptyRequestOf(workflowType);
         dto.setSignatureFormattingConnectorUuid(signatureFormattingConnectorUuid);
         dto.setSignatureFormattingConnectorAttributes(signatureFormattingConnectorAttributes);
         dto.setFamily(family);
@@ -79,5 +89,15 @@ public class ContentSigningWorkflowRequestDtoBuilder {
         dto.setRequiredExtendedKeyUsageOids(requiredExtendedKeyUsageOids);
         dto.setAllowedSigningRequestAttributes(allowedSigningRequestAttributes);
         return dto;
+    }
+
+    static ContentSigningWorkflowRequestDto emptyRequestOf(SigningWorkflowType workflowType) {
+        return switch (workflowType) {
+            case DOCUMENT_SIGNING -> new DocumentSigningWorkflowRequestDto();
+            case CODE_SIGNING -> new CodeSigningWorkflowRequestDto();
+            case CUSTOM_SIGNING -> new CustomSigningWorkflowRequestDto();
+            case RAW_SIGNING, TIMESTAMPING ->
+                throw new IllegalArgumentException(workflowType + " is not a content-signing type");
+        };
     }
 }
